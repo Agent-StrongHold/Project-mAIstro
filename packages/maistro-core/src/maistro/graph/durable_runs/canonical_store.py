@@ -1367,7 +1367,10 @@ class CanonicalDurableRunStore:
         position = (cursor_time(row.hitl_deadline_at), run_id)
         record = await self.get(run_id)
         if record is None:
-            return None
+            # The index row still owns a keyset position even when its
+            # canonical Run vanished. Dropping that position pins a full
+            # residual page at the head of every subsequent tick (#3123).
+            return position, None
         workspace_id = record.run.workspace_id
         if workspace_id not in authorization.workspace_ids:
             return position, None

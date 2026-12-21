@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -50,9 +51,10 @@ from maistro.graph.durable_runs.continuation import (
 from maistro.graph.durable_runs.fair_scan import DEFAULT_MAX_INSPECTED, cursor_time
 from maistro.graph.durable_runs.types import DurableRunRecord
 from maistro.graph.execution_state import GraphExecutionState
-from maistro.projects.scope_store import InMemoryProjectScopeStore
+from maistro.projects.scope_store import InMemoryProjectScopeStore, ProjectScopeStore
 from maistro.runs import InMemoryRunStore
 from maistro.runs.model import NodeRun
+from maistro.runs.store import RunStore
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
 pytestmark = [pytest.mark.contract("behavioral")]
@@ -124,19 +126,86 @@ class _CountingContinuations:
         return getattr(self._inner, name)
 
 
-async def _fixture() -> tuple[InMemoryProjectScopeStore, InMemoryRunStore, dict[str, str]]:
-    """Canonical scope: one root Project per Workspace under test."""
-    projects = InMemoryProjectScopeStore()
-    run_store = InMemoryRunStore(project_store=projects)
-    project_ids = {
-        workspace_id: (await projects.create_root(workspace_id)).project_id
-        for workspace_id in (WORKSPACE, DENIED_WORKSPACE, FOREIGN_WORKSPACE)
-    }
+async def _fixture(
+    continuations: GraphContinuationStore,
+) -> tuple[ProjectScopeStore, RunStore, dict[str, str]]:
+    """Use the same persistent scope and Run owners as the continuation index."""
+    from maistro.graph.durable_runs.pg_continuation import PgGraphContinuationStore
+    from maistro.projects.pg_scope_store import PgProjectScopeStore
+    from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
+    from maistro.runs.pg_store import PgRunStore
+    from maistro.runs.sqlite_store import SqliteRunStore
+    from maistro.testing.postgres import provision_workspace
+
+    projects: ProjectScopeStore
+    run_store: RunStore
+    if isinstance(continuations, SqliteGraphContinuationStore):
+        projects = SqliteProjectScopeStore(continuations._conn)
+        await projects.ensure_schema()
+        run_store = SqliteRunStore(continuations._conn, project_store=projects)
+        await run_store.ensure_schema()
+    elif isinstance(continuations, PgGraphContinuationStore):
+        projects = PgProjectScopeStore(continuations._pool)
+        for workspace_id in (WORKSPACE, DENIED_WORKSPACE, FOREIGN_WORKSPACE):
+            await provision_workspace(continuations._pool, workspace_id)
+        run_store = PgRunStore(continuations._pool, project_store=projects)
+    else:
+        projects = InMemoryProjectScopeStore()
+        run_store = InMemoryRunStore(project_store=projects)
+    project_ids = {}
+    for workspace_id in (WORKSPACE, DENIED_WORKSPACE, FOREIGN_WORKSPACE):
+        root = await projects.create_root(workspace_id)
+        project = await projects.create(
+            workspace_id=workspace_id, parent_project_id=root.project_id, name="Deadline fairness"
+        )
+        project_ids[workspace_id] = project.project_id
     return projects, run_store, project_ids
 
 
+@asynccontextmanager
+async def _independent_store(
+    run_store: RunStore, continuations: GraphContinuationStore
+) -> AsyncIterator[CanonicalDurableRunStore]:
+    """Cold adapters over independent database connections, without shared locks/caches."""
+    from maistro.graph.durable_runs.pg_continuation import PgGraphContinuationStore
+    from maistro.projects.pg_scope_store import PgProjectScopeStore
+    from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
+    from maistro.runs.pg_store import PgRunStore
+    from maistro.runs.sqlite_store import SqliteRunStore
+
+    if isinstance(continuations, SqliteGraphContinuationStore):
+        async with continuations._conn.execute("PRAGMA database_list") as cursor:
+            path = (await cursor.fetchone())[2]
+        async with aiosqlite.connect(path) as conn:
+            projects = SqliteProjectScopeStore(conn)
+            await projects.ensure_schema()
+            runs = SqliteRunStore(conn, project_store=projects)
+            await runs.ensure_schema()
+            index = SqliteGraphContinuationStore(conn)
+            await index.ensure_schema()
+            yield CanonicalDurableRunStore(runs, index)
+    elif isinstance(continuations, PgGraphContinuationStore):
+        import asyncpg
+
+        from maistro.persistence import _register_json_codecs
+        from maistro.testing.postgres import postgres_dsn
+
+        pool = await asyncpg.create_pool(
+            postgres_dsn(), min_size=1, max_size=4, init=_register_json_codecs
+        )
+        try:
+            yield CanonicalDurableRunStore(
+                PgRunStore(pool, project_store=PgProjectScopeStore(pool)),
+                PgGraphContinuationStore(pool),
+            )
+        finally:
+            await pool.close()
+    else:
+        yield CanonicalDurableRunStore(run_store, continuations)
+
+
 async def _plant_due_row(
-    run_store: InMemoryRunStore,
+    run_store: RunStore,
     continuations: GraphContinuationStore,
     *,
     workspace_id: str,
@@ -192,7 +261,7 @@ async def _plant_due_row(
 
 
 async def _plant_backlog(
-    run_store: InMemoryRunStore,
+    run_store: RunStore,
     continuations: GraphContinuationStore,
     project_ids: dict[str, str],
     *,
@@ -231,9 +300,7 @@ async def _plant_backlog(
     )
 
 
-async def _foreign_run_ids(
-    run_store: InMemoryRunStore, continuations: GraphContinuationStore
-) -> list[str]:
+async def _foreign_run_ids(run_store: RunStore, continuations: GraphContinuationStore) -> list[str]:
     rows = await continuations.list_hitl_due_run_ids(now=NOW, limit=100_000)
     foreign: list[str] = []
     for run_id in rows:
@@ -253,7 +320,7 @@ async def test_thirty_two_foreign_and_denied_rows_cannot_hide_the_eligible_row(
     prefix — foreign Workspaces and Workspaces the live membership predicate
     denies — is paged past, not re-read.
     """
-    _projects, run_store, project_ids = await _fixture()
+    _projects, run_store, project_ids = await _fixture(continuations)
     store = CanonicalDurableRunStore(run_store, continuations)
     eligible_id = await _plant_backlog(
         run_store,
@@ -284,7 +351,7 @@ async def test_tied_deadlines_walk_the_whole_tie_group_in_run_id_order(
     own run-id order inside the tie group — a cursor that compared only the
     deadline would re-offer the whole group forever.
     """
-    _projects, run_store, project_ids = await _fixture()
+    _projects, run_store, project_ids = await _fixture(continuations)
     store = CanonicalDurableRunStore(run_store, continuations)
     planted = [
         await _plant_backlog(
@@ -323,7 +390,7 @@ async def test_due_index_keyset_pages_forward_inside_a_tie_group(
 ) -> None:
     """The backend cursor is the store's own keyset spelling: strictly after,
     per page, no skips and no repeats inside one deadline."""
-    _projects, run_store, project_ids = await _fixture()
+    _projects, run_store, project_ids = await _fixture(continuations)
     ids = [
         await _plant_due_row(
             run_store,
@@ -347,83 +414,108 @@ async def test_due_index_keyset_pages_forward_inside_a_tie_group(
     assert rest == ordered[2:]
 
 
-async def test_three_thousand_two_hundred_rejected_rows_reach_the_eligible_row_in_bounded_ticks(
+@pytest.mark.parametrize("prefix", [32, 3_200])
+@pytest.mark.parametrize("rejected", ["foreign", "denied"])
+async def test_rejected_rows_reach_the_eligible_row_in_bounded_ticks(
     continuations: GraphContinuationStore,
+    prefix: int,
+    rejected: str,
 ) -> None:
-    """The 3,200-row backlog: reached within the keyset-page bound, linearly.
+    """Expiry reaches 32/3,200 foreign or denied rows within the keyset bound.
 
     ``expire_hitl_pauses`` — the entrypoint the shipped ``POST /v1/hitl/expire``
-    route drives — must settle the eligible row behind 3,200 earlier foreign
-    rows within ceil(backlog / max_inspected) + 1 ticks, having read each due
-    row once, not once per widening iteration per tick.
+    route drives — must settle the eligible row within the keyset-page count
+    plus one tick, with at most DEFAULT_MAX_INSPECTED index rows read per tick.
     """
-    _projects, run_store, project_ids = await _fixture()
+    _projects, run_store, project_ids = await _fixture(continuations)
     counting = _CountingContinuations(continuations)
     store = CanonicalDurableRunStore(run_store, counting)
     eligible_id = await _plant_backlog(
         run_store,
         counting,
         project_ids,
-        foreign=3_200,
-        denied=0,
+        foreign=prefix if rejected == "foreign" else 0,
+        denied=prefix if rejected == "denied" else 0,
     )
-    foreign_ids = await _foreign_run_ids(run_store, continuations)
-    assert len(foreign_ids) == 3_200
+    rejected_ids = [
+        run_id
+        for run_id in await continuations.list_hitl_due_run_ids(now=NOW, limit=prefix + 1)
+        if run_id != eligible_id
+    ]
+    assert len(rejected_ids) == prefix
 
     reads_before = counting.due_rows_read
 
     settled_ids: list[str] = []
     ticks = 0
-    while ticks < DEFAULT_MAX_INSPECTED:  # a hard stop; the assertion bounds it honestly
+    while ticks < prefix // DEFAULT_MAX_INSPECTED + 2:
         ticks += 1
+        tick_reads = counting.due_rows_read
         settled = await expire_hitl_pauses(
             store,
             limit=1,
             now=NOW,
             authorization=_authorization(),
         )
+        assert counting.due_rows_read - tick_reads <= DEFAULT_MAX_INSPECTED
         if settled:
             settled_ids.extend(record.run_id for record in settled)
             break
     assert settled_ids == [eligible_id]
-    # ceil(3,200 / 2,000) + 1: the walk resumes after the last row inspected,
-    # so the backlog costs one pass, not a re-read per tick.
-    assert ticks <= 3_200 // DEFAULT_MAX_INSPECTED + 1
+    # The walk resumes after the last inspected row, so the backlog costs
+    # one pass, not a re-read per tick. This is stricter than pages + one tick.
+    assert ticks <= prefix // DEFAULT_MAX_INSPECTED + 1
     # Linear evidence: every due row read at most once (plus page-boundary
     # slack) during the expiry ticks, across the whole scenario.
-    assert counting.due_rows_read - reads_before <= len(foreign_ids) + 1 + 2 * 100
-    # Zero foreign settlements.
-    for foreign_id in foreign_ids:
-        run = await run_store.get_run(foreign_id)
+    assert counting.due_rows_read - reads_before <= prefix + 1 + 2 * 100
+    # Zero foreign or denied settlements.
+    for rejected_id in rejected_ids:
+        run = await run_store.get_run(rejected_id)
         assert run is not None and run.status is RunStatus.PAUSED
 
 
+@pytest.mark.parametrize("prefix", [32, 3_200])
+@pytest.mark.parametrize("rejected", ["foreign", "denied"])
 async def test_restart_reaches_the_eligible_row_within_bounded_ticks(
     continuations: GraphContinuationStore,
+    prefix: int,
+    rejected: str,
 ) -> None:
-    """A restart loses the scan position, never reachability.
+    """Cold scope/Run/continuation adapters retain reachability without a cursor.
 
-    A fresh store over the same backends — the restart case — walks from the
-    top and still reaches the row behind the rejected prefix on its first
-    tick, because eligibility is applied before the limit.
+    SQLite reopens the database file; PostgreSQL opens an independent pool.
+    The new worker inherits no process-local scan position or store locks.
     """
-    _projects, run_store, project_ids = await _fixture()
+    _projects, run_store, project_ids = await _fixture(continuations)
     eligible_id = await _plant_backlog(
         run_store,
         continuations,
         project_ids,
-        foreign=32,
-        denied=0,
+        foreign=prefix if rejected == "foreign" else 0,
+        denied=prefix if rejected == "denied" else 0,
     )
-    restarted = CanonicalDurableRunStore(run_store, continuations)
+    # Establish a position before restarting; the cold worker does not inherit it.
+    before_restart = CanonicalDurableRunStore(run_store, continuations)
+    await before_restart.list_hitl_due(authorization=_authorization(), now=NOW, limit=1)
+    async with _independent_store(run_store, continuations) as restarted:
+        settled = []
+        for _ in range(prefix // DEFAULT_MAX_INSPECTED + 1):
+            settled = await expire_hitl_pauses(
+                restarted, authorization=_authorization(), now=NOW, limit=1
+            )
+            if settled:
+                break
+        assert [record.run_id for record in settled] == [eligible_id]
+    persisted = await run_store.get_run(eligible_id)
+    assert persisted is not None and persisted.status is RunStatus.TIMED_OUT
 
-    due = await restarted.list_hitl_due(authorization=_authorization(), now=NOW, limit=1)
 
-    assert [record.run_id for record in due] == [eligible_id]
-
-
+@pytest.mark.parametrize("prefix", [32, 3_200])
+@pytest.mark.parametrize("rejected", ["foreign", "denied"])
 async def test_two_workers_converge_on_one_settlement(
     continuations: GraphContinuationStore,
+    prefix: int,
+    rejected: str,
 ) -> None:
     """Two workers over the same backends settle the due row once.
 
@@ -431,24 +523,26 @@ async def test_two_workers_converge_on_one_settlement(
     settlement fence (continuation version regression / terminal status)
     makes exactly one timeout win and the other tick skip it.
     """
-    _projects, run_store, project_ids = await _fixture()
+    _projects, run_store, project_ids = await _fixture(continuations)
     eligible_id = await _plant_backlog(
         run_store,
         continuations,
         project_ids,
-        foreign=8,
-        denied=0,
+        foreign=prefix if rejected == "foreign" else 0,
+        denied=prefix if rejected == "denied" else 0,
     )
-    worker_a = CanonicalDurableRunStore(run_store, continuations)
-    worker_b = CanonicalDurableRunStore(run_store, continuations)
     authorization = _authorization()
-
-    settled_a, settled_b = await asyncio.gather(
-        expire_hitl_pauses(worker_a, limit=1, now=NOW, authorization=authorization),
-        expire_hitl_pauses(worker_b, limit=1, now=NOW, authorization=authorization),
-    )
-
-    settled_ids = [record.run_id for record in settled_a] + [record.run_id for record in settled_b]
+    settled_ids: list[str] = []
+    async with (
+        _independent_store(run_store, continuations) as worker_a,
+        _independent_store(run_store, continuations) as worker_b,
+    ):
+        for _ in range(prefix // DEFAULT_MAX_INSPECTED + 2):
+            settled_a, settled_b = await asyncio.gather(
+                expire_hitl_pauses(worker_a, limit=1, now=NOW, authorization=authorization),
+                expire_hitl_pauses(worker_b, limit=1, now=NOW, authorization=authorization),
+            )
+            settled_ids.extend(record.run_id for record in [*settled_a, *settled_b])
     assert settled_ids == [eligible_id]
     settled_run = await run_store.get_run(eligible_id)
     assert settled_run is not None and settled_run.status is RunStatus.TIMED_OUT
@@ -466,7 +560,7 @@ async def test_a_limit_stop_resumes_after_the_last_inspected_row(
     The cursor advances per inspected row, not per page: the next tick offers
     the rows behind the stop, in order, with no repeats.
     """
-    _projects, run_store, project_ids = await _fixture()
+    _projects, run_store, project_ids = await _fixture(continuations)
     store = CanonicalDurableRunStore(run_store, continuations)
     planted = [
         await _plant_due_row(
@@ -495,7 +589,7 @@ async def test_expiry_discovery_does_not_consume_delegated_evidence(
     The walk rechecks live membership per candidate without spending one-use
     authority on candidates that may still be rejected by canonical state.
     """
-    _projects, run_store, project_ids = await _fixture()
+    _projects, run_store, project_ids = await _fixture(continuations)
     store = CanonicalDurableRunStore(run_store, continuations)
     eligible_id = await _plant_backlog(
         run_store,
@@ -533,3 +627,31 @@ async def test_expiry_discovery_does_not_consume_delegated_evidence(
 
     assert [record.run_id for record in due] == [eligible_id]
     assert consumed == []
+
+
+async def test_missing_canonical_rows_still_advance_the_index_cursor(
+    continuations: GraphContinuationStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Residual index entries without an assembled Run must not pin a page."""
+    _projects, run_store, project_ids = await _fixture(continuations)
+    counting = _CountingContinuations(continuations)
+    store = CanonicalDurableRunStore(run_store, counting)
+    eligible_id = await _plant_backlog(
+        run_store,
+        continuations,
+        project_ids,
+        foreign=100,
+        denied=0,
+    )
+    original_get = store.get
+
+    async def missing_run(run_id: str) -> DurableRunRecord | None:
+        # Model canonical deletion between reading the index and assembly.
+        # The indexed position still exists and is safe to page past.
+        return await original_get(run_id) if run_id == eligible_id else None
+
+    monkeypatch.setattr(store, "get", missing_run)
+    due = await store.list_hitl_due(authorization=_authorization(), now=NOW, limit=1)
+    assert [record.run_id for record in due] == [eligible_id]
+    assert counting.due_rows_read == 101
