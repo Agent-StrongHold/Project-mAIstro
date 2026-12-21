@@ -19,6 +19,9 @@ tests prove exactly that, in both directions:
 - ``test_lanes_module_is_sealed_on_both_sides`` — the lanes surface is a
   core module with no public face: satellites importing it and it importing
   satellites are both violations.
+- ``test_lanes_bank_is_exactly_the_one_type_import_develop_landed`` — the
+  lanes share of the bank is one pinned row (develop #2842's annotation-only
+  ``Lane`` import), never a budget, and install holds no slack.
 - ``test_stale_bank_rows_fail`` and ``test_bank_is_a_multiset`` — the bank
   may only shrink: a row the scan no longer finds fails until pruned, and
   duplicate rows are consumed per-copy, never collapsed.
@@ -154,6 +157,24 @@ def test_bank_is_a_multiset(gate) -> None:
     new, stale = gate.compare(bank, ["rsi|evolve|local_loop.py|maistro_evolve.cycle"])
     assert new == []
     assert stale == ["rsi|evolve|local_loop.py|maistro_evolve.cycle"]
+
+
+def test_lanes_bank_is_exactly_the_one_type_import_develop_landed(gate) -> None:
+    # lanes has no public face, so its bank is one pinned row, not a budget:
+    # the annotation-only ``Lane`` import develop's #2842 landed in
+    # maistro_rsi/pack_proposal.py after this gate was first written. Pin the
+    # lanes share to exactly that row so a second lanes reach can only ever be
+    # a violation, never a quiet bank edit — and pin that install, which
+    # develop has cleaned of RSI internals, holds no slack to regress into.
+    lanes_rows = [row for row in gate.BANKED if row.split("|")[1] == "lanes"]
+    assert lanes_rows == ["rsi|lanes|pack_proposal.py|maistro.tasks.lanes"]
+    assert [row for row in gate.BANKED if row.split("|")[1] == "install"] == []
+    # Against the real bank, a second lanes reach from any file is new, and
+    # the banked row absorbs exactly one copy (multiset, not membership).
+    second = "rsi|lanes|local_loop.py|maistro.tasks.lanes"
+    new, stale = gate.compare(gate.BANKED, [*gate.BANKED, second])
+    assert new == [second]
+    assert stale == []
 
 
 def test_banked_rows_silence_matching_edges(gate, tmp_path: Path) -> None:

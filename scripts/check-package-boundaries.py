@@ -21,8 +21,16 @@ so never pass its lists through ``set()``). The check runs in both directions:
 
 ``lanes`` is stricter on both sides because it is a core module, not a
 package with a public face: any import of ``maistro.tasks.lanes`` from the
-satellites, and any import of a satellite from lanes itself, is a violation
-with no bank (none existed when this gate landed).
+satellites, and any import of a satellite from lanes itself, is a violation.
+Its bank holds exactly one row, and may only shrink like every other: develop's
+#2842 (``21a8223a9c``) landed ``maistro_rsi/pack_proposal.py`` importing
+``Lane`` for two annotations after this gate was first written, so the gate
+captures that one type-only edge at landing rather than pretend it does not
+exist. A second lanes reach, anywhere, is a new violation.
+
+The bank below is the tree as merged with develop ``69a7e60ba3``: develop has
+since removed every RSI-into-install internal import (the install rows were
+pruned as stale), so ``install`` is clean and may not regress.
 
 Pure AST over ``import``/``from ... import`` statements; string-form dynamic
 imports are not scanned, like the repo's other import gates. Exit 0 clean,
@@ -104,18 +112,7 @@ BANKED: list[str] = [
     "rsi|evolve|sandbox/local.py|maistro_evolve._candidate_env",
     "rsi|evolve|scout.py|maistro_evolve.improvement",
     "rsi|evolve|test_inventory.py|maistro_evolve._candidate_env",
-    "rsi|install|__main__.py|maistro_bootstrap.builders.responses_callable",
-    "rsi|install|contained_validation.py|maistro_bootstrap.builders.container_sandbox",
-    "rsi|install|contained_validation.py|maistro_bootstrap.builders.container_sandbox",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.agent_loop",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.container_sandbox",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.container_sandbox",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.responses_callable",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.responses_callable",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.responses_callable",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.responses_callable",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.sandbox",
-    "rsi|install|local_loop.py|maistro_bootstrap.builders.session",
+    "rsi|lanes|pack_proposal.py|maistro.tasks.lanes",
 ]
 
 

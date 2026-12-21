@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: +8
+  tests/: +9
 ---
 # 2832 CI repair — package-boundary gate CLI surface coverage & quality-split contract
 
@@ -15,6 +15,14 @@ Repair round for #2832's merge-queue evaluation. Two root-suite additions:
    `subprocess.run` in the existing tests, which coverage cannot see, and the two
    defensive paths (`_module_reaches`' SyntaxError skip, `_relative`'s
    out-of-root fallback) had no test at all.
+
+3. **+1 in `tests/test_check_package_boundaries.py`** (develop-sync round,
+   merge of `69a7e60ba3`): the bank re-captured at landing — develop's #2842
+   (`21a8223a9c`) added one annotation-only `maistro.tasks.lanes` import in
+   `maistro_rsi/pack_proposal.py`, and develop removed every RSI-into-install
+   internal import (12 stale rows pruned). `test_lanes_bank_is_exactly_the_one_type_import_develop_landed`
+   pins the lanes share of the bank to exactly that row and install to none,
+   so a second lanes reach is a violation and never a quiet bank edit.
 
 The +6 in `tests/test_check_package_boundaries.py` are meaningful, not
 coverage-chasing: each pins an exit/output contract of the gate CLI —
