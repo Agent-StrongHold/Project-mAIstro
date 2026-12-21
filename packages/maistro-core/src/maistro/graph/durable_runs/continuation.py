@@ -296,7 +296,12 @@ class InMemoryGraphContinuationStore:
             rows = [row for row in rows if _due_cursor(row) > after]
         return [row.run_id for row in rows[:limit]]
 
-    async def list_hitl_due_run_ids(self, *, now: datetime, limit: int = 100) -> list[str]:
+    async def list_hitl_due_run_ids(
+        self, *,
+        now: datetime,
+        limit: int = 100,
+        after: tuple[str, str] | None = None,
+    ) -> list[str]:
         rows = [
             row
             for row in self._rows.values()
@@ -305,6 +310,8 @@ class InMemoryGraphContinuationStore:
             and row.hitl_deadline_at <= now
         ]
         rows.sort(key=lambda row: (row.hitl_deadline_at, row.run_id))
+        if after is not None:
+            rows = [row for row in rows if _due_cursor(row) > after]
         return [row.run_id for row in rows[:limit]]
 
     async def list_hitl_paused_run_ids(
@@ -506,16 +513,23 @@ class SqliteGraphContinuationStore:
         cursor = await self._conn.execute(sql, params)
         return [str(row[0]) for row in await cursor.fetchall()]
 
-    async def list_hitl_due_run_ids(self, *, now: datetime, limit: int = 100) -> list[str]:
-        cursor = await self._conn.execute(
-            """SELECT run_id FROM graph_continuations
-                WHERE status = ?
-                  AND hitl_deadline_at IS NOT NULL
-                  AND hitl_deadline_at <= ?
-             ORDER BY hitl_deadline_at ASC, run_id ASC
-                LIMIT ?""",
-            (RunStatus.PAUSED.value, cursor_time(now), limit),
-        )
+    async def list_hitl_due_run_ids(
+        self, *,
+        now: datetime,
+        limit: int = 100,
+        after: tuple[str, str] | None = None,
+    ) -> list[str]:
+        sql = """SELECT run_id FROM graph_continuations
+            WHERE status = ?
+              AND hitl_deadline_at IS NOT NULL
+              AND hitl_deadline_at <= ?"""
+        params: list[object] = [RunStatus.PAUSED.value, cursor_time(now)]
+        if after is not None:
+            sql += " AND (hitl_deadline_at, run_id) > (?, ?)"
+            params.extend(after)
+        sql += " ORDER BY hitl_deadline_at ASC, run_id ASC LIMIT ?"
+        params.append(limit)
+        cursor = await self._conn.execute(sql, params)
         return [str(row[0]) for row in await cursor.fetchall()]
 
     async def list_hitl_paused_run_ids(
