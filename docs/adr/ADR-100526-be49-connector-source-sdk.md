@@ -3,8 +3,9 @@ id: ADR-100526-be49
 title: "Connector/source SDK — out-of-tree ingestion with canonical provenance and incremental sync"
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Accepted
 created: 2026-10-05
+accepted: 2026-12-21
 substrate:
   - maistro-engine#ADR-011
   - maistro-engine#ADR-013
@@ -31,6 +32,8 @@ owners:
 history:
   - status: Proposed
     date: 2026-10-05
+  - status: Accepted
+    date: 2026-12-21
 ---
 
 # ADR-100526-be49: Connector/source SDK — out-of-tree ingestion with canonical provenance and incremental sync
@@ -94,7 +97,11 @@ class MyConnector:  # implements ConnectorSource (Protocol)
 
 
 engine = SyncEngine(ingest_store, checkpoint_store)  # IngestStore/CheckpointStore ports
-report = await engine.run(source, ConnectorInstance(descriptor, workspace_ids, secrets))
+report = await engine.run(
+    source,
+    ConnectorInstance(descriptor=descriptor, workspace_ids=frozenset(workspace_ids)),
+    workspace_id=workspace_ids[0],  # one Workspace per run; engine enforces the allowlist
+)
 violations = await run_connector_conformance(source)  # shared built-in/external suite
 ```
 
@@ -130,6 +137,37 @@ Layered contracts per [ADR-032](ADR-032-contracts-as-acceptance-criteria.md):
 - AC-6: reference built-in and external-style connectors pass the same shared conformance
   suite; deliberately broken connectors fail with named violations
   (`test_conformance.py`).
+
+## Compliance
+
+The SDK this ADR decision records is merged and tested on `develop` as of the
+2026-12-21 acceptance:
+
+- **Surface** — `maistro.connectors`
+  (`packages/maistro-core/src/maistro/connectors/`): the `ConnectorSource`
+  port (`base.py`), declarative types and canonical errors (`types.py`),
+  Workspace/secret scope enforcement (`scope.py`, `secrets.py`), and the host
+  `SyncEngine` — provenance stamping, commit-after-items checkpoints,
+  explicit tombstones, and upstream-failure normalization (`sync.py`).
+- **Shared conformance** — `run_connector_conformance`
+  (`connectors/conformance.py`), the same suite for built-in and external
+  connectors, surfaced as `maistro connectors verify` /
+  `maistro connectors describe` (`maistro/cli/_connectors.py`).
+- **Tests** — the front-matter `tests:` list, plus the epic-level install
+  proof `packages/maistro-core/tests/extensions/test_m9e_family_install.py`,
+  which installs an external-style connector (`acme.repo_feed`) as artifact
+  bytes through the governed `ExtensionInstallService` path and ingests
+  through the host engine with full provenance. The suite runs in CI's
+  `coverage (no services)` job (`pytest packages/maistro-core/tests`).
+- **Author documentation** — the connector walkthrough in
+  `docs/extensions/sdk-authoring.md` teaches the minimal package, declared
+  secrets/scopes, conformance, and governed install against these seams.
+- **Reconciliation at acceptance** — the landed `SyncEngine.run` takes the
+  `workspace_id` (and optional `config_id`) explicitly per run, so the
+  Interface example above passes them; the ADR text was reconciled against
+  `maistro.connectors` before promotion. Durable (SQLite/Postgres)
+  `IngestStore`/`CheckpointStore` twins remain future work (see
+  Consequences).
 
 ## Consequences
 
