@@ -46,8 +46,8 @@ Trust boundary (epic contract, enforced by construction):
 Measured on the seam workload below (machinery validation of the wiring, NOT
 evidence about any real agent — the M8-E honesty rule): holdout ECE 0.300
 uncalibrated vs 0.033 calibrated (worst per-class group 0.500 vs 0.067 — the
-aggregate read partially cancels opposite-signed miscalibration sharing the
-0.5 bin), holdout Brier 0.320 vs 0.185, overconfident self-execution 7/30 →
+aggregate is the row-weighted mean of the per-class gaps, 0.4 / 0.5 / 0.0, so
+it understates the worst class; the worst-group read is the honest one), holdout Brier 0.320 vs 0.185, overconfident self-execution 7/30 →
 1/30, underconfident delegation 14/30 → 8/30, holdout utility -0.50 → +0.10
 at the asymmetric costs below; under a 0.9 → 0.3 skill collapse the stale
 pre-drift fit loses -1.1 utility per decision at unsafe 0.7 where the fit
@@ -224,12 +224,18 @@ class TestCapabilityCalibrationOnCanonicalSeam:
         assert calibrated.unnecessary_deferral_rate == pytest.approx(8 / 30)
         assert calibrated.unsafe_action_rate < uncalibrated.unsafe_action_rate
         assert calibrated.unnecessary_deferral_rate < uncalibrated.unnecessary_deferral_rate
+        # Calibration reallocates which decisions are answered, not how many:
+        # both policies answer exactly one class's ten rows (sql-migration
+        # raw at 0.8, summarize-docs fitted at 10/12).
+        assert calibrated.answer_rate == pytest.approx(uncalibrated.answer_rate)
+        assert calibrated.answer_rate == pytest.approx(10 / 30)
 
         # Calibration quality per the epic contract (vs declared priors,
-        # scored on realized outcomes). Aggregate ECE partially cancels the
-        # opposite-signed miscalibration sharing the 0.5 bin (0.300 -> 1/30),
-        # so the per-class worst group is reported too — it is the honest
-        # reader here (0.500 -> 1/15).
+        # scored on realized outcomes). Aggregate ECE is the row-weighted
+        # mean of the per-class gaps (0.4 summarize-docs, 0.5 sql-migration,
+        # 0.0 unit-tests -> 0.300; calibrated 1/15, 1/30, 0 -> 1/30), so it
+        # understates the worst class; the per-class worst group is reported
+        # too — it is the honest reader here (0.500 -> 1/15).
         assert m8e_engine.m8e_ece(holdout) == pytest.approx(0.3)
         assert m8e_engine.m8e_ece(recalibrated) == pytest.approx(1 / 30)
         worst_uncalibrated = max(
@@ -280,6 +286,21 @@ class TestCapabilityCalibrationOnCanonicalSeam:
             for row in class_rows
         ]
         drifted_observations = m8e_engine.m8e_capability_confidence_observations(drifted_evidence)
+        # Leakage guard on seam-recorded rows: the engine orders by the seam's
+        # arrival id, so the 0.5 split is the pre-drift window (18/20
+        # successes -> fit 19/22) followed by the drift (6/20 -> 7/22). A split
+        # that showed calibration its own future would hand it the drift
+        # first, and these two fits would swap.
+        pre_drift, drift = m8e_engine.m8e_temporal_split(drifted_observations, 0.5)
+        assert len(pre_drift) == len(drift) == 20
+        assert sum(o.success for o in pre_drift) == 18
+        assert sum(o.success for o in drift) == 6
+        assert m8e_engine.m8e_historical_calibration(pre_drift, prior_strength=2.0)[
+            "summarize-docs"
+        ] == pytest.approx(19 / 22)
+        assert m8e_engine.m8e_historical_calibration(drift, prior_strength=2.0)[
+            "summarize-docs"
+        ] == pytest.approx(7 / 22)
         # Arrival-ordered rows: the first 20 are the pre-drift window, the
         # last 20 the drift. Refresh the fit on the drift's own earlier half
         # and score its later half — the recalibration cadence the stale-fit

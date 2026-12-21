@@ -46,7 +46,11 @@ machinery only, extended in place — zero new calibration modules under
   group), Brier (0.320 → 0.185), unsafe-action and unnecessary-deferral
   rates, and utility — plus the stale-belief drift measurement (stale
   pre-drift fit -1.1 utility/decision at unsafe 0.7; refreshed drifted-window
-  fit -0.2 at 0.0).
+  fit -0.2 at 0.0), a temporal-split leakage guard on seam-recorded rows
+  (the pre-drift window fits 19/22 and the drift window 7/22, so a split that
+  handed calibration its own future would swap them), and the matched
+  answer-rate pin (both policies answer 10/30; calibration reallocates
+  which decisions are answered, not how many).
 - Slice-contract guards: the engine is the imported M8-E module (shared, not
   forked) and the experiment module defines no `m8e*` calibration math of
   its own.

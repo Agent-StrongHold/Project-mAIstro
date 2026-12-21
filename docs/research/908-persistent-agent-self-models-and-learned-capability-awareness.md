@@ -171,9 +171,9 @@ split only, scored on the holdout at threshold 0.6 under asymmetric costs
   read back through the seam's own `get_task_completion_rate`;
 - **calibration quality vs declared priors, scored on realized outcomes** —
   holdout ECE 0.300 → 0.033 (aggregate) and 0.500 → 0.067 (worst per-class
-  group; the aggregate read partially cancels opposite-signed
-  miscalibration sharing the 0.5 bin, so the subgroup read is the honest
-  one); holdout Brier 0.320 → 0.185;
+  group; the aggregate is the row-weighted mean of the per-class gaps — 0.4,
+  0.5, 0.0 — so it understates the worst class, and the worst-group read is
+  the honest one); holdout Brier 0.320 → 0.185;
 - **the two decision errors the slice names** — overconfident self-
   execution (unsafe actions) 7/30 → 1/30; underconfident delegation
   (unnecessary deferrals) 14/30 → 8/30; holdout utility -0.50 → +0.10, with
