@@ -31,11 +31,11 @@ All executions are local; external providers are simulated, not contacted.
 | --- | --- | --- |
 | 1. Real shipped composition uses the governed seam | `capabilities/test_container_wiring.py::test_container_model_client_records_invocation` exercises real Container bootstrap and model client with fake HTTP transport, then checks canonical Invocation and usage. Production `container.py::_wire_capability_effects` selects the backend stores; `capabilities/model_chat.py::ModelChatEgress` calls governed `invocations.invoke`. | Composition is exercised; installed Workspace/HTTP/browser end-to-end behavior is **UNVERIFIED** here. |
 | 2. Capability, Provider, Binding, Invocation and credential identity are distinct and connected | `capabilities/test_credential_routing.py`, `test_binding_invocation.py`, `test_model_binding_bootstrap.py` and `test_issue55_hardening.py` all ran in the capabilities suite. New `test_m2_same_seam.py` asserts selected Provider, Workspace/Project/principal, Run/NodeRun/Attempt and canonical terminal event identity on durable SQLite wiring. | Real deployment credential rotation across every shipped consumer is **UNVERIFIED**; passing isolated/composition tests does not certify all product routes. |
-| 3. All in-scope shipped effects have Invocation evidence or retirement (narrow #1195 exception) | Direct-effect and foreign-harness gates executed. The direct-effect gate finds 45 sites (2 canonical, 29 model, 10 PM polling, 4 tool), all dispositioned. `quality/direct-effect-call-sites.json` explicitly retains Jira/Airtable migration dispositions owned by #1195. | Scanner inventory is bounded to recognized AST boundaries. Complete shipped model/harness/external-effect coverage is **UNVERIFIED**; model-egress ratchet must also run against a valid distinct comparison base. |
+| 3. All in-scope shipped effects have Invocation evidence or retirement (narrow #1195 exception) | Direct-effect and foreign-harness gates executed. The direct-effect gate finds 45 sites (2 canonical, 29 model, 10 PM polling, 4 tool), all dispositioned. `quality/direct-effect-call-sites.json` explicitly retains Jira/Airtable migration dispositions owned by #1195. | Scanner inventory is bounded to recognized AST boundaries. **NOT CERTIFIED**: the post-commit model-egress report classifies **7 reachable escapes awaiting #56 migration**, despite the ratchet passing. Those findings require sibling migration/reachability disposition evidence; no general exception follows from #1195. |
 | 4. Zero unowned reachable bypasses, including PM polling | `uv run python scripts/check_direct_effects.py` passed: inventory matches code and every discovered site is dispositioned. | Proves reviewed inventory consistency, not absence of unrecognized dynamic callers. Reachability/disposition review beyond the scanner is **UNVERIFIED**. |
 | 5. Logical identity survives supported restarts/replica races | `capabilities/test_effect_replica_conformance.py` ran; new `test_m2_same_seam.py` closes/reopens file-backed SQLite, preserves policy events, refuses current denied policy even for a completed effect, and replays the same Invocation without another dispatch. | PostgreSQL legs skipped without a test database. PostgreSQL restart/contention proof is **UNVERIFIED** in this run. |
 | 6. P0.11 quota admission and usage reconciliation cannot be bypassed | Entire `quota/` suite ran, including `test_invocation_quota_boundary.py`, `test_durable_quota_contract.py`, and canonical recorder tests; `capabilities/test_reconciled_usage_quota.py` ran. Production `_wire_capability_effects` attaches quota and completion recorder to the Invocation service. | 31 quota cases skipped, including PostgreSQL. Full ordinary-provider live usage and alternate shipped strategy/route coverage are **UNVERIFIED**. Numeric budget ceilings require a trusted estimator; the default production estimator deliberately cannot infer token/money bounds. |
-| 7. CI rejects new raw product callers outside Provider boundaries | Direct-effect and foreign-harness gates passed; scanner regression suites are listed in the validation record below. `.github/workflows/quality.yml` invokes model and foreign-harness gates. | Scanner tests demonstrate recognized bypass rejection, not universal dynamic effect detection. Model gate result must be evaluated separately from inventory success. |
+| 7. CI rejects new raw product callers outside Provider boundaries | Direct-effect and foreign-harness gates passed; scanner regression suites are listed in the validation record below. `.github/workflows/quality.yml` invokes model and foreign-harness gates. | **86 scanner regression tests passed**, demonstrating recognized bypass rejection, not universal dynamic effect detection. The passing model ratchet prevents expansion; it does not prove zero existing escapes. |
 | 8. M2 strengthens this same seam, without a second migration | New `capabilities/test_m2_same_seam.py`: two cases (DENY / policy dependency outage) attach via `CapabilityEffectContext.with_policy_evaluator`; `_wire_capability_effects(effect_context=...)` returns that exact context. Binding, Invocation, Event, Approval, quota, usage and credential collaborators stay identical. Refusal occurs before Provider resolution. An allowing attachment writes to the original ledger, then reopening preserves identity/dedup. | **SQLite attachment mechanism proven**, not M2 completion. Production already uses this hook in `capabilities/durable_hitl_approval.py` and `graph/nodes/infra_approval_action.py`. Actual #57/#59/#60/#66 policy behavior and PostgreSQL attachment remain **UNVERIFIED** here. |
 
 ## M2 attachment recipe (existing API, no new authority)
@@ -81,6 +81,28 @@ justify bypassing shipped-path security acceptance.
   then ran the new test with `pytest.main`. It failed as expected with
   `DID NOT RAISE ... InvocationDenied`; ignoring attached policy cannot pass.
   No production file was modified by this check.
+
+### Post-commit checks
+
+With `RATCHET_BASE_REV=eebe672ba4ef8a34f95a4919f0a84aa3e4ee08fa`,
+the model-egress gate passed against effective base `085731846706` and candidate
+`09cb549ad983`. It reports **14 physical model callers: 7 reachable escapes,
+6 unreachable library/diagnostic callers, 1 approved Provider boundary**.
+The same explicit-base scanner regression command passed **86 tests**.
+Ruff check, format check and `git diff --check` also passed.
+
+The reported escape modules are `mcp.character` and `mcp.story` (Canvas frontend
+server), `maistro.builders.responses_callable`,
+`maistro_evolve.providers.openai_compatible`, `maistro_rsi.free_router`,
+`maistro_rsi.gateway`, and Hive `services.legacy_dag_node`. For example, the
+report identifies physical model posts at
+`packages/maistro-core/src/maistro/builders/responses_callable.py:553` and
+`packages/hive-conductor/backend/services/legacy_dag_node.py:713`.
+These are actual scanner findings, not newly discovered runtime certification:
+no claim that every reported module is a supported shipped entrypoint is made
+without the corresponding reachability/product-path proof. Existing migration
+owners must reconcile them before epic closeout; this evidence-only slice does
+not change their dispositions or suppress the gate.
 
 No driver check logs were supplied in this job. Prior provider/preflight failures
 are not verification results. Required follow-up: installed product-path proof,
