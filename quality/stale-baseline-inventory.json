@@ -8,7 +8,7 @@
         "scripts/check_direct_effects.py"
       ],
       "inputs_sha256": "9a2d7d605f8fadd9351308bca9726f7c0a61d1902d143c2e6f7b21b52ee435ef",
-      "sha256": "80921e63f39ff82be6a5e4caaaa45c0b1517fe00dcd914fca6a4e277b6a2b811"
+      "sha256": "04388c8befba4ac980fa5770b737e69224ac3bef546f57a06fc24e3b16677b1d"
     },
     {
       "artifact": "quality/reachability-baseline.json",
@@ -16,7 +16,7 @@
         "scripts/check-reachability.py"
       ],
       "inputs_sha256": "f9d268e526f17df8e7b626f6e2b4a6edcbf7691a5a8cc99066ff9a5de1ca5086",
-      "sha256": "ad31f4135554345c35916f613a14c648e5668f57e463bfafb9907ecd63bc76c1"
+      "sha256": "007adc543ab68d24c55ab8ca69fe52322a98ab135e203675da75ae3c34ac3f96"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",

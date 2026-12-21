@@ -1,3 +1,5 @@
+# ATTEMPT-RETRO — lane L2810 (issue #2810, graduate a latching hands-free native audio mode)
+
 ## What I tried
 - Scoped the repair to #2810 at `d4f4ff06a266`, inspected the issue criteria, proposed ADR-121226-9f2e, transport implementation and supplied `check-0.log` through `check-4.log`.
 - Ran the assigned vulture exact-identity command, both repository Ruff gates, the backend voice-session and CSP tests, and the Node voice transport tests. Changed only this retrospective.
@@ -14,3 +16,34 @@
 ## What might work next
 - Have the owner resolve the native duplex/read-back distinction, then demonstrate two consented hands-free turns, interruption, mode switches, matching authorized artifacts and explicit end against a registered provider.
 - Collect paired task/device/browser reports and wire-level mute/end, background, revocation, and late-completion evidence. Review graduation against #2809 before changing defaults. Verify Gate C on the candidate SHA in a disposable runner.
+
+## Historical appendix — retro from origin/develop 21a8223a9c (lane L2830, RSI pack-proposal rework, job f140acd9eff64544899572773dbb308f)
+## What I tried
+- Found the lane mid-merge: an interrupted `git merge` of 204e5e01d3 with 3 unmerged paths. Resolved in place: ATTEMPT-RETRO.md (lane retro primary, develop retros as labeled appendices), `packages/maistro-rsi/tests/test_gateway.py` (union: kept our reasoning-split test AND develop's mutation-contract test, adapting only its transport seam to the governed `execute_model_chat`/`shared_client` path), `quality/direct-effect-call-sites.json` (regenerated via `check_direct_effects.py --update`; rebuilt from stages 2/3 first because the working-tree copy was partially hand-edited). Committed as bbadafce05.
+- Merged origin/develop eebe672ba4 on top (only ATTEMPT-RETRO.md conflicted; L2966 retro appended). Committed as 1dbf4ea861.
+- Verified the quality-ledger multiset warning: vulture rows identical to develop (13/13, multiset compare); direct-effects −3 rows are exactly the eliminated maistro-rsi raw-HTTP rows; model-egress diff is our 3 rsi module removals + develop's builder moves.
+- Ran the full battery: ruff check/format, CI-exact mypy, maistro-rsi, root tests/, hive backend, exact-debt-ledger trio (CI argv), model-egress, direct-effects, suite-inventory, merge-markers, doc-links, cross-package-imports.
+- Root tests/ caught a real staleness: `capture_baseline_provenance` — merged tree has 1694 production modules (our `pack_proposal.py`) vs recorded 1693; re-derived via `scripts/capture-baseline-provenance.py --mode capture` (committed a0403783e1).
+
+## What worked
+- develop's mutation-contract tests caught a REAL regression our rewrite introduced: `gateway.py` read `completion_tokens` from `completion_tokens_details` instead of top-level `usage`, so `gateway_token_split` logged `output_tokens=-3` for reasoning=3/completion=10. Fixed in `packages/maistro-rsi/src/maistro_rsi/gateway.py` (one line); all 6 gateway tests now pass.
+- Same for `test_free_router.py::test_free_router_mutation_contracts`: only the seam (`fr._post` → `fr._run_model_chat`) needed adapting; every mutant-killing assertion preserved. 24/24 pass.
+- Merge-interaction audit via `comm` of the two per-side diffs: both-sides-changed files were only ATTEMPT-RETRO.md, test_gateway.py, test_free_router.py, test_intervention.py (clean union — full rsi suite green), and the two quality ledgers.
+- Final green: ruff check + format clean; CI-exact mypy `Success: no issues found in 1279 source files`; maistro-rsi `2010 passed, 4 skipped`; root tests/ `7486 passed, 146 skipped`; hive backend `5682 passed, 126 skipped`; vulture `1256 reviewed -> 1256 findings` exit 0; ratchet-provenance/shipped-surface-truth exit 0; direct-effects 42 sites all dispositioned; model-egress OK; suite-inventory 21 suites match; no conflict markers; doc links resolve; cross-package imports ok.
+
+## What didn't
+- The prior attempts died mid-merge (rate limit / worker error), leaving 3 unresolved paths and a hand-edited ledger copy — the working-tree `quality/direct-effect-call-sites.json` did not match either merge stage, so it had to be rebuilt from `:2:`/`:3:` before `--update` could run.
+- AC1 (raw model HTTP) needed more than the ledger: the remaining `client.post` in `free_router.py` is OpenRouter admin/credential discovery (`_post`/`_get` via guarded `sync_client`), not model chat — documented here so no future round mistakes it for a violation.
+
+## What might work next
+- Re-enqueue PR #2842: merge-base with origin/develop is now eebe672ba4 (develop tip), tree clean at a0403783e1 + the retro commit; all locally-runnable gates are green. Remaining unproven locally as before: docker-build / hive-conductor-e2e / wheel-imports (integration-scope) and the hive frontend npm lint/build (branch carries zero frontend diffs; develop's own CI covers them).
+- Owner walkthrough for the issue's "Evidence required" line (real operator-recorded activation contract) remains outstanding — 5th retro in a row; not manufacturable locally.
+- Residual (unchanged): an operator hand-edit with no journal entry between an interruption and recovery is indistinguishable from corruption (pinned by `test_recovers_corrupted_target_and_new_target_partial_writes`); pack proposal sources stay deterministic proxies until the pack-contract issue lands real eval gates; `EVOLVE_SEARCH_MODE` default stays `tournament` until ADR-088 closeout.
+
+## Historical appendix — retro from origin/develop 204e5e01d3 (lane L3115, epic #3115 decomposition deliverable, job 773b50dc6c01400b99f3a65ad64ae641)
+- Inspected job dir with no check-*.log files (prior attempt died on a gemini provider 400); parsed dispatch-context.json (37 sources).
+- Wrote `docs/planning/epic-3115-slices.md` + `.json` (5 slices) only; no product code. check-doc-links.py clean.
+- Grounded slices in `canonical_store.py` (list_hitl_due, `_CANDIDATE_PAGES`, `TERMINAL_SETTLE_QUIET_PERIOD`), fair_scan/continuation/recovery/attempt_executor, ADR-081226-7248.
+
+## Historical appendix — retro from origin/develop eebe672ba4 (lane L2966, issue #2966 slice m8-emerging-directions-disposition)
+- Drove M8-G..M8-M emerging-direction families to terminal dispositions (#2966); docs(research) commit landed on develop as eebe672ba4.
