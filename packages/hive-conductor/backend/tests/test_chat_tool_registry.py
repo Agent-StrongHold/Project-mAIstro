@@ -35,7 +35,9 @@ from services.chat_completion import (  # noqa: E402
     unregister_chat_tool,
 )
 from services.chat_gate import (  # noqa: E402
+    TOOL_EFFECT_MUTATE,
     TOOL_EFFECT_NETWORK,
+    TOOL_EFFECT_READ,
     TOOL_EFFECTS,
     gate_tool_dispatch,
 )
@@ -98,6 +100,27 @@ def test_the_census_records_a_disposition_for_every_tool() -> None:
         assert tool["disposition"] in forms, tool["name"]
         assert tool["family"], tool["name"]
         assert tool["credential_owner"], tool["name"]
+
+
+def test_census_handler_column_names_the_operation_behind_every_canonical_tool() -> None:
+    """The census must let a reader recount the audit's "distinct handler
+    expressions" from the artifact itself. A credential wrapper is a scope,
+    not the operation: before this pin every Jira read reported the same
+    `_with_jira_credential.<locals>.invoke` string, so the artifact's
+    `distinct_handlers` (40) contradicted its own handler column (37)."""
+    census = chat_tool_census()
+    handlers = {row["name"]: row["handler"] for row in census["tools"]}
+    canonical = {name: handler for name, handler in handlers.items() if name not in TOOL_ALIASES}
+    assert len(set(canonical.values())) == census["counts"]["distinct_handlers"]
+    for alias, target in TOOL_ALIASES.items():
+        assert handlers[alias] == handlers[target]
+    for name, operation in (
+        ("poll_jira", "_tool_poll_jira"),
+        ("search_jira", "_tool_search_jira"),
+        ("get_issue", "_tool_get_issue"),
+        ("check_blockers", "_tool_check_blockers"),
+    ):
+        assert handlers[name].endswith(operation), (name, handlers[name])
 
 
 # ── AC-2: no retired alias has consumers ────────────────────────────────────
@@ -214,6 +237,16 @@ async def test_unregistering_a_contribution_leaves_unrelated_tools_dispatchable(
 # ── AC-4: a new third-party tool requires zero host code changes ────────────
 
 
+def _assert_no_rows(name: str, aliases: tuple[str, ...]) -> None:
+    """Assert a name left no row in any host table (no cleanup first)."""
+    for candidate in (name, *aliases):
+        assert candidate not in _TOOL_HANDLERS, candidate
+        assert candidate not in TOOL_EFFECTS, candidate
+        assert candidate not in TOOL_ALIASES, candidate
+        assert candidate not in TOOL_DISPOSITIONS, candidate
+        assert candidate not in chat_completion._CONTRIBUTED_TOOLS, candidate
+
+
 def test_contributions_cannot_weaken_or_shadow_the_shipped_surface() -> None:
     async def contributed(args: dict[str, Any], user_id: str, _pat: str | None) -> dict[str, Any]:
         return {}
@@ -221,8 +254,12 @@ def test_contributions_cannot_weaken_or_shadow_the_shipped_surface() -> None:
     try:
         with pytest.raises(ValueError, match="already registered"):
             register_chat_tool("memory_search", contributed, effect=TOOL_EFFECT_NETWORK)
+        # The shipped rows are untouched by the refusal.
+        assert _TOOL_HANDLERS["memory_search"] is not contributed
+        assert TOOL_EFFECTS["memory_search"] == TOOL_EFFECT_READ
         with pytest.raises(ValueError, match="unknown tool effect class"):
             register_chat_tool("vendor_weak", contributed, effect="unrestricted")
+        _assert_no_rows("vendor_weak", ())
         with pytest.raises(ValueError, match="invalid tool name"):
             register_chat_tool("Not-A-Name", contributed, effect=TOOL_EFFECT_NETWORK)
         with pytest.raises(ValueError, match="already registered"):
@@ -232,10 +269,14 @@ def test_contributions_cannot_weaken_or_shadow_the_shipped_surface() -> None:
                 effect=TOOL_EFFECT_NETWORK,
                 aliases=("poll_jira",),
             )
+        # Only the contribution is absent; the shipped alias target is intact.
+        _assert_no_rows("vendor_shadow", ())
+        assert "poll_jira" in _TOOL_HANDLERS and "poll_jira" not in TOOL_ALIASES
         with pytest.raises(ValueError, match="invalid disposition"):
             register_chat_tool(
                 "vendor_retired", contributed, effect=TOOL_EFFECT_NETWORK, disposition="retired"
             )
+        _assert_no_rows("vendor_retired", ())
         with pytest.raises(ValueError, match="OpenAI function schema"):
             register_chat_tool(
                 "vendor_bad_schema",
@@ -243,17 +284,59 @@ def test_contributions_cannot_weaken_or_shadow_the_shipped_surface() -> None:
                 effect=TOOL_EFFECT_NETWORK,
                 schema={"type": "function", "function": {"name": "other_name"}},
             )
+        _assert_no_rows("vendor_bad_schema", ())
     finally:
-        for name in (
-            "vendor_weak",
-            "vendor_shadow",
-            "vendor_retired",
-            "vendor_bad_schema",
-        ):
+        for name in ("vendor_weak", "vendor_shadow", "vendor_retired", "vendor_bad_schema"):
             _reset(name, ())
-    # A refused contribution leaves no partial state behind.
-    for name in ("vendor_weak", "vendor_shadow", "vendor_retired", "vendor_bad_schema"):
-        assert name not in _TOOL_HANDLERS and name not in TOOL_EFFECTS
+
+
+def test_a_refused_contribution_leaves_no_half_registered_tool() -> None:
+    """Every refusal fires before any table is touched. A bad schema used to
+    be validated only after the handler and policy rows were written, which
+    left a tool the gate would authorize and dispatch would run, with no
+    schema, no disposition, and no `_CONTRIBUTED_TOOLS` entry — so even
+    `unregister_chat_tool` could not remove it."""
+
+    async def contributed(args: dict[str, Any], user_id: str, _pat: str | None) -> dict[str, Any]:
+        return {}
+
+    before_schemas = list(chat_completion.PM_TOOLS)
+    bad_schema = {"type": "function", "function": {"name": "not_vendor_half"}}
+    try:
+        with pytest.raises(ValueError, match="OpenAI function schema"):
+            register_chat_tool(
+                "vendor_half",
+                contributed,
+                effect=TOOL_EFFECT_MUTATE,
+                schema=bad_schema,
+                aliases=("vendor_half_pro",),
+            )
+        # Checked before any cleanup: the regression this pins is exactly a
+        # refused contribution that still left rows behind.
+        _assert_no_rows("vendor_half", ("vendor_half_pro",))
+        assert before_schemas == chat_completion.PM_TOOLS
+        with pytest.raises(ValueError, match="not registered through register_chat_tool"):
+            unregister_chat_tool("vendor_half")
+    finally:
+        _reset("vendor_half", ("vendor_half_pro",))
+
+
+def test_shipped_door_registrations_refuse_unregistration() -> None:
+    """The substrate tools ship through the same door a package uses, so the
+    door is exercised by shipped code — but a package's cleanup must not be
+    able to remove them. Unregistration leaves every shipped row in place."""
+    for name in ("hill_climb", "mutate_workflow"):
+        assert chat_completion._CONTRIBUTED_TOOLS[name]["shipped"] is True
+        with pytest.raises(ValueError, match="shipped chat tool and cannot be unregistered"):
+            unregister_chat_tool(name)
+        assert name in _TOOL_HANDLERS
+        assert name in TOOL_EFFECTS
+        assert name in TOOL_DISPOSITIONS
+        assert name in chat_completion._CONTRIBUTED_TOOLS
+    # Shipped tools that never used the door refuse too, by the other path.
+    with pytest.raises(ValueError, match="not registered through register_chat_tool"):
+        unregister_chat_tool("memory_search")
+    assert "memory_search" in _TOOL_HANDLERS and "memory_search" in TOOL_EFFECTS
 
 
 @pytest.mark.asyncio

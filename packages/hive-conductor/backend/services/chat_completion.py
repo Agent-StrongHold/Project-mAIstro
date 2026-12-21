@@ -2529,6 +2529,13 @@ def _with_jira_credential(
     async def invoke(args: dict[str, Any], user_id: str, _credential: str | None) -> dict[str, Any]:
         return await handler(args, user_id, _get_jira_pat(user_id))
 
+    # The census reports each registered callable by its qualified name. The
+    # credential scope is a wrapper, not the operation, so it takes the
+    # wrapped handler's name: without this every Jira read reported the same
+    # `_with_jira_credential.<locals>.invoke` string and the artifact's
+    # `distinct_handlers` count (40) contradicted its own handler column (37).
+    invoke.__name__ = getattr(handler, "__name__", invoke.__name__)
+    invoke.__qualname__ = getattr(handler, "__qualname__", invoke.__qualname__)
     return invoke
 
 
@@ -2774,6 +2781,7 @@ def register_chat_tool(
     disposition: str = "declarative package",
     credential_owner: str = "none",
     note: str = "",
+    shipped: bool = False,
 ) -> None:
     """Contribute one chat tool without editing the host dispatch code (#3133).
 
@@ -2783,8 +2791,11 @@ def register_chat_tool(
     `PM_TOOLS`. First-party tools register through this same door, so a
     third-party package contributes with zero host edits and cannot invent a
     weaker effect class, re-classify a shipped tool, or shadow an existing
-    name. Removal is `unregister_chat_tool`; unknown names keep failing
-    closed in the gate.
+    name. Every refusal happens before any table is touched, so a refused
+    contribution leaves no half-registered tool behind. Removal is
+    `unregister_chat_tool`; unknown names keep failing closed in the gate.
+    `shipped` marks a first-party registration that the release owns: it can
+    never be unregistered, so a package's cleanup cannot remove a host tool.
     """
     if disposition not in DISPOSITION_FORMS or disposition == "retired":
         raise ValueError(
@@ -2794,6 +2805,8 @@ def register_chat_tool(
     if not callable(handler):
         raise ValueError("chat tool handler must be callable")
     _validate_contribution_names(name, aliases)
+    if schema is not None:
+        _validate_tool_schema(name, schema)
     register_tool_effect(name, effect)
     for alias in aliases:
         register_tool_effect(alias, effect)
@@ -2802,7 +2815,6 @@ def register_chat_tool(
         TOOL_ALIASES[alias] = name
         _TOOL_HANDLERS[alias] = handler
     if schema is not None:
-        _validate_tool_schema(name, schema)
         PM_TOOLS.append(schema)
     TOOL_DISPOSITIONS[name] = ChatToolDisposition(
         family=family,
@@ -2810,7 +2822,7 @@ def register_chat_tool(
         credential_owner=credential_owner,
         note=note,
     )
-    _CONTRIBUTED_TOOLS[name] = {"aliases": tuple(aliases), "schema": schema}
+    _CONTRIBUTED_TOOLS[name] = {"aliases": tuple(aliases), "schema": schema, "shipped": shipped}
 
 
 def unregister_chat_tool(name: str) -> None:
@@ -2819,12 +2831,16 @@ def unregister_chat_tool(name: str) -> None:
     The package-removal path behind the acceptance criterion that removing an
     optional package cannot break unrelated services: exactly the rows the
     contribution added are dropped, and unrelated tools are untouched.
-    Shipped tools — anything not added through `register_chat_tool` — refuse,
-    because the shipped tables are the release, not scratch state.
+    Shipped tools refuse: anything not added through `register_chat_tool`, and
+    any first-party registration marked `shipped`, because the shipped tables
+    are the release, not scratch state a package's cleanup may edit.
     """
-    contribution = _CONTRIBUTED_TOOLS.pop(name, None)
+    contribution = _CONTRIBUTED_TOOLS.get(name)
     if contribution is None:
         raise ValueError(f"tool {name!r} was not registered through register_chat_tool")
+    if contribution.get("shipped"):
+        raise ValueError(f"tool {name!r} is a shipped chat tool and cannot be unregistered")
+    del _CONTRIBUTED_TOOLS[name]
     for alias in contribution["aliases"]:
         _TOOL_HANDLERS.pop(alias, None)
         TOOL_EFFECTS.pop(alias, None)
@@ -2896,6 +2912,7 @@ register_chat_tool(
     family="workflow",
     disposition="composed skill",
     note="substrate DAG optimizer; hidden from the model catalog (no schema)",
+    shipped=True,
 )
 register_chat_tool(
     "mutate_workflow",
@@ -2904,6 +2921,7 @@ register_chat_tool(
     family="workflow",
     disposition="composed skill",
     note="substrate structural mutation; hidden from the model catalog (no schema)",
+    shipped=True,
 )
 
 
