@@ -11,20 +11,32 @@ from __future__ import annotations
 import asyncio
 import inspect
 from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from maistro.graph.definitions import Graph, Node
 from maistro.projects.scope_store import InMemoryProjectScopeStore
-from maistro.runs.lifecycle import transition_path
-from maistro.runs.model import AcceptedNodeOutcome, AttemptResult, AttemptStatus, RunStatus
+from maistro.runs.lifecycle import (
+    InvalidLifecycleTransition,
+    StaleLeaseRenewal,
+    transition_path,
+)
+from maistro.runs.model import (
+    AcceptedNodeOutcome,
+    AttemptResult,
+    AttemptStatus,
+    CancellationCause,
+    RunStatus,
+)
 from maistro.runs.sources import ADMISSION_SOURCE
-from maistro.runs.store import InMemoryRunStore
+from maistro.runs.store import InMemoryRunStore, StaleExecutionFence
 from maistro_rsi.canonical_provenance import (
     RSI_ADMISSION_SOURCE,
     RSI_BUDGET_KEY,
     RSI_CAMPAIGN_ID_KEY,
+    RSI_CYCLE_EXECUTOR_ID,
     RSI_CYCLE_ID_KEY,
     RSI_WORK_ITEM_ID_KEY,
     CanonicalCycleRecord,
@@ -344,6 +356,189 @@ class TestFindCycle:
         assert found is not None and found.run_id == run.run_id
         assert await provenance.find_cycle("camp-1", "cycle-missing") is None
         assert await provenance.find_cycle("other-campaign", "cycle-1") is None
+
+
+class TestDurableFencing:
+    """Fencing composed on the durable SQLite spine (#2952).
+
+    The in-memory fixtures prove the seam's behavior; these tests prove it
+    against the store a durable profile actually runs on: a writer that lost
+    its lease — or never held it — can neither complete the Attempt nor renew
+    its way back in, and RSI's own receipt path carries exactly the token the
+    fence accepts.
+    """
+
+    async def _durable(self, tmp_path):
+        aiosqlite = pytest.importorskip("aiosqlite")
+        from maistro.runs.sqlite_store import SqliteRunStore
+
+        projects = InMemoryProjectScopeStore()
+        root = await projects.create_root(WORKSPACE)
+        conn = await aiosqlite.connect(str(tmp_path / "runs.db"))
+        runs = SqliteRunStore(conn, project_store=projects)
+        await runs.ensure_schema()
+        provenance = RsiCycleProvenance(runs, workspace_id=WORKSPACE, project_id=root.project_id)
+        return provenance, runs, conn
+
+    async def _launched_attempt(self, provenance, runs, *, holder: str, ttl_seconds: int | None):
+        """One RSI cycle admitted and driven to a RUNNING, leased Attempt."""
+        run = await provenance.admit_cycle(
+            campaign_id="camp-fence",
+            cycle_id=f"cy-{holder}",
+            objective="fenced cycle",
+            actor_principal_id="human:op-1",
+        )
+        node_id = run.graph.materialize().nodes[0].node_id
+        await provenance._resume_for_execution(run)
+        node_run = await runs.create_node_run(run.run_id, node_id=node_id)
+        for status in transition_path(node_run.status, RunStatus.RUNNING):
+            node_run = await runs.transition_node_run(node_run.node_run_id, status)
+        kwargs: dict[str, object] = {"executor_id": RSI_CYCLE_EXECUTOR_ID, "lease_holder": holder}
+        if ttl_seconds is not None:
+            kwargs["lease_ttl"] = timedelta(seconds=ttl_seconds)
+        attempt = await runs.create_attempt(node_run.node_run_id, **kwargs)  # type: ignore[arg-type]
+        lease = attempt.execution_lease
+        assert lease is not None
+        token = lease.fencing_token
+        await runs.transition_attempt(
+            attempt.attempt_id, AttemptStatus.RUNNING, fencing_token=token
+        )
+        return run, node_run, attempt, token
+
+    async def test_a_non_holder_cannot_complete_the_attempt(self, tmp_path):
+        provenance, runs, conn = await self._durable(tmp_path)
+        try:
+            _run, node_run, attempt, token = await self._launched_attempt(
+                provenance, runs, holder="holder-a", ttl_seconds=None
+            )
+            with pytest.raises(StaleExecutionFence, match="execution fence"):
+                await runs.transition_attempt(
+                    attempt.attempt_id,
+                    AttemptStatus.COMPLETED,
+                    result={"stolen": True},
+                    fencing_token="not-the-holder",
+                )
+            # Refused, and unchanged: the Attempt is still the holder's RUNNING work.
+            stored = (await runs.list_attempts(node_run.node_run_id))[0]
+            assert stored.status is AttemptStatus.RUNNING
+            assert stored.result is None
+            # The rightful holder completes it with the token the lease minted.
+            done = await runs.transition_attempt(
+                attempt.attempt_id,
+                AttemptStatus.COMPLETED,
+                result={"ok": True},
+                fencing_token=token,
+            )
+            assert done.status is AttemptStatus.COMPLETED
+        finally:
+            await conn.close()
+
+    async def test_lease_loss_fences_the_lost_holder_from_the_replacement(self, tmp_path):
+        """A lapsed lease is reclaimed, the node re-executes under a new
+        holder — and the lost holder's completion write is fenced out."""
+        provenance, runs, conn = await self._durable(tmp_path)
+        try:
+            _run, node_run, attempt_a, token_a = await self._launched_attempt(
+                provenance, runs, holder="holder-a", ttl_seconds=30
+            )
+            # The lease lapses; the recovery sweep settles the lost Attempt.
+            reclaimed = await runs.reclaim_expired_attempt(
+                attempt_a.attempt_id,
+                now=datetime.now(UTC) + timedelta(seconds=60),
+            )
+            assert reclaimed is not None
+            assert reclaimed.status is AttemptStatus.CANCELLED
+            assert reclaimed.cancellation_cause is CancellationCause.RECOVERED
+            # The lost holder cannot complete what it lost, even with its own
+            # still-valid-looking token: the Attempt is settled by recovery.
+            with pytest.raises(InvalidLifecycleTransition, match="illegal transition"):
+                await runs.transition_attempt(
+                    attempt_a.attempt_id,
+                    AttemptStatus.COMPLETED,
+                    result={"late": True},
+                    fencing_token=token_a,
+                )
+            # The node re-executes under a replacement Attempt with a new token.
+            attempt_b = await runs.create_attempt(
+                node_run.node_run_id,
+                executor_id=RSI_CYCLE_EXECUTOR_ID,
+                lease_holder="holder-b",
+            )
+            token_b = attempt_b.execution_lease.fencing_token
+            assert token_b != token_a
+            await runs.transition_attempt(
+                attempt_b.attempt_id, AttemptStatus.RUNNING, fencing_token=token_b
+            )
+            # holder-a presents its OLD token against the replacement: fenced.
+            with pytest.raises(StaleExecutionFence, match="execution fence"):
+                await runs.transition_attempt(
+                    attempt_b.attempt_id,
+                    AttemptStatus.COMPLETED,
+                    result={"stale holder": True},
+                    fencing_token=token_a,
+                )
+            # The current holder completes with its own token.
+            done = await runs.transition_attempt(
+                attempt_b.attempt_id,
+                AttemptStatus.COMPLETED,
+                result={"ok": True},
+                fencing_token=token_b,
+            )
+            assert done.status is AttemptStatus.COMPLETED
+        finally:
+            await conn.close()
+
+    async def test_a_lapsed_lease_cannot_be_renewed_back_into_existence(self, tmp_path):
+        provenance, runs, conn = await self._durable(tmp_path)
+        try:
+            _run, _node_run, attempt, token = await self._launched_attempt(
+                provenance, runs, holder="holder-a", ttl_seconds=30
+            )
+            # A renewal presented by a writer that is not the holder is refused.
+            with pytest.raises(StaleLeaseRenewal):
+                await runs.renew_lease(
+                    attempt.attempt_id,
+                    fencing_token="not-the-holder",
+                    ttl=timedelta(seconds=30),
+                )
+            # And once the lease has lapsed, even its own token cannot
+            # resurrect it: keepalive proves liveness, it never re-claims.
+            with pytest.raises(InvalidLifecycleTransition, match="expired lease"):
+                await runs.renew_lease(
+                    attempt.attempt_id,
+                    fencing_token=token,
+                    ttl=timedelta(seconds=30),
+                    at=datetime.now(UTC) + timedelta(seconds=60),
+                )
+        finally:
+            await conn.close()
+
+    async def test_the_recorded_receipt_carries_the_token_the_fence_accepts(self, tmp_path):
+        """RSI's receipt path mints the Attempt's lease and completes under its
+        own token; a foreign token cannot rewrite the durable evidence."""
+        provenance, runs, conn = await self._durable(tmp_path)
+        try:
+            record = await provenance.record_completed_cycle(
+                campaign_id="camp-fence",
+                cycle_id="cy-receipt",
+                objective="recorded",
+                actor_principal_id="human:op-1",
+                outcome={"ok": True},
+            )
+            attempts = await runs.list_attempts(record.node_run_id)
+            assert attempts[-1].execution_lease is not None
+            assert attempts[-1].execution_lease.holder == RSI_CYCLE_EXECUTOR_ID
+            with pytest.raises(StaleExecutionFence, match="execution fence"):
+                await runs.transition_attempt(
+                    record.attempt_id,
+                    AttemptStatus.COMPLETED,
+                    result={"rewrite": True},
+                    fencing_token="foreign-token",
+                )
+            stored = (await runs.list_attempts(record.node_run_id))[-1]
+            assert stored.result == {"ok": True}
+        finally:
+            await conn.close()
 
 
 class _VanishingRunStore:
