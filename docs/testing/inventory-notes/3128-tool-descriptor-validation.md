@@ -40,3 +40,52 @@ validation blocks of `descriptors.py` (`_parse_base_url`,
 `_validate_error_mapping`) into single-purpose helpers with identical
 behavior and messages — the 113 original tests pass unmodified — which keeps
 the xenon count ratchet at its 122 baseline without banking new debt.
+
+Verification record (issue #3128 acceptance criterion 4): exact revision —
+branch `auto-3128-3128-validate-data-only-tool-descriptors-in`, implementation
+commit `a462ec481` (feat(extensions): validate data-only tool descriptors in
+the extension host) merged with develop tip `a680c0422` as `08396129e`, then
+validated at `0b679c812` (the gate-repair commit: xenon Boy-Scout refactor,
+vulture consumption fixes, provenance re-derivation, +3 destination tests);
+this paragraph is doc-only and adds no code. Exercised entrypoints:
+`maistro.extensions.tool_skill.descriptors` (`parse_tool_descriptor`,
+`validate_against_contract`, `equivalent`, `canonical_json_bytes`,
+`ToolDescriptor.canonical_document/to_canonical_bytes/destination/
+effect_floor/reversibility`), `maistro.extensions.certification`
+(`DescriptorDocumentCheck` / `DESCRIPTOR_CHECK_ID = "descriptor-documents"`,
+`certify`, `CertificationProfile`, `ExtensionBundle`),
+`maistro.extensions.tool_skill.contracts.capability_effect_floor` (the one
+capability floor table shared with the manifest contract), and the untouched
+historical flow (`ExtensionContract.from_manifest`, `ExtensionToolCatalog
+.register`, `ToolEntrypoint.from_object`). Commands and results at
+`0b679c812`: `uv run pytest
+packages/maistro-core/tests/extensions/test_tool_skill_descriptors.py -q` —
+116 passed, 0 skipped, 0 xfailed; `uv run pytest
+packages/maistro-core/tests/extensions/ -q` — 1485 passed, 5 skipped (the
+skips are the pre-existing opt-in `test_extension_scaffold.py` E2E gated by
+`MAISTRO_TEST_EXTENSION_SCAFFOLD_E2E`; none are in the descriptor suite, so
+no required acceptance case is established by a skipped case); `uv run mypy
+--strict packages/maistro-core/src` under CI's `uv sync --locked
+--all-extras` — Success: no issues found in 990 source files; `uv run ruff
+check .` and `uv run ruff format --check .` clean;
+`RATCHET_BASE_REV=origin/develop uv run python scripts/check-radon-baseline.py`
+— 122 → 122, 0 stale; CI-arg xenon scan (`--max-absolute B --max-modules B
+--max-average A -i third_party packages/maistro-*/src`) — 122 blocks
+(= baseline), 0 module-rank, 0 average;
+`RATCHET_BASE_REV=origin/develop uv run python scripts/check-vulture-baseline.py
+packages/*/src --min-confidence 60 --exclude '*/third_party/*'` — 1253 → 1253,
+0 unclassified, 0 never-allowlist; `uv run python scripts/capture-baseline-provenance.py
+--mode verify` reproduces all three provenance artifacts;
+`check-reachability.py` — 1696 modules / 78 unreachable, no new;
+`check-stale-baselines.py`, `check-model-egress.py`, and
+`check-suite-inventory.py --suite packages/maistro-core/tests` all exit 0.
+Exclusions: descriptor registration/execution rides the existing governed
+tool surface in a later slice — this slice validates and normalizes (the
+public parse/cross-check API plus the `descriptor-documents` certification
+gate) but does not wire descriptor-defined tools into `ExtensionToolCatalog`
+execution or exercise an Invocation path end-to-end; `destination()` is
+consumed today by the signed certification report, and its execution-time
+consumer lands with that later slice. The `descriptor-documents` check is
+available to profiles but deliberately not required by
+`PUBLICATION_PROFILE`, so historical packages certify unchanged (pinned by
+test).
