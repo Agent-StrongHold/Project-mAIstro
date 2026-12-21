@@ -100,7 +100,10 @@ ratifies that mAIstro infra runs a Lightning node and channels and delegates the
 implementation choice ("LND or CLN — decide"); the five decisions below are the
 recorded exercise of that delegation, each with its reason and each checked
 against ADR-021, ADR-023, ADR-025 and ADR-074 for conflicts. Each names the slice
-of `docs/planning/epic-2888-slices.md` that implements it; nothing here is
+issue under epic [#2888](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2888)
+that implements it (#3074–#3080, mapped in `docs/planning/epic-slice-issues-created.json`;
+the original slice ledger `docs/planning/epic-2888-slices.md` is retired to git history
+since #3092, when the slices became native sub-issues); nothing here is
 implemented behavior until those slices land.
 
 **1. Node implementation: LND, as an opt-in sidecar service.** Reasons: native
