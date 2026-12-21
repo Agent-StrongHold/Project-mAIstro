@@ -328,6 +328,18 @@ def _dispatch_pair(
     return resolve, execute
 
 
+def _enforce_binding_authority(tool: RegisteredExtensionTool, binding: Binding) -> None:
+    """Run the registration's binding-authority contract, when it declares one.
+
+    A registration may compile its authority from a descriptor (the HTTP
+    operation): the seam invokes its validator on every dispatch so a Binding
+    that does not carry exactly that authority is refused before policy,
+    ledger, or transport — the durable artifact must name what will run.
+    """
+    if tool.validate_binding is not None:
+        tool.validate_binding(binding)
+
+
 async def invoke_extension_tool(
     effects: CapabilityEffectContext,
     tool: RegisteredExtensionTool,
@@ -352,6 +364,7 @@ async def invoke_extension_tool(
         raise ValueError(
             f"binding capability {binding.capability!r} does not match tool {tool.tool_id!r}"
         )
+    _enforce_binding_authority(tool, binding)
     effect: EffectClass | None
     try:
         # Host validation of the per-call claim: a downgrade below the floor

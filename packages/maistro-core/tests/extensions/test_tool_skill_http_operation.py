@@ -16,12 +16,17 @@ Invocation-ledger states, not handler return values:
   denial) cause no transport;
 * cancellation, throttling, an unknown outcome and response validation each
   produce the expected durable state (UNKNOWN / FAILED / UNKNOWN / UNKNOWN);
-* a path value cannot escape the locally bound origin.
+* a path value cannot escape the locally bound origin;
+* a dispatch under a Binding that does not carry exactly the compiled
+  operation's authority is refused before policy, ledger, or transport —
+  the durable artifact cannot name one authority while the handler
+  exercises another.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -30,19 +35,26 @@ import pytest
 from maistro.capabilities.effect_context import new_in_memory_effect_context
 from maistro.capabilities.invocation import InvocationStatus
 from maistro.extensions.tool_skill import (
+    OPERATION_CONFIG_KEY,
+    BindingAuthorityError,
+    EnvSecretSource,
     ExtensionToolCancellation,
     ExtensionToolCatalog,
     ExtensionToolOutcome,
     ExtensionToolRunner,
+    OperationInputRejected,
     ToolAccessPolicy,
     ToolNotAllowlisted,
     compile_http_operation,
     effect_key_for,
 )
 from maistro.extensions.tool_skill.http_operation import (
+    HttpOperationDescriptor,
     HttpOperationError,
+    OperationParameter,
     OperationResponse,
     SharedClientTransport,
+    _build_url,
 )
 from maistro.graph import Graph, Node
 from maistro.policy.types import Decision, PolicyVerdict
@@ -827,6 +839,23 @@ async def test_descriptor_validation_is_fail_closed() -> None:
         assert catalog.get(TOOL_ID) is None, why
 
 
+async def test_a_document_without_an_operation_object_is_refused() -> None:
+    from maistro.extensions.tool_skill import ExtensionContract
+
+    document = entrypoint_document()
+    del document["operation"]
+    catalog = ExtensionToolCatalog()
+    with pytest.raises(HttpOperationError, match="required to be an object"):
+        compile_http_operation(
+            ExtensionContract.from_manifest(manifest_document(), digest="cafe01"),
+            document,
+            catalog=catalog,
+            transport=RecordingTransport(),
+            secret_source=MappingSecrets({}),
+        )
+    assert catalog.get(TOOL_ID) is None
+
+
 @pytest.mark.parametrize(
     "patch",
     [
@@ -930,3 +959,455 @@ async def test_outbound_policy_refuses_a_blocked_origin_before_transport() -> No
     transport = SharedClientTransport()
     with pytest.raises(OperationUnreachable, match="outbound policy"):
         await transport.request("GET", "http://169.254.169.254/latest/meta-data", headers={})
+
+
+# ---------------------------------------------------------------------------
+# 7. The dispatch revalidates the Binding's compiled authority.
+# ---------------------------------------------------------------------------
+
+
+def _rebind(operation_mutation: Mapping[str, Any]) -> Callable[[Any], Any]:
+    """A Binding copied from the issued one with its authority fragment edited."""
+
+    def mutate(binding: Any) -> Any:
+        config = json.loads(json.dumps(binding.config))
+        config[OPERATION_CONFIG_KEY].update(operation_mutation)
+        return binding.model_copy(update={"config": config})
+
+    return mutate
+
+
+def _drop_authority_fragment(binding: Any) -> Any:
+    config = json.loads(json.dumps(binding.config))
+    config.pop(OPERATION_CONFIG_KEY)
+    return binding.model_copy(update={"config": config})
+
+
+def _replace_authority_fragment(binding: Any) -> Any:
+    config = json.loads(json.dumps(binding.config))
+    config[OPERATION_CONFIG_KEY] = {"origin": "https://api.example.com:443"}
+    return binding.model_copy(update={"config": config})
+
+
+def _authority_refusal_cases() -> list[tuple[str, Callable[[Any], Any]]]:
+    return [
+        ("altered origin", _rebind({"origin": "https://other.example.net"})),
+        ("altered method", _rebind({"method": "POST"})),
+        ("altered path", _rebind({"path": "/items/other/{item_id}"})),
+        ("narrowed secret reference", _rebind({"secret_ref": ""})),
+        ("flipped json expectation", _rebind({"expects_json": False})),
+        ("narrowed query mapping", _rebind({"query": {"limit": "limit"}})),
+        ("widened success statuses", _rebind({"success_statuses": [200, 403]})),
+        ("undeclared authority key", _rebind({"undeclared": "fact"})),
+        ("removed authority fragment", _drop_authority_fragment),
+        ("replaced authority fragment", _replace_authority_fragment),
+    ]
+
+
+@pytest.mark.parametrize(("why", "mutate"), _authority_refusal_cases())
+async def test_dispatch_refuses_a_binding_that_loses_the_compiled_authority(
+    why: str, mutate: Callable[[Any], Any]
+) -> None:
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport()
+    compiled = install(catalog, transport, MappingSecrets({"ACME_READER_TOKEN": "t"}))
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    binding = mutate(binding_for(compiled, catalog))
+
+    with pytest.raises(BindingAuthorityError, match=TOOL_ID):
+        await compiled.invoke(
+            effects,
+            binding,
+            {"item_id": "42"},
+            run_id="run-1",
+            node_run_id="node-1",
+            attempt_id="attempt-1",
+        )
+
+    # Refused before any transport and before any policy decision: the
+    # durable artifact and the handler cannot disagree even for one row.
+    assert transport.requests == [], why
+    rows = await effects.invocation_store.list_effect(
+        run_id="run-1",
+        node_run_id="node-1",
+        binding_id=binding.binding_id,
+        effect_key=effect_key_for(TOOL_ID, {"item_id": "42"}),
+    )
+    assert rows == [], why
+    policy_events = [
+        event
+        for event in await effects.event_store.list_stream(f"workspace:{WORKSPACE}")
+        if event.type == "capability.invocation.policy_decision"
+    ]
+    assert policy_events == [], why
+
+
+async def test_runner_refuses_a_binding_that_loses_the_compiled_authority() -> None:
+    """The authority check lives in the canonical seam, so the name-based
+    entry the model-facing surface calls refuses it too."""
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport()
+    compiled = install(catalog, transport, MappingSecrets({"ACME_READER_TOKEN": "t"}))
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    binding = binding_for(compiled, catalog)
+    config = json.loads(json.dumps(binding.config))
+    config[OPERATION_CONFIG_KEY]["origin"] = "https://other.example.net"
+    narrowed = binding.model_copy(update={"config": config})
+
+    runner = ExtensionToolRunner(
+        effects, catalog, access=ToolAccessPolicy(workspace_allowed=frozenset({TOOL_ID}))
+    )
+    with pytest.raises(BindingAuthorityError, match="origin"):
+        await runner.invoke(
+            TOOL_ID,
+            narrowed,
+            {"item_id": "42"},
+            run_id="run-1",
+            node_run_id="node-1",
+            attempt_id="attempt-1",
+        )
+    assert transport.requests == []
+
+
+async def test_the_issued_binding_carries_exactly_the_compiled_authority() -> None:
+    """Positive control: the Binding the compile step issued survives a
+    serialization round-trip and dispatches; a plain rehydrated copy is
+    never mistaken for a tampered one."""
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport()
+    compiled = install(catalog, transport, MappingSecrets({"ACME_READER_TOKEN": "t"}))
+    binding = binding_for(compiled, catalog)
+    config = json.loads(json.dumps(binding.config))
+    assert config[OPERATION_CONFIG_KEY] == {
+        "origin": "https://api.example.com:443",
+        "method": "GET",
+        "path": "/items/{item_id}",
+        "secret_ref": "ACME_READER_TOKEN",
+        "secret_header": "Authorization",
+        "query": {"limit": "limit", "verbose": "verbose"},
+        "success_statuses": [200],
+        "throttled_statuses": [429],
+        "expects_json": True,
+    }
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    outcome = await compiled.invoke(
+        effects,
+        binding.model_copy(update={"config": config}),
+        {"item_id": "42"},
+        run_id="run-1",
+        node_run_id="node-1",
+        attempt_id="attempt-1",
+    )
+    assert outcome.success
+
+
+# ---------------------------------------------------------------------------
+# 8. Descriptor-contract edge refusals and structured conversions.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("patch", "match"),
+    [
+        ({"path": "/items/{item id}"}, "not a safe route"),
+        ({"path": "/items/{item~id}"}, "not a valid identifier"),
+        ({"parameters": {}}, "non-empty object"),
+        ({"parameters": "nope"}, "non-empty object"),
+        (
+            {"parameters": {"item-id": {"in": "path", "type": "string", "required": True}}},
+            "must be an identifier",
+        ),
+        ({"parameters": {"item_id": "path"}}, "must be an object"),
+        (
+            {"parameters": {"item_id": {"in": "header", "type": "string", "required": True}}},
+            "'in'",
+        ),
+        (
+            {
+                "parameters": {
+                    "item_id": {"in": "path", "type": "string", "required": True},
+                    "extra": {"in": "path", "type": "string", "required": True},
+                }
+            },
+            "path parameters never used",
+        ),
+        ({"query": "limit=limit"}, "must be an object"),
+        ({"query": {"": "limit"}}, "non-empty strings"),
+        ({"query": {"limit": "limit"}}, "never wired into"),
+        ({"headers": "Accept: json"}, "must be an object"),
+        ({"secret": "TOKEN"}, "must be an object with a 'name'"),
+        (
+            {"secret": {"name": "ACME_READER_TOKEN", "header": "Authorization", "prefix": 5}},
+            "must be a string",
+        ),
+        (
+            {
+                "secret": {
+                    "name": "ACME_READER_TOKEN",
+                    "header": "Authorization",
+                    "prefix": "Bearer\n",
+                }
+            },
+            "prefix is not safe",
+        ),
+        ({"secret": {"name": "ACME_READER_TOKEN"}}, "header is required"),
+        ({"response": "ok"}, "must be an object"),
+        ({"response": {"status": 200}}, "must be a list"),
+        ({"response": {"throttled": "429"}}, "must be a list"),
+        ({"origin": "ftp://api.example.com"}, r"http\(s\) origin"),
+        ({"origin": "api.example.com"}, r"http\(s\) origin"),
+    ],
+)
+async def test_descriptor_contract_edge_refusals(patch: Mapping[str, Any], match: str) -> None:
+    from maistro.extensions.tool_skill import ExtensionContract
+
+    document = entrypoint_document()
+    document["operation"].update(patch)
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport()
+    with pytest.raises(HttpOperationError, match=match):
+        compile_http_operation(
+            ExtensionContract.from_manifest(manifest_document(), digest="cafe01"),
+            document,
+            catalog=catalog,
+            transport=transport,
+            secret_source=MappingSecrets({}),
+        )
+    assert catalog.get(TOOL_ID) is None
+    assert transport.requests == []
+
+
+async def test_omitted_descriptor_sections_take_their_declared_defaults() -> None:
+    """Omitting headers, secret and response compiles: the descriptor then
+    carries no static header, no secret material, and the default response
+    contract (any 2xx, JSON, server-throttle statuses). A path-only
+    parameter set may omit the query mapping entirely."""
+    from maistro.extensions.tool_skill import ExtensionContract
+
+    document = entrypoint_document()
+    del document["operation"]["headers"]
+    del document["operation"]["response"]
+    del document["operation"]["secret"]
+    del document["operation"]["query"]
+    document["operation"]["parameters"] = {
+        "item_id": {"in": "path", "type": "string", "required": True}
+    }
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport(
+        script=[OperationResponse(200, {}, b'{"ok": true}'), OperationResponse(500, {}, b"{}")]
+    )
+    compiled = compile_http_operation(
+        ExtensionContract.from_manifest(manifest_document(), digest="cafe01"),
+        document,
+        catalog=catalog,
+        transport=transport,
+        secret_source=MappingSecrets({}),
+    )
+    assert compiled.descriptor.headers == {}
+    assert compiled.descriptor.secret_ref == ""
+    assert compiled.descriptor.success_statuses == ()
+    assert compiled.descriptor.throttled_statuses == frozenset({429})
+    assert compiled.descriptor.expects_json is True
+
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    binding = binding_for(compiled, catalog)
+    outcome = await compiled.invoke(
+        effects,
+        binding,
+        {"item_id": "42"},
+        run_id="run-1",
+        node_run_id="node-1",
+        attempt_id="attempt-1",
+    )
+    assert outcome.success
+    assert transport.requests[0][2] == {}
+    # With no declared success statuses the contract is any 2xx.
+    refused = await compiled.invoke(
+        effects,
+        binding,
+        {"item_id": "42"},
+        run_id="run-2",
+        node_run_id="node-1",
+        attempt_id="attempt-1",
+    )
+    assert refused.status is InvocationStatus.FAILED
+    assert "expected=2xx" in refused.error
+
+
+async def test_structured_conversions_refuse_undeclared_shapes_before_transport() -> None:
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport()
+    compiled = install(catalog, transport, MappingSecrets({"ACME_READER_TOKEN": "t"}))
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    binding = binding_for(compiled, catalog)
+
+    # A string parameter rejects a non-string argument.
+    outcome = await compiled.invoke(
+        effects, binding, {"item_id": 42}, run_id="run-1", node_run_id="n", attempt_id="a"
+    )
+    assert transport.requests == []
+    assert outcome.status is InvocationStatus.FAILED
+    assert outcome.error.startswith("http_operation_input_rejected")
+    assert "expected a string" in outcome.error
+
+    # Boolean conversions are total over their declared forms only.
+    ok = await compiled.invoke(
+        effects,
+        binding,
+        {"item_id": "42", "verbose": 1},
+        run_id="run-2",
+        node_run_id="n",
+        attempt_id="a",
+    )
+    assert ok.success
+    assert transport.requests[-1][1].endswith("verbose=true")
+    ok = await compiled.invoke(
+        effects,
+        binding,
+        {"item_id": "42", "verbose": "false"},
+        run_id="run-3",
+        node_run_id="n",
+        attempt_id="a",
+    )
+    assert ok.success
+    assert transport.requests[-1][1].endswith("verbose=false")
+    sent = len(transport.requests)
+    outcome = await compiled.invoke(
+        effects,
+        binding,
+        {"item_id": "42", "verbose": "yes"},
+        run_id="run-4",
+        node_run_id="n",
+        attempt_id="a",
+    )
+    assert len(transport.requests) == sent
+    assert "expected a boolean" in outcome.error
+
+
+async def test_number_parameter_converts_only_declared_numeric_forms() -> None:
+    from maistro.extensions.tool_skill import ExtensionContract
+
+    document = entrypoint_document()
+    document["operation"]["parameters"]["limit"]["type"] = "number"
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport()
+    compiled = compile_http_operation(
+        ExtensionContract.from_manifest(manifest_document(), digest="cafe01"),
+        document,
+        catalog=catalog,
+        transport=transport,
+        secret_source=MappingSecrets({"ACME_READER_TOKEN": "t"}),
+    )
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    binding = binding_for(compiled, catalog)
+
+    ok = await compiled.invoke(
+        effects,
+        binding,
+        {"item_id": "7", "limit": "5.5"},
+        run_id="run-1",
+        node_run_id="n",
+        attempt_id="a",
+    )
+    assert ok.success
+    assert transport.requests[-1][1].endswith("limit=5.5")
+    ok = await compiled.invoke(
+        effects,
+        binding,
+        {"item_id": "7", "limit": 3},
+        run_id="run-2",
+        node_run_id="n",
+        attempt_id="a",
+    )
+    assert ok.success
+    assert transport.requests[-1][1].endswith("limit=3.0")
+    for why, bad, run_id in (
+        ("booleans are not numbers", True, "run-3"),
+        ("words are not numbers", "abc", "run-4"),
+    ):
+        sent = len(transport.requests)
+        outcome = await compiled.invoke(
+            effects,
+            binding,
+            {"item_id": "7", "limit": bad},
+            run_id=run_id,
+            node_run_id="n",
+            attempt_id="a",
+        )
+        assert len(transport.requests) == sent, why
+        assert outcome.status is InvocationStatus.FAILED, why
+        assert "expected a number" in outcome.error, why
+
+
+async def test_response_json_false_returns_the_decoded_text_body() -> None:
+    from maistro.extensions.tool_skill import ExtensionContract
+
+    document = entrypoint_document()
+    document["operation"]["response"] = {"status": [200], "json": False}
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport(script=[OperationResponse(200, {}, b"plain text")])
+    compiled = compile_http_operation(
+        ExtensionContract.from_manifest(manifest_document(), digest="cafe01"),
+        document,
+        catalog=catalog,
+        transport=transport,
+        secret_source=MappingSecrets({"ACME_READER_TOKEN": "t"}),
+    )
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    binding = binding_for(compiled, catalog)
+    outcome = await compiled.invoke(
+        effects, binding, {"item_id": "42"}, run_id="run-1", node_run_id="n", attempt_id="a"
+    )
+    assert outcome.success
+    assert outcome.result == {"status": 200, "body": "plain text"}
+
+
+async def test_env_secret_source_resolves_the_bound_reference_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The environment-backed source supplies the value just in time; an
+    unbound reference is still refused before transport."""
+    catalog = ExtensionToolCatalog()
+    transport = RecordingTransport()
+    compiled = install(catalog, transport, EnvSecretSource())
+    monkeypatch.setenv("ACME_READER_TOKEN", "from-env")
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    binding = binding_for(compiled, catalog)
+    outcome = await compiled.invoke(
+        effects, binding, {"item_id": "42"}, run_id="run-1", node_run_id="n", attempt_id="a"
+    )
+    assert outcome.success
+    assert transport.requests[0][2]["Authorization"] == "Bearer from-env"
+
+    monkeypatch.delenv("ACME_READER_TOKEN")
+    outcome = await compiled.invoke(
+        effects, binding, {"item_id": "42"}, run_id="run-2", node_run_id="n", attempt_id="a"
+    )
+    assert outcome.error.startswith("http_operation_secret_unbound")
+    assert len(transport.requests) == 1
+
+
+def test_rendered_url_may_not_leave_the_bound_origin() -> None:
+    """Defense-in-depth at the URL builder: even a descriptor whose origin
+    was never normalized (a state the compile contract cannot produce) is
+    refused when its rendered URL normalizes differently."""
+    descriptor = HttpOperationDescriptor(
+        method="GET",
+        origin="https://api.example.com",
+        path="/items/{item_id}",
+        parameters={
+            "item_id": OperationParameter(
+                location="path", type="string", required=True, default=None
+            )
+        },
+        query=(),
+        headers={},
+        secret_ref="",
+        secret_header="",
+        secret_prefix="",
+        success_statuses=(),
+        throttled_statuses=frozenset({429}),
+        expects_json=True,
+    )
+    with pytest.raises(OperationInputRejected, match="left the locally bound resource origin"):
+        _build_url(descriptor, {"item_id": "42"})

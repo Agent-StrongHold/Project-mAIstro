@@ -20,7 +20,10 @@ What the host owns here, and what it refuses to let go of:
   canonical Binding's ``config["http_operation"]`` when the compiled tool is
   bound (:meth:`CompiledHttpOperation.binding`), so the durable
   authorization artifact names exactly where the effect may reach and which
-  named secret it may resolve. Secret **values** are never stored anywhere:
+  named secret it may resolve. Every dispatch revalidates that the Binding
+  handed in still carries exactly that fragment (:class:`BindingAuthorityError`
+  otherwise) — the ledger can never record one authority while the handler
+  exercised another. Secret **values** are never stored anywhere:
   the host-resolved :class:`SecretSource` supplies the value just in time at
   dispatch, the way the credential pool treats credential references.
 * **Structured parameter conversions only.** Every call argument must be a
@@ -108,6 +111,12 @@ from maistro.security.outbound import OutboundBlockedError, outbound_origin
 #: "one operation" slice), so the descriptor is not a list and has no ids.
 OPERATION_KEY = "operation"
 
+#: The Binding-config key the compiled operation's authority rides under
+#: (see :meth:`CompiledHttpOperation.binding`). Dispatch revalidates that
+#: this fragment is present and exactly matches the compiled descriptor
+#: before anything is admitted or transported.
+OPERATION_CONFIG_KEY = "http_operation"
+
 #: The closed method vocabulary. GET/HEAD are the read methods: the only
 #: methods whose refused exchange (throttling) proves no effect occurred.
 READ_METHODS = frozenset({"GET", "HEAD"})
@@ -136,6 +145,20 @@ _TRANSPORT_TIMEOUT_S = 10.0
 
 class HttpOperationError(ContractError):
     """The descriptor violates the HTTP-operation compile contract."""
+
+
+class BindingAuthorityError(ContractError):
+    """A dispatch was handed a Binding that does not carry the compiled
+    operation's authority.
+
+    The durable authorization artifact must name exactly what will run. A
+    Binding whose :data:`OPERATION_CONFIG_KEY` fragment is missing, narrowed,
+    or edited beside the compiled descriptor would make the Invocation ledger
+    record one authority while the handler exercised another — refused before
+    any policy evaluation, Invocation creation, or transport. This is a
+    caller error (the Binding passed is not the one the compile step issued
+    through :meth:`CompiledHttpOperation.binding`), not a policy decision.
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -873,6 +896,67 @@ def _operation_handler(
 # ---------------------------------------------------------------------------
 
 
+def _operation_authority(descriptor: HttpOperationDescriptor) -> dict[str, Any]:
+    """The canonical authority fragment one compiled operation binds locally.
+
+    Written into ``config[OPERATION_CONFIG_KEY]`` by
+    :meth:`CompiledHttpOperation.binding` and re-validated against the
+    compiled descriptor at dispatch by :func:`_binding_authority_validator` —
+    one source of truth, so the durable artifact and the runtime check can
+    never drift apart.
+    """
+    return {
+        "origin": descriptor.origin,
+        "method": descriptor.method,
+        "path": descriptor.path,
+        "secret_ref": descriptor.secret_ref,
+        "secret_header": descriptor.secret_header,
+        "query": dict(descriptor.query),
+        "success_statuses": list(descriptor.success_statuses),
+        "throttled_statuses": sorted(descriptor.throttled_statuses),
+        "expects_json": descriptor.expects_json,
+    }
+
+
+def _authority_mismatch(expected: Mapping[str, Any], carried: Any) -> str:
+    """The first difference between the compiled authority and a Binding's
+    carried fragment, or "" when the fragment carries exactly the authority."""
+    if not isinstance(carried, Mapping):
+        return f"the Binding carries no {OPERATION_CONFIG_KEY!r} authority fragment"
+    for key in sorted(expected):
+        if key not in carried:
+            return f"the Binding's authority fragment is missing {key!r}"
+        if carried[key] != expected[key]:
+            return f"the Binding's authority fragment narrows or edits {key!r}"
+    undeclared = sorted(set(carried) - set(expected))
+    if undeclared:
+        return f"the Binding's authority fragment carries undeclared {undeclared[0]!r}"
+    return ""
+
+
+def _binding_authority_validator(
+    extension_id: str, descriptor: HttpOperationDescriptor
+) -> Callable[[Binding], None]:
+    """The registration's binding-authority contract for one compiled operation.
+
+    The canonical seam invokes this on every dispatch, for every entry point
+    (:meth:`CompiledHttpOperation.invoke`, the name-based runner, and any
+    future graph/chat caller): a Binding that does not carry exactly the
+    compiled authority is refused before policy, ledger, or transport.
+    """
+    expected = _operation_authority(descriptor)
+
+    def validate(binding: Binding) -> None:
+        mismatch = _authority_mismatch(expected, binding.config.get(OPERATION_CONFIG_KEY))
+        if mismatch:
+            raise BindingAuthorityError(
+                f"{extension_id}: {mismatch}; the compiled operation dispatches only "
+                "under the Binding its compile step issued"
+            )
+
+    return validate
+
+
 @dataclass(frozen=True)
 class CompiledHttpOperation:
     """The compiled descriptor and its registration in the host catalog.
@@ -908,17 +992,7 @@ class CompiledHttpOperation:
             policy_refs=policy_refs,
         )
         config = dict(base.config)
-        config["http_operation"] = {
-            "origin": self.descriptor.origin,
-            "method": self.descriptor.method,
-            "path": self.descriptor.path,
-            "secret_ref": self.descriptor.secret_ref,
-            "secret_header": self.descriptor.secret_header,
-            "query": dict(self.descriptor.query),
-            "success_statuses": list(self.descriptor.success_statuses),
-            "throttled_statuses": sorted(self.descriptor.throttled_statuses),
-            "expects_json": self.descriptor.expects_json,
-        }
+        config[OPERATION_CONFIG_KEY] = _operation_authority(self.descriptor)
         return base.model_copy(update={"config": config})
 
     async def invoke(
@@ -984,6 +1058,7 @@ def compile_http_operation(
         contract,
         entrypoint_object,
         handler=handler,
+        validate_binding=_binding_authority_validator(contract.extension_id, descriptor),
         granted_permissions=granted_permissions,
         attribution=attribution,
     )
