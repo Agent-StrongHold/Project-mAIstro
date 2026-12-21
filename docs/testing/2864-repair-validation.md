@@ -129,3 +129,55 @@ classification/grant before rerunning the unchanged gate; wire widget actions
 through the existing governed boundary with meaningful denied-action tests; and
 supply an actual finalized BookMaker artifact and approved sandbox credentials
 for a real receipt. Hosted CI at this head is **UNVERIFIED**. No GitHub mutations.
+
+## Revalidation at `325db64943ba` (job `23d5e36655ed4a5f9c50f892aa8ce3b2`)
+
+Frozen scope: issue #2864, the named exact-debt-ledger failure and outstanding
+acceptance. Initial worktree was clean. The supplied develop ref
+`5204c35302755e3f16ed70736e3bc08f0e9684df` resolves locally (also origin/develop);
+the gates correctly select its merge base with this candidate,
+`21a8223a9ce98f71700e15d514c69e4311781c4a`. No sync conflict was present.
+No production code, tests, grants, ledgers or gates changed in this round.
+
+Independently executed with 1200-second timeouts; raw logs reside in the job
+directory above, outside the repository:
+
+- With `RATCHET_BASE_REV=5204c35302755e3f16ed70736e3bc08f0e9684df`, all three
+  exact-debt-ledger steps pass: `uv run python scripts/check-ratchet-provenance.py`,
+  `uv run python scripts/check-shipped-surface-truth.py --require-clean`, and
+  `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`.
+  Vulture reports 1251 findings, zero unclassified, commerce-unused-function zero.
+  The reported merge-queue failure does not reproduce; no speculative ledger
+  amendment is justified.
+- Against that same base, `uv run python scripts/check-execution-lifecycles.py`
+  exits **1**: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- `uv run ruff check .`, `uv run ruff format --check .`,
+  `uv run pytest packages/commerce/tests -x -q` (128 passed),
+  `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`
+  (128 unique identities), `uv run commerce --help`, and `git diff --check` pass.
+- Driver check-0 through check-4 logs were inspected and agree. No tests were
+  added; the existing +128 inventory note remains accurate.
+
+Acceptance audit from production source and adjacent tests:
+
+| Criterion | Executed evidence and remaining limit |
+| --- | --- |
+| Order lifecycle, variables, artifact refs, price/cost; no payment processing | Type/service/CLI suite passes; the domain lifecycle still fails trusted-base policy. No settlement implementation added. |
+| Print-on-demand estimate, preflight, submission; sandbox default; secrets backend | Provider and CLI tests pass, including sandbox-default and injected SecretBackend resolution tests. Submission is stubbed, not a real provider receipt. |
+| Preflight validates interior and cover, refuses honestly | CLI/service tests pass using actual PDF parsing and refusal cases. `services/commerce.py:118` advances only after a passing preflight. |
+| Order table and fulfillment status; server-side governed actions | Widget presentation tests pass, but `widgets/order_table.py:94` returns metadata only. `services/commerce.py:173` invokes the provider directly; commerce contains no Binding/Invocation wiring. Server-side reauthorization is **UNVERIFIED**. |
+| Finalized BookMaker artifact reaches sandbox order from shell | Console help resolves; `tests/test_cli.py:136` passes using generated blank PDFs (`:37`) and StubLuluClient (`:60`). Actual finalized BookMaker export and real sandbox receipt are **UNVERIFIED**. |
+| Non-book pattern takes orders without canvas | `TestNonBookPattern` passes through the CLI composition root with a custom format; no canvas required. |
+
+ADR-032 section 7 requires already-landed authorization; candidate-only
+classification cannot approve itself. ADR-081226-6b46 requires fulfillment via
+an authorized Binding/Invocation, not new package-local permission machinery.
+ADR-121326-2861 preserves mounted-manifest widget composition over
+`Goal -> Graph -> Run -> NodeRun -> Attempt`. These accepted constraints override
+any interpretation of the issue permitting a parallel execution/permission path.
+
+Handoff: **BLOCKED**. Obtain a separately landed lifecycle authorization from the
+policy owner, then rerun the unchanged gate. Widget execution needs canonical
+governed wiring plus denied-action no-call/no-mutation tests. Actual BookMaker
+artifacts and authorized sandbox access are still needed for the DoD receipt.
+Hosted CI remains **UNVERIFIED**; no remote mutation or issue closure performed.
