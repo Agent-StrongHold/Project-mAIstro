@@ -88,7 +88,9 @@ now carries the two columns the registry writes):
 PostgreSQL — the leg that showed the salvage alone was broken):
 
 - **A reloaded child keeps its billing account** (3): the shipped `agents`
-  table carries both columns (migration `077`); a wallet-scoped child
+  table carries both columns (migration `081`, renumbered past develop's
+  landed `077`–`080` per the repo's renumber-past-landed-revisions
+  convention); a wallet-scoped child
   upserted, reloaded through `list_active`/`get` and handed to the production
   `_instantiate` path comes out holding a `PrincipalWallet` for *its own*
   principal wrapped over the raw adapter; a reloaded root still gets the raw
