@@ -165,10 +165,16 @@ class AgentRunLedgerEntry(BaseModel):
 
     A promoted graph version is a ledger entry, not a mutation: the baseline
     and candidate are content-hash graph versions, so a user can always diff
-    the two and roll back to the baseline. ``evaluation`` holds the evidence
-    the verdict was drawn from on the goal's own success criteria — not a
-    global benchmark — so the ledger reads as the argument, not just the
-    conclusion."""
+    the two and roll back to the baseline. A *first* authoring has no
+    incumbent to diff against, so its baseline is the exact empty string —
+    the genesis spelling the authoring path (slice 3) and the proposal
+    pipeline's ``base_content_hash=""`` share: the chain rule "entry N's
+    candidate is entry N+1's baseline" starts at nothing. Whitespace is
+    still refused on both fields: only the empty string means "no
+    incumbent", and a hash that is merely blank is a bug, not a genesis.
+    ``evaluation`` holds the evidence the verdict was drawn from on the
+    goal's own success criteria — not a global benchmark — so the ledger
+    reads as the argument, not just the conclusion."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -182,11 +188,21 @@ class AgentRunLedgerEntry(BaseModel):
     verdict: LedgerVerdict
     created_at: datetime = Field(default_factory=_now)
 
-    @field_validator("baseline_graph_hash", "candidate_graph_hash")
+    @field_validator("candidate_graph_hash")
     @classmethod
     def _hash_not_blank(cls, value: str) -> str:
         if not value or not value.strip():
             raise ValueError("graph hashes must not be blank")
+        return value
+
+    @field_validator("baseline_graph_hash")
+    @classmethod
+    def _baseline_is_hash_or_genesis(cls, value: str) -> str:
+        # The empty string is the first-authoring baseline (see the class
+        # docstring); anything else must be a real hash. Whitespace-only is
+        # refused in both readings — it is neither a genesis nor a hash.
+        if value and not value.strip():
+            raise ValueError("baseline_graph_hash must be a hash or empty for genesis")
         return value
 
 
