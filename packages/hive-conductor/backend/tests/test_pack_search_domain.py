@@ -216,6 +216,32 @@ def test_propose_without_refs_yields_the_conservative_seed_variant() -> None:
     assert trials[0].materialization == _seed_materialization()
 
 
+def test_rejection_correction_rides_every_proposed_trial_origin() -> None:
+    """A human rejection's correction is search signal (#2870).
+
+    The correction recorded when a denial reopened the cadence rides in every
+    proposed trial's origin detail, so the durable proposal record carries
+    the corrective feedback that shaped the cycle — declared input, not just
+    a status string. The pure signal stays in ``evidence_refs``.
+    """
+    correction = "stop dodging the exact-match rule"
+    trials = build_proposed_trials(
+        pack_id=_PACK_ID,
+        base_ref="seed",
+        trial_ids=["t1", "t2"],
+        telemetry_refs=["telemetry:retired_tournament_export"],
+        failure_refs=["eval_failure:proxy_ifeval:g1:score=0.250"],
+        seed_materialization=_seed_materialization(),
+        changes_catalog=_catalog(),
+        created_at=_clock(),
+        rejection_correction=correction,
+    )
+    assert len(trials) == 2
+    for trial in trials:
+        assert trial.origin.detail.endswith(f"; rejection correction: {correction}")
+        assert all(correction not in ref for ref in trial.origin.evidence_refs)
+
+
 def test_apply_pack_changes_is_pure() -> None:
     seed = _seed_materialization()
     frozen = json.dumps(seed, sort_keys=True)

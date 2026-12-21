@@ -32,6 +32,7 @@ def evolution_status() -> dict:
             "availability_reason": "evolution service not started",
             "domain_state_only": True,
             "cadence_authorized": False,
+            "cadence_authority": "no agent authority",
             "cadence_authority_reason": "evolution service not started",
             "cadence_principal": None,
             "cycle_count": 0,
@@ -206,6 +207,79 @@ async def trigger_cycle(request: Request) -> dict:
             status_code=500,
             detail=f"{type(exc).__name__}: evolution failed; see server logs",
         ) from exc
+
+
+@router.get("/generations")
+async def generation_stack() -> list[dict]:
+    """The stacked dependent generations, oldest first, with decision state (#2870)."""
+    from services.evolution import EvolutionServiceNotStarted, get_evolution_service
+
+    try:
+        svc = get_evolution_service()
+    except EvolutionServiceNotStarted:
+        return []
+    return await svc.generation_stack_snapshot()
+
+
+@router.post("/generations/approve-all")
+async def approve_all_generations(request: Request) -> dict:
+    """Approve every undecided generation whose ancestors are all approved (#2870)."""
+    approver = _actor_principal_id(request)
+    if not approver:
+        raise HTTPException(
+            status_code=403, detail="generation approval requires an authenticated actor"
+        )
+    from services.evolution import EvolutionServiceNotStarted, get_evolution_service
+
+    try:
+        svc = get_evolution_service()
+        nodes = await svc.approve_all_generations(decider=approver)
+    except EvolutionServiceNotStarted as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    return {"approved_by": approver, "stack": nodes}
+
+
+@router.post("/generations/{run_id}/approve")
+async def approve_generation(run_id: str, request: Request) -> dict:
+    """Approve one generation of the stack; every ancestor must be approved (#2870)."""
+    return await _record_generation_decision(run_id, request, approved=True)
+
+
+@router.post("/generations/{run_id}/reject")
+async def reject_generation(run_id: str, request: Request) -> dict:
+    """Deny one generation; undecided descendants auto-deny with the reason (#2870)."""
+    return await _record_generation_decision(run_id, request, approved=False)
+
+
+async def _record_generation_decision(run_id: str, request: Request, *, approved: bool) -> dict:
+    from services.evolution import EvolutionServiceNotStarted, get_evolution_service
+
+    approver = _actor_principal_id(request)
+    if not approver:
+        # A stacked generation's approval must name its human; an anonymous
+        # click is refused rather than recorded as an unattributable decision.
+        raise HTTPException(
+            status_code=403, detail="generation approval requires an authenticated actor"
+        )
+    try:
+        svc = get_evolution_service()
+        stack = await svc.decide_generation(run_id, approved=approved, decider=approver)
+    except EvolutionServiceNotStarted as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        # Already decided (first decision wins) or not approvable (an
+        # ancestor is undecided/unapproved): the recorded state is final.
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {
+        "run_id": run_id,
+        "decision": "approved" if approved else "rejected",
+        "decided_by": approver,
+        "stack": stack,
+    }
 
 
 @router.post("/pack-promotions/{request_id}/approve")

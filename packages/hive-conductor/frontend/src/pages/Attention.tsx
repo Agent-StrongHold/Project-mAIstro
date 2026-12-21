@@ -17,6 +17,7 @@ import {
   attentionClassLabel,
   attentionPath,
   canApprovePrefixTo,
+  decideGenerationStack,
   decideOptimizerProposal,
   decideStackedRuns,
   dismissAttentionItem,
@@ -351,6 +352,10 @@ function AttentionRow({
     pausedReason === "awaiting_role_delegate";
   const isOptimizer = item.source_kind === "optimizer_proposal";
   const isMessage = item.source_kind === "agent_message";
+  // One pending generation stack = one decision (#2870): the item's evidence
+  // names the doors; the first pending Run is the approve/deny target.
+  const isGenerationStack = item.source_kind === "evolve_generation_stack";
+  const stackRunId = isGenerationStack ? (item.source_id.split("/")[1] ?? "") : "";
   const stackedRun = stackedRunEvidenceOf(item);
   const recipient = recipientBindingOf(item.evidence ?? {});
   const topology = isOptimizer ? topologyProposalOf(item) : null;
@@ -487,6 +492,22 @@ function AttentionRow({
     }
   };
 
+  const decideGeneration = async (decision: "approve-all" | "approve" | "reject") => {
+    if (!mutationsEnabled || !isGenerationStack || !stackRunId || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await decideGenerationStack(stackRunId, decision);
+      onAnswered();
+    } catch (e) {
+      // Cause-explicit: a 409 (already decided / undecided ancestor) or 403
+      // names the real refusal, like the HITL and optimizer doors above.
+      setError(e instanceof Error ? e.message : `Couldn't ${decision} generation.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <li
       style={{
@@ -617,6 +638,36 @@ function AttentionRow({
               ) : null}
             </div>
           ) : null}
+        </div>
+      ) : null}
+      {isGenerationStack ? (
+        <div style={{ display: "grid", gap: 6 }} data-testid="attention-generation-decide">
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              disabled={!canMutate}
+              data-testid="attention-generation-approve-all"
+              onClick={() => void decideGeneration("approve-all")}
+            >
+              {busy ? "Working…" : "Approve all"}
+            </button>
+            <button
+              type="button"
+              disabled={!canMutate}
+              data-testid="attention-generation-approve"
+              onClick={() => void decideGeneration("approve")}
+            >
+              Approve 1
+            </button>
+            <button
+              type="button"
+              disabled={!canMutate}
+              data-testid="attention-generation-reject"
+              onClick={() => void decideGeneration("reject")}
+            >
+              Deny 1
+            </button>
+          </div>
         </div>
       ) : null}
       {door ? (

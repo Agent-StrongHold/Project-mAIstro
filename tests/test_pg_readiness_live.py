@@ -106,6 +106,17 @@ pytestmark = [
         os.environ.get("MAISTRO_PG_READINESS_DOCKER") == "0",
         reason="MAISTRO_PG_READINESS_DOCKER=0",
     ),
+    # The coverage (root gates tree) producer runs the whole tests/ tree under
+    # --timeout=30. Each characterization here drives full initdb cycles inside
+    # throwaway containers (~25s per test measured solo; quality.yml documents
+    # 1.45x runner-speed variance for exactly this producer), so under a loaded
+    # run these cross the 30s per-test cap and die as "Timeout (>30.0s)" --
+    # observed locally (3 of 4 timed out mid-run, all 4 pass solo in 98s) in
+    # the same flake class that needed timeout(120)/timeout(180) markers on
+    # test_capture_baseline_provenance.py / test_check_model_egress.py. The
+    # module's own internal _wait budget is 120s, so the marker must sit above
+    # it, not below.
+    pytest.mark.timeout(180),
 ]
 
 

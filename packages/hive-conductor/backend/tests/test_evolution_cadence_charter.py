@@ -1,19 +1,23 @@
-"""#1867 / ADR-113026-8c41: the chartered Evolution cadence actor.
+"""#1867 / #2870: the delegated Evolution cadence actor.
 
-The owner decision (issue #1867, 2026-12-01) charters ``svc-evolution-cadence``
-as a task-scoped service principal whose whole authority is one canonical
-``canonical_project_memberships`` row carrying exactly the three enumerated
-capabilities. These tests drive the real paths the decision names: real
-Project-scope charter rows, real ``resolve_project_authorization`` (deny-wins),
-and real canonical admission through ``create_run``/``require_admitted_actor``.
+The owner decision (issue #1867 comment of 2026-12-13, superseding the
+2026-12-01 ``svc-evolution-cadence`` charter) makes the background actor the
+user's Workshop Agent: the deterministic ``workspace-agent:<ws>`` principal
+(#1037) holding delegated authority for the Workspace that owns the Evolution
+work. The delegation is ordinary canonical scope data -- one
+``canonical_project_memberships`` row carrying exactly the enumerated
+capabilities, written by the Workspace owner. These tests drive the real
+paths the decision names: real Project-scope delegation rows, real
+``resolve_project_authorization`` (deny-wins), and real canonical admission
+through ``create_run``/``require_admitted_actor``.
 
-Decision-table coverage (ADR-113026-8c41): absent / valid / invalid / foreign /
-revoked / admitted-then-failed. Every refusal case must spawn no Run and
+Decision-table coverage: absent / valid / invalid / foreign / revoked /
+admitted-then-failed authority. Every refusal case must spawn no Run and
 dispatch no model call; the valid case must yield a canonical Run whose
-``actor_principal_id`` is the chartered principal in the chartered scope. No
-actor-injecting autouse fixture, no admission bypass, no invented principal,
-no task-service identity reuse: the "valid authority" case is produced by the
-charter mechanism itself.
+``actor_principal_id`` is the delegated Workshop Agent principal in the
+delegated scope. No actor-injecting autouse fixture, no admission bypass, no
+invented principal, no task-service identity reuse: the "valid authority"
+case is produced by the delegation mechanism itself.
 """
 
 from __future__ import annotations
@@ -27,9 +31,9 @@ from typing import Any
 import pytest
 from services.evolution import (
     EVOLUTION_CADENCE_GRANTS,
-    EVOLUTION_CADENCE_PRINCIPAL_ID,
     CanonicalEvolutionRunError,
     _EvolutionService,
+    evolution_cadence_principal_id,
 )
 from services.evolution_graph import run_canonical_evolution_cycle
 
@@ -81,7 +85,7 @@ async def _charter(
         ProjectMembership(
             workspace_id=workspace_id,
             project_id=root.project_id,
-            principal_id=EVOLUTION_CADENCE_PRINCIPAL_ID,
+            principal_id=evolution_cadence_principal_id(workspace_id),
             grants=set(EVOLUTION_CADENCE_GRANTS if grants is None else grants),
             denies=set(denies),
         )
@@ -230,6 +234,7 @@ async def _run_loop_ticks(env: Any, *, ticks: int = 1) -> None:
 
 
 @pytest.mark.ac("ADR-113026-8c41/AC-1")
+@pytest.mark.ac("ADR-113026-8c41/AC-10")
 async def test_absent_charter_yields_no_run_and_honest_cadence_status(charter_env):
     """No charter row: the cadence never attempts admission and says so."""
     env = charter_env
@@ -239,14 +244,15 @@ async def test_absent_charter_yields_no_run_and_honest_cadence_status(charter_en
     status = env.service.status()
     assert status["cadence_authorized"] is False
     assert status["cadence_principal"] is None
+    assert status["cadence_authority"] == "no agent authority"
     assert status["cadence_authority_reason"] is not None
-    assert "not chartered" in status["cadence_authority_reason"]
     # Manual readiness is independent of the background charter (#1867
     # deliverable 3): engine + domain state stay executable.
     assert status["execution_available"] is True
 
 
 @pytest.mark.ac("ADR-113026-8c41/AC-2")
+@pytest.mark.ac("ADR-113026-8c41/AC-10")
 async def test_foreign_scope_charter_yields_no_run(charter_env):
     """A charter in a foreign Workspace does not travel to this one."""
     env = charter_env
@@ -256,6 +262,7 @@ async def test_foreign_scope_charter_yields_no_run(charter_env):
     assert env.calls == []
     status = env.service.status()
     assert status["cadence_authorized"] is False
+    assert status["cadence_authority"] == "no agent authority"
     assert WORKSPACE_ID in str(status["cadence_authority_reason"])
 
 
@@ -287,6 +294,7 @@ async def test_denied_grant_overrides_an_apparent_charter(charter_env):
 
 
 @pytest.mark.ac("ADR-113026-8c41/AC-5")
+@pytest.mark.ac("ADR-113026-8c41/AC-10")
 async def test_valid_charter_admits_a_canonical_run_with_chartered_provenance(charter_env):
     """The chartered tick admits one canonical Run owned by the chartered
     principal in the chartered workspace -- the same production seam the
@@ -297,7 +305,7 @@ async def test_valid_charter_admits_a_canonical_run_with_chartered_provenance(ch
     await _charter(env.scope, env.root)
     service: _EvolutionService = env.service
     actor, reason = await service._resolve_cadence_actor()
-    assert actor == EVOLUTION_CADENCE_PRINCIPAL_ID and reason is None
+    assert actor == evolution_cadence_principal_id(WORKSPACE_ID) and reason is None
     service._record_cadence_authority(actor, reason)
     run_id = await service._run_one_cycle(actor_principal_id=actor)
     assert service.cycle_count == 1
@@ -305,11 +313,12 @@ async def test_valid_charter_admits_a_canonical_run_with_chartered_provenance(ch
     run = await env.runs.get_run(run_id)
     assert run is not None
     assert run.status is RunStatus.COMPLETED
-    assert run.actor_principal_id == EVOLUTION_CADENCE_PRINCIPAL_ID
+    assert run.actor_principal_id == evolution_cadence_principal_id(WORKSPACE_ID)
     assert run.workspace_id == WORKSPACE_ID
     status = service.status()
     assert status["cadence_authorized"] is True
-    assert status["cadence_principal"] == EVOLUTION_CADENCE_PRINCIPAL_ID
+    assert status["cadence_authority"] == "agent-authorized"
+    assert status["cadence_principal"] == evolution_cadence_principal_id(WORKSPACE_ID)
     assert status["cadence_authority_reason"] is None
 
 
@@ -322,20 +331,27 @@ async def test_revoked_charter_stops_the_cadence_at_the_next_tick(charter_env):
     service: _EvolutionService = env.service
     seen_actors: list[str | None] = []
 
-    async def _first_tick_revokes(self_, *, actor_principal_id: str | None = None) -> str:
+    async def _first_tick_revokes(
+        self_, *, actor_principal_id: str | None = None, rejection_correction: str = ""
+    ) -> str:
         seen_actors.append(actor_principal_id)
         await env.scope.remove_membership(
-            env.root.project_id, principal_id=EVOLUTION_CADENCE_PRINCIPAL_ID
+            env.root.project_id, principal_id=evolution_cadence_principal_id(WORKSPACE_ID)
         )
         return "run-revoked-mid-cadence"
 
     import services.evolution as evo
 
+    # Elide the 300s cadence sleep but keep it a real suspension point: if a
+    # tick stub ever mismatches run_loop's seam and the loop spins in its
+    # except arm, asyncio.wait_for below must still be able to preempt it
+    # (the #2315 CI-hang class).
+    original_sleep = evo.asyncio.sleep
+
     async def _no_sleep(_: float) -> None:
-        return None
+        await original_sleep(0)
 
     monkeypatch_sleep = _no_sleep
-    original_sleep = evo.asyncio.sleep
     evo.asyncio.sleep = monkeypatch_sleep  # type: ignore[assignment]
     original_cycle = _EvolutionService._run_one_cycle
     _EvolutionService._run_one_cycle = _first_tick_revokes  # type: ignore[assignment]
@@ -344,7 +360,7 @@ async def test_revoked_charter_stops_the_cadence_at_the_next_tick(charter_env):
     finally:
         evo.asyncio.sleep = original_sleep
         _EvolutionService._run_one_cycle = original_cycle  # type: ignore[assignment]
-    assert seen_actors == [EVOLUTION_CADENCE_PRINCIPAL_ID], (
+    assert seen_actors == [evolution_cadence_principal_id(WORKSPACE_ID)], (
         "exactly one chartered tick; the revoked second tick must not admit"
     )
     assert service._running is True, "the lifecycle flag survives; the cadence loop is what stopped"
@@ -362,7 +378,7 @@ async def test_admitted_run_failure_remains_a_run_failure(charter_env):
     await _charter(env.scope, env.root)
     service: _EvolutionService = env.service
     actor, reason = await service._resolve_cadence_actor()
-    assert actor == EVOLUTION_CADENCE_PRINCIPAL_ID and reason is None
+    assert actor == evolution_cadence_principal_id(WORKSPACE_ID) and reason is None
     service._record_cadence_authority(actor, reason)
     # The charter does not manufacture model authority: revoking the binding
     # fails the admitted Run at the model effect, a real executor failure.
@@ -374,7 +390,7 @@ async def test_admitted_run_failure_remains_a_run_failure(charter_env):
     run = await env.runs.get_run(run_id)
     assert run is not None
     assert run.status is RunStatus.FAILED
-    assert run.actor_principal_id == EVOLUTION_CADENCE_PRINCIPAL_ID
+    assert run.actor_principal_id == evolution_cadence_principal_id(WORKSPACE_ID)
     honest = service.status()
     assert honest["last_run_status"] == RunStatus.FAILED.value
     assert honest["last_error"] is not None

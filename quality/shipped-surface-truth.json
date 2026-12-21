@@ -814,6 +814,36 @@
       "effect_owner": "services.evolution record_pack_approval_decision -> evolve_domain_store pack publication journal"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/evolution.py",
+      "method": "POST",
+      "route": "/generations/approve-all",
+      "handler": "approve_all_generations",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records the named human's approval of the whole pending generation stack on the shared decision stream; every undecided generation whose ancestors are all approved is approved (#2870, #2828)",
+      "effect_owner": "services.evolution approve_all_generations -> services.evolution_generations GenerationStack -> services.decision_stream_registry shared decision stream"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/evolution.py",
+      "method": "POST",
+      "route": "/generations/{run_id}/approve",
+      "handler": "approve_generation",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records the named human's approval of one generation; every ancestor must already be approved, the first decision wins, and the decision rides the shared decision stream with exact Run correlation (#2870)",
+      "effect_owner": "services.evolution decide_generation -> services.evolution_generations GenerationStack -> services.decision_stream_registry shared decision stream"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/evolution.py",
+      "method": "POST",
+      "route": "/generations/{run_id}/reject",
+      "handler": "reject_generation",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records the named human's denial of one generation; undecided descendants auto-deny with the reason, the denied chain ends (fresh work roots a new approval chain), and the reason feeds the Agent's next cycle as a declared correction (#2870)",
+      "effect_owner": "services.evolution decide_generation -> services.evolution_generations GenerationStack -> services.decision_stream_registry shared decision stream"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/feedback.py",
       "method": "POST",
       "route": "/{run_id}/feedback",

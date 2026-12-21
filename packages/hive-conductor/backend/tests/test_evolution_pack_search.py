@@ -1362,3 +1362,36 @@ def test_pack_pending_approvals_without_a_domain_are_empty(
 ) -> None:
     service = _pack_service(monkeypatch)
     assert service.pending_pack_approvals() == []
+
+
+@pytest.mark.asyncio
+async def test_stacked_pack_generation_admits_beneath_its_parent_with_provenance() -> None:
+    """A second pack generation is a canonical child carrying the parent edge.
+
+    ``parent_run_id`` is the stacked-generation dependency edge (#2870): the
+    cycle is admitted beneath the terminal parent Run with the identity-bound
+    ``post_terminal_child`` fact (#1621's designed carve-out) stamped in the
+    provenance, exactly as the cadence's pack path files generation N under
+    generation N-1.
+    """
+    container = await _memory_container()
+    domain = _domain(_seed_genome())
+    config = _config()
+    first = await _run_pack_cycle(domain=domain, container=container, config=config)
+    assert first.run.status is RunStatus.COMPLETED
+    second = await run_canonical_pack_search_cycle(
+        domain=domain,
+        config=config,
+        harness=_FakeHarness(),
+        llm_call=None,
+        actor_principal_id=_ACTOR,
+        cycle_number=2,
+        container=container,
+        parent_run_id=first.run_id,
+    )
+    assert second.run.parent_run_id == first.run_id
+    assert second.run.provenance["post_terminal_child"] == {
+        "parent_run_id": first.run_id,
+        "relation": "evolve-generation",
+    }
+    assert second.run.provenance["evolve_parent_run_id"] == first.run_id
