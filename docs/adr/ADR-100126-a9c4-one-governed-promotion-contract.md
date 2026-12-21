@@ -5,7 +5,7 @@ repo: maistro-engine
 kind: adr
 status: Accepted
 created: 2026-10-01
-accepted: 2026-12-21
+accepted: 2026-10-01
 substrate:
   - maistro-engine#ADR-083126-5e62
 implements: []
@@ -32,9 +32,6 @@ history:
   - status: Accepted
     date: 2026-10-01
     reason: "The contract module, its fences and its ledger are implemented and regression-tested in the same change; the template family's approval type is reconciled onto it."
-  - status: Accepted
-    date: 2026-12-21
-    reason: "Amended: the learning family adopts the canonical ledger (#2942). PromotionScope gains LEARNING as the seventh family; a Gauntlet-accepted repertoire commit maps onto a PromotionRecord whose evidence is the verdict's validation Run ids and evaluator versions, and later Run outcomes attach as effect measurements by record id. The Learnings row below is updated from its stale hit-count description and the recorded learnings-ledger follow-up is discharged."
 ---
 
 # ADR-100126-a9c4: One governed promotion contract for every reusable definition family
@@ -132,41 +129,6 @@ was definitionally the same object). Families that have not adopted the
 ledger yet are not in violation of this ADR — adoption per family is
 tracked in the spec's ACs, not asserted here.
 
-### The learning family's adoption (as amended, #2942)
-
-The learning family adopts the canonical ledger through its one promotion
-door: a learning committed to the repertoire by the independent Gauntlet
-(M4-B2) maps onto a `PromotionRecord` under the `LEARNING` scope, minted
-through `PromotionContract.promote` — the contract's fences all hold: the
-candidate's evidence *is* the verdict's validation Run ids and evaluator
-versions (fail-closed on a verdict citing none), the approval records the
-independent evaluator acting as `Actor.SYSTEM` as the deciding authority so
-the producing path (`author="learning"`) never approves itself, and the
-minted version is the ledger's next number for the subject.
-
-Two family facts shape the mapping and are recorded here so they do not look
-like fence overrides:
-
-- **The versioned payload is the frozen candidate content hash qualified by
-  the stage it is committed at.** A repertoire commitment changes the stage,
-  never the frozen content the Gauntlet judged — that is the point of
-  `frozen_content` — so the raw content hash alone cannot distinguish a
-  repertoire record from the row it committed, and the no-op fence would
-  refuse the family's only promotion. The payload (`frozen`, `stage`) makes
-  the stage move the change a version mints; the frozen content hash remains
-  recoverable verbatim from the promoted row's `validation_content_hash`.
-- **The subject carries the org** (`<org_id>#<learning_id>`), so the trace
-  read enforces the org boundary from the record itself and no side table is
-  needed to answer "whose promotion is this".
-
-Later effect measurements attach through `PromotionLedger.attach_effect`,
-each citing the exact canonical Run ids of the later Runs whose outcomes
-produced it, so the epic's "measured effect on later Runs" is traceable in
-the contract's shape: record id → validation Run ids → effect Run ids. A
-learning promoted without the ledger wired keeps its row-level provenance
-(`validated_by`, `validation_run_ids`, `validation_content_hash`) as the
-audit trail; the ledger mapping is additive, never a second ledger.
-
 ### Why the protected-constituent classification is a constructor argument
 
 The contract refuses to be constructed without a classification for *every*
@@ -200,6 +162,47 @@ this module growing a second copy that would drift from the real one.
   need the demotion recorded so the ledger's history stays the one the
   stores served. Neither gap un-mints a record — records exist only for
   promotions that happened.
+
+## Amendment (2026-12-21): the learning family adopts the canonical promotion ledger (#2942)
+
+Accepted with the change that implements it. The decision section above is
+restated for seven families; the context table's Learnings row is corrected
+from its stale hit-count description to the Gauntlet door that has governed
+the family since M4-B2/#118; and the recorded follow-up about giving learnings
+a ledger is discharged by the adoption this amendment ratifies:
+
+The learning family adopts the canonical ledger through its one promotion
+door: a learning committed to the repertoire by the independent Gauntlet
+(M4-B2) maps onto a `PromotionRecord` under the `LEARNING` scope, minted
+through `PromotionContract.promote` — the contract's fences all hold: the
+candidate's evidence *is* the verdict's validation Run ids and evaluator
+versions (fail-closed on a verdict citing none), the approval records the
+independent evaluator acting as `Actor.SYSTEM` as the deciding authority so
+the producing path (`author="learning"`) never approves itself, and the
+minted version is the ledger's next number for the subject.
+
+Two family facts shape the mapping and are recorded here so they do not look
+like fence overrides:
+
+- **The versioned payload is the frozen candidate content hash qualified by
+  the stage it is committed at.** A repertoire commitment changes the stage,
+  never the frozen content the Gauntlet judged — that is the point of
+  `frozen_content` — so the raw content hash alone cannot distinguish a
+  repertoire record from the row it committed, and the no-op fence would
+  refuse the family's only promotion. The payload (`frozen`, `stage`) makes
+  the stage move the change a version mints; the frozen content hash remains
+  recoverable verbatim from the promoted row's `validation_content_hash`.
+- **The subject carries the org** (`<org_id>#<learning_id>`), so the trace
+  read enforces the org boundary from the record itself and no side table is
+  needed to answer "whose promotion is this".
+
+Later effect measurements attach through `PromotionLedger.attach_effect`,
+each citing the exact canonical Run ids of the later Runs whose outcomes
+produced it, so the epic's "measured effect on later Runs" is traceable in
+the contract's shape: record id → validation Run ids → effect Run ids. A
+learning promoted without the ledger wired keeps its row-level provenance
+(`validated_by`, `validation_run_ids`, `validation_content_hash`) as the
+audit trail; the ledger mapping is additive, never a second ledger.
 
 ## Consequences
 

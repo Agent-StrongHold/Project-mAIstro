@@ -111,7 +111,7 @@ class PromotionScope(StrEnum):
     family's versioned payload is the frozen candidate content hash
     *qualified by the stage it is committed at*, because a repertoire
     commitment changes the stage, never the frozen content the Gauntlet
-    judged (see ``maistro.memory.learnings.ledger``).
+    judged (see ``maistro.memory.learnings.promoter``).
     """
 
     PROMPT = "prompt"
