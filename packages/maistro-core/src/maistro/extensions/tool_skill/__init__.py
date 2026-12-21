@@ -9,6 +9,9 @@ extension packages:
 * :mod:`.registration` — data-driven registration into the host tool catalog
   and Skill surface under Agent/Workspace allowlists and manifest
   permissions; the canonical ``extension.tool:*`` Binding factory.
+* :mod:`.http_operation` — compiles an approved data-only HTTP-operation
+  descriptor into the same registered capability, binding the resource
+  origin and secret reference locally (M9 PI-3, #3129).
 * :mod:`.execution` — one governed dispatch path: every extension tool call
   crosses ``Capability -> Provider -> Binding -> Invocation``, producing
   canonical, attributable outcomes (results, errors, cancellation).
@@ -65,6 +68,27 @@ from maistro.extensions.tool_skill.execution import (
     effect_key_for,
     invoke_extension_tool,
 )
+from maistro.extensions.tool_skill.http_operation import (
+    OPERATION_KEY,
+    PARAMETER_TYPES,
+    READ_METHODS,
+    CompiledHttpOperation,
+    EnvSecretSource,
+    HttpOperationDescriptor,
+    HttpOperationError,
+    OperationInputRejected,
+    OperationParameter,
+    OperationResponse,
+    OperationResponseInvalid,
+    OperationSecretUnbound,
+    OperationThrottled,
+    OperationTransport,
+    OperationUnknownOutcome,
+    OperationUnreachable,
+    SecretSource,
+    SharedClientTransport,
+    compile_http_operation,
+)
 from maistro.extensions.tool_skill.registration import (
     TOOL_CAPABILITY_PREFIX,
     ExtensionToolCatalog,
@@ -91,23 +115,41 @@ __all__ = [
     "ERROR_CODE_UNAVAILABLE",
     "ERROR_CODE_UNKNOWN",
     "FAMILY_VOCABULARY",
+    "OPERATION_KEY",
+    "PARAMETER_TYPES",
+    "READ_METHODS",
     "TOOL_CAPABILITY_PREFIX",
     "CheckResult",
+    "CompiledHttpOperation",
     "ConformanceReport",
     "ConformantTool",
     "ContractError",
     "EffectClass",
     "EffectDowngradeRefused",
     "EntrypointSpec",
+    "EnvSecretSource",
     "ExtensionContract",
     "ExtensionFamily",
     "ExtensionToolCancellation",
     "ExtensionToolCatalog",
     "ExtensionToolOutcome",
     "ExtensionToolRunner",
+    "HttpOperationDescriptor",
+    "HttpOperationError",
     "ManifestContractError",
+    "OperationInputRejected",
+    "OperationParameter",
+    "OperationResponse",
+    "OperationResponseInvalid",
+    "OperationSecretUnbound",
+    "OperationThrottled",
+    "OperationTransport",
+    "OperationUnknownOutcome",
+    "OperationUnreachable",
     "PermissionBeyondGrant",
     "RegistrationError",
+    "SecretSource",
+    "SharedClientTransport",
     "SkillContract",
     "SkillEntrypoint",
     "ToolAccessPolicy",
@@ -115,6 +157,7 @@ __all__ = [
     "ToolNotAllowlisted",
     "TrustTierError",
     "UnknownToolError",
+    "compile_http_operation",
     "composition_denials",
     "effect_key_for",
     "effect_risk",
