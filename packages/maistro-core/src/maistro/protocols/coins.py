@@ -64,7 +64,7 @@ that are carved subsets of their parent's, and transfers between existing
 principals — the three attenuating chains (authority, identity, money) that
 one unified grant fixes all hang off this ledger's money axis. The state
 types and the shared validation guards live in `maistro.types.wallet`; this
-protocol declares the four operations every adapter must expose:
+protocol declares the six operations every adapter must expose:
 
 - `get_balance(principal_id)` — one principal's frozen snapshot
   (`PrincipalBalance`), versioned so a stale read can be detected.
@@ -77,6 +77,16 @@ protocol declares the four operations every adapter must expose:
   derive from the parent's (`maistro.types.wallet.is_derived_cap_ref`), and
   the child id is the grant's idempotency identity — a replayed allocation is
   the same grant, never a second debit.
+- `exchange_sats_for_credits(...)` — the credit-exchange loop (#3086): pay
+  sats from one principal's balance at the shadow-price quote and receive
+  provider credits, a token budget for one (model, tier) that model calls
+  spend. The conductor is the counterparty: it holds the sats and issues the
+  credits.
+- `exchange_sats_for_credits(...)` — the credit-exchange loop (#3086): pay
+  sats from one principal's balance at the shadow-price quote and receive
+  provider credits, a token budget for one (model, tier) that model calls
+  spend. The conductor is the counterparty: it holds the sats and issues the
+  credits.
 
 `charge_usage` stays the *billing* half and does not itself move balance:
 which principal a Run's charge debits is the spawn seam's wiring (epic slice
@@ -101,12 +111,13 @@ from maistro.types.wallet import (
     WalletAllocation,
     is_derived_cap_ref,
     require_allocation_shape,
+    require_exchange_shape,
     require_principal_id,
     require_transfer_shape,
 )
 
 if TYPE_CHECKING:
-    from maistro.types.wallet import PrincipalBalance
+    from maistro.types.wallet import PrincipalBalance, ProviderCreditBalance
 
 
 @runtime_checkable
@@ -231,6 +242,84 @@ class CoinLedger(Protocol):
         """
         ...
 
+    async def exchange_sats_for_credits(
+        self,
+        *,
+        principal_id: str,
+        model: str,
+        tier: str,
+        sats: int,
+        price_sats_per_1k: float,
+        charge_key: str | None,
+    ) -> dict[str, Any]:
+        """Exchange sats for provider credits at the counterparty's quote
+        (#2889 slice `credit-exchange-loop`, #3086).
+
+        The conductor is the counterparty: the principal pays `sats` and the
+        conductor's account holds them, while the principal's provider-credit
+        budget for `(model, tier)` grows by the credits the quote buys.
+
+        `price_sats_per_1k` — the shadow-price quote, in sats per 1k tokens,
+        read from the shadow-price board
+        (`maistro.quota.shadow_board.ShadowPriceBoard`) by the conductor
+        counterparty that executes the exchange. The ledger records the quote
+        in the receipt for audit; it never re-prices and never invents one.
+        The protocol takes the quote as an argument rather than importing the
+        board: the money ledger stays a leaf (ADR-100826-c0e1) and the
+        counterparty stays the only pricer.
+
+        `provider_credits` — the exact floor of `sats / price_sats_per_1k *
+        1000`, in tokens. An exchange that buys zero credits is refused, not
+        laundered through an idempotency key: paying sats for nothing is a
+        caller bug, the same direction `require_positive_microchips` takes.
+        The floor's remainder — the fraction of a token the quote could not
+        buy whole — stays with the counterparty; the receipt reports only
+        exact integers, never a fabricated precision.
+
+        `charge_key` — the ledger-wide idempotency identity, shared with
+        charges, transfers and allocations. A repeated key is a replay of one
+        exchange: record nothing new and return the original receipt. `None`
+        is *not* dedupable — exchange unconditionally, same safe direction as
+        `transfer`.
+
+        The movement is atomic and conserves microchips: the principal's
+        debit and the conductor's credit commit together, and a refusal —
+        unknown principal (`KeyError`), insufficient balance, a malformed
+        request (`ValueError`, via `maistro.types.wallet.require_exchange_shape`),
+        a non-finite or non-positive quote — leaves every principal and every
+        credit budget exactly as it was.
+
+        **The exchange never touches authority.** The method carries no
+        `cap_ref` because an exchange has none to grant: the principal's
+        `cap_ref` and `allocation_parent_id` are unchanged after, and the
+        credits are a quota budget (`ProviderCreditBalance`), not a node of
+        the token chain. Balance may fall and credits may rise; what the
+        principal is *allowed to do* cannot grow through an exchange.
+
+        Returns a mapping with at least `exchanged_sats` (int, what the
+        principal paid), `provider_credits` (int, tokens credited),
+        `price_sats_per_1k` (float, the quote as executed),
+        `balance_after_microchips` (int) and `credit_balance_tokens`
+        (int, the principal's budget on this tier after the exchange), plus
+        the identity fields downstream settlement needs: `principal_id`
+        (str, who paid), `model` (str), `tier` (str) and `charge_key`
+        (str | None, the exchange's ledger-wide idempotency identity).
+        """
+        ...
+
+    async def get_provider_credits(
+        self, principal_id: str, model: str, tier: str
+    ) -> ProviderCreditBalance:
+        """Report one principal's bought provider-credit budget for a tier.
+
+        Returns the frozen `ProviderCreditBalance` snapshot: the exact token
+        budget the ledger still owes the principal on `(model, tier)`. Raises
+        `KeyError` for a principal the ledger does not know — fail closed,
+        the same reading as `get_balance`; a known principal with no exchange
+        on record for the tier reports a zero budget, not an error.
+        """
+        ...
+
 
 class PrincipalWallet:
     """One principal's attenuated view over a `CoinLedger`.
@@ -307,3 +396,38 @@ class PrincipalWallet:
             amount_microchips=allocation.amount_microchips,
             cap_ref=allocation.cap_ref,
         )
+
+    async def exchange_sats_for_credits(
+        self,
+        model: str,
+        tier: str,
+        sats: int,
+        *,
+        price_sats_per_1k: float,
+        charge_key: str | None,
+    ) -> dict[str, Any]:
+        """Buy provider credits for a model tier at the counterparty's quote.
+
+        The agent-facing step of the self-expansion loop: pay sats this wallet
+        holds, receive credits for one (model, tier). The quote is the shadow
+        price the conductor counterparty read from the board — an agent that
+        submits its own price is not the counterparty, and production wiring
+        re-quotes at the exchange service before the ledger sees the number;
+        the ledger records whatever quote it executed for audit.
+
+        Returns the ledger's receipt; a repeated `charge_key` replays the
+        original receipt and moves nothing more.
+        """
+        require_exchange_shape(self._principal_id, model, tier, sats)
+        return await self._ledger.exchange_sats_for_credits(
+            principal_id=self._principal_id,
+            model=model,
+            tier=tier,
+            sats=sats,
+            price_sats_per_1k=price_sats_per_1k,
+            charge_key=charge_key,
+        )
+
+    async def get_provider_credits(self, model: str, tier: str) -> ProviderCreditBalance:
+        """This wallet's bought credit budget for one model tier."""
+        return await self._ledger.get_provider_credits(self._principal_id, model, tier)

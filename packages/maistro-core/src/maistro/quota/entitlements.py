@@ -232,3 +232,58 @@ def budgets_for_grant(grant: EntitlementGrant) -> tuple[QuotaBudget, ...]:
         )
         for limit in grant.elevated_limits
     )
+
+
+def budgets_for_exchange(
+    receipt: dict[str, object], *, period_start: int, period_end: int
+) -> tuple[QuotaBudget, ...]:
+    """Materialize a coin-ledger exchange receipt as canonical quota budgets
+    (#2889 slice `credit-exchange-loop`, #3086).
+
+    The settlement half of the self-expansion loop: the sats an agent paid at
+    the shadow price bought `provider_credits` tokens on one (model, tier);
+    those credits are enforceable only through the canonical quota ledger,
+    never through a parallel mechanism — the same rule ``budgets_for_grant``
+    follows for entitlements. The composition root registers the returned
+    budget with the Invocation-quota store, so model calls debit what the
+    exchange actually funded, and `principal_id` scopes the budget to the
+    principal that paid — a sibling principal's calls do not spend another
+    principal's credits. The canonical quota vocabulary scopes budgets by
+    principal/provider/workspace/capability, not by model id, so the
+    materialized budget enforces the principal's bought token budget across
+    its calls; the per-tier record stays with the ledger's
+    `get_provider_credits`.
+
+    ``budget_id`` is deterministic per `charge_key` (the exchange's
+    ledger-wide idempotency identity), so re-registration is the quota
+    store's own identity check, and `coverage_ref` names that key. A receipt
+    without a server-controlled `charge_key` is refused: an unkeyed exchange
+    has no identity to name the budget it funds, and a caller that mints its
+    own would defeat the store's re-registration check. A receipt that
+    credits nothing is refused too — registering an empty budget would
+    attest a purchase that never happened.
+    """
+    charge_key = receipt.get("charge_key")
+    if not isinstance(charge_key, str) or not charge_key.strip():
+        raise ValueError(
+            "an exchange receipt without a server-controlled charge_key cannot "
+            "name the quota budget it funds"
+        )
+    credits = receipt.get("provider_credits")
+    if not isinstance(credits, int) or isinstance(credits, bool) or credits <= 0:
+        raise ValueError("an exchange receipt that credits nothing funds no budget")
+    principal_id = receipt.get("principal_id")
+    if not isinstance(principal_id, str) or not principal_id.strip():
+        raise ValueError("an exchange receipt must name the principal that paid")
+    return (
+        QuotaBudget(
+            budget_id=f"exchange:{charge_key}:tokens",
+            unit="tokens",
+            limit=credits,
+            period_start=period_start,
+            period_end=period_end,
+            coverage_ref=charge_key,
+            opening_spend=0,
+            principal_id=principal_id,
+        ),
+    )

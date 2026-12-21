@@ -330,6 +330,16 @@
         "maistro.decisions.refit",
         "maistro.persistence.pg_decision_preferences"
       ]
+    },
+    {
+      "id": "quota-shadow-price-board",
+      "subsystem": "Quota and billing",
+      "disposition": "CONNECT",
+      "rationale": "#3086 (epic #2889 slice credit-exchange-loop): the shadow-price board prices model tiers in sats per 1k tokens from canonical quota pacing burn ratio — the quote the conductor counterparty executes sats-to-provider-credit exchanges at (CoinLedger.exchange_sats_for_credits). CONNECT with no production entry point yet: the counterparty service that reads the board and re-quotes at the ledger seam is the downstream wire, and the slice lands the mechanism plus its settlement materializer (quota.entitlements.budgets_for_exchange) and conformance-grade exchange tests first. Do not invent an engine-side pricing read inside admission or graph execution — the spine stays commercial-free (ADR-120826-2711).",
+      "root": "the conductor exchange counterparty reading maistro.quota.shadow_board.ShadowPriceBoard.get_shadow_price to quote maistro.protocols.coins.CoinLedger.exchange_sats_for_credits (#3086, epic #2889 owner decision 2026-12-14)",
+      "modules": [
+        "maistro.quota.shadow_board"
+      ]
     }
   ]
 }
