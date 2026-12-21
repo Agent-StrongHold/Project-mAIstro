@@ -904,3 +904,87 @@ class TestUsernameUniquenessDatabaseBoundary:
             reader.close()
         assert found is not None
         state.close()
+
+
+class TestPutRawMany:
+    """`put_raw_many` — several upserts as ONE durable transaction, or none.
+
+    The seam that lets two rows one user action must land together (a
+    composition and the record citing its revision, #2866) share a writer
+    transaction instead of splitting on a late failure.
+    """
+
+    def test_upserts_every_row_and_overwrites_existing(self, state_with_store) -> None:
+        _, store = state_with_store
+        store.put_raw("layouts", "ws", '{"revision": 1}')
+        store.put_raw_many(
+            [
+                ("layouts", "ws", '{"revision": 2}'),
+                ("records", "ws@1.0.0", '{"layout_revision": 2}'),
+            ]
+        )
+        assert store.get_raw("layouts", "ws") == '{"revision": 2}'
+        assert store.get_raw("records", "ws@1.0.0") == '{"layout_revision": 2}'
+
+    def test_a_fault_on_a_later_row_rolls_back_the_earlier_one(self, tmp_path: Path) -> None:
+        """A genuine SQLite fault on the second row — a trigger, the shape of a
+        constraint or a full disk — fires after the first statement has already
+        run in the same transaction; neither the overwrite nor the insert lands,
+        and the caller sees the writer's own exception rather than an ack."""
+        import sqlite3
+
+        db_path = tmp_path / "state.db"
+        state = State(db_path=str(db_path))
+        store = PersistedStore(state)
+        store.initialize()
+        store.put_raw("layouts", "ws", '{"revision": 1}')
+        trigger = sqlite3.connect(db_path)
+        try:
+            trigger.execute(
+                "CREATE TRIGGER abort_records BEFORE INSERT ON kv_store "
+                "WHEN NEW.store_name = 'records' "
+                "BEGIN SELECT RAISE(ABORT, 'injected records outage'); END"
+            )
+            trigger.commit()
+        finally:
+            trigger.close()
+
+        with pytest.raises(sqlite3.IntegrityError, match="injected records outage"):
+            store.put_raw_many(
+                [
+                    ("layouts", "ws", '{"revision": 2}'),
+                    ("records", "ws@1.0.0", '{"layout_revision": 2}'),
+                ]
+            )
+        assert store.get_raw("layouts", "ws") == '{"revision": 1}'  # rolled back, not acked
+        assert store.get_raw("records", "ws@1.0.0") is None
+
+        # The writer survived the rollback and commits the next transaction.
+        store.put_raw_many([("layouts", "ws", '{"revision": 3}')])
+        assert store.get_raw("layouts", "ws") == '{"revision": 3}'
+        state.close()
+
+    def test_the_rows_are_committed_together_for_a_second_reader(self, tmp_path: Path) -> None:
+        """A reader on another connection never sees one row without the other."""
+        db_path = tmp_path / "state.db"
+        state = State(db_path=str(db_path))
+        store = PersistedStore(state)
+        store.initialize()
+        store.put_raw_many([("a", "k", "1"), ("b", "k", "2")])
+        reopened = PersistedStore(State(db_path=str(db_path)))
+        assert reopened.get_raw("a", "k") == "1"
+        assert reopened.get_raw("b", "k") == "2"
+        state.close()
+
+    def test_empty_input_is_a_no_op(self, state_with_store) -> None:
+        _, store = state_with_store
+        store.put_raw_many([])
+        assert store.list_all_raw("anything") == []
+
+    def test_a_closed_writer_refuses_the_whole_batch(self, state_with_store) -> None:
+        """Same refusal semantics as `put_raw`: nothing is acknowledged when
+        there is no writer to commit it, and no row is half-submitted."""
+        state, store = state_with_store
+        state.close()
+        with pytest.raises(RuntimeError, match="not open"):
+            store.put_raw_many([("layouts", "ws", "{}"), ("records", "ws", "{}")])

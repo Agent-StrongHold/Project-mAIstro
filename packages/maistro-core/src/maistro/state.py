@@ -18,7 +18,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
@@ -761,18 +761,33 @@ class PersistedStore:
 
     def put_raw(self, store_name: str, key: str, json_str: str) -> None:
         """Upsert a raw JSON string, blocking until the writer commits it (#1238)."""
+        self.put_raw_many([(store_name, key, json_str)])
+
+    def put_raw_many(self, records: Sequence[tuple[str, str, str]]) -> None:
+        """Upsert raw rows in one acknowledged SQLite transaction.
+
+        A statement failure rolls back every row, including overwrites, and
+        re-raises the writer's exception. The transaction uses the existing
+        State writer, not a second connection or commit authority. As with
+        ``put_raw``, an acknowledgment timeout has an unknown outcome: the
+        queued transaction may still commit later. Empty input is a no-op.
+        """
+        if not records:
+            return
         now = datetime.now(UTC).isoformat()
+        rows = [(store_name, key, json_str, now) for store_name, key, json_str in records]
 
-        def _upsert(conn: sqlite3.Connection) -> None:
-            conn.execute(
-                "INSERT INTO kv_store (store_name, key, value, updated_at) "
-                "VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(store_name, key) DO UPDATE "
-                "SET value = excluded.value, updated_at = excluded.updated_at",
-                (store_name, key, json_str, now),
-            )
+        def _upsert_all(conn: sqlite3.Connection) -> None:
+            for row in rows:
+                conn.execute(
+                    "INSERT INTO kv_store (store_name, key, value, updated_at) "
+                    "VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(store_name, key) DO UPDATE "
+                    "SET value = excluded.value, updated_at = excluded.updated_at",
+                    row,
+                )
 
-        self._state.submit_sync(_upsert)
+        self._state.submit_sync(_upsert_all)
 
     def put_raw_if_absent(
         self,

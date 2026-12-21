@@ -62,6 +62,7 @@ import logging
 import re
 import threading
 import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import count
@@ -77,7 +78,7 @@ from services.dashboard_layouts import (
     _backend,
     _settle,
 )
-from services.model_store import JsonStore
+from services.model_store import JsonStore, put_together
 
 logger = logging.getLogger("hive.home")
 
@@ -690,10 +691,26 @@ def _validate_resource_pairs(regions: list[HomeRegion]) -> None:
             continue
 
 
-def _write(workspace_id: str, record: HomeLayoutRecord) -> None:
-    """One upsert. Any refusal becomes a persistence failure, not a 500."""
+def _write(
+    workspace_id: str,
+    record: HomeLayoutRecord,
+    companions: Sequence[tuple[JsonStore, str, Any]] = (),
+) -> None:
+    """One upsert. Any refusal becomes a persistence failure, not a 500.
+
+    With companions, the layout row and every companion row are ONE durable
+    write (`model_store.put_together`): a caller whose record cites this
+    revision lands both or neither, so a late failure cannot leave the
+    composition behind without the record that owns it (#2866). The layout
+    store remains the one composition authority; companions only ride its
+    transaction.
+    """
     try:
-        _store()[workspace_id] = record.model_dump(mode="json")
+        document = record.model_dump(mode="json")
+        if companions:
+            put_together([(_store(), workspace_id, document), *companions])
+        else:
+            _store()[workspace_id] = document
     except Exception as exc:
         raise LayoutPersistenceError(
             f"the home layout store refused the write for workspace {workspace_id!r}: {exc}"
@@ -801,6 +818,8 @@ def save_layout(
     idempotency_key: str | None = None,
     _idempotency_fingerprint: str | None = None,
     _placement_receipts: dict[str, dict[str, Any]] | None = None,
+    _companion_puts: Callable[[HomeLayoutRecord], Sequence[tuple[JsonStore, str, Any]]]
+    | None = None,
 ) -> HomeLayoutRecord:
     """Store the user's full layout, or raise. Returns what was read back.
 
@@ -810,6 +829,12 @@ def save_layout(
 
     `expected_revision` absent means last-write-wins, exactly the dashboard's
     contract, so both surfaces behave the same way under two editors.
+
+    `_companion_puts` is for the one caller that must land another store's row
+    in the same durable write as this layout (pattern import, #2866): it is
+    called with the record about to be written — so the companion can cite
+    the exact revision — and the rows it returns are committed with the
+    layout or not at all. It must not touch durable state itself.
     """
     key = validate_idempotency_key(idempotency_key)
     resolved = _resolved_layout(layout)
@@ -840,7 +865,8 @@ def save_layout(
                 else dict(stored.placement_receipts)
             ),
         )
-        _write(workspace_id, written)
+        companions = tuple(_companion_puts(written)) if _companion_puts is not None else ()
+        _write(workspace_id, written, companions)
         return _read_back(workspace_id, written)
 
 
@@ -917,6 +943,8 @@ def save_composition(
     *,
     expected_revision: int | None = None,
     idempotency_key: str | None = None,
+    _companion_puts: Callable[[HomeLayoutRecord], Sequence[tuple[JsonStore, str, Any]]]
+    | None = None,
 ) -> HomeLayoutRecord:
     """Store a host's full layout — the same user authority `save_layout` is,
     addressed by scope."""
@@ -925,6 +953,7 @@ def save_composition(
         layout,
         expected_revision=expected_revision,
         idempotency_key=idempotency_key,
+        _companion_puts=_companion_puts,
     )
 
 

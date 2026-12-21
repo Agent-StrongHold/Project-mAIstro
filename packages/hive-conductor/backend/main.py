@@ -52,6 +52,7 @@ from routes import (
     memory,
     messages,
     missions,
+    patterns,
     profile,
     program,
     project_widgets,
@@ -491,6 +492,12 @@ def create_app() -> FastAPI:
     # only through the /v1/dag-runs seam above, so the Goal view can never
     # become a second run or Goal authority.
     app.include_router(goals.router, prefix="/v1/workspaces")
+    # #2866: pattern import/export — the versioned pattern contract and the
+    # BookMaker pattern as importable data, mounted under the same
+    # already-declared /v1/workspaces prefix. The import is a Workspace
+    # composition write (middleware resolves workspaces.write on POST
+    # /v1/workspaces), so no new protected-op or route-prefix entry is needed.
+    app.include_router(patterns.router, prefix="/v1/workspaces")
     # Phase 5 Signal #4: thumbs feedback piggybacks on /v1/dag-runs path
     # space so the SSE stream + feedback live together for the client.
     app.include_router(feedback.router, prefix="/v1/dag-runs")
