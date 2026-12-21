@@ -17,8 +17,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ProjectMemberRole(StrEnum):
@@ -61,13 +62,173 @@ class AirtableResourceBinding(BaseModel):
     )
 
 
-class RepoResourceBinding(BaseModel):
-    """One GitHub or GitLab repo bound to this Maistro project."""
+class VcsKind(StrEnum):
+    """Source-control system that materializes local work in a checkout.
 
-    host: str = "github_enterprise"  # github_enterprise | gitlab_enterprise | github | gitlab
+    A checkout identifies local work and is independent of any remote
+    collaboration service (ADR-121926-e83d): a Jujutsu checkout can push to a
+    GitHub forge, and a Git checkout can exist with no forge at all.
+    """
+
+    GIT = "git"
+    JUJUTSU = "jj"  # noqa: V107 - contract value; #3135's source operations consume jj checkouts
+
+
+class CheckoutBinding(BaseModel):
+    """Checkout role of a repo binding: which VCS materializes local work."""
+
+    vcs: VcsKind
+
+
+class ReviewKind(StrEnum):
+    """Native review-object kind a forge hosts.
+
+    GitHub-family forges call reviews pull requests; GitLab calls them merge
+    requests. The distinction is provider metadata, not a user preference, so
+    a review target must never be inferred from a repository string.
+    """
+
+    PULL_REQUEST = "pull_request"
+    MERGE_REQUEST = "merge_request"
+
+
+class ReviewTargetBinding(BaseModel):
+    """Review target of a repo binding: where changes are reviewed.
+
+    Belongs to the bound provider instance; a review target without a forge
+    binding is a configuration error, not a local-work statement.
+    """
+
+    kind: ReviewKind
+
+
+class TrackerKind(StrEnum):
+    """Where the work items for a bound repository live."""
+
+    FORGE_NATIVE = "forge_native"  # the provider instance's own issue tracker
+    JIRA = "jira"  # a Project jira_bindings entry, by project_key
+
+
+class TrackerBinding(BaseModel):
+    """Issue-tracker target of a repo binding, independent of the forge.
+
+    ``jira_project_key`` references :class:`Project.jira_bindings` entries and
+    is required exactly when ``kind`` is ``jira``; a forge-native tracker is
+    required to have a forge binding on the same repo binding.
+    """
+
+    kind: TrackerKind
+    jira_project_key: str = ""
+
+
+class ProviderInstanceBinding(BaseModel):
+    """Provider-instance role of a repo binding: which forge holds the remote.
+
+    ``provider_id`` names the forge family (credential-provider catalog ids:
+    ``github``, ``github_enterprise``, ``gitlab``, ``gitlab_enterprise``,
+    ``gitea``). ``base_url`` is the explicit instance origin — there is no
+    ambient default, so a self-hosted instance without one cannot render links
+    until it is explicitly bound. ``namespace`` is the (possibly nested)
+    namespace path and ``repository_id`` the immutable remote repository
+    identity used for correlation when the instance exposes one.
+    """
+
+    provider_id: str
+    base_url: str = ""
+    namespace: str = ""
+    repository_id: str = ""
+
+    @field_validator("provider_id")  # noqa: V105 - pydantic-dispatched validator
+    @classmethod
+    def _provider_id_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("provider_id must be a non-empty string")
+        return value
+
+    @field_validator("base_url")  # noqa: V105 - pydantic-dispatched validator
+    @classmethod
+    def _base_url_is_absolute_http_origin(cls, value: str) -> str:
+        """Accept only an absolute http(s) origin; strip a trailing slash.
+
+        An empty value stays legal — it means "instance bound, origin not yet
+        explicitly supplied", which link resolution reports as a typed gap
+        rather than substituting an ambient provider.
+        """
+        if not value:
+            return value
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError(f"base_url must be an absolute http(s) URL, got {value!r}")
+        if parts.query or parts.fragment or parts.username or parts.password:
+            raise ValueError(f"base_url must be a bare origin (no query/fragment/auth): {value!r}")
+        return value.rstrip("/")
+
+    @field_validator("namespace")  # noqa: V105 - pydantic-dispatched validator
+    @classmethod
+    def _namespace_is_a_path(cls, value: str) -> str:
+        if value and (value.startswith("/") or value.endswith("/")):
+            raise ValueError(f"namespace must not have leading/trailing slashes: {value!r}")
+        return value
+
+
+class RepoResourceBinding(BaseModel):
+    """One source-control repository bound to this Maistro project.
+
+    The historical shape was a single ``host`` string naming the forge family.
+    A repository string cannot express which VCS checks the work out, which
+    provider instance holds the remote, where issues live and where reviews
+    happen — so those roles are represented independently (issue #3134,
+    ADR-121926-e83d):
+
+    - ``checkout`` — the VCS that materializes local work (git or jj);
+    - ``provider_instance`` — the forge (id + explicit origin + namespace
+      + immutable repository id);
+    - ``tracker`` — where issues live (the forge's native tracker or a Jira
+      binding reference);
+    - ``review`` — the native review target (pull request vs merge request).
+
+    ``host`` remains the legacy hint. It is migrated only through the explicit
+    mappings in :mod:`maistro.projects.source_bindings` — never rewritten in
+    place, so historical identity survives rebinding. Any role left unset
+    simply stays unresolved; resolution reports typed gaps instead of
+    selecting an ambient provider.
+    """
+
+    host: str = (
+        "github_enterprise"  # legacy hint: github_enterprise | gitlab_enterprise | github | gitlab
+    )
     owner: str = ""
     name: str = ""
     description: str = ""  # what this repo is in this project's context
+    checkout: CheckoutBinding | None = None
+    provider_instance: ProviderInstanceBinding | None = None
+    tracker: TrackerBinding | None = None
+    review: ReviewTargetBinding | None = None
+
+    @model_validator(mode="after")  # noqa: V105 - pydantic-dispatched validator
+    def _roles_reference_existing_targets(self) -> RepoResourceBinding:
+        """Roles may only reference targets that exist on this binding."""
+        self._review_references_the_forge()
+        self._tracker_references_a_bound_target()
+        return self
+
+    def _review_references_the_forge(self) -> None:
+        """A review target reviews on the forge, so it requires the instance."""
+        if self.review is not None and self.provider_instance is None:
+            raise ValueError("review target requires a provider instance (it reviews on the forge)")
+
+    def _tracker_references_a_bound_target(self) -> None:
+        """A tracker references the forge's native tracker or a jira binding."""
+        if self.tracker is None:
+            return
+        if self.tracker.kind is TrackerKind.FORGE_NATIVE and self.provider_instance is None:
+            raise ValueError("forge_native tracker requires a provider instance binding")
+        if self.tracker.kind is not TrackerKind.JIRA:
+            return
+        if self.tracker.jira_project_key.strip() == "":
+            raise ValueError("jira tracker requires jira_project_key")
+        if self.provider_instance is None and self.checkout is None:
+            raise ValueError("jira tracker requires a checkout or provider instance binding")
 
 
 class ProjectSettings(BaseModel):
