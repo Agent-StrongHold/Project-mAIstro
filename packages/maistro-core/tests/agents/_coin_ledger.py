@@ -19,6 +19,16 @@ mutates only through `dataclasses.replace`, so every accepted movement writes
 fresh rows with bumped versions; rows are computed whole and written whole,
 with no await between the first write and the last — which is exactly what
 the `transfer-atomic` rule pins.
+
+The platform fee (#3087) rides `transfer`: an adapter constructed with a
+`fee_policy` seeds the policy's collector as a chain root (the system
+conductor wallet) and, inside the same atomic movement and under the same
+`charge_key`, debits the sender the amount, credits the receiver the amount
+minus the cut, and credits the collector the cut — classifying an unlabelled
+transfer by allocation hierarchy (`wallet_transfer_leg`) and refusing one it
+cannot classify. Every cut is one audit row (`fee_rows`) naming the
+`charge_key`, the paying principal, the amount, the leg and the collector.
+An adapter with no policy moves the full amount, as before.
 """
 
 from __future__ import annotations
@@ -26,8 +36,17 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
+from maistro.protocols.conductor_fee import (
+    FeeExceedsAmount,
+    FeeLeg,
+    FeeQuote,
+    PlatformFeePolicy,
+    leg_tier,
+    wallet_transfer_leg,
+)
 from maistro.types.wallet import (
     MICROCHIP_MAX,
+    SYSTEM_CONDUCTOR_CAP_REF,
     PrincipalBalance,
     is_derived_cap_ref,
     require_allocation_shape,
@@ -53,14 +72,24 @@ class MemoryCoinLedger:
     """A conforming reference adapter: the contract, in-memory.
 
     The constructor seeds the canonical wallet fixture above; a unit test
-    that needs other principals passes them as `extra_wallet_rows`.
+    that needs other principals passes them as `extra_wallet_rows`. With a
+    `fee_policy`, the adapter takes the platform fee on every transfer it
+    accepts (#3087) and seeds the collector as the system wallet — a chain
+    root under the platform cap, so `SystemWallet.from_balance` accepts it.
     """
 
-    def __init__(self, extra_wallet_rows: dict[str, PrincipalBalance] | None = None) -> None:
+    def __init__(
+        self,
+        extra_wallet_rows: dict[str, PrincipalBalance] | None = None,
+        *,
+        fee_policy: PlatformFeePolicy | None = None,
+    ) -> None:
         self.rows: list[dict[str, Any]] = []
         self.by_key: dict[str, dict[str, Any]] = {}
         self.transfer_rows: list[dict[str, Any]] = []
         self.allocation_rows: list[dict[str, Any]] = []
+        self.fee_rows: list[dict[str, Any]] = []
+        self.fee_policy = fee_policy
         # The wallet fixture, plus any rows a unit test seeds by hand. The
         # wallet rules read the canonical root and sink through the protocol,
         # never through this dict.
@@ -82,6 +111,44 @@ class MemoryCoinLedger:
         }
         if extra_wallet_rows:
             self.balances.update(extra_wallet_rows)
+        if fee_policy is not None and fee_policy.collector_principal_id not in self.balances:
+            # The system conductor wallet: a chain root under the platform
+            # cap, opening at zero — revenue is whatever the fee rows sum to.
+            self.balances[fee_policy.collector_principal_id] = PrincipalBalance(
+                principal_id=fee_policy.collector_principal_id,
+                balance_microchips=0,
+                allocation_parent_id=None,
+                cap_ref=SYSTEM_CONDUCTOR_CAP_REF,
+                version=0,
+            )
+
+    def _quote_fee(
+        self,
+        sender: PrincipalBalance,
+        recipient: PrincipalBalance,
+        amount_microchips: int,
+        fee_leg: FeeLeg | None,
+    ) -> FeeQuote | None:
+        """The cut this transfer carries, or `None` when no policy applies.
+
+        Raises before anything moves: a lateral transfer the hierarchy cannot
+        classify must name its leg (`ValueError`); a cut the amount cannot
+        cover is refused (`FeeExceedsAmount`) — a refusal, never a hold.
+        """
+        if self.fee_policy is None:
+            return None
+        leg = fee_leg if fee_leg is not None else wallet_transfer_leg(sender, recipient)
+        if leg is None:
+            raise ValueError(
+                f"a transfer from {sender.principal_id!r} to {recipient.principal_id!r} "
+                "has no allocation hierarchy to classify; name its fee_leg"
+            )
+        quote = self.fee_policy.quote(leg, amount_microchips)
+        if not quote.payable:
+            raise FeeExceedsAmount(
+                leg=leg, amount_sats=amount_microchips, fee_sats=quote.fee_sats, pass_through_sats=0
+            )
+        return quote
 
     async def charge_usage(
         self,
@@ -128,6 +195,7 @@ class MemoryCoinLedger:
         to_principal_id: str,
         amount_microchips: int,
         charge_key: str | None,
+        fee_leg: FeeLeg | None = None,
     ) -> dict[str, Any]:
         require_transfer_shape(from_principal_id, to_principal_id, amount_microchips)
         if charge_key is not None:
@@ -135,28 +203,55 @@ class MemoryCoinLedger:
             if prior is not None:
                 # A replayed movement returns the original receipt and moves
                 # nothing more — one ledger-wide key namespace for charges and
-                # transfers alike.
+                # transfers alike, and the fee rides inside it.
                 return dict(prior)
         sender = await self.get_balance(from_principal_id)
         recipient = await self.get_balance(to_principal_id)
+        # Every refusal — unclassifiable, unpayable, insolvent, overflowing —
+        # happens before the first write, so a refused movement records no
+        # fee and leaves every principal, collector included, as it stood.
+        quote = self._quote_fee(sender, recipient, amount_microchips, fee_leg)
+        fee = quote.fee_sats if quote is not None else 0
+        collector = (
+            await self.get_balance(quote.collector_principal_id) if quote is not None else None
+        )
         if sender.balance_microchips < amount_microchips:
             raise ValueError(
                 f"insufficient balance: {from_principal_id!r} holds "
                 f"{sender.balance_microchips}, transfer needs {amount_microchips}"
             )
-        recipient_after = recipient.balance_microchips + amount_microchips
+        recipient_after = recipient.balance_microchips + amount_microchips - fee
         if recipient_after > MICROCHIP_MAX:
             raise ValueError(
                 f"recipient balance overflow: {to_principal_id!r} holds "
                 f"{recipient.balance_microchips}, receiving {amount_microchips} "
                 f"would exceed {MICROCHIP_MAX}"
             )
+        collector_after = (
+            collector.balance_microchips + fee if collector is not None and fee else None
+        )
+        if (
+            collector is not None
+            and collector_after is not None
+            and collector_after > MICROCHIP_MAX
+        ):
+            raise ValueError(
+                f"collector balance overflow: {collector.principal_id!r} holds "
+                f"{collector.balance_microchips}, receiving {fee} would exceed {MICROCHIP_MAX}"
+            )
         receipt: dict[str, Any] = {
             "transferred_microchips": amount_microchips,
             "from_balance_after_microchips": sender.balance_microchips - amount_microchips,
             "to_balance_after_microchips": recipient_after,
+            "fee_sats": fee,
+            "fee_leg": quote.leg.value if quote is not None else None,
+            "fee_tier": quote.tier.value if quote is not None else None,
+            "net_to_receiver_microchips": amount_microchips - fee,
+            "collector_principal_id": (quote.collector_principal_id if quote is not None else None),
         }
-        # Atomic write: no await between the first row and the last.
+        # Atomic write: no await between the first row and the last. The
+        # sender pays the gross amount; the receiver nets the amount minus
+        # the cut; the collector is credited the cut in this same movement.
         self.balances[from_principal_id] = replace(
             sender,
             balance_microchips=sender.balance_microchips - amount_microchips,
@@ -164,9 +259,16 @@ class MemoryCoinLedger:
         )
         self.balances[to_principal_id] = replace(
             recipient,
-            balance_microchips=recipient.balance_microchips + amount_microchips,
+            balance_microchips=recipient_after,
             version=recipient.version + 1,
         )
+        if collector is not None and fee:
+            assert collector_after is not None
+            self.balances[collector.principal_id] = replace(
+                collector,
+                balance_microchips=collector_after,
+                version=collector.version + 1,
+            )
         self.transfer_rows.append(
             {
                 "charge_key": charge_key,
@@ -175,6 +277,22 @@ class MemoryCoinLedger:
                 "amount_microchips": amount_microchips,
             }
         )
+        if quote is not None:
+            # The audit trail: every fee recorded under the movement's own
+            # key, naming who paid, how much moved, which leg, and where the
+            # cut went.
+            self.fee_rows.append(
+                {
+                    "charge_key": charge_key,
+                    "principal_id": from_principal_id,
+                    "to_principal_id": to_principal_id,
+                    "amount_microchips": amount_microchips,
+                    "leg": quote.leg.value,
+                    "tier": leg_tier(quote.leg).value,
+                    "fee_sats": fee,
+                    "collector_principal_id": quote.collector_principal_id,
+                }
+            )
         if charge_key is not None:
             self.by_key[charge_key] = receipt
         return dict(receipt)

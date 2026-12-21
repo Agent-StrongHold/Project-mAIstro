@@ -85,6 +85,18 @@ admission or graph execution — the spine stays commercial-free
 (ADR-120826-2711); the pre-admission commercial gate that refuses a
 zero-balance principal lives at the commercial boundary, outside the spine.
 
+**The platform fee rides the movement (#3087).** A `transfer` names its
+`fee_leg`; an adapter configured with a platform fee policy
+(`maistro.protocols.conductor_fee.PlatformFeePolicy`) takes the conductor's
+cut inside the same atomic movement, under the transfer's own `charge_key`:
+sender -amount, receiver +(amount - fee), collector +fee. So the fee inherits
+the transfer's idempotency (a replayed key credits nothing again) and its
+atomicity (a refused transfer records no fee) rather than re-deriving either
+beside it. `charge_usage` moves no balance and so carries no fee. The engine
+owns the classification (`wallet_transfer_leg`) and the tariff arithmetic;
+the adapter owns the policy's configuration and the money
+(ADR-120826-2711), exactly as for every other operation here.
+
 The state types and the shared validation guards live in
 `maistro.types.wallet` — a leaf module that imports nothing else in this
 tree, so the money vocabulary stays importable from anywhere without
@@ -106,6 +118,7 @@ from maistro.types.wallet import (
 )
 
 if TYPE_CHECKING:
+    from maistro.protocols.conductor_fee import FeeLeg
     from maistro.types.wallet import PrincipalBalance
 
 
@@ -178,6 +191,7 @@ class CoinLedger(Protocol):
         to_principal_id: str,
         amount_microchips: int,
         charge_key: str | None,
+        fee_leg: FeeLeg | None = None,
     ) -> dict[str, Any]:
         """Move microchips between two existing principals, atomically.
 
@@ -188,16 +202,31 @@ class CoinLedger(Protocol):
         dedupable — move the money unconditionally, whatever the caller
         retried (same safe direction as `charge_usage`).
 
+        `fee_leg` — which leg of value movement this transfer is, for an
+        adapter that applies a platform fee policy (#3087): the cut is taken
+        inside this movement, credited to the policy's collector, under the
+        same `charge_key`. `None` asks the adapter to classify by allocation
+        hierarchy (`maistro.protocols.conductor_fee.wallet_transfer_leg`: up
+        the chain consolidates, down it funds); a lateral movement must name
+        its leg, because its two possibilities — an inbound earning (free)
+        and an external spend (larger) — price oppositely, and an adapter
+        with a policy refuses one it cannot classify (`ValueError`). An
+        adapter with no policy ignores the leg and moves the full amount.
+
         The movement is atomic: a transfer that cannot complete — unknown
         endpoint (`KeyError`), insufficient balance, a malformed request
-        (`ValueError`, via `maistro.types.wallet.require_transfer_shape`) —
-        leaves both principals exactly as it found them. Balances never go
-        negative; the total across the ledger is conserved by every accepted
-        movement.
+        (`ValueError`, via `maistro.types.wallet.require_transfer_shape`), an
+        unpayable fee (`FeeExceedsAmount`) — leaves every principal,
+        collector included, exactly as it found them. Balances never go
+        negative; across sender, receiver and collector the ledger conserves
+        microchips by every accepted movement.
 
         Returns a mapping with at least `transferred_microchips` (int),
         `from_balance_after_microchips` (int) and `to_balance_after_microchips`
-        (int).
+        (int). When a fee was taken it also carries `fee_sats` (int),
+        `fee_leg`, `fee_tier`, `net_to_receiver_microchips` (int) and
+        `collector_principal_id` (str); an adapter with no policy reports
+        `fee_sats` 0.
         """
         ...
 
@@ -256,12 +285,19 @@ class PrincipalWallet:
         return await self._ledger.get_balance(self._principal_id)
 
     async def transfer(
-        self, to_principal_id: str, amount_microchips: int, *, charge_key: str | None
+        self,
+        to_principal_id: str,
+        amount_microchips: int,
+        *,
+        charge_key: str | None,
+        fee_leg: FeeLeg | None = None,
     ) -> dict[str, Any]:
         """Send microchips from this wallet's principal to another.
 
         Returns the ledger's receipt; a repeated `charge_key` replays the
-        original receipt and moves nothing more.
+        original receipt and moves nothing more. `fee_leg` names the leg a
+        platform fee policy prices (#3087) — passed through, since which
+        movement this is belongs to the principal making it.
         """
         require_transfer_shape(self._principal_id, to_principal_id, amount_microchips)
         return await self._ledger.transfer(
@@ -269,6 +305,7 @@ class PrincipalWallet:
             to_principal_id=to_principal_id,
             amount_microchips=amount_microchips,
             charge_key=charge_key,
+            fee_leg=fee_leg,
         )
 
     async def allocate(self, allocation: WalletAllocation) -> PrincipalBalance:

@@ -86,6 +86,63 @@ contract is ported.
 - `fee-never-negative-net` — a transfer whose fee plus pass-through would
   exceed the amount is refused (`FeeExceedsAmount`) with nothing recorded;
   the receiver never settles negative.
+
+## The platform fee (#3087)
+
+Epic #2889's last slice makes the cut a *platform* concern: one configurable
+policy — basis-point rates per tier, a per-transfer floor and ceiling, and the
+collector principal — applied to every wallet operation, its revenue
+accumulating in the system conductor wallet, an operator able to read that
+revenue and withdraw it to cold storage under an admin signature. The owner's
+tier table above is kept whole (``PlatformFeePolicy`` configures a
+``ConductorFeeSchedule``, it does not replace it): "applied to all wallet
+operations" means every operation is *classified* and priced by the policy —
+and the in legs still price at zero, so funding a chain is never taxed
+whatever floor the policy carries. The unit is reconciled the same way: a
+basis point is 100 ppm (``basis_points_to_ppm``), so "1%" is one number in
+both vocabularies.
+
+Where the cut moves. The fee rides the money movement itself, not a second
+call beside it: a ``CoinLedger.transfer`` names its ``fee_leg``, and the
+adapter — which holds the configured policy — debits the sender the amount,
+credits the receiver the amount minus the fee, and credits the collector the
+fee, in one atomic movement under the transfer's own ``charge_key``. That is
+"atomic with the operation, same key scope" made literal: a replayed key
+replays the fee (nothing moves again), a refused transfer records no fee, and
+the three-way split conserves microchips. ``wallet_transfer_leg`` is the
+engine-owned classification of a transfer by allocation hierarchy (up the
+chain consolidates, down it funds); a lateral movement has no hierarchy to
+read and must name its leg, because the two lateral possibilities — an
+inbound earning, free, and an external spend, larger — price oppositely.
+``PlatformFeeLedger`` declares the revenue half: the system wallet as a typed
+principal, the revenue report, and the withdrawal that only an admin may
+sign. A withdrawal is a treasury move, not a fee leg — the platform does not
+tax its own funds out to cold storage.
+
+The engine still owns no money here (ADR-120826-2711): the policy and the
+quote are pure tariff arithmetic for pre-commit pricing, the protocol is a
+seam, and every implementation is a commercial adapter. ``charge_usage`` is
+billing evidence that moves no balance (`maistro.protocols.coins`), so it
+carries no fee until the charge path names a funded principal (epic slice 3)
+— at which point a Run's provider spend is the ``PROVIDER_SPEND`` leg the
+owner's table already prices. The executable rules live in
+`packages/maistro-core/tests/protocols/test_platform_fee.py`, named:
+
+- `fee-atomic-with-operation` — the cut moves with the transfer under its
+  `charge_key`: a replay credits nothing again, a refused transfer records
+  no fee, and sender / receiver / collector split the amount exactly.
+- `fees-accumulate-in-system-wallet` — the collector's `CoinLedger` balance
+  is the system wallet (a root under the platform cap) and equals the sum of
+  every fee recorded.
+- `in-legs-stay-free-under-platform-policy` — floors and ceilings never tax
+  an allocation-direction transfer; it nets exactly its amount.
+- `policy-prices-every-priced-leg` — up and out legs price at their own
+  configured tiers through the policy, not one flat rate.
+- `revenue-reconciles-with-fee-rows` — `platform_revenue` totals equal the
+  fee rows and the collector's balance.
+- `withdrawal-requires-admin` — without a verified admin signature nothing
+  moves; with one the wallet is debited exactly the amount, idempotently,
+  and no fee row is written (a treasury move is not a fee leg).
 """
 
 from __future__ import annotations
@@ -94,7 +151,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from maistro.types.wallet import (
+    SYSTEM_CONDUCTOR_PRINCIPAL_ID,
+    AdminAuthorization,
+    SystemWallet,
+    require_principal_id,
+)
+
+if TYPE_CHECKING:
+    from maistro.types.wallet import PrincipalBalance
 
 __all__ = [
     "LEG_TIERS",
@@ -102,15 +169,25 @@ __all__ = [
     "ConductorFeeSchedule",
     "FeeExceedsAmount",
     "FeeLeg",
+    "FeeQuote",
     "FeeTier",
     "FeeTierRate",
+    "PlatformFeeLedger",
+    "PlatformFeePolicy",
+    "basis_points_to_ppm",
     "leg_tier",
     "price_with_outbound_fee",
+    "wallet_transfer_leg",
 ]
 
 #: Parts-per-million denominator: `ppm` is parts of the amount per million,
 #: so 10_000 ppm is 1% and 1_000_000 ppm is the whole amount.
 PPM_DENOMINATOR = 1_000_000
+
+#: One basis point is one hundredth of a percent: 100 ppm. The operator's
+#: tariff vocabulary ("100 bps") and the contract's ("10_000 ppm") name the
+#: same cut, and this is the only place the two meet.
+BASIS_POINT_PPM = 100
 
 
 class FeeTier(StrEnum):
@@ -386,5 +463,251 @@ class ConductorFeeLedger(Protocol):
         the cut into channel liquidity, #2888), `schedule_version`,
         `fee_key`, and `request_id`. A transfer whose fee plus pass-through
         exceeds `amount_sats` raises `FeeExceedsAmount` with nothing recorded.
+        """
+        ...
+
+
+def basis_points_to_ppm(basis_points: int) -> int:
+    """The contract's ppm for an operator's basis points (1 bp = 100 ppm).
+
+    The one conversion between the two tariff vocabularies, so a policy
+    quoted in bps and a schedule advertised in ppm can never disagree about
+    what "1%" means. Negative rates are refused here as they are at
+    `FeeTierRate`.
+    """
+    if type(basis_points) is not int or basis_points < 0:
+        raise ValueError("basis_points must be a nonnegative integer")
+    return basis_points * BASIS_POINT_PPM
+
+
+@dataclass(frozen=True)
+class FeeQuote:
+    """What one fee-priced movement will cost, computed before it happens.
+
+    Pre-commit pricing (`rates-advertised-before-commit`): the quote names
+    the leg and its tier, the gross amount, the cut, what the receiver nets,
+    the collector the cut lands in, and the schedule version that priced it —
+    so an agent decides with the same arithmetic the settlement will apply.
+    `payable` is the receiver's guarantee in advance: a cut larger than what
+    moves is refused, never settled as a negative.
+    """
+
+    leg: FeeLeg
+    amount_sats: int
+    fee_sats: int
+    net_to_receiver_sats: int  # noqa: V107 - quote field read by pricing consumers, conformed in tests/protocols
+    collector_principal_id: str
+    schedule_version: str  # noqa: V107 - quote field read by pricing consumers, conformed in tests/protocols
+
+    @property
+    def tier(self) -> FeeTier:
+        """The tier that priced this leg (#2893's tier table)."""
+        return leg_tier(self.leg)
+
+    @property  # noqa: V106 - quote predicate read by adapters before they move money, conformed in tests/protocols
+    def payable(self) -> bool:
+        """True when the cut fits inside the amount, so the receiver nets
+        `>= 0` and the movement can settle (`fee-never-negative-net`)."""
+        return 0 <= self.fee_sats <= self.amount_sats
+
+
+def wallet_transfer_leg(sender: PrincipalBalance, receiver: PrincipalBalance) -> FeeLeg | None:
+    """The leg a wallet transfer prices at, read off the allocation hierarchy.
+
+    The engine-owned classification of a `CoinLedger.transfer`, so every
+    surface and every adapter classifies the same movement the same way:
+    value moving **up** the chain — to the sender's allocation parent — is
+    `CONSOLIDATION` (mild); value moving **down** — to a principal the sender
+    allocated — is `ALLOCATION` (free). A lateral movement has no hierarchy
+    to read, and its two possibilities price oppositely (an inbound earning
+    is free, an external spend is larger), so the ledger must not guess:
+    the caller names the leg. The system wallet, a root, has no parent and
+    allocates no children, so nothing it sends is classifiable here — which
+    is why withdrawing platform revenue is a treasury move of its own, not a
+    fee-priced transfer.
+    """
+    if (
+        sender.allocation_parent_id is not None
+        and receiver.principal_id == sender.allocation_parent_id
+    ):
+        return FeeLeg.CONSOLIDATION
+    if (
+        receiver.allocation_parent_id is not None
+        and sender.principal_id == receiver.allocation_parent_id
+    ):
+        return FeeLeg.ALLOCATION
+    return None
+
+
+@dataclass(frozen=True)
+class PlatformFeePolicy:
+    """One platform's fee policy: per-tier rates, a floor, a ceiling, a collector (#3087).
+
+    Configures the owner's three-tier schedule rather than replacing it — the
+    tier table is policy, the rates are the conductor's. `min_fee_sats` and
+    `max_fee_sats` clamp the cut on every leg the schedule prices: a floor
+    keeps dust transfers from riding the rails for free, a ceiling keeps a
+    large settlement from being priced out of settling. The in legs are
+    outside the clamps by construction: funding a chain nets exactly its
+    amount whatever the floor says, because "free in" is the owner's rule
+    and a minimum fee is not a license to revisit it. A floor that exceeds a
+    small transfer does not shrink the transfer — it makes the quote
+    unpayable, and an unpayable movement is refused with nothing recorded.
+
+    `from_basis_points` is the operator's way in ("1% up, 2% out, 10 sat
+    floor"); the arithmetic is the schedule's, so the quote and the
+    settlement can never disagree.
+    """
+
+    collector_principal_id: str = SYSTEM_CONDUCTOR_PRINCIPAL_ID
+    schedule: ConductorFeeSchedule = ConductorFeeSchedule()
+    min_fee_sats: int = 0
+    max_fee_sats: int | None = None
+
+    def __post_init__(self) -> None:
+        require_principal_id(self.collector_principal_id, "collector_principal_id")
+        if type(self.min_fee_sats) is not int or self.min_fee_sats < 0:
+            raise ValueError("min_fee_sats must be a nonnegative integer")
+        if self.max_fee_sats is not None and (
+            type(self.max_fee_sats) is not int or self.max_fee_sats < 0
+        ):
+            raise ValueError("max_fee_sats must be None or a nonnegative integer")
+        if self.max_fee_sats is not None and self.max_fee_sats < self.min_fee_sats:
+            raise ValueError(
+                f"max_fee_sats ({self.max_fee_sats}) must not be below "
+                f"min_fee_sats ({self.min_fee_sats})"
+            )
+
+    @classmethod  # noqa: V105 - operator-facing tariff constructor, exercised in tests/protocols
+    def from_basis_points(
+        cls,
+        *,
+        up_bps: int,
+        out_bps: int,
+        min_fee_sats: int = 0,
+        max_fee_sats: int | None = None,
+        collector_principal_id: str = SYSTEM_CONDUCTOR_PRINCIPAL_ID,
+        version: str = "conductor-fee-1",
+    ) -> PlatformFeePolicy:
+        """A policy quoted in basis points: the up and out tiers' rates, the
+        floor and ceiling, the collector. The in tier is zero by contract.
+        """
+        return cls(
+            collector_principal_id=collector_principal_id,
+            schedule=ConductorFeeSchedule(
+                up_tier=FeeTierRate(ppm=basis_points_to_ppm(up_bps)),
+                out_tier=FeeTierRate(ppm=basis_points_to_ppm(out_bps)),
+                version=version,
+            ),
+            min_fee_sats=min_fee_sats,
+            max_fee_sats=max_fee_sats,
+        )
+
+    def fee_for_leg(  # noqa: V105 - tariff API, conformed in tests/protocols
+        self, leg: FeeLeg, amount_sats: int, fee_basis_sats: int | None = None
+    ) -> int:
+        """The policy's cut on one movement over a named leg, clamped.
+
+        The schedule prices the leg; the floor and ceiling then bound the
+        result — except on the in legs, which the owner priced at zero and
+        the clamps do not touch.
+        """
+        fee = self.schedule.fee_for_leg(leg, amount_sats, fee_basis_sats)
+        if leg_tier(leg) is FeeTier.IN:
+            return fee
+        fee = max(fee, self.min_fee_sats)
+        if self.max_fee_sats is not None:
+            fee = min(fee, self.max_fee_sats)
+        return fee
+
+    def quote(  # noqa: V105 - tariff API, conformed in tests/protocols
+        self, leg: FeeLeg, amount_sats: int, fee_basis_sats: int | None = None
+    ) -> FeeQuote:
+        """Pre-commit pricing of one movement: the cut, the net, the collector."""
+        fee = self.fee_for_leg(leg, amount_sats, fee_basis_sats)
+        return FeeQuote(
+            leg=leg,
+            amount_sats=amount_sats,
+            fee_sats=fee,
+            net_to_receiver_sats=amount_sats - fee,
+            collector_principal_id=self.collector_principal_id,
+            schedule_version=self.schedule.version,
+        )
+
+    def advertisement(self) -> dict[str, Any]:
+        """The node-info payload of the schedule plus the policy around it —
+        the floor, the ceiling and the collector an agent will credit."""
+        return {
+            **self.schedule.advertisement(),
+            "min_fee_sats": self.min_fee_sats,
+            "max_fee_sats": self.max_fee_sats,
+            "collector_principal_id": self.collector_principal_id,
+        }
+
+
+@runtime_checkable
+class PlatformFeeLedger(Protocol):
+    """The revenue half of the conductor fee contract: the system wallet (#3087).
+
+    The cut itself rides the money movement — a `CoinLedger.transfer` under
+    its own `charge_key`, with the adapter applying its configured
+    `PlatformFeePolicy`. This seam declares what an operator can do about
+    the revenue once it has accumulated: read the system wallet as a typed
+    principal, report the revenue, and withdraw it to cold storage under an
+    admin signature. One commercial ledger implements both seams
+    (ADR-120826-2711 decision 1): the collector named here is a `CoinLedger`
+    principal whose balance the fee rows sum to exactly. Receipts are
+    mappings, as across the fee contract; the keys named in each docstring
+    are the minimum.
+    """
+
+    async def system_wallet(self) -> SystemWallet:  # noqa: V105 - port member: implemented by adapters, conformed in tests/protocols
+        """The system conductor wallet as the ledger currently holds it.
+
+        The typed reading of the collector principal's `CoinLedger` row: a
+        chain root under the platform-operations cap ref, so what an operator
+        reads as platform revenue can never be a row on some user's chain.
+        """
+        ...
+
+    async def platform_revenue(self) -> dict[str, Any]:  # noqa: V105 - port member: implemented by adapters, conformed in tests/protocols
+        """Platform revenue to date, reconciled against the fee rows.
+
+        Returns a mapping with at least `collector_principal_id`,
+        `total_fee_sats` (the sum of every recorded cut), `fee_count`,
+        `by_tier` (the cut per `FeeTier` value), `balance_microchips` (the
+        collector's current `CoinLedger` balance — revenue less withdrawals),
+        `withdrawn_microchips` (what withdrawals have moved to cold storage),
+        and `schedule_version`. Reporting moves nothing.
+        """
+        ...
+
+    async def withdraw_platform_revenue(  # noqa: V105 - port member: implemented by adapters, conformed in tests/protocols
+        self,
+        *,
+        amount_microchips: int,
+        to_principal_id: str,
+        withdrawal_key: str | None = None,  # noqa: V107 - contract idempotency field, server-controlled (ADR-120826-2711 decision 6)
+        admin_authorization: AdminAuthorization,  # noqa: V107 - contract field: the admin signature the adapter verifies (withdrawal-requires-admin)
+    ) -> dict[str, Any]:
+        """Move platform revenue out of the system wallet to cold storage.
+
+        An admin act: the adapter verifies `admin_authorization` against its
+        operator registry and refuses (`PermissionError`) without a valid
+        one, moving nothing. `amount_microchips` is exact and positive, and
+        may not exceed the wallet's balance (`ValueError`, nothing moved).
+        `to_principal_id` names the cold wallet on the withdrawal row; value
+        leaves the ledger, so no principal is credited — the ledger total
+        drops by exactly the amount. `withdrawal_key` is the server-generated
+        idempotency identity of the withdrawal: a repeated key returns the
+        original receipt and moves nothing more; `None` records
+        unconditionally, the safe direction. A withdrawal is a treasury move,
+        not a fee leg: it writes no fee row and is never taxed by the
+        policy it carries revenue from.
+
+        Returns a receipt with at least `withdrawn_microchips`,
+        `system_wallet_balance_after_microchips`, `to_principal_id`,
+        `collector_principal_id`, `authorized_by` (the admin principal — never
+        the signature), and `withdrawal_key`.
         """
         ...
