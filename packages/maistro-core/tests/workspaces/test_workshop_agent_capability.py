@@ -51,6 +51,9 @@ NOW = 2_000_000_000
 EXP = NOW + 3600
 
 
+pytestmark = [pytest.mark.contract("behavioral")]
+
+
 def _hex(key: SigningKey | VerifyKey | bytes) -> str:
     raw = bytes(key)
     return raw.hex()

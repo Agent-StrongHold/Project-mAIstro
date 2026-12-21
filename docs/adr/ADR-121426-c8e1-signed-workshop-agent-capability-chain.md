@@ -16,9 +16,9 @@ history:
 substrate:
   - maistro-engine#ADR-081226-6b46
   - maistro-engine#ADR-104
-  - maistro-engine#ADR-121426-1c9d
 implements: []
-related: []
+related:
+  - maistro-engine#ADR-121426-1c9d
 supersedes: []
 blocks: []
 blocked-by: []
