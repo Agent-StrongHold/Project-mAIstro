@@ -25,13 +25,14 @@ from maistro.persistence.learning_contract import (
     LEARNING_GENERATED_FIELDS,
     LEARNING_PERSISTED_FIELDS,
 )
-from maistro.persistence.learning_scope import learning_scope_predicate
+from maistro.persistence.learning_scope import learning_in_context, learning_scope_predicate
 from maistro.sqlite_schema import serialized_schema_upgrade
 from maistro.types.memory import (
     DEFAULT_LEARNING_CONFIDENCE,
     EPISTEMIC_BONUS,
     EpistemicType,
     Learning,
+    LearningContext,
     LearningStage,
     MemoryScope,
 )
@@ -432,6 +433,7 @@ class SqliteLearningStore:
         team_id: str | None = None,
         org_id: str = "",
         max_results: int = 10,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
         """Find relevant learnings by keyword match within the requested scope.
 
@@ -441,8 +443,10 @@ class SqliteLearningStore:
         before keyword scoring. This matters because a learning is an
         instruction interpolated into the agent's *system* prompt, not a datum.
 
-        The predicate is shared with `InMemoryLearningStore`; keeping one
-        visibility rule prevents the backends from drifting again.
+        The scope predicate is shared with `InMemoryLearningStore`; the
+        applicability/`avoid_in` predicate applied to `context` is shared with
+        every other backend (#2937), so a row the context excludes is never
+        scored here either.
         """
         scope_sql, scope_params = learning_scope_predicate(
             org_id=org_id,
@@ -460,13 +464,16 @@ class SqliteLearningStore:
         scored: list[tuple[float, Learning]] = []
         for raw in rows:
             row = dict(zip(columns, raw, strict=True))
+            learning = _row_to_learning(row)
+            if context is not None and not learning_in_context(learning, context=context):
+                continue
             keys: list[str] = json.loads(row["trigger_keys"])
             score: float = sum(1 for k in keys if k.lower() in text_lower)
             if score > 0:
                 # Same tie-break as the in-memory twin: the epistemic bonus
                 # reorders keyword ties, never overrides relevance (M4-B3).
-                score += EPISTEMIC_BONUS.get(_row_to_learning(row).epistemic_type, 0.0)
-                scored.append((score, _row_to_learning(row)))
+                score += EPISTEMIC_BONUS.get(learning.epistemic_type, 0.0)
+                scored.append((score, learning))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return [lr for _, lr in scored[:max_results]]
@@ -689,8 +696,14 @@ class SqliteLearningStore:
         team_id: str | None = None,
         user_id: str | None = None,
         agent_id: str | None = None,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
-        """Get promoted learnings within the requested scope."""
+        """Get promoted learnings within the requested scope.
+
+        ``context`` applies the shared applicability/`avoid_in` predicate
+        (#2937) after the fetch: a promoted row whose own metadata excludes
+        this context is not served to the prompt boundary.
+        """
         scope_sql, scope_params = learning_scope_predicate(
             org_id=org_id,
             team_id=team_id,
@@ -706,7 +719,10 @@ class SqliteLearningStore:
         cursor = await self._conn.execute(query, params)
         columns = [d[0] for d in cursor.description]
         rows = await cursor.fetchall()
-        return [_row_to_learning(dict(zip(columns, r, strict=True))) for r in rows]
+        learnings = [_row_to_learning(dict(zip(columns, r, strict=True))) for r in rows]
+        if context is not None:
+            learnings = [lr for lr in learnings if learning_in_context(lr, context=context)]
+        return learnings
 
     async def list_all(self, org_id: str = "", limit: int = 200) -> list[Learning]:
         """List all learnings (admin endpoint)."""

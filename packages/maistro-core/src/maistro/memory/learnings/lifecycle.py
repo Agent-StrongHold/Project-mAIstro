@@ -44,6 +44,7 @@ from maistro.types.memory import (
     LEARNING_STAGE_ORDER,
     VALIDATED_CONFIDENCE_FLOOR,
     EpistemicType,
+    LearningContext,
     LearningStage,
 )
 
@@ -895,6 +896,7 @@ class InMemoryLearningLifecycle:
         team_id: str | None = None,
         org_id: str = "",
         max_results: int = 10,
+        context: LearningContext | None = None,
     ) -> LearningRetrieval:
         """Relevant active learnings re-ranked by lifecycle confidence, plus their conflicts.
 
@@ -902,6 +904,10 @@ class InMemoryLearningLifecycle:
         about the query — and confidence breaks ties and orders equal scores,
         so a reinforced lesson outranks a decayed one that mentions the same
         trigger word (ADR-080 part D applied to learnings).
+
+        ``context`` is forwarded: the wrapped store applies the shared
+        applicability/`avoid_in` predicate (#2937) before the re-rank, so an
+        excluded row is neither returned nor ranked.
         """
         matched = await self._store.find_relevant(
             user_text,
@@ -910,6 +916,7 @@ class InMemoryLearningLifecycle:
             team_id=team_id,
             org_id=org_id,
             max_results=max_results,
+            context=context,
         )
         # Stable sort: the store's keyword score stays the primary key and
         # confidence only orders among equally relevant learnings.

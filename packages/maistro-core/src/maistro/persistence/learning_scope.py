@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from maistro.types.memory import LearningContext
+
 #: The one optional axis whose empty value widens a read rather than matching
 #: nothing. A learning with no ``agent_id`` is the org-wide shared pool every
 #: agent-scoped read still sees — the convention both SQL twins shipped with
@@ -53,6 +55,70 @@ def matches_learning_scope(
     return True
 
 
+def learning_in_context(learning: object, *, context: LearningContext) -> bool:
+    """Apply the applicability and ``avoid_in`` a learning declares (#2937).
+
+    The one shared predicate for every backend's ``find_relevant`` and
+    ``get_promoted``: the stores must not drift on when a declared row is
+    injectable, exactly as ``matches_learning_scope`` keeps them from drifting
+    on scope. A learning is an instruction interpolated into the agent's
+    *system* prompt, so a row whose own metadata says "not here" must never
+    reach that prompt through any backend.
+
+    Rules:
+
+    - ``avoid_in`` — a context the claim must not be applied in. An entry
+      matching the current task type or one of the current tools (exact,
+      case-insensitive) excludes the row entirely; exclusion is the point of
+      the field, not a ranking hint.
+    - ``applicability`` — axes where the correction applies, e.g.
+      ``{"task_types": ["deploy"], "tools": ["bash"]}``. A row with declared
+      applicability is injectable only when at least one declared
+      (axis, value) pair matches the context; a row whose declared axes match
+      nothing the caller supplies is not injected. ``task_types`` matches the
+      task type, ``tools`` matches the tool names. A declared axis the
+      predicate cannot evaluate (anything outside those two) matches nothing,
+      because guessing a match for an unverifiable constraint is how a
+      scoped row leaks out of scope.
+
+    A context with no values at all is "unknown": neither rule has anything
+    to match against, so the row's fate is left to the caller (the pre-M4B
+    behaviour). This is what keeps context-free callers — the promoter's
+    candidate enumeration, admin reads — from silently losing declared rows,
+    while the prompt boundary, which always holds the agent's real context,
+    gets the enforcement.
+    """
+    if not context.has_any_value():
+        return True
+
+    task_type = context.task_type.strip().casefold()
+    tools = {tool.strip().casefold() for tool in context.tools if tool.strip()}
+
+    avoid_in = [entry for entry in getattr(learning, "avoid_in", ()) if entry]
+    for entry in avoid_in:
+        normalized = entry.strip().casefold()
+        if not normalized:
+            continue
+        if normalized == task_type or normalized in tools:
+            return False
+
+    applicability = getattr(learning, "applicability", None) or {}
+    if not any(values for values in applicability.values()):
+        return True
+
+    for axis, values in applicability.items():
+        if not values:
+            continue
+        axis_context = (task_type,) if axis == "task_types" else tools if axis == "tools" else ()
+        if not axis_context:
+            # A declared axis the caller supplied no values for: it cannot be
+            # satisfied by this context, so it matches nothing.
+            continue
+        if any(value.strip().casefold() in axis_context for value in values if value):
+            return True
+    return False
+
+
 def learning_scope_predicate(
     *,
     org_id: str,
@@ -80,4 +146,9 @@ def learning_scope_predicate(
     return " AND ".join(clauses), params
 
 
-__all__ = ["AGENT_EMPTY_WIDENS", "learning_scope_predicate", "matches_learning_scope"]
+__all__ = [
+    "AGENT_EMPTY_WIDENS",
+    "learning_in_context",
+    "learning_scope_predicate",
+    "matches_learning_scope",
+]

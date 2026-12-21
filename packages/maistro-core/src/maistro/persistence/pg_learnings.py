@@ -27,12 +27,13 @@ from maistro.persistence.learning_contract import (
     LEARNING_GENERATED_FIELDS,
     LEARNING_PERSISTED_FIELDS,
 )
-from maistro.persistence.learning_scope import learning_scope_predicate
+from maistro.persistence.learning_scope import learning_in_context, learning_scope_predicate
 from maistro.types.memory import (
     DEFAULT_LEARNING_CONFIDENCE,
     EPISTEMIC_BONUS,
     EpistemicType,
     Learning,
+    LearningContext,
     LearningStage,
     MemoryScope,
 )
@@ -550,6 +551,7 @@ class PgLearningStore:
         team_id: str | None = None,
         org_id: str = "",
         max_results: int = 10,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
         """Find relevant learnings by keyword match within the requested scope.
 
@@ -558,6 +560,10 @@ class PgLearningStore:
         predicates run in PostgreSQL before keyword scoring: these results are
         interpolated into the agent's system prompt, so scope filtering is an
         authorization boundary rather than a presentation filter.
+
+        ``context`` applies the shared applicability/`avoid_in` predicate
+        (#2937) alongside the scope predicate, so a row the context excludes
+        is never scored here either.
         """
         scope_sql, scope_params = learning_scope_predicate(
             org_id=org_id,
@@ -575,6 +581,9 @@ class PgLearningStore:
         text_lower = user_text.lower()
         scored: list[tuple[float, Learning]] = []
         for row in rows:
+            learning = _row_to_learning(row)
+            if context is not None and not learning_in_context(learning, context=context):
+                continue
             # `_load_keys`, not the raw column. asyncpg hands JSONB back as
             # text, so iterating it scored one *character* at a time: a
             # learning keyed ["timeout"] matched the query "cat" on the shared
@@ -587,8 +596,8 @@ class PgLearningStore:
             if score > 0:
                 # Same tie-break as the in-memory twin: the epistemic bonus
                 # reorders keyword ties, never overrides relevance (M4-B3).
-                score += EPISTEMIC_BONUS.get(_row_to_learning(row).epistemic_type, 0.0)
-                scored.append((score, _row_to_learning(row)))
+                score += EPISTEMIC_BONUS.get(learning.epistemic_type, 0.0)
+                scored.append((score, learning))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return [lr for _, lr in scored[:max_results]]
@@ -823,8 +832,14 @@ class PgLearningStore:
         team_id: str | None = None,
         user_id: str | None = None,
         agent_id: str | None = None,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
-        """Get promoted learnings within the requested scope."""
+        """Get promoted learnings within the requested scope.
+
+        ``context`` applies the shared applicability/`avoid_in` predicate
+        (#2937) after the fetch: a promoted row whose own metadata excludes
+        this context is not served to the prompt boundary.
+        """
         scope_sql, scope_params = learning_scope_predicate(
             org_id=org_id,
             team_id=team_id,
@@ -839,7 +854,10 @@ class PgLearningStore:
             params.append(task_type)
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(query, *params)
-            return [_row_to_learning(r) for r in rows]
+            learnings = [_row_to_learning(r) for r in rows]
+        if context is not None:
+            learnings = [lr for lr in learnings if learning_in_context(lr, context=context)]
+        return learnings
 
     async def list_all(self, org_id: str = "", limit: int = 200) -> list[Learning]:
         """List all learnings (admin endpoint)."""
