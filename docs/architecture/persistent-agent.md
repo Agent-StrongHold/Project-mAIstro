@@ -127,3 +127,145 @@ operations the UI calls**, never a parallel privileged API:
 5. RPC-over-WS channel + server wiring (capability surface passthrough).
 6. Workshop frontend from scratch: conversation surface + goal/todo/graph/
    approval/audit views reading the same entities.
+
+---
+
+## 8. Amendments (2026-12-21) — adopting the cutover critique
+
+An architectural review (E1 design evidence, against revision a88a4a607a) found this
+specification underspecified for a durable, autonomous, multi-tenant agentic environment,
+and found the existing Workspace Cutover Plan carries stronger safeguards than this doc
+bound in. All findings are adopted. The direction stands; the contracts below are now
+normative.
+
+### 8.1 Identity and lifecycle (CUT-01/02)
+
+- **AgentSession is not the agent.** A persistent agent is a stable, durable identity with
+  configuration; conversations, reconciliation state, execution leases, and delegated
+  authority have independent lifecycles (years / minutes / seconds / expiry-bound). Reuse
+  canonical entities wherever they exist; introduce no parallel state authority.
+- **The agent is an event-driven durable reconciler**, not a poller: wake events, durable
+  checkpoints, lease ownership with fencing tokens, deduplication, fair scheduling across
+  concurrent conversations, cancellation, restart recovery, and backpressure are explicit
+  contracts. Periodic sweeps are the recovery path, not the primary work source. Dozens of
+  pods must never produce duplicate decisions or duplicate graph executions.
+
+### 8.2 Authority (CUT-03/04)
+
+- **Bounded delegation, not impersonation.** The agent holds a distinct attributable actor
+  identity operating under bounded, revocable delegation from the user (capability scope,
+  project scope, budget, expiration) — building on the #2882 delegable-principal work.
+  Every authorized invocation records both the authority owner and the executing actor:
+  "Blake did it" vs "Blake's agent did it" vs "a subordinate agent did it under delegated
+  authority" must be distinguishable forever.
+- **UI confirmation parity is the floor, not the policy.** Autonomy adds cumulative-impact
+  policy: frequency, budget, reversibility, confidence, and delegated-scope checks. One
+  deliberate UI action must not license an autonomous loop sending thousands of emails.
+
+### 8.3 State ownership — authority matrix (CUT-05)
+
+The persistent agent makes strategic decisions and submits commands; it never independently
+settles lifecycle state owned by a canonical service.
+
+| Resource | Authoritative owner |
+|---|---|
+| Goal lifecycle | Existing canonical goal service |
+| Goal strategy | Persistent agent |
+| Task lifecycle | Canonical task service |
+| Graph definitions | Graph repository |
+| Graph changes | Proposal pipeline |
+| Run lifecycle | Durable execution runtime |
+| External effects | Capability invocation runtime |
+| Agent decisions | Durable agent decision state |
+| Learning promotion | Governed evaluation and promotion pipeline |
+| Workspace layout | Composition service |
+
+### 8.4 Atomic decision→execution (CUT-07)
+
+AgentAction records the **decision** and its causal link to canonical execution evidence —
+never a competing record of whether an external effect occurred. Sequence: persist decision
++ stable command identity → authorize/admit through the canonical service → execute through
+the canonical Run/Invocation lifecycle → record durable outcome + correlation ids →
+reconcile the decision from authoritative evidence. Retries recover the same logical
+operation; a crash between "email sent" and "audit written" must not duplicate the email.
+
+### 8.5 Effect-safe iteration (CUT-06/12)
+
+Graph iteration requires execution modes; re-executing a candidate is only legal for graphs
+whose effects are pure:
+
+| Mode | Behavior |
+|---|---|
+| Replay | reuse recorded observations/outputs |
+| Simulation | substitute modeled external effects |
+| Sandbox | isolated providers/resources |
+| Shadow | observe real inputs, commit no external writes |
+| Canary | bounded, governed production effects |
+| Production | fully authorized execution |
+
+Evolve and RSI consume the same effect-containment and evaluation contracts; no system
+invents its own safety mechanism. Promotion is multi-objective (goal achievement, quality,
+reliability, cost, latency, policy compliance, human-correction frequency, statistical
+confidence, regression against prior successes) orchestrated through the governed
+promotion pipeline — never a single fitness score.
+
+### 8.6 Transport-independent operation contracts (CUT-08)
+
+The authoritative abstraction is a typed operation contract (validation, authorization,
+idempotency, versioning) with transport adapters (WS, HTTP, in-process, governed
+interfaces). WebSocket is one adapter, and must define reconnection, event replay, cursor
+persistence, ordering, backpressure, session expiry, dedup, and protocol compatibility.
+Generated typed clients and schema enforcement carry over from the cutover plan. A
+disconnected browser never interrupts autonomous work.
+
+### 8.7 Workshop is a composition runtime (CUT-09)
+
+Projects are the primary navigation surfaces; capabilities are composable modules, widgets,
+and tools (per the accepted Project-first Workspace Composition ADR). The graph editor,
+approvals, goals, audit, and memory are registered contributions — not a fixed collection
+of subsystem pages. The runtime renders any project pattern without a dedicated page.
+
+### 8.8 Learning, economics, migration (CUT-11/13/10)
+
+- Learning is contextual (user × workspace × project × goal × task × capability ×
+  execution conditions), provenance-backed, reversible, confidence-weighted. Learned
+  preference is never permission. Silence is not satisfaction.
+- The agent is economically rational: per-goal/project budgets, quota-aware model routing,
+  expected-value-of-further-work, exploration vs exploitation, diminishing returns,
+  spending limits — reusing existing routing/quota machinery.
+- This is a cutover, not just a build: shrink-only retirement ledger, per-feature
+  disposition (migrate/replace/retire/defer/retain-with-expiry), parity before deletion,
+  and a final acceptance test running the supported system with Hive Conductor absent.
+
+### 8.9 Revised build order
+
+0. Reconcile architectural contracts (identity/delegation, authority matrix, operation
+   schemas, retirement ledger) — before further slices.
+1. Durable agent foundation (identity, event consumption, checkpoints, leases, recovery).
+2. End-to-end walking skeleton (composition host → server → agent → Goal → Graph → Run →
+   result).
+3. Autonomous goal reconciliation (planning, tasks, budgets, monitoring, HITL).
+4. Composable Workshop runtime (widget registry, module contributions, project patterns).
+5. Adaptive intelligence (memory, contextual preferences, model selection).
+6. Governed graph experimentation (replay/simulation/shadow/canary, Evolve, RSI,
+   promotion).
+7. Migration and retirement (data migration, parity, cutover, legacy deletion).
+8. Independent certification (PG, multi-pod recovery, security, load, release evidence).
+
+Acceptance criteria AC-01..AC-12 (kill-during-decision, multi-pod fencing, delegation
+revocation mid-run, reconnect-without-resubmit, UI/agent/API authorization equivalence,
+external-write graphs evaluated without repeating effects, version rollback with pinned
+runs, budget exhaustion suspension, pattern import without new pages, learning isolation,
+migration with active runs/pending approvals, Hive-Conductor-absent launch) are the
+certification gate. Skipped tests do not satisfy acceptance.
+
+### 8.10 Disposition of already-built slices
+
+- Slice 1 (stores): kept; AgentSession's role narrows to conversation/loop state under the
+  stable agent identity (CUT-01 follow-up).
+- Slice 2 (loop): kept as the strategic seam; amendments required before server exposure —
+  delegation-scoped authority replaces direct user-principal inheritance; observe path
+  already respects the authority matrix (wake-only); decision→execution atomicity is a
+  required amendment.
+- Slices 3+ proceed under the revised order; the authoring work in flight is compatible
+  (proposal pipeline, HITL) and lands as part of the walking skeleton.
