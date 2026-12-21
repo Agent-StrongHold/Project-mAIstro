@@ -10,7 +10,10 @@ database", which is the drift the conformance suites exist to catch.
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
+from uuid import uuid4
 
 #: Environment variable naming a *migrated* PostgreSQL to test against. CI runs
 #: a `postgres` service and `alembic upgrade head` before pytest; unset locally,
@@ -21,6 +24,44 @@ POSTGRES_DSN_ENV = "MAISTRO_TEST_PG_DSN"
 def postgres_dsn() -> str:
     """The configured DSN, or ``""`` when no server is available."""
     return os.getenv(POSTGRES_DSN_ENV, "").strip()
+
+
+@asynccontextmanager
+async def temp_postgres_database(
+    dsn: str, *, name_hint: str = "maistro_test"
+) -> AsyncIterator[str]:
+    """Create a throwaway database on the server ``dsn`` names; yield its DSN.
+
+    The conformance suites run against a *migrated* database; the
+    self-provisioning legs (#3244) need the opposite — a database holding
+    nothing, exactly what a bare CI service container or a deployment
+    mid-cutover presents to container wiring. The database is created over a
+    maintenance connection (``CREATE DATABASE`` cannot run inside a
+    transaction, hence a dedicated connection rather than a pool
+    transaction) and dropped ``WITH (FORCE)`` on exit so a crashed run cannot
+    leak it. The yielded DSN keeps the input's server and credentials and
+    swaps only the database name.
+    """
+    import asyncpg
+
+    base, _, _ = dsn.rpartition("/")
+    if "://" not in base:
+        msg = f"temp_postgres_database needs a URL-shaped DSN, got {dsn!r}"
+        raise ValueError(msg)
+    name = f"{name_hint}_{uuid4().hex[:10]}"
+    admin = await asyncpg.connect(dsn)
+    try:
+        await admin.execute(f'CREATE DATABASE "{name}"')
+    finally:
+        await admin.close()
+    try:
+        yield f"{base}/{name}"
+    finally:
+        admin = await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        finally:
+            await admin.close()
 
 
 async def provision_workspace(pool: Any, workspace_id: str) -> None:
@@ -44,4 +85,4 @@ async def provision_workspace(pool: Any, workspace_id: str) -> None:
         await store.create(creator_user_id="test", name=workspace_id, workspace_id=workspace_id)
 
 
-__all__ = ["POSTGRES_DSN_ENV", "postgres_dsn", "provision_workspace"]
+__all__ = ["POSTGRES_DSN_ENV", "postgres_dsn", "provision_workspace", "temp_postgres_database"]

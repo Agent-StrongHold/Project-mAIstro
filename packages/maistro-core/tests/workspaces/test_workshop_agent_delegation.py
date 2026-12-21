@@ -49,13 +49,14 @@ from maistro.runs.scoped_reads import RunNotVisible
 from maistro.runs.store import InMemoryRunStore
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.security.sentinel.authz_types import Principal
-from maistro.testing.postgres import postgres_dsn
+from maistro.testing.postgres import postgres_dsn, temp_postgres_database
 from maistro.types.config import AgentConfig
 from maistro.workspaces.agent_delegation import (
     ADMITTED_EVENT_TYPE,
     GRANT_EVENT_TYPE,
     GRANT_PROVENANCE_KEY,
     POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA,
+    POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE,
     REVOKE_EVENT_TYPE,
     TASK_SERVICE_PRINCIPAL_ID,
     AgentAuthorityRefused,
@@ -1634,11 +1635,16 @@ class _RecordingConnection:
     async def execute(self, statement: str) -> None:
         self._statements.append(statement)
 
+    async def fetchval(self, query: str) -> None:
+        """The spine probe answers like a bare pool: no canonical_workspaces."""
+        return None
+
 
 class _RecordingPool:
     """Answer only the PostgreSQL bootstrap path; never substitute storage.
 
-    ``PgWorkshopAgentGrantStore.ensure_schema`` acquires a connection and
+    ``PgWorkshopAgentGrantStore.ensure_schema`` acquires a connection, probes
+    for the spine (``fetchval`` above answers like a bare database) and
     executes the DDL — this double records exactly that statement and nothing
     else, so the test pins what wiring ran without a live server.
     """
@@ -1710,8 +1716,9 @@ class TestWorkshopAgentGrantWiring:
             None, pg_pool=pool, workspace_store=InMemoryWorkspaceStore()
         )
         assert isinstance(store, PgWorkshopAgentGrantStore)
-        # ensure_schema ran at wiring: exactly the grants DDL, nothing else.
-        assert pool.statements == [POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA]
+        # ensure_schema ran at wiring on a bare pool (the probe found no
+        # spine): exactly the self-provisioning grants DDL, nothing else.
+        assert pool.statements == [POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE]
 
     async def test_a_supplied_pg_pool_wins_over_the_sqlite_conn(self) -> None:
         pool = _RecordingPool()
@@ -1721,7 +1728,7 @@ class TestWorkshopAgentGrantWiring:
             workspace_store=InMemoryWorkspaceStore(),
         )
         assert isinstance(store, PgWorkshopAgentGrantStore)
-        assert pool.statements == [POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA]
+        assert pool.statements == [POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE]
 
     async def test_wire_grant_store_persistence_failure_is_never_downgraded_to_memory(
         self, tmp_path: Any
@@ -1746,3 +1753,135 @@ async def test_container_exposes_the_workshop_agent_grant_store() -> None:
     assert container.workshop_agent_grant_store is not None, (
         "container.workshop_agent_grant_store is not wired"
     )
+
+
+def _require_pg_server() -> str:
+    """The conformance DSN, or a skip — never a silent skip in CI."""
+    dsn = postgres_dsn()
+    if dsn:
+        return dsn
+    if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+        msg = (
+            "MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_PG_DSN is empty: "
+            "the PostgreSQL Workshop Agent delegation leg cannot be silently skipped"
+        )
+        raise RuntimeError(msg)
+    pytest.skip("set MAISTRO_TEST_PG_DSN to a migrated PostgreSQL database")
+
+
+#: The foreign key the spine DDL attaches, if any: ``confdeltype`` 'c' is
+#: pg_constraint's code for ON DELETE CASCADE. Joins by name on both sides so
+#: it also answers safely (NULL) on a database without the spine table.
+_PG_GRANTS_SPINE_FK = """
+SELECT c.confdeltype
+FROM pg_constraint c
+JOIN pg_class t ON t.oid = c.conrelid
+JOIN pg_namespace n ON n.oid = t.relnamespace
+JOIN pg_class rt ON rt.oid = c.confrelid
+JOIN pg_namespace rn ON rn.oid = rt.relnamespace
+WHERE c.contype = 'f'
+  AND n.nspname = 'public' AND t.relname = 'canonical_workshop_agent_grants'
+  AND rn.nspname = 'public' AND rt.relname = 'canonical_workspaces'
+"""
+
+
+class TestPgGrantSchemaSelfProvisioning:
+    """The in-code PG grants DDL never blocks wiring where the spine is absent (#3244).
+
+    ``canonical_workspaces`` is migration-owned on PostgreSQL (019), so a
+    bare service container or a mid-cutover deployment has no spine for the
+    grants foreign key to reference — the DDL those databases meet must
+    provision the grants table without it, while staying byte-identical to
+    migration 079 wherever the spine does exist, cascade foreign key
+    included.
+    """
+
+    async def test_bare_pool_provisions_grants_without_the_spine_fk(self) -> None:
+        asyncpg = pytest.importorskip("asyncpg")
+        async with temp_postgres_database(
+            _require_pg_server(), name_hint="maistro_grants_bare"
+        ) as bare_dsn:
+            pool = await asyncpg.create_pool(bare_dsn)
+            try:
+                store = PgWorkshopAgentGrantStore(pool, workspace_store=InMemoryWorkspaceStore())
+                await store.ensure_schema()
+                async with pool.acquire() as conn:
+                    assert (
+                        await conn.fetchval(
+                            "SELECT to_regclass('public.canonical_workshop_agent_grants')"
+                        )
+                        is not None
+                    )
+                    assert await conn.fetchval(_PG_GRANTS_SPINE_FK) is None
+                wired = await wire_workshop_agent_grant_store(
+                    None, pg_pool=pool, workspace_store=InMemoryWorkspaceStore()
+                )
+                assert isinstance(wired, PgWorkshopAgentGrantStore)
+            finally:
+                await pool.close()
+
+    async def test_spine_present_attaches_the_cascade_fk_and_cascades(self) -> None:
+        asyncpg = pytest.importorskip("asyncpg")
+        async with temp_postgres_database(
+            _require_pg_server(), name_hint="maistro_grants_spine"
+        ) as bare_dsn:
+            pool = await asyncpg.create_pool(bare_dsn)
+            try:
+                async with pool.acquire() as conn:
+                    # The spine exactly as migration 019 shapes it.
+                    await conn.execute(
+                        """
+                        CREATE TABLE canonical_workspaces (
+                            workspace_id TEXT PRIMARY KEY,
+                            name TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL,
+                            updated_at TIMESTAMPTZ NOT NULL,
+                            payload JSONB NOT NULL
+                        )
+                        """
+                    )
+                store = PgWorkshopAgentGrantStore(pool, workspace_store=InMemoryWorkspaceStore())
+                await store.ensure_schema()
+                async with pool.acquire() as conn:
+                    # b'c' is pg_constraint's confdeltype for ON DELETE CASCADE
+                    # (asyncpg maps the internal `char` type to bytes).
+                    assert await conn.fetchval(_PG_GRANTS_SPINE_FK) == b"c"
+                    workspace_id = f"ws-{uuid4().hex[:8]}"
+                    grant_id = f"grant-{uuid4().hex[:8]}"
+                    await conn.execute(
+                        "INSERT INTO canonical_workspaces"
+                        " (workspace_id, name, created_at, updated_at, payload)"
+                        " VALUES ($1, $2, now(), now(), '{}'::jsonb)",
+                        workspace_id,
+                        "spine",
+                    )
+                    await conn.execute(
+                        "INSERT INTO canonical_workshop_agent_grants"
+                        " (grant_id, workspace_id, agent_principal_id, granted_by, scope,"
+                        " granted_at, payload)"
+                        " VALUES ($1, $2, $3, $4, 'workspace', now(), '{}'::jsonb)",
+                        grant_id,
+                        workspace_id,
+                        "agent-1",
+                        "owner-1",
+                    )
+                    await conn.execute(
+                        "DELETE FROM canonical_workspaces WHERE workspace_id = $1",
+                        workspace_id,
+                    )
+                    remaining = await conn.fetchval(
+                        "SELECT count(*) FROM canonical_workshop_agent_grants WHERE grant_id = $1",
+                        grant_id,
+                    )
+                    assert remaining == 0
+            finally:
+                await pool.close()
+
+    def test_no_spine_ddl_differs_only_by_the_spine_references_clause(self) -> None:
+        """Divergence guard: the two constants can never drift apart."""
+        removed = POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA.replace(
+            "workspace_id TEXT NOT NULL"
+            "\n        REFERENCES canonical_workspaces(workspace_id) ON DELETE CASCADE,",
+            "workspace_id TEXT NOT NULL,",
+        )
+        assert removed == POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE
