@@ -227,3 +227,53 @@ changes. Obtain policy-owner authorization separately; implement governed
 widget dispatch with denied-action no-call/no-mutation tests; supply approved
 sandbox access and a finalized BookMaker artifact for the outstanding DoD.
 Hosted CI and the historical merge-queue failure remain **UNVERIFIED**.
+
+## Supplied-base merge repair at `a215ce8ca631`
+
+Job: `0b43196d585a44889242d49c29016b60`. Frozen scope: issue #2864,
+starting head `28897fe64e41a9af4b947df6b02c331ad8f2cf72`, supplied base
+`69a7e60ba3b11044a6cf92e6cfefdba23ac2dc5b`. The worktree already held an
+interrupted merge of that exact base, with only historical `ATTEMPT-RETRO.md`
+conflicted. Saved staged/unstaged patches and all three conflict stages in the
+job directory before preserving both sides of the history and committing the
+merge. All other incoming develop files were retained unchanged. The current
+attempt retrospective lives only in the job directory, not in the repository.
+
+Fresh execution with 1200-second per-command timeouts:
+
+- With `RATCHET_BASE_REV=69a7e60ba3b11044a6cf92e6cfefdba23ac2dc5b`, all three
+  CI exact-debt-ledger commands pass: `uv run python scripts/check-ratchet-provenance.py`
+  (59 consumers), `uv run python scripts/check-shipped-surface-truth.py --require-clean`,
+  and `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
+  (1251 findings, zero unclassified, zero commerce-unused-function). No reviewed
+  retained identity is unbanked; no speculative ledger amendment was warranted.
+- Against that same trusted base, `uv run python scripts/check-execution-lifecycles.py`
+  exits **1**: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- `uv run ruff check .` and `uv run ruff format --check .` pass (5125 files).
+  `uv run pytest packages/commerce/tests -x -q`: **128 passed**.
+  `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`:
+  128 unique identities, no copied evidence, inventory matches. No new tests or
+  inventory delta were authored in this round.
+- Incoming develop tests also pass: `uv run pytest packages/maistro-rsi/tests/test_m8e_uncertainty_calibration_research.py packages/maistro-rsi/tests/test_m8i_capability_calibration_canonical_seam.py -x -q`:
+  **56 passed**. Dependency deprecation warnings only.
+- Supplied `check-0.log` through `check-4.log` were inspected; fresh results agree.
+  Raw command output is retained in the job directory as `validation-*.log`.
+
+Acceptance was rechecked against production source and executed tests: order
+fields/transitions, provider estimates/sandbox default/secret resolution,
+actual PDF parsing with honest refusal cases, widget presentation, and non-book
+custom-format CLI orders without canvas pass within the existing suite.
+However, `widgets/order_table.py:94` still returns action metadata and
+`services/commerce.py:173` directly invokes the provider. Server-side governed
+action reauthorization is **UNVERIFIED**, not established by workspace scoping.
+`tests/test_cli.py:37` generates blank PDFs and `:60` supplies StubLuluClient;
+a finalized BookMaker artifact reaching an actual sandbox order is **UNVERIFIED**.
+
+Accepted ADR-032 section 7 requires separately landed trusted-base lifecycle
+authorization; accepted ADR-081226-6b46 requires authorized Binding/Invocation;
+accepted ADR-121326-2861 preserves composition over the canonical execution spine.
+No candidate grant, alternate authorization path, ledger or gate was changed.
+Result remains **BLOCKED** despite resolving the merge conflict and not reproducing
+the named exact-debt-ledger failure. Obtain policy-owner authorization, canonical
+widget dispatch with denied-action no-call/no-mutation tests, and approved real
+sandbox/artifact evidence. Hosted CI at this head remains **UNVERIFIED**.
