@@ -247,6 +247,8 @@ class TestTheGateDecisions:
         assert decision == "pass"
         assert checkpoint["verified_commit"] == "c0ffee"
 
+    @pytest.mark.ac("SPEC-122026-a002/AC-4")
+
     def test_an_un_baselined_survivor_fails_fast(self, gate, tmp_path, monkeypatch):
         # The recorded baseline knows nothing of this survivor; the gate must
         # stop and fail rather than score the rest of the sweep.
@@ -254,6 +256,8 @@ class TestTheGateDecisions:
         report = _report(3, [_survivor(9, "core/Comparison")])
         with pytest.raises(SystemExit):
             self._run(gate, tmp_path, baseline, [report], monkeypatch=monkeypatch)
+
+    @pytest.mark.ac("SPEC-122026-a002/AC-4")
 
     def test_a_rate_drop_below_the_reviewed_floor_fails(self, gate, tmp_path, monkeypatch):
         identity = "L9:4 core/Comparison | x == y => x != y"
