@@ -548,10 +548,44 @@ app.post("/api/llm/chat", async (req, res) => {
   }
 });
 
+// A lost response does not prove that generation was not applied. Never
+// select another deployment/provider after a timeout or transport failure.
+// This is a safety stop for the legacy launcher, not canonical retry authority.
+class GenerationOutcomeUnknown extends Error {
+  constructor(cause) {
+    super("Generation outcome unknown; automatic retry suppressed", { cause });
+    this.timedOut = cause.name === "TimeoutError";
+  }
+}
+
+async function generationResponse(request) {
+  try {
+    const response = await request;
+    // Consume the body here too: an abort/disconnect after headers is just as
+    // ambiguous as one before headers, and must not trigger fallback.
+    const body = await response.text();
+    return {
+      ok: response.ok,
+      status: response.status,
+      json: async () => JSON.parse(body),
+    };
+  } catch (cause) {
+    throw new GenerationOutcomeUnknown(cause);
+  }
+}
+
+function unknownGenerationResponse(res, error) {
+  return res.status(error.timedOut ? 504 : 502).json({
+    error: error.message,
+    outcome: "unknown",
+    retry_safe: false,
+  });
+}
+
 async function azureImage(prompt, opts = {}) {
   if (!AZURE_KEY || !AZURE_ENDPOINT) throw new Error("No Azure config");
   const url = `${AZURE_ENDPOINT}/openai/deployments/${AZURE_DEPLOYMENT}/images/generations?api-version=2025-03-01-preview`;
-  const r = await fetch(url, {
+  const r = await generationResponse(fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "api-key": AZURE_KEY },
     body: JSON.stringify({
@@ -561,7 +595,7 @@ async function azureImage(prompt, opts = {}) {
       quality: opts.quality || "medium",
     }),
     signal: AbortSignal.timeout(120000),
-  });
+  }));
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
     throw new Error(e.error?.message || `Azure ${r.status}`);
@@ -575,7 +609,7 @@ async function azureImage(prompt, opts = {}) {
 }
 
 async function litellmImage(prompt, model, opts = {}) {
-  const r = await fetch(`${LITELLM_URL}/v1/images/generations`, {
+  const r = await generationResponse(fetch(`${LITELLM_URL}/v1/images/generations`, {
     method: "POST",
     headers: litellmHeaders(),
     body: JSON.stringify({
@@ -585,7 +619,8 @@ async function litellmImage(prompt, model, opts = {}) {
       size: opts.size || "1024x1024",
       response_format: "b64_json",
     }),
-  });
+    signal: AbortSignal.timeout(120000),
+  }));
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
     throw new Error(e.error?.message || `LiteLLM ${r.status}`);
@@ -600,7 +635,7 @@ async function litellmImage(prompt, model, opts = {}) {
 
 async function geminiImage(prompt) {
   if (!GEMINI_API_KEY) throw new Error("No Gemini key");
-  const r = await fetch(
+  const r = await generationResponse(fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${GEMINI_API_KEY}`,
     {
       method: "POST",
@@ -609,8 +644,9 @@ async function geminiImage(prompt) {
         contents: [{ parts: [{ text: `Generate an image: ${prompt}` }] }],
         generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
       }),
+      signal: AbortSignal.timeout(120000),
     }
-  );
+  ));
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
     throw new Error(e.error?.message || `Gemini ${r.status}`);
@@ -636,6 +672,7 @@ app.post("/api/llm/image", async (req, res) => {
     try {
       return res.json({ image: await azureImage(prompt, opts) });
     } catch (e) {
+      if (e instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, e);
       errors.push(`azure: ${e.message}`);
     }
   }
@@ -644,6 +681,7 @@ app.post("/api/llm/image", async (req, res) => {
     try {
       return res.json({ image: await litellmImage(prompt, model_id, opts) });
     } catch (e) {
+      if (e instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, e);
       errors.push(`litellm: ${e.message}`);
     }
   }
@@ -652,6 +690,7 @@ app.post("/api/llm/image", async (req, res) => {
     try {
       return res.json({ image: await azureImage(prompt, opts) });
     } catch (e) {
+      if (e instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, e);
       errors.push(`azure: ${e.message}`);
     }
   }
@@ -660,6 +699,7 @@ app.post("/api/llm/image", async (req, res) => {
     try {
       return res.json({ image: await geminiImage(prompt) });
     } catch (e) {
+      if (e instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, e);
       errors.push(`gemini: ${e.message}`);
     }
   }
@@ -689,7 +729,7 @@ async function azureMultiDeploymentImage(prompt, deployments, opts = {}) {
   for (const dep of deployments) {
     for (const apiVer of AZURE_API_VERSIONS) {
       try {
-        const r = await fetch(
+        const r = await generationResponse(fetch(
           `${AZURE_ENDPOINT}/openai/deployments/${dep}/images/generations?api-version=${apiVer}`,
           {
             method: "POST",
@@ -697,7 +737,7 @@ async function azureMultiDeploymentImage(prompt, deployments, opts = {}) {
             body,
             signal: AbortSignal.timeout(180000),
           }
-        );
+        ));
         if (!r.ok) {
           if (r.status === 404 || r.status === 400 || r.status === 429) continue;
           const e = await r.json().catch(() => ({}));
@@ -708,7 +748,7 @@ async function azureMultiDeploymentImage(prompt, deployments, opts = {}) {
         if (img?.b64_json) return `data:image/png;base64,${img.b64_json}`;
         if (img?.url) return img.url;
       } catch (err) {
-        if (err.name === "TimeoutError") throw err;
+        if (err instanceof GenerationOutcomeUnknown) throw err;
         continue;
       }
     }
@@ -725,11 +765,17 @@ app.post("/api/llm/pipeline-image", async (req, res) => {
   if (AZURE_KEY && AZURE_ENDPOINT) {
     try {
       return res.json({ image: await azureMultiDeploymentImage(prompt, deployments, { size, quality }) });
-    } catch (e) { errors.push(`azure: ${e.message}`); }
+    } catch (e) {
+      if (e instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, e);
+      errors.push(`azure: ${e.message}`);
+    }
   }
   if (GEMINI_API_KEY) {
     try { return res.json({ image: await geminiImage(prompt) }); }
-    catch (e) { errors.push(`gemini: ${e.message}`); }
+    catch (e) {
+      if (e instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, e);
+      errors.push(`gemini: ${e.message}`);
+    }
   }
   res.status(502).json({ error: errors.length ? errors.join("; ") : "no image provider configured" });
 });
@@ -767,10 +813,10 @@ app.post("/api/llm/image-edit", async (req, res) => {
       if (input_fidelity != null) {
         form.append("input_fidelity", input_fidelity >= 0.7 ? "high" : "low");
       }
-      const r = await fetch(
+      const r = await generationResponse(fetch(
         `${AZURE_ENDPOINT}/openai/deployments/${dep}/images/edits?api-version=${AZURE_API_VERSIONS[0]}`,
         { method: "POST", headers: { "api-key": AZURE_KEY }, body: form, signal: AbortSignal.timeout(180000) }
-      );
+      ));
       if (!r.ok) {
         const e = await r.json().catch(() => ({}));
         const msg = e.error?.message || `Azure edit ${r.status} on ${dep}`;
@@ -783,7 +829,7 @@ app.post("/api/llm/image-edit", async (req, res) => {
       if (img?.b64_json) return res.json({ image: `data:image/png;base64,${img.b64_json}` });
       if (img?.url) return res.json({ image: img.url });
     } catch (err) {
-      if (err.name === "TimeoutError") break;
+      if (err instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, err);
       errors.push(err.message);
       continue;
     }
