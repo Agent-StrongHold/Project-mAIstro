@@ -23,6 +23,11 @@ from maistro.quota.tracker import InMemoryQuotaTracker
 from maistro_evolve.tournament import EloTournament
 from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome, PipelineGenome
 from maistro_rsi.local_loop import make_builders_apply_patch
+from maistro_rsi.pack_proposal import (
+    ProposalAuditTrail,
+    RecoveryReport,
+    recover_interrupted_proposals,
+)
 from maistro_rsi.quota_burn import QuotaBurnScheduler, discover_models
 from maistro_rsi.runner import DEFAULT_WORKSPACE_ROOT, RsiCycle, RsiCycleConfig, build_harness
 from maistro_rsi.selfbranch import QuarantineCheckFn
@@ -152,6 +157,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--json", action="store_true", help="Print a machine-readable JSON summary")
 
+    recover = subparsers.add_parser(
+        "recover-proposals",
+        help="Recover interrupted pack-proposal transactions without partial application",
+    )
+    recover.add_argument("--state-dir", required=True, help="Proposal journal/staging directory")
+    recover.add_argument("--target-dir", required=True, help="Target pack directory")
+    recover.add_argument("--audit-log", default=None, help="Optional JSONL audit trail path")
+    recover.add_argument(
+        "--json", action="store_true", help="Print a machine-readable JSON summary"
+    )
+
     return parser
 
 
@@ -213,6 +229,30 @@ def _print_summary(summary: dict[str, object], as_json: bool) -> None:
         print(f"pr_url:          {summary['pr_url']}")
     if summary["error"]:
         print(f"error:           {summary['error']}")
+
+
+def _print_recovery_report(report: RecoveryReport, as_json: bool) -> None:
+    """Print a :class:`RecoveryReport` in its own shape.
+
+    The recovery summary carries proposal ids and target paths, not the
+    RSI-cycle fields (``run_id``/``model_used``/...) that :func:`_print_summary`
+    renders — reusing that printer here crashed the human-readable path with a
+    ``KeyError: 'run_id'`` the moment an operator ran ``recover-proposals``
+    without ``--json``.
+    """
+    payload: dict[str, object] = {
+        "recovered_proposal_ids": list(report.recovered_proposal_ids),
+        "cleaned_staging_dirs": list(report.cleaned_staging_dirs),
+        "restored_targets": list(report.restored_targets),
+        "skipped_foreign_targets": list(report.skipped_foreign_targets),
+    }
+    if as_json:
+        print(json.dumps(payload))
+        return
+    print(f"recovered_proposal_ids: {payload['recovered_proposal_ids']}")
+    print(f"cleaned_staging_dirs:   {payload['cleaned_staging_dirs']}")
+    print(f"restored_targets:       {payload['restored_targets']}")
+    print(f"skipped_foreign_targets: {payload['skipped_foreign_targets']}")
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -282,6 +322,13 @@ async def _run(args: argparse.Namespace) -> int:
     return 0 if result.branch_result.tests_passed else 1
 
 
+def _recover_proposals(args: argparse.Namespace) -> int:
+    trail = ProposalAuditTrail(args.audit_log) if args.audit_log else None
+    report = recover_interrupted_proposals(args.state_dir, args.target_dir, audit_trail=trail)
+    _print_recovery_report(report, args.json)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # structlog is unconfigured by default and prints to stdout, which would
     # interleave log lines with --json's machine-readable summary. Route
@@ -291,6 +338,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "run":
         return asyncio.run(_run(args))
+    if args.command == "recover-proposals":
+        return _recover_proposals(args)
     parser.error(f"unknown command: {args.command}")
     return 2  # unreachable — parser.error() exits
 

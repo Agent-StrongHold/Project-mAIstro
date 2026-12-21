@@ -52,26 +52,26 @@ def test_resolve_reads_concrete_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
     captured: dict[str, object] = {}
 
-    def fake_post(url, *, json, headers, timeout):  # type: ignore[no-untyped-def]
-        captured["url"] = url
-        captured["model"] = json["model"]
-        return _FakeResp(
-            payload={"model": "openrouter/google/gemini-2.5-flash", "provider": "OpenRouter"}
-        )
+    async def fake_execute(provider, request, *, endpoint):  # type: ignore[no-untyped-def]
+        captured["base_url"] = endpoint.base_url
+        captured["model"] = request.model
+        return {"model": "openrouter/google/gemini-2.5-flash", "provider": "OpenRouter"}
 
-    monkeypatch.setattr(fr, "_post", fake_post)
+    monkeypatch.setattr(fr, "execute_model_chat", fake_execute)
     got = fr.resolve_concrete_free_model()
     assert got == "openrouter/google/gemini-2.5-flash"
-    assert captured["url"] == fr._OPENROUTER_DIRECT
+    assert captured["base_url"] == fr._OPENROUTER_API_BASE
     assert captured["model"] == "openrouter/free"
 
 
 def test_resolve_ignores_echoed_preset(monkeypatch: pytest.MonkeyPatch) -> None:
     # The litellm gateway echoes the alias back — that is NOT a concrete pick.
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
-    monkeypatch.setattr(
-        fr, "_post", lambda *a, **k: _FakeResp(payload={"model": "openrouter/free"})
-    )
+
+    async def fake_execute(*a, **k):  # type: ignore[no-untyped-def]
+        return {"model": "openrouter/free"}
+
+    monkeypatch.setattr(fr, "execute_model_chat", fake_execute)
     assert fr.resolve_concrete_free_model() is None
 
 
@@ -82,14 +82,36 @@ def test_resolve_rejects_third_party_free_picks(monkeypatch: pytest.MonkeyPatch)
     # (``openrouter/…``) resolve; anything else degrades to None so the caller
     # pins DEFAULT_FREE_MODEL instead of a routable-but-dead model.
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
-    monkeypatch.setattr(
-        fr,
-        "_post",
-        lambda *a, **k: _FakeResp(
-            payload={"model": "nous/meituan/longcat-2.5-preview:free", "provider": "Nous"}
-        ),
-    )
+
+    async def fake_execute(*a, **k):  # type: ignore[no-untyped-def]
+        return {"model": "nous/meituan/longcat-2.5-preview:free", "provider": "Nous"}
+
+    monkeypatch.setattr(fr, "execute_model_chat", fake_execute)
     assert fr.resolve_concrete_free_model() is None
+
+
+def test_resolve_degrades_on_provider_error_and_works_inside_running_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+
+    async def boom(*a, **k):  # type: ignore[no-untyped-def]
+        raise RuntimeError("gateway error")
+
+    monkeypatch.setattr(fr, "execute_model_chat", boom)
+    assert fr.resolve_concrete_free_model() is None
+
+    async def ok(*a, **k):  # type: ignore[no-untyped-def]
+        return {"model": "openrouter/google/gemini-2.5-flash"}
+
+    monkeypatch.setattr(fr, "execute_model_chat", ok)
+
+    async def _call_from_loop() -> str | None:
+        return fr.resolve_concrete_free_model()
+
+    assert asyncio.run(_call_from_loop()) == "openrouter/google/gemini-2.5-flash"
 
 
 # --- register (litellm admin API) ------------------------------------------------
@@ -469,17 +491,19 @@ def test_free_router_mutation_contracts(
 
     # L96/L103/L106 resolve_concrete_free_model: max_tokens=1, ValueError caught, non-str & > preset
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
-    captured_payloads: list[dict[str, object]] = []
+    captured_requests: list[object] = []
 
-    def _post_ok(url: str, *, json: dict[str, object], headers: dict[str, str], timeout: float):
-        captured_payloads.append(dict(json))
-        return _FakeResp(200, {"model": "openrouter/z-model:free"})
+    def _chat_ok(provider: object, request: object, *, endpoint: object) -> dict[str, object]:
+        captured_requests.append(request)
+        return {"model": "openrouter/z-model:free"}
 
-    monkeypatch.setattr(fr, "_post", _post_ok)
+    # The merged resolver delegates the model POST to execute_model_chat through
+    # fr._run_model_chat; the old raw-HTTP _post seam no longer serves this path.
+    monkeypatch.setattr(fr, "_run_model_chat", _chat_ok)
     assert (
         fr.resolve_concrete_free_model() == "openrouter/z-model:free"
     )  # > "openrouter/free" kills L106 >=
-    assert captured_payloads[-1]["max_tokens"] == 1
+    assert captured_requests[-1].max_tokens == 1
 
     class _BadJsonResp:
         def raise_for_status(self) -> None:
@@ -488,9 +512,12 @@ def test_free_router_mutation_contracts(
         def json(self) -> object:
             raise ValueError("bad json")
 
-    monkeypatch.setattr(fr, "_post", lambda *a, **kw: _BadJsonResp())
+    def _chat_boom(*args: object, **kwargs: object) -> object:
+        raise ValueError("bad json")
+
+    monkeypatch.setattr(fr, "_run_model_chat", _chat_boom)
     assert fr.resolve_concrete_free_model() is None  # kills L103 ValueError
-    monkeypatch.setattr(fr, "_post", lambda *a, **kw: _FakeResp(200, {"model": 123}))
+    monkeypatch.setattr(fr, "_run_model_chat", lambda *a, **kw: {"model": 123})
     assert fr.resolve_concrete_free_model() is None  # kills L106 or->and (123 is truthy non-str!)
 
     # L124/L126 _discover_openrouter_credential ValueError + empty payload fallback to []
