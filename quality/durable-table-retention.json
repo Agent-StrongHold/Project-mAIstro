@@ -1824,6 +1824,19 @@
       "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
       "issue": "#325",
       "notes": "Append-only per-user routing feedback (override, pin, not-this, silent approval) with the propensity and features the preference refit replays (ADR-121626-ebe5). Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. The refit reads only the newest rows per user, but nothing prunes the older ones: the only DELETE is the user's own reset (reset_user on both backends), which removes that user's events with their head. No retention sweep, so rows accumulate until a horizon is decided on #325."
+    },
+    {
+      "table": "prerequisite_waits",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/backlog/prereq_gate_pg.py",
+      "data_class": "runtime_state",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#3104",
+      "notes": "Durable prerequisite wait/wake registry for deduplicated shared prerequisites (#3104): at most one open row per (item, waiter), enforced by the partial unique index uq_prereq_waits_open; woken, consumed and fenced waits stay as rows so a restart re-derives a waiter's wake and a superseded-Goal fence stays auditable. Created by alembic 081 on PostgreSQL and by SqlitePrereqGate.ensure_schema on SQLite. INSERT and in-place status UPDATE are the only writes; nothing in the tree DELETEs a row, so consumed and fenced waits accumulate for the life of the deployment, bounded by the number of waiters on prerequisites. A retention bound (e.g. bounded_by_parent on backlog_items once that table has a purge path) is an owner decision on #3104."
     }
   ]
 }
