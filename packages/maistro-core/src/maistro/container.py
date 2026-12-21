@@ -17,7 +17,6 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
-from urllib.parse import urlsplit, urlunsplit
 
 from maistro.a2a.delegate import A2ADelegator
 from maistro.a2a.guest_peers import GuestPeerManager
@@ -34,6 +33,7 @@ from maistro.capabilities.effect_context import (
 )
 from maistro.capabilities.invocation import InvocationStore as CapabilityInvocationStore
 from maistro.classifier.engine import ClassifierEngine
+from maistro.config.redaction import redact_url
 from maistro.credentials.router import CredentialRouter
 from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
 from maistro.events.publisher import CanonicalEventPublisher
@@ -4124,8 +4124,7 @@ async def _wire_postgres_backend(
         # an unreachable server is a startup failure and not a reason to fall
         # back to in-memory stores (#122).
         msg = (
-            f"Could not connect to database_url {_redact_url(database_url)!r}: "
-            f"{type(exc).__name__}."
+            f"Could not connect to database_url {redact_url(database_url)!r}: {type(exc).__name__}."
         )
         raise ConfigError(msg) from exc
     try:
@@ -4170,33 +4169,6 @@ async def _wire_postgres_backend(
 _EPHEMERAL_SCHEMES: Final = ("memory://",)
 
 
-def _redact_url(database_url: str) -> str:
-    """Drop userinfo from a URL before it goes anywhere it might be read.
-
-    A rejected `database_url` lands in an uncaught startup `ConfigError`, which
-    means process logs and whatever collects them. PostgreSQL URLs carry
-    `user:password@` as a matter of course, so interpolating the raw value put
-    credentials in the logs of every deployment that hit this error — while
-    fixing a different silent-failure bug.
-
-    Scheme, host, port and path survive, because those are what makes the error
-    diagnosable. An unparseable value is reported as its scheme alone rather than
-    echoed: a string urlsplit cannot read is a string this cannot promise to
-    redact.
-    """
-    try:
-        parts = urlsplit(database_url)
-    except ValueError:
-        return f"{database_url.split(':', 1)[0]}:<unparseable>"
-    if not parts.netloc:
-        return database_url
-    host = parts.hostname or ""
-    if parts.port:
-        host = f"{host}:{parts.port}"
-    userinfo = "***:***@" if (parts.username or parts.password) else ""
-    return urlunsplit((parts.scheme, f"{userinfo}{host}", parts.path, "", ""))
-
-
 def _require_ephemeral_is_deliberate(database_url: str) -> None:
     """Refuse a configured database this container cannot actually wire (#122).
 
@@ -4230,7 +4202,7 @@ def _require_ephemeral_is_deliberate(database_url: str) -> None:
     if database_url.startswith(_EPHEMERAL_SCHEMES):
         return
     msg = (
-        f"database_url {_redact_url(database_url)!r} names a backend this build "
+        f"database_url {redact_url(database_url)!r} names a backend this build "
         "cannot wire. Supported: postgresql://user@host/db (durable), "
         "sqlite:///path/to/file.db (durable), sqlite:// (in-memory) and "
         "memory:// (explicitly ephemeral). Falling back to in-memory would "

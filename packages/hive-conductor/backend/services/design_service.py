@@ -193,7 +193,7 @@ def _get_async_engine() -> AsyncEngine | None:
 def _redacted_url(url: str) -> str:
     """The URL with its credentials dropped, for anything a human might read.
 
-    `maistro.container._redact_url` is the shared implementation -- the one
+    `maistro.config.redaction.redact_url` is the shared implementation -- the one
     `maistro.config.database` itself reaches for. Two inputs defeat it, and
     both fall back to the scheme alone, because a string whose credentials
     cannot be promised away must not be echoed at all:
@@ -216,9 +216,9 @@ def _redacted_url(url: str) -> str:
         return f"{url.split(':', 1)[0]}:<unparseable>"
 
     try:
-        from maistro.container import _redact_url
+        from maistro.config.redaction import redact_url
 
-        redacted = str(_redact_url(url))
+        redacted = str(redact_url(url))
     except Exception:
         return _scheme_only()
     if not urlsplit(url).netloc:
