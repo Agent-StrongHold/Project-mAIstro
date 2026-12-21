@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -97,14 +97,52 @@ class GraphContinuation(BaseModel):
     # occupy a page that human work behind them needs.
     has_hitl_pause: bool = False
     version: int = Field(default=0, ge=0)
+    # Approved Run-level category only, never exception text or a NodeRun error.
+    # None means a historical checkpoint did not record this evidence.
+    terminal_cause: (
+        Literal[
+            "ExecutionCancelled",
+            "NodeFailure",
+            "ReplayRefused",
+            "CycleBudgetExhausted",
+            "UnknownNode",
+            "AttemptDeadlineExceeded",
+            "PhysicalExecutionError",
+            "PlanPostStateMismatch",
+            "HaltRequested",
+            "StepBudgetExhausted",
+        ]
+        | None
+    ) = None
     status: RunStatus = RunStatus.CREATED
     project_id: str = ""
     created_at: datetime | None = None
 
     @classmethod
     def of(cls, record: DurableRunRecord) -> GraphContinuation:
+        cause: str | None = None
+        if record.run.status is RunStatus.CANCELLED:
+            cause = "ExecutionCancelled"
+        elif record.run.status is RunStatus.FAILED:
+            prefix = (record.run.error or "").partition(":")[0]
+            cause = (
+                prefix
+                if prefix
+                in {
+                    "ReplayRefused",
+                    "CycleBudgetExhausted",
+                    "UnknownNode",
+                    "AttemptDeadlineExceeded",
+                    "PhysicalExecutionError",
+                    "PlanPostStateMismatch",
+                    "HaltRequested",
+                    "StepBudgetExhausted",
+                }
+                else "NodeFailure"
+            )
         return cls(
             run_id=record.run_id,
+            terminal_cause=cause,  # type: ignore[arg-type]  # validated closed vocabulary
             graph_state=record.graph_state,
             traversal_checkpoints=record.traversal_checkpoints,
             traversal_commits=record.traversal_commits,

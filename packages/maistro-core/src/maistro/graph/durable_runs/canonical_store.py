@@ -746,9 +746,10 @@ class CanonicalDurableRunStore:
         Run-level cause (a halt, an exhausted step budget, a cancellation)
         that was written only on the Run, while its open NodeRuns got cascade
         errors -- and `mirror_lifecycle` writes those NodeRuns before the Run.
-        So its error says the original was not persisted rather than passing
-        a NodeRun's error off as the Run's. Open NodeRuns are settled by the
-        spine's own terminal cascade.
+        Preserve the approved Run-level cause stored with the continuation,
+        never a NodeRun's error or raw exception detail. Historical checkpoints
+        without that field explicitly report incomplete evidence. Open NodeRuns
+        are settled by the spine's own terminal cascade.
         """
         target = continuation.status
         run_id = canonical.run_id
@@ -768,10 +769,14 @@ class CanonicalDurableRunStore:
             result, error = terminal_run_payload(record.node_runs, target)
         else:
             result = None
-            error = (
-                f"Graph continuation settled {target.value} before canonical settlement; "
-                "original error not persisted"
-            )
+            cause = continuation.terminal_cause
+            if cause is not None:
+                error = f"{cause}: original detail not persisted"
+            else:
+                error = (
+                    f"Graph continuation settled {target.value} before canonical settlement; "
+                    "original error not persisted (incomplete legacy evidence)"
+                )
         desired_run = transition_run(record.run, target, result=result, error=error)
         desired = record.model_copy(update={"run": desired_run})
         settled = await self._repair_terminal_checkpoint(
