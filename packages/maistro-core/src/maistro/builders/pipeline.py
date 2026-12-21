@@ -26,10 +26,11 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 if TYPE_CHECKING:
     from maistro.graph.durable_runs.protocol import DurableRunStore
+    from maistro.projects.source_bindings import ResolvedRepoLinks
     from maistro.runs.store import RunStore
 
 from maistro.builders.contracts import RunRequest, RunStatus, WorkerName
@@ -44,6 +45,7 @@ from maistro.builders.runtime import BuildersRuntime
 from maistro.builders.spec_coverage import check_spec_coverage
 from maistro.builders.spec_templates import SpecTemplateStore
 from maistro.builders.verifier import InvariantVerifier
+from maistro.projects.source_bindings import RepoLinkGapReason, RepoLinkUnresolved
 
 logger = logging.getLogger("maistro.builders.pipeline")
 _BUILDERS_LOGGER = BuildersLogger()
@@ -352,7 +354,7 @@ BUILDER_PIPELINE: list[PipelineNode] = [
             "- File paths that will be touched\n"
             "- Estimated complexity (S/M/L)\n\n"
             "Epic: {title}\n"
-            "Issue: https://github.com/{repo}/issues/{issue_number}\n\n"
+            "Issue: {issue_url}\n\n"
             "Output a numbered list of sub-issues with details."
         ),
     ),
@@ -379,7 +381,7 @@ BUILDER_PIPELINE: list[PipelineNode] = [
         depends_on=("scaffold",),
         prompt_template=(
             "Implement issue #{issue_number}: {title}\n\n"
-            "Repository: https://github.com/{repo}\n\n"
+            "Repository: {repository_url}\n\n"
             "{spec_summary}\n\n"
             "Follow your TDD pipeline:\n"
             "1. Write failing tests based on acceptance criteria and spec invariants\n"
@@ -501,6 +503,50 @@ class RuntimeDispatcher:
         return DispatchResult(ok=True, output=result.summary)
 
 
+class RepoLinkSource(Protocol):
+    """Per-project provider-instance link source for pipeline prompts.
+
+    Implemented structurally by
+    :class:`maistro.projects.source_bindings.ProjectRepoLinkSource`; the
+    pipeline owns the protocol so Projects never import Builders. Resolving
+    raises :class:`~maistro.projects.source_bindings.RepoLinkUnresolved`
+    instead of selecting an ambient provider when the repository is unbound,
+    local-only or ambiguous.
+    """
+
+    def links_for_repo(self, repo: str) -> ResolvedRepoLinks:
+        """Resolve provider links for a ``namespace/name`` repo slug."""
+        ...  # pragma: no cover — protocol method
+
+
+def _builder_prompt_links(
+    source: RepoLinkSource | None,
+    repo: str,
+    issue_number: int,
+) -> tuple[str, str]:
+    """Resolve ``(issue_url, repository_url)`` for prompt interpolation.
+
+    Every unresolvable case renders an explicit typed-gap marker naming the
+    reason and the repository — never a hardcoded provider URL (issue #3134,
+    ADR-121926-e83d: prompts receive verified URLs from resolved resources).
+    """
+    if source is None:
+        gap = RepoLinkUnresolved(
+            RepoLinkGapReason.UNBOUND_REPO,
+            f"no provider-instance link source is configured for repository '{repo}'",
+        )
+        return gap.marker(), gap.marker()
+    try:
+        links = source.links_for_repo(repo)
+    except RepoLinkUnresolved as exc:
+        return exc.marker(), exc.marker()
+    try:
+        issue_url = links.issue_url(issue_number)
+    except RepoLinkUnresolved as exc:
+        issue_url = exc.marker()
+    return issue_url, links.repository_url
+
+
 class BuilderPipeline:
     """Executes the full issue-to-merge pipeline on the canonical run spine.
 
@@ -512,6 +558,12 @@ class BuilderPipeline:
 
     With spec-driven verification:
         pipeline = BuilderPipeline(dispatcher, spec_store=store, spec_verifier=verifier)
+
+    Issue/repository prompt links resolve through ``repo_link_source`` (a
+    Project's bound provider instance, issue #3134 / ADR-121926-e83d). Without
+    a source — or when the repository is unbound, local-only or ambiguous —
+    the prompts carry an explicit typed-gap marker; a hardcoded provider URL
+    is never substituted.
     """
 
     def __init__(
@@ -529,6 +581,7 @@ class BuilderPipeline:
         workspace_id: str | None = None,
         project_id: str | None = None,
         actor_principal_id: str | None = None,
+        repo_link_source: RepoLinkSource | None = None,
     ) -> None:
         self._dispatcher = dispatcher
         self._spec_store = spec_store
@@ -537,6 +590,7 @@ class BuilderPipeline:
         self._spec_templates = spec_templates if spec_templates is not None else SpecTemplateStore()
         self._builders_logger = builders_logger if builders_logger is not None else _BUILDERS_LOGGER
         self._nodes = list(nodes) if nodes is not None else list(BUILDER_PIPELINE)
+        self._repo_link_source = repo_link_source
         self._runs: dict[str, PipelineRun] = {}
         # Canonical wiring is held, not pre-built: the executor is constructed
         # per execute() from these fields, so an injected store set is never
@@ -600,13 +654,21 @@ class BuilderPipeline:
         )
         self._runs[run_id] = run
 
-        # Populate context with pipeline parameters accessible to hooks and templates
+        # Populate context with pipeline parameters accessible to hooks and templates.
+        # Issue/repository links come from the bound provider instance (#3134):
+        # unresolvable ones render typed-gap markers instead of a hardcoded
+        # provider URL, and an unconfigured source never selects an ambient one.
+        issue_url, repository_url = _builder_prompt_links(
+            self._repo_link_source, repo, issue_number
+        )
         run.context.update(
             {
                 "skip_decompose": skip_decompose,
                 "issue_number": issue_number,
                 "title": title,
                 "repo": repo,
+                "issue_url": issue_url,
+                "repository_url": repository_url,
                 "_spec_store": self._spec_store,
                 "_spec_verifier": self._spec_verifier,
                 "workspace_path": workspace_path,
