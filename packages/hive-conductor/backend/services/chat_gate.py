@@ -284,6 +284,10 @@ TOOL_EFFECTS: dict[str, str] = {
     "project_composition_context": TOOL_EFFECT_READ,
     "compose_project_adaptive": TOOL_EFFECT_MUTATE,
     "record_project_module_preference": TOOL_EFFECT_MUTATE,
+    # Research Lab Focus (#3098): composing Focus writes the view's adaptive
+    # rail through the same layout service as `compose_project_adaptive`, so
+    # it is a mutation with the same authorization bar. It never starts a Run.
+    "research_focus": TOOL_EFFECT_MUTATE,
     # destroy — privileged effect, approval independent of the model required
     "remove_agent_button": TOOL_EFFECT_DESTROY,
     "memory_delete": TOOL_EFFECT_DESTROY,
