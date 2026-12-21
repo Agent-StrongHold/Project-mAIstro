@@ -359,6 +359,7 @@ def version_sort_key(version: str) -> tuple[int, int, int]:
 UNAVAILABLE_REASONS: tuple[str, ...] = (
     "unknown_widget",
     "host_mismatch",
+    "version_mismatch",
 )
 
 
@@ -432,7 +433,7 @@ class WidgetResolution(BaseModel):
 
     widget_id: str
     available: bool
-    reason: Literal["unknown_widget", "host_mismatch"] | None = None
+    reason: Literal["unknown_widget", "host_mismatch", "version_mismatch"] | None = None
     registration: WidgetRegistration | None = None
 
     @model_validator(mode="after")
@@ -487,6 +488,8 @@ class Worksurface(BaseModel):
 
     id: str
     title: str
+    # Legacy templates materialize Home; other surfaces must name their host.
+    host: HostSurface = "home"
     widgets: list[str] = Field(default_factory=list)
     adaptive_slots: int = Field(default=0, ge=0, le=MAX_REGIONS)
 

@@ -127,7 +127,9 @@ class SqliteWidgetRegistry:
             )
             await self._conn.commit()
 
-    async def resolve(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
+    async def resolve(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
         async with self._lock:
             if host is None:
                 cursor = await self._conn.execute(
@@ -143,10 +145,15 @@ class SqliteWidgetRegistry:
                 )
             row = await cursor.fetchone()
             if row is not None:
+                registration = _registration_row(row)
+                if version is not None and registration.version != version:
+                    return WidgetResolution(
+                        widget_id=widget_id, available=False, reason="version_mismatch"
+                    )
                 return WidgetResolution(
                     widget_id=widget_id,
                     available=True,
-                    registration=_registration_row(row),
+                    registration=registration,
                 )
             cursor = await self._conn.execute(
                 "SELECT 1 FROM workshop_widget_registrations WHERE widget_id = ? LIMIT 1",

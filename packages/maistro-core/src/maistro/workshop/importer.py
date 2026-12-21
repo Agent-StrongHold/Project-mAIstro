@@ -76,15 +76,15 @@ class WorkspaceTemplateImporter:
         missing: set[str] = set()
         for surface in template.worksurfaces:
             for widget_id in surface.widgets:
-                if not await self._governs(widget_id):
+                if not await self._governs(widget_id, host=surface.host):
                     missing.add(widget_id)
         for region in template.layout_defaults.regions:
-            if not await self._governs(region.widget_id, host="home"):
+            if not await self._governs(region.widget_id, host="home", version=region.version):
                 missing.add(region.widget_id)
         return missing
 
-    async def _governs(self, widget_id: str, *, host: str | None = None) -> bool:
-        resolution = await self._registry.resolve(widget_id, host=host)
+    async def _governs(self, widget_id: str, *, host: str, version: str | None = None) -> bool:
+        resolution = await self._registry.resolve(widget_id, host=host, version=version)
         return resolution.available
 
 

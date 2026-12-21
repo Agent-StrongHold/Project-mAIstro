@@ -193,6 +193,27 @@ async def widget_registration_round_trip(bundle: Any, leg: Any) -> None:
         raise _fail("the resolution must carry the registration that admitted it")
 
 
+async def widget_version_pin_is_exact(bundle: Any, leg: Any) -> None:
+    widget_id = f"pinned-{_ns()}"
+    registration = _registration(widget_id).model_copy(update={"version": "1.0.0"})
+    await bundle.registry.register(registration)
+    for host in (None, "home"):
+        exact = await bundle.registry.resolve(widget_id, host=host, version="1.0.0")
+        if not exact.available or exact.registration != registration:
+            raise _fail("an exact pin must carry its installed manifest registration")
+        missing = await bundle.registry.resolve(widget_id, host=host, version="9.9.9")
+        if missing.available or missing.reason != "version_mismatch":
+            raise _fail("membership must not satisfy a different version pin")
+        if missing.registration is not None:
+            raise _fail("an unavailable pin must not expose a substitute registration")
+    wrong_host = await bundle.registry.resolve(widget_id, host="project", version="1.0.0")
+    if wrong_host.available or wrong_host.reason != "host_mismatch":
+        raise _fail("an exact version must not bypass the required host")
+    unknown = await bundle.registry.resolve(f"absent-{_ns()}", version="1.2.3")
+    if unknown.available or unknown.reason != "unknown_widget":
+        raise _fail("an absent pinned widget must remain unknown")
+
+
 async def widget_unknown_id_is_honest(bundle: Any, leg: Any) -> None:
     ns = _ns()
     resolution = await bundle.registry.resolve(f"never-{ns}")
@@ -441,6 +462,32 @@ async def runtime_revision_conflict_surfaces_through_save(bundle: Any, leg: Any)
     raise _fail("a stale revision through the runtime must conflict loudly")
 
 
+async def runtime_rejects_wrong_version_before_user_or_agent_write(bundle: Any, leg: Any) -> None:
+    ns = _ns()
+    widget_id = f"pin-{ns}"
+    await bundle.registry.register(_registration(widget_id))
+    scope = _home(f"ws-{ns}")
+    good = WidgetInstance(id="wi-good", widget_id=widget_id, version="1.2.3")
+    initial = await bundle.runtime.save_composition(scope, _layout(good))
+    resolution = await bundle.runtime.resolve_widget(widget_id, host="home", version="9.9.9")
+    if resolution.available or resolution.reason != "version_mismatch":
+        raise _fail("renderer resolution must honor the same pin as writes")
+    bad = WidgetInstance(id="wi-bad", widget_id=widget_id, version="9.9.9")
+    for agent in (False, True):
+        try:
+            if agent:
+                await bundle.runtime.compose_adaptive(scope, [bad])
+            else:
+                await bundle.runtime.save_composition(scope, _layout(bad))
+        except WidgetNotAvailable as exc:
+            if "version_mismatch" not in str(exc):
+                raise _fail("pin refusal must identify the incompatibility") from exc
+        else:
+            raise _fail("user and agent writes must refuse the wrong installed version")
+        if await bundle.runtime.load_composition(scope) != initial:
+            raise _fail("a rejected pin must preserve the previous composition and revision")
+
+
 async def runtime_widget_resolution_is_honest(bundle: Any, leg: Any) -> None:
     ns = _ns()
     resolution = await bundle.runtime.resolve_widget(f"nothing-{ns}", host="home")
@@ -497,6 +544,63 @@ async def import_refuses_unknown_widget_ids(bundle: Any, leg: Any) -> None:
             ) from exc
         return
     raise _fail("a pattern naming ungoverned widget ids must be refused")
+
+
+async def import_rejects_wrong_pin_before_any_mutation(bundle: Any, leg: Any) -> None:
+    ns = _ns()
+    widget_id = f"import-pin-{ns}"
+    await bundle.registry.register(_registration(widget_id))
+    scope = _home(f"ws-{ns}")
+    initial = await bundle.runtime.save_composition(scope, _layout(_instance(widget_id=widget_id)))
+    template = _template(
+        f"pin-{ns}",
+        widget_id=widget_id,
+        layout_defaults=_layout(WidgetInstance(id="wi-bad", widget_id=widget_id, version="9.9.9")),
+    )
+    try:
+        await bundle.importer.import_workspace(
+            _canonical_document(template), workspace_id=scope.workspace_id
+        )
+    except TemplateRejected as exc:
+        if widget_id not in str(exc):
+            raise _fail("import refusal must name the incompatible widget") from exc
+    else:
+        raise _fail("import must refuse a pin absent from the mounted registration")
+    if await bundle.templates.get_template(template.template_id) is not None:
+        raise _fail("invalid pin must be rejected before storing the template")
+    if await bundle.runtime.load_composition(scope) != initial:
+        raise _fail("invalid pin must preserve the previous layout and revision")
+
+
+async def import_validates_each_worksurface_host(bundle: Any, leg: Any) -> None:
+    ns = _ns()
+    widget_id = f"home-only-{ns}"
+    await bundle.registry.register(_registration(widget_id, "home"))
+    template = _template(
+        f"host-{ns}",
+        worksurfaces=[
+            Worksurface(id="project", title="Project", host="project", widgets=[widget_id])
+        ],
+    )
+    scope = _home(f"ws-{ns}")
+    try:
+        await bundle.importer.import_workspace(
+            _canonical_document(template), workspace_id=scope.workspace_id
+        )
+    except TemplateRejected:
+        pass
+    else:
+        raise _fail("a Home-only widget must not enter a Project worksurface")
+    if await bundle.templates.get_template(template.template_id) is not None:
+        raise _fail("host incompatibility must be rejected before storing the template")
+    if (await bundle.runtime.load_composition(scope)).revision != 0:
+        raise _fail("host incompatibility must not materialize a layout")
+    template.worksurfaces[0].host = "home"
+    await bundle.importer.import_workspace(
+        _canonical_document(template), workspace_id=scope.workspace_id
+    )
+    if await bundle.templates.get_template(template.template_id) != template:
+        raise _fail("the same widget must import on its declared host")
 
 
 async def import_refuses_malformed_documents(bundle: Any, leg: Any) -> None:
@@ -573,6 +677,12 @@ async def imported_pattern_survives_restart(bundle: Any, leg: Any) -> None:
 
 
 WORKSHOP_CHECKS = {
+    widget_version_pin_is_exact.__name__: widget_version_pin_is_exact,
+    runtime_rejects_wrong_version_before_user_or_agent_write.__name__: (
+        runtime_rejects_wrong_version_before_user_or_agent_write
+    ),
+    import_rejects_wrong_pin_before_any_mutation.__name__: import_rejects_wrong_pin_before_any_mutation,
+    import_validates_each_worksurface_host.__name__: import_validates_each_worksurface_host,
     template_round_trip_by_id_and_version.__name__: template_round_trip_by_id_and_version,
     template_absence_is_explicit.__name__: template_absence_is_explicit,
     template_versions_coexist_and_latest_wins.__name__: template_versions_coexist_and_latest_wins,

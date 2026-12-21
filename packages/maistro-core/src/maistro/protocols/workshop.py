@@ -97,9 +97,14 @@ class WidgetRegistry(Protocol):
         """
         ...
 
-    async def resolve(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
-        """The honest answer for one widget id at one host surface: available
-        with its registration, or unavailable with a closed reason."""
+    async def resolve(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
+        """Resolve at the required host and, when supplied, exact manifest version.
+
+        Never substitute another version for a pin. An omitted version retains
+        the legacy unpinned lookup. Unavailable results carry a closed reason.
+        """
         ...
 
     async def registered_ids(self, *, host: str | None = None) -> list[str]:
@@ -181,7 +186,9 @@ class CompositionRuntime(Protocol):
         pinned instance's id is refused."""
         ...
 
-    async def resolve_widget(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
+    async def resolve_widget(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
         """One widget id as the registry answers it right now."""
         ...
 

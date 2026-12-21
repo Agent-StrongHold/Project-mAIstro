@@ -119,7 +119,9 @@ class PgWidgetRegistry:
                 _timestamp(datetime.now(UTC)),
             )
 
-    async def resolve(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
+    async def resolve(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
         async with self._pool.acquire() as connection:
             if host is None:
                 row = await connection.fetchrow(
@@ -135,10 +137,15 @@ class PgWidgetRegistry:
                     host,
                 )
             if row is not None:
+                registration = _registration_row(row)
+                if version is not None and registration.version != version:
+                    return WidgetResolution(
+                        widget_id=widget_id, available=False, reason="version_mismatch"
+                    )
                 return WidgetResolution(
                     widget_id=widget_id,
                     available=True,
-                    registration=_registration_row(row),
+                    registration=registration,
                 )
             known = host is not None and await connection.fetchval(
                 "SELECT 1 FROM workshop_widget_registrations WHERE widget_id = $1 LIMIT 1",
