@@ -22,6 +22,7 @@ from maistro.workshop.importer import (
     WorkspaceTemplateImporter,
     canonical_document_bytes,
     parse_template_document,
+    template_document_digest,
 )
 from maistro.workshop.library_file import (
     LayoutDefinition,
@@ -115,4 +116,5 @@ __all__ = [
     "parse_template_document",
     "parse_yaml",
     "populate_widget_registry",
+    "template_document_digest",
 ]
