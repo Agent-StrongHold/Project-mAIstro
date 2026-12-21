@@ -126,7 +126,7 @@ billing evidence that moves no balance (`maistro.protocols.coins`), so it
 carries no fee until the charge path names a funded principal (epic slice 3)
 — at which point a Run's provider spend is the ``PROVIDER_SPEND`` leg the
 owner's table already prices. The executable rules live in
-`packages/maistro-core/tests/protocols/test_platform_fee.py`, named:
+`packages/maistro-core/tests/agents/test_platform_fee.py`, named:
 
 - `fee-atomic-with-operation` — the cut moves with the transfer under its
   `charge_key`: a replay credits nothing again, a refused transfer records
@@ -495,16 +495,16 @@ class FeeQuote:
     leg: FeeLeg
     amount_sats: int
     fee_sats: int
-    net_to_receiver_sats: int  # noqa: V107 - quote field read by pricing consumers, conformed in tests/protocols
+    net_to_receiver_sats: int  # noqa: V107 - quote field read by pricing consumers, conformed in tests/agents
     collector_principal_id: str
-    schedule_version: str  # noqa: V107 - quote field read by pricing consumers, conformed in tests/protocols
+    schedule_version: str  # noqa: V107 - quote field read by pricing consumers, conformed in tests/agents
 
     @property
     def tier(self) -> FeeTier:
         """The tier that priced this leg (#2893's tier table)."""
         return leg_tier(self.leg)
 
-    @property  # noqa: V106 - quote predicate read by adapters before they move money, conformed in tests/protocols
+    @property  # noqa: V106 - quote predicate read by adapters before they move money, conformed in tests/agents
     def payable(self) -> bool:
         """True when the cut fits inside the amount, so the receiver nets
         `>= 0` and the movement can settle (`fee-never-negative-net`)."""
@@ -578,19 +578,20 @@ class PlatformFeePolicy:
                 f"min_fee_sats ({self.min_fee_sats})"
             )
 
-    @classmethod  # noqa: V105 - operator-facing tariff constructor, exercised in tests/protocols
+    @classmethod  # noqa: V105 - operator-facing tariff constructor, exercised in tests/agents
     def from_basis_points(
         cls,
         *,
-        up_bps: int,
-        out_bps: int,
+        up_bps: int = 0,
+        out_bps: int = 0,
         min_fee_sats: int = 0,
         max_fee_sats: int | None = None,
         collector_principal_id: str = SYSTEM_CONDUCTOR_PRINCIPAL_ID,
         version: str = "conductor-fee-1",
     ) -> PlatformFeePolicy:
         """A policy quoted in basis points: the up and out tiers' rates, the
-        floor and ceiling, the collector. The in tier is zero by contract.
+        floor and ceiling, the collector. A rate left out is zero — the honest
+        default — and the in tier is zero by contract.
         """
         return cls(
             collector_principal_id=collector_principal_id,
@@ -603,7 +604,7 @@ class PlatformFeePolicy:
             max_fee_sats=max_fee_sats,
         )
 
-    def fee_for_leg(  # noqa: V105 - tariff API, conformed in tests/protocols
+    def fee_for_leg(  # noqa: V105 - tariff API, conformed in tests/agents
         self, leg: FeeLeg, amount_sats: int, fee_basis_sats: int | None = None
     ) -> int:
         """The policy's cut on one movement over a named leg, clamped.
@@ -620,7 +621,7 @@ class PlatformFeePolicy:
             fee = min(fee, self.max_fee_sats)
         return fee
 
-    def quote(  # noqa: V105 - tariff API, conformed in tests/protocols
+    def quote(  # noqa: V105 - tariff API, conformed in tests/agents
         self, leg: FeeLeg, amount_sats: int, fee_basis_sats: int | None = None
     ) -> FeeQuote:
         """Pre-commit pricing of one movement: the cut, the net, the collector."""
@@ -661,7 +662,7 @@ class PlatformFeeLedger(Protocol):
     are the minimum.
     """
 
-    async def system_wallet(self) -> SystemWallet:  # noqa: V105 - port member: implemented by adapters, conformed in tests/protocols
+    async def system_wallet(self) -> SystemWallet:  # noqa: V105 - port member: implemented by adapters, conformed in tests/agents
         """The system conductor wallet as the ledger currently holds it.
 
         The typed reading of the collector principal's `CoinLedger` row: a
@@ -670,7 +671,7 @@ class PlatformFeeLedger(Protocol):
         """
         ...
 
-    async def platform_revenue(self) -> dict[str, Any]:  # noqa: V105 - port member: implemented by adapters, conformed in tests/protocols
+    async def platform_revenue(self) -> dict[str, Any]:  # noqa: V105 - port member: implemented by adapters, conformed in tests/agents
         """Platform revenue to date, reconciled against the fee rows.
 
         Returns a mapping with at least `collector_principal_id`,
@@ -682,7 +683,7 @@ class PlatformFeeLedger(Protocol):
         """
         ...
 
-    async def withdraw_platform_revenue(  # noqa: V105 - port member: implemented by adapters, conformed in tests/protocols
+    async def withdraw_platform_revenue(  # noqa: V105 - port member: implemented by adapters, conformed in tests/agents
         self,
         *,
         amount_microchips: int,

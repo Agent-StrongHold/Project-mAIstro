@@ -226,7 +226,7 @@ class SystemWallet:
                 f"{SYSTEM_CONDUCTOR_CAP_REF!r}, not {self.snapshot.cap_ref!r}"
             )
 
-    @classmethod  # noqa: V105 - typed reading of a ledger snapshot, exercised in tests/protocols
+    @classmethod  # noqa: V105 - typed reading of a ledger snapshot, exercised in tests/agents
     def from_balance(cls, snapshot: PrincipalBalance) -> SystemWallet:
         """The typed reading of a ledger snapshot, or `ValueError` if the row
         is not the system wallet's."""
