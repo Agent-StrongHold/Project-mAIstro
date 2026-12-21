@@ -277,3 +277,51 @@ Result remains **BLOCKED** despite resolving the merge conflict and not reproduc
 the named exact-debt-ledger failure. Obtain policy-owner authorization, canonical
 widget dispatch with denied-action no-call/no-mutation tests, and approved real
 sandbox/artifact evidence. Hosted CI at this head remains **UNVERIFIED**.
+
+## Assigned-head revalidation at `c7d675b7e099`
+
+Job `47329075450642769ed09861e435a12e`, issue #2864 only. Starting worktree
+was clean. Inspected supplied `check-0.log` through `check-4.log`, dispatch issue
+body, production service/widget paths and adjacent tests; no earlier verification
+claim was treated as proof. No production, test, ledger, grant or gate changes
+were justified by the named failure.
+
+Fresh commands (1200-second timeout), with
+`RATCHET_BASE_REV=ae1630561a78913b90793baa0102db8459c8c7bf` for architecture gates:
+
+- All three `.github/workflows/vulture-ratchet.yml` exact-debt-ledger steps
+  pass: `uv run python scripts/check-ratchet-provenance.py`,
+  `uv run python scripts/check-shipped-surface-truth.py --require-clean`, and
+  `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`.
+  Vulture 2.16 measures 1251 findings, zero unclassified, zero
+  `commerce-unused-function`. The historical CI failure is not reproduced;
+  amending the ledger without an actual unbanked identity would be speculative.
+- `uv run python scripts/check-execution-lifecycles.py` exits **1**:
+  `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+  The resolver correctly uses merge base `27748efc0258`, independently confirmed
+  by `git merge-base HEAD ae1630561a78913b90793baa0102db8459c8c7bf`.
+  ADR-032 section 7 requires separately landed authorization, not a branch grant.
+- `uv run pytest packages/commerce/tests -x -q`: **128 passed**, dependency
+  deprecation warnings only. `uv run ruff check .` and
+  `uv run ruff format --check .` pass. No tests were added or removed, so the
+  existing +128 inventory note needs no delta.
+
+Acceptance evidence remains limited to executed behavior: type/service tests
+cover order data and transitions; Lulu tests cover estimates, sandbox defaults
+and injected SecretBackend resolution; CLI tests parse PDFs and refuse remote
+URLs, and exercise custom-format non-book orders without canvas. Widget tests
+cover table/status presentation only. `widgets/order_table.py:97` returns
+status-dependent action descriptors, not authorization; permission metadata in
+`widgets/registry.py:54` does not prove server-side reauthorization.
+`services/commerce.py:173` still calls the provider directly, whereas accepted
+ADR-081226-6b46 requires authorized Binding/Invocation. Governed widget actions
+remain **UNVERIFIED**. Accepted ADR-121326-2861 permits composition over, not
+replacement of, the canonical execution spine.
+
+`tests/test_cli.py:37` creates blank PDFs and `:60` supplies `StubLuluClient`;
+its passing shell-flow test is not evidence of a finalized BookMaker artifact
+or an actual sandbox receipt. That DoD and hosted CI remain **UNVERIFIED**.
+No external order was attempted without approved credentials/artifacts.
+Result: **BLOCKED** on trusted lifecycle authorization; canonical governed
+widget dispatch and real sandbox acceptance evidence are still outstanding.
+Raw fresh logs are retained in the job directory, outside the repository.
