@@ -121,6 +121,7 @@ Every child research epic/leaf defines:
 | [2121 — opportunistic GPU-rental arbitrage, capability-aware fleet routing](2121-gpu-rental-arbitrage.md) | M8-F3 | leaf [#2121](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2121), epic #905 | WATCH (no-go this round) |
 | [897 — Lean/Leanstral + Rust/Aeneas correctness kernel](897-lean-leanstral-rust-aeneas-correctness-kernel.md) | M8-A | leaf [#897](https://github.com/Agent-StrongHold/Project-mAIstro/issues/897), epic #880 | WATCH |
 | [893 — stateful generated API workflows](893-stateful-api-workflows.md) | M8-A | leaf [#893](https://github.com/Agent-StrongHold/Project-mAIstro/issues/893), epic #880 | GRADUATE (this seam, this scope) |
+| [880 — next-evidence queue for the INCUBATE/WATCH leaves](880-next-evidence-queue.md) | M8-A | epic #880 exit queue (slice [#2973](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2973)) | 5 leaves proposed for closure, 10 for follow-up leaves |
 
 Two leaves hold a GRADUATE disposition (invocation effect/idempotency stateful testing
 #882 and stateful generated API workflows #893, each scoped to its seam); seven are INCUBATE
