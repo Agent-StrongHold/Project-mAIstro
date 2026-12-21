@@ -32,24 +32,43 @@ skips (`18 passed`).
 
 ## Proof record (issue #3125 / SPEC-121926-183c AC-4)
 
-- Revision: worktree branch `auto-3125-3125-prove-settlement-fencing-under-observation`,
-  head `0857318467063b6aff2433620cc0b0e6d7afc84a`, develop base
-  `eebe672ba4ef8a34f95a4919f0a84aa3e4ee08fa`. No production module changed.
+- Revision: worktree branch `auto-3125-3125-prove-settlement-fencing-under-observation`.
+  The proof -- this test file, the SPEC-121926-183c AC-4 tick and this note -- is
+  commit `9ff638171c`. develop was then synced in `dbcb3b73fa` to develop base
+  `c0d6b2e9e690a91565ffaf378ec2e9a384e6cb69` (#3214, no `maistro-core`
+  change), and every command below was re-run at that sync. No production
+  module changed.
 - Exercised entrypoints: a real `run_durable_graph` walk parked at each
   settlement barrier; `CanonicalDurableRunStore.reconcile_persistence(now=…)`
   as the observer tick; `resume_due_graph_runs` for the due-scan restart leg.
 - Commands and results (no exclusion — every case ran, zero skips):
-  - `uv run pytest packages/maistro-core/tests/graph/durable_runs/test_settlement_fencing_under_observation_delay.py -q -k "memory or sqlite"` → 12 passed.
   - `MAISTRO_TEST_PG_DSN=postgresql://…@127.0.0.1:5434/maistro_test uv run pytest
-    packages/maistro-core/tests/graph/durable_runs/test_settlement_fencing_under_observation_delay.py -q`
+    packages/maistro-core/tests/graph/durable_runs/test_settlement_fencing_under_observation_delay.py -q -rA`
     → **18 passed**, including all six `spine[postgres]` cases against a
     migrated `pgvector/pgvector:pg18` server (`alembic_version` `080`).
-  - `uv run pytest packages/maistro-core/tests/graph/durable_runs/ -q` → 982
-    passed, 82 skipped (the directory's other PG-parametrized cases, DSN unset),
-    4 xfailed — the new file interferes with no neighbour.
-  - `uv run python scripts/check-suite-inventory.py --suite packages/maistro-core/tests`
-    → ok, 22560 collected node IDs (baseline + this note's `+18`).
+  - Same DSN, `uv run pytest packages/maistro-core/tests/graph/durable_runs/ -q`
+    → 1064 passed, 4 xfailed, 0 skipped — the new file interferes with no
+    neighbour. (Without the DSN the directory's 82 PostgreSQL cases skip:
+    982 passed, 82 skipped, 4 xfailed. A skip is not evidence.)
   - `uv run ruff check` and `uv run ruff format --check` → clean.
+  - `uv run python scripts/check-suite-inventory.py` (CI form) → ok, 21 suites
+    match the recorded inventory, 43613 collected node IDs (baseline + this
+    note's `+18`).
+  - `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
+    → 1256 reviewed identities → 1256 findings.
+  - `uv run python scripts/check-ac-state.py --run-tests --ratchet --mandate c0d6b2e9e…`
+    with the DSN, under the canonical PR CI environment
+    (`GITHUB_EVENT_NAME=pull_request`, `GITHUB_BASE_REF=develop`) → exit 0:
+    AC-4 at rung `reachable`, covered by this file; acceptance, chain and
+    decision mandates OK; `ticked but unproven: 0`. The same measurement run
+    locally without that environment fails conservatively with `unbanked
+    improvement — design_coverage: 46.9918, floor still says 46.3207`. That is
+    the documented local exact-banking policy (`scripts/check-ac-state.py`
+    `_review_slack_policy`; `scripts/check_ac_state_impl.py`
+    `_slack_this_run_enforces`, #620), which the canonical PR and merge-queue
+    paths relax by design. No `quality/ac-state-notes/` note was banked: a
+    banked floor becomes an exact regression on CI if its measurement lands
+    below the banked value, for no CI benefit.
 - Exclusions: none. The six PostgreSQL cases are required and were executed;
   without `MAISTRO_TEST_PG_DSN` they skip, and a skip must not be read as
   completion.
