@@ -18,6 +18,7 @@ touching the gate logic.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -69,6 +70,25 @@ class QuarantineVerdict:
     requires_adversarial_review: bool
     flags: tuple[str, ...]
     reason: str | None = None
+    #: The content digest of the diff this verdict judged (#552 slice
+    #: rsi-activation-contract / #347): the binding that makes stale or
+    #: candidate-mismatched evidence refusable. A shipping gate may only
+    #: honor a verdict whose digest equals the digest of the diff that
+    #: ships — a verdict for any other content (an earlier revision, a
+    #: different candidate, or a malformed verdict that attests nothing)
+    #: is a refusal, not a pass.
+    diff_sha256: str | None = None
+
+
+def diff_sha256(diff: str) -> str:
+    """The diff's content digest — what a quarantine verdict is bound to.
+
+    One digest for every quarantine consumer: ``promotion_gate`` re-exports
+    this for its approval bindings, and the selfbranch shipping gate compares
+    it against the verdict's recorded digest, so "stale" and "mismatched"
+    have exactly one definition across the package.
+    """
+    return hashlib.sha256(diff.encode("utf-8")).hexdigest()
 
 
 def _touches_sensitive_surface(touched_paths: list[str]) -> list[str]:
@@ -96,6 +116,10 @@ async def quarantine_scan(
     verdict = await warden.scan(diff, boundary="self_modification")
     sensitive = _touches_sensitive_surface(touched_paths)
     requires_review = bool(sensitive)
+    # Every verdict names the diff it judged — including refusals — so a
+    # downstream gate can tell evidence for THIS diff from evidence for
+    # anything else.
+    judged = diff_sha256(diff)
 
     if not verdict.clean:
         return QuarantineVerdict(
@@ -103,6 +127,7 @@ async def quarantine_scan(
             requires_adversarial_review=requires_review,
             flags=verdict.flags,
             reason="warden_flagged_diff",
+            diff_sha256=judged,
         )
 
     if not requires_review:
@@ -110,6 +135,7 @@ async def quarantine_scan(
             cleared=True,
             requires_adversarial_review=False,
             flags=verdict.flags,
+            diff_sha256=judged,
         )
 
     if adversarial_review is None:
@@ -118,6 +144,7 @@ async def quarantine_scan(
             requires_adversarial_review=True,
             flags=verdict.flags,
             reason=f"sensitive_surface_pending_review:{','.join(sensitive)}",
+            diff_sha256=judged,
         )
 
     approved = await adversarial_review.review(diff, touched_paths)
@@ -126,4 +153,5 @@ async def quarantine_scan(
         requires_adversarial_review=True,
         flags=verdict.flags,
         reason=None if approved else "adversarial_review_rejected",
+        diff_sha256=judged,
     )

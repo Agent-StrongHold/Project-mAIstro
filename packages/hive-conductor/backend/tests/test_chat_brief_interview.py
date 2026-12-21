@@ -382,6 +382,75 @@ def test_a_blank_turn_in_a_workspace_is_the_models(admin_client, authed_client, 
     assert llm.calls == 1
 
 
+_PIN_REFUSAL = "Remove the context pin to continue the brief interview."
+
+
+def test_a_pinned_passage_with_a_question_in_a_workspace_reaches_the_model(
+    admin_client, authed_client, llm
+) -> None:
+    """A context pin is model input. A turn that is not the interview's is
+    still the model's, pin and all, and opens no interview."""
+    ws = _workspace(admin_client)
+    events = _stream(
+        authed_client, "What did you do overnight?", ws, pinned_text="The car is blue."
+    )
+    assert [e["type"] for e in events] == ["done"]
+    assert events[0]["content"] == "model answer"
+    assert llm.calls == 1
+    assert authed_client.get(f"/v1/program/brief?workspace_id={ws}").json()["interview"] is None
+
+
+@pytest.mark.parametrize("surface", ["complete", "stream"])
+def test_a_pinned_passage_cannot_open_the_interview(
+    admin_client, authed_client, llm, surface: str
+) -> None:
+    """The interview is deterministic and never reads the pin, so a work
+    request that carries one is refused rather than answered without it."""
+    ws = _workspace(admin_client)
+    r = authed_client.post(
+        f"/v1/chat/{surface}",
+        json={
+            "messages": [{"role": "user", "content": "let's draft a new reel"}],
+            "model": "m",
+            "workspace_id": ws,
+            "pinned_text": "The car is blue.",
+        },
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"] == _PIN_REFUSAL
+    assert llm.calls == 0, "the refused turn is not handed to the model either"
+    assert authed_client.get(f"/v1/program/brief?workspace_id={ws}").json()["interview"] is None
+
+
+def test_a_pinned_passage_cannot_answer_an_open_interview_and_leaves_it_untouched(
+    admin_client, authed_client, llm
+) -> None:
+    ws = _workspace(admin_client)
+    _stream(authed_client, "New reel about the grouting haze", ws)
+    before = authed_client.get(f"/v1/program/brief?workspace_id={ws}").json()
+    assert before["interview"] is not None
+
+    # Not a work request on its own: it is refused because an interview is open.
+    r = authed_client.post(
+        "/v1/chat/stream",
+        json={
+            "messages": [{"role": "user", "content": "the grouting haze fix"}],
+            "model": "m",
+            "workspace_id": ws,
+            "pinned_text": "The car is blue.",
+        },
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"] == _PIN_REFUSAL
+    assert authed_client.get(f"/v1/program/brief?workspace_id={ws}").json() == before
+    assert llm.calls == 0
+
+    # The same answer without the pin is the interview's again.
+    brief, _done = _stream(authed_client, "the grouting haze fix", ws)
+    assert brief["event"] == "answered"
+    assert brief["question"]["key"] == "outcome"
+
+
 # ---------------------------------------------------------------------------
 # The commit (#1823): the explicit confirmation is the one write path.
 # ---------------------------------------------------------------------------

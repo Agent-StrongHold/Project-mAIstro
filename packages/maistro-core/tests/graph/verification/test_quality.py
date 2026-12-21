@@ -11,7 +11,13 @@ from __future__ import annotations
 
 import random
 
-from maistro.graph.verification.quality import summarize_quality
+import pytest
+
+from maistro.graph.verification.quality import (
+    _compression_score,
+    _coverage_score,
+    summarize_quality,
+)
 
 #: A source whose information lives in five salient words surrounded by
 #: filler, so "keeps what mattered" and "actually compressed" are separately
@@ -70,3 +76,33 @@ def test_score_is_bounded_to_unit_interval() -> None:
     assert 0.0 <= summarize_quality(_SOURCE, _SOURCE) <= 1.0
     assert 0.0 <= summarize_quality("", "anything") <= 1.0
     assert 0.0 <= summarize_quality("a", "aaaa aaaa aaaa") <= 1.0
+
+
+def test_quality_mutation_contracts() -> None:
+    # L72 & L90: direct 1.0 returns (kills 2.0)
+    assert _compression_score("", "non-empty") == 1.0
+    assert _coverage_score("a b c", "x") == 1.0
+
+    # L73: max(len(source), 1) with len(source)==1, len(summary)==1 -> ratio=1.0 -> 0.0 (kills max(..., 2))
+    assert _compression_score("a", "b") == 0.0
+
+    # L75: copy returns exact 0.0 (kills -1.0)
+    assert _compression_score("abcde", "abcde") == 0.0
+    assert summarize_quality(_SOURCE, _SOURCE) == 0.5
+
+    # L38 & L78: _MIN_RATIO = 1/32 -> source len 64, summary len 1 -> ratio=1/64 -> exact 0.5
+    assert _compression_score("a" * 64, "b") == 0.5
+
+    # L83: linear decay at ratio=0.85 -> 1.0 - (0.85 - 0.75) / (1.0 - 0.75) == 0.6
+    assert _compression_score("a" * 100, "b" * 85) == pytest.approx(0.6)
+
+    # L93: retained / len(salient) with 1 of 3 -> exact 1/3 (kills //)
+    assert _coverage_score("alpha bravo charlie", "alpha") == pytest.approx(1.0 / 3.0)
+
+    # L63 & L64: exact 0.5 * compression + 0.5 * coverage and round(..., 4)
+    # 3 salient tokens, 1 retained (coverage=1/3), compression=1.0 -> quality = 0.5 + 1/6 = 0.6667
+    src_3 = "alpha bravo charlie " + " ".join(["the and of to"] * 10)
+    assert summarize_quality(src_3, "alpha summary text") == 0.6667
+    # compression=1.0, coverage=0.5 -> exact 0.75 (kills Add_Div / Add_FloorDiv)
+    src_2 = "alpha bravo " + " ".join(["the and of to"] * 10)
+    assert summarize_quality(src_2, "alpha summary text") == 0.75

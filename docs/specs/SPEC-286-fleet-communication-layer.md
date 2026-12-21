@@ -26,6 +26,7 @@ tests:
   - packages/maistro-core/tests/fleet_comms/test_handoffs.py
   - packages/maistro-core/tests/fleet_comms/test_digest.py
   - packages/maistro-core/tests/fleet_comms/test_cli.py
+  - packages/maistro-core/tests/fleet_comms/test_decision_stream.py
 ac-modules:
   AC-1: maistro.fleet_comms.digest
   AC-2: maistro.fleet_comms.escalation

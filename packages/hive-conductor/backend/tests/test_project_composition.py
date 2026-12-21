@@ -290,6 +290,9 @@ def test_the_manifest_is_bounded_and_first_party() -> None:
         "chat-sessions",
         "attention-inbox",
         "note",
+        "github-issues",
+        "github-change-inspector",
+        "github-checks",
     }
     for module in project_composition.PROJECT_MODULES.values():
         assert module["kind"] in home_layouts.REGION_KINDS

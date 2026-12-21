@@ -80,10 +80,23 @@ def cycle_double(monkeypatch: pytest.MonkeyPatch) -> _ReplayCycle:
 
 @pytest.fixture
 def compressed_leases(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The killed walker's Attempt lease is born expired, as a real restart meets."""
+    """Advance recovery's wall-clock read past the killed walker's Attempt TTL.
+
+    Live walkers keep the real ``GRAPH_ATTEMPT_LEASE_TTL`` so the monotonic
+    heartbeat deadline (#2678) never cancels healthy execution; only the
+    reconciliation clock in ``attempt_executor`` reads past the TTL, modeling
+    a restart after the lease expires without sleeping.
+    """
     from maistro.graph.durable_runs import attempt_executor
 
-    monkeypatch.setattr(attempt_executor, "GRAPH_ATTEMPT_LEASE_TTL", timedelta(milliseconds=1))
+    class _PostTtlDatetime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return (
+                datetime.now(tz) + attempt_executor.GRAPH_ATTEMPT_LEASE_TTL + timedelta(seconds=1)
+            )
+
+    monkeypatch.setattr(attempt_executor, "datetime", _PostTtlDatetime)
 
 
 async def _admit_and_complete(spine: _Spine, *, cycle_number: int = 1) -> str:
@@ -236,7 +249,14 @@ workspace, run_id = sys.argv[1], sys.argv[2]
 
 import maistro.graph.durable_runs.attempt_executor as attempt_executor
 
-attempt_executor.GRAPH_ATTEMPT_LEASE_TTL = timedelta(milliseconds=1)
+
+class _PostTtlDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime.now(tz) + attempt_executor.GRAPH_ATTEMPT_LEASE_TTL + timedelta(seconds=1)
+
+
+attempt_executor.datetime = _PostTtlDatetime
 
 import test_evolution_restart_replay as replay  # noqa: E402  (inserts the tests dir)
 

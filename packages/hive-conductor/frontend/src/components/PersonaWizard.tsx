@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { apiPost } from "../lib/api";
 import { type WizardAgent, type WizardInterviewQuestion } from "../lib/personaWizard";
 import { useAuthorizedAction } from "./Elevation";
@@ -132,19 +133,7 @@ export function PersonaWizard() {
     }
   }
 
-  if (!open) {
-    return (
-      <button
-        type="button"
-        className="workspace-tab persona-wizard-toggle"
-        onClick={() => setOpen(true)}
-      >
-        New persona
-      </button>
-    );
-  }
-
-  return (
+  const overlay = open ? (
     <div className="persona-wizard-overlay" role="dialog" aria-label="Create a new persona">
       <div className="persona-wizard-panel">
         <div className="persona-wizard-header">
@@ -406,5 +395,18 @@ export function PersonaWizard() {
         )}
       </div>
     </div>
+  ) : null;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="workspace-tab persona-wizard-toggle"
+        onClick={() => setOpen(true)}
+      >
+        New persona
+      </button>
+      {overlay && (typeof document !== "undefined" ? createPortal(overlay, document.body) : overlay)}
+    </>
   );
 }

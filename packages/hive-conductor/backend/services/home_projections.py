@@ -338,6 +338,8 @@ async def _unavailable(section: str, reason: str) -> dict:
 
 def _backlog_candidate(item: Any) -> dict[str, Any]:
     """One backlog item's adaptive case, from its own state."""
+    project_id = getattr(item, "project_id", None)
+    extra = {"project_id": project_id} if isinstance(project_id, str) and project_id else {}
     if item.status == "blocked":
         return {
             "key": f"backlog_item:{item.id}",
@@ -346,6 +348,7 @@ def _backlog_candidate(item: Any) -> dict[str, Any]:
             "title": item.title,
             "explain": f"blocked in this Workspace's backlog (priority {item.priority})",
             "href": f"/backlog?item={item.id}",
+            **extra,
         }
     # `BacklogItem.priority` is an int, 1 = highest (models/backlog.py), so the
     # critical case is the integer comparison — a string literal here could
@@ -358,6 +361,7 @@ def _backlog_candidate(item: Any) -> dict[str, Any]:
             "title": item.title,
             "explain": "critical-priority item in this Workspace's backlog",
             "href": f"/backlog?item={item.id}",
+            **extra,
         }
     return {}
 
@@ -388,6 +392,8 @@ async def _collect_run_candidates(user_id: str, workspace_id: str) -> list[dict[
             continue
         run_id = str(summary.get("id") or "")
         if run_id and str(summary.get("status") or "") == "failed":
+            project_id = summary.get("project_id")
+            extra = {"project_id": project_id} if isinstance(project_id, str) and project_id else {}
             candidates.append(
                 {
                     "key": f"run:{run_id}",
@@ -396,6 +402,7 @@ async def _collect_run_candidates(user_id: str, workspace_id: str) -> list[dict[
                     "title": str(summary.get("dag_id") or run_id),
                     "explain": "this run failed; open it to see what failed",
                     "href": f"/dag-runs?run={run_id}",
+                    **extra,
                 }
             )
     return candidates

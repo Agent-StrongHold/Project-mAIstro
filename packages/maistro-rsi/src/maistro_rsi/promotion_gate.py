@@ -55,6 +55,7 @@ from maistro_rsi.quarantine import (
     AdversarialReview,
     QuarantineVerdict,
     _touches_sensitive_surface,
+    diff_sha256,
     quarantine_scan,
 )
 from maistro_rsi.sensitive_paths import SENSITIVE_PATH_POLICY_VERSION
@@ -100,11 +101,6 @@ def promotion_scope(repo_path: str, baseline_branch: str) -> str:
     loop may touch, resolved, plus the branch it promotes onto. An approval
     minted for another repo or another branch does not authorize this one."""
     return f"{Path(repo_path).resolve()}#{baseline_branch}"
-
-
-def diff_sha256(diff: str) -> str:
-    """The diff's content digest — the approval's second binding."""
-    return hashlib.sha256(diff.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)

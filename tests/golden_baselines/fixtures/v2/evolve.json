@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "product": "evolve",
+  "status": "pending-rework",
+  "blocked_by": "#2870",
+  "scenarios": [
+    {
+      "id": "service_refuses_access_before_start"
+    },
+    {
+      "id": "cycle_error_is_visible_and_loop_survives"
+    },
+    {
+      "id": "successful_cycle_increments_count"
+    },
+    {
+      "id": "status_projects_domain_state"
+    }
+  ]
+}

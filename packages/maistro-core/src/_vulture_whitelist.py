@@ -136,6 +136,14 @@ from maistro.persistence.sqlite_audit import SqliteAuditLog
 from maistro.policy import TrialPolicyConfig
 from maistro.projects.rubric_store import RubricStore
 from maistro.protocols.memory import AuditLog
+from maistro.protocols.workshop import (
+    CompositionRuntime,
+    WidgetRegistry,
+    WorkspaceExporter,
+    WorkspaceImporter,
+    WorkspaceLayoutStore,
+    WorkspaceTemplateStore,
+)
 from maistro.quota.entitlements import (
     ElevatedLimit,
     EntitlementDecision,
@@ -159,6 +167,50 @@ from maistro.security.sentinel.delegation import InMemoryDelegationAuthority
 from maistro.security.strikes import InMemoryStrikeTracker
 from maistro.skills.parser import SKILL_SECURITY_SCAN_VERSION
 from maistro.state import PersistedStore
+from maistro.tools.git.github_worksurface import (
+    GitHubChangedFile,
+    GitHubCheckRun,
+    GitHubChecksSummary,
+    GitHubIssueSummary,
+    GitHubLinkedPR,
+    GitHubRepoIdentity,
+)
+from maistro.tools.git.server import github_get_pr_checks, github_list_linked_prs
+from maistro.workshop.exporter import WorkspaceTemplateExporter
+from maistro.workshop.importer import WorkspaceTemplateImporter
+from maistro.workshop.model import (
+    HOST_SURFACES,
+    REGION_SIZES,
+    UNAVAILABLE_REASONS,
+    CompositionLayout,
+    CompositionRecord,
+    CompositionScope,
+    PackageRequirement,
+    WidgetInstance,
+    WidgetRegistration,
+    WidgetResolution,
+    WorkspaceTemplate,
+    Worksurface,
+)
+from maistro.workshop.pg_store import (
+    PgWidgetRegistry,
+    PgWorkspaceLayoutStore,
+    PgWorkspaceTemplateStore,
+)
+from maistro.workshop.registry import (
+    InMemoryWidgetRegistry,
+    populate_widget_registry,
+)
+from maistro.workshop.runtime import WorkshopCompositionRuntime
+from maistro.workshop.sqlite_store import (
+    SqliteWidgetRegistry,
+    SqliteWorkspaceLayoutStore,
+    SqliteWorkspaceTemplateStore,
+)
+from maistro.workshop.stores import (
+    InMemoryWorkspaceLayoutStore,
+    InMemoryWorkspaceTemplateStore,
+)
 from maistro.workspaces.campaigns.model import (
     Actor,
     AreaRef,
@@ -977,4 +1029,97 @@ _VULTURE_WHITELIST = (
     InMemoryDurableRunStore.reassign_hitl,
     SqliteDurableRunStore.reassign_hitl,
     CanonicalDurableRunStore.reassign_hitl,
+    # The Workshop composition stack (#2861, epic #2860). The protocols and
+    # their implementations are the contract surface #2862's shell/host split
+    # consumes, in the same ship-contract-first posture as the referral and
+    # HITL seams above: the conformance suite
+    # (packages/maistro-core/tests/conformance/test_workshop_conformance.py)
+    # and the consumer suite (packages/maistro-core/tests/workshop/) exercise
+    # every name below through real stores; the production call sites land
+    # with the shell. Whitelist the identity, not a stub.
+    WorkspaceTemplateStore.list_templates,
+    WorkspaceTemplateStore.delete_template,
+    WidgetRegistry.register,
+    WidgetRegistry.resolve,
+    WidgetRegistry.registered_ids,
+    WorkspaceLayoutStore.load_layout,
+    WorkspaceLayoutStore.save_layout,
+    CompositionRuntime.load_composition,
+    CompositionRuntime.save_composition,
+    CompositionRuntime.compose_adaptive,
+    CompositionRuntime.resolve_widget,
+    WorkspaceImporter.import_workspace,
+    WorkspaceExporter.export_workspace,
+    InMemoryWidgetRegistry.register,
+    InMemoryWidgetRegistry.resolve,
+    InMemoryWidgetRegistry.registered_ids,
+    populate_widget_registry,
+    InMemoryWorkspaceTemplateStore.list_templates,
+    InMemoryWorkspaceTemplateStore.delete_template,
+    InMemoryWorkspaceLayoutStore.load_layout,
+    InMemoryWorkspaceLayoutStore.save_layout,
+    SqliteWidgetRegistry.register,
+    SqliteWidgetRegistry.resolve,
+    SqliteWidgetRegistry.registered_ids,
+    SqliteWorkspaceTemplateStore.list_templates,
+    SqliteWorkspaceTemplateStore.delete_template,
+    SqliteWorkspaceLayoutStore.load_layout,
+    SqliteWorkspaceLayoutStore.save_layout,
+    PgWidgetRegistry.register,
+    PgWidgetRegistry.resolve,
+    PgWidgetRegistry.registered_ids,
+    PgWorkspaceTemplateStore.list_templates,
+    PgWorkspaceTemplateStore.delete_template,
+    PgWorkspaceLayoutStore.load_layout,
+    PgWorkspaceLayoutStore.save_layout,
+    WorkshopCompositionRuntime.compose_adaptive,
+    WorkshopCompositionRuntime.resolve_widget,
+    WorkspaceTemplateImporter.import_workspace,
+    WorkspaceTemplateExporter.export_workspace,
+    HOST_SURFACES,
+    REGION_SIZES,
+    UNAVAILABLE_REASONS,
+    CompositionScope._host_pair,
+    WidgetInstance.representation,
+    WidgetInstance._shape_id,
+    WidgetInstance._shape_widget_id,
+    WidgetInstance._shape_version,
+    WidgetInstance._shape_resource_type,
+    WidgetInstance._shape_resource_id,
+    WidgetInstance._shape_reason,
+    CompositionLayout._bounded_unique,
+    CompositionRecord._shape_revision,
+    WidgetRegistration._shape_widget_id,
+    WidgetRegistration._shape_title,
+    WidgetRegistration._shape_extension_id,
+    WidgetRegistration._shape_version,
+    WidgetRegistration._shape_digest,
+    WidgetResolution._pair,
+    PackageRequirement.package_id,
+    PackageRequirement._shape_package_id,
+    PackageRequirement._shape_range,
+    Worksurface.adaptive_slots,
+    Worksurface._shape_id,
+    Worksurface._shape_title,
+    Worksurface._shape_widgets,
+    WorkspaceTemplate.required_packages,
+    WorkspaceTemplate.run_graph_document,
+    WorkspaceTemplate.seed_data,
+    WorkspaceTemplate._shape_template_id,
+    WorkspaceTemplate._shape_name,
+    WorkspaceTemplate._shape_version,
+    WorkspaceTemplate._unique_surfaces,
+    GitHubRepoIdentity.full_name,
+    GitHubRepoIdentity.default_branch,
+    GitHubIssueSummary.body_excerpt,
+    GitHubChangedFile.patch_excerpt,
+    GitHubLinkedPR.head_ref,
+    GitHubLinkedPR.head_repo_full_name,
+    GitHubLinkedPR.changed_files_count,
+    GitHubCheckRun.check_run_id,
+    GitHubCheckRun.check_app,
+    GitHubChecksSummary.skipped_count,
+    GitHubChecksSummary.cancelled_count,
+    github_list_linked_prs,
+    github_get_pr_checks,
 )

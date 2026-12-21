@@ -42,18 +42,26 @@ test.afterAll(async () => {
 });
 
 test("a toast is announced as a status message", async () => {
-  // Refuse the missions request so the Missions page raises its error toast;
-  // the toast's text is the page's, the region's role is what is under test.
-  // (Agents page was deleted in #2273; Missions still toast-on-load-failure.)
-  await page.route("**/v1/tasks*", (route) => route.abort());
-  await page.goto("/missions", { waitUntil: "domcontentloaded" });
-  const toast = page.getByRole("status").filter({ hasText: "Failed to load missions" });
+  // Refuse the profile preference PATCH so the Profile page raises its error
+  // toast; the toast's text is the page's, the region's role is what is under
+  // test. (Agents deleted in #2273; Missions deleted in #2274.)
+  await page.route("**/v1/profile", (route) => {
+    if (route.request().method() === "PATCH") return route.abort();
+    return route.continue();
+  });
+  await page.goto("/profile", { waitUntil: "domcontentloaded" });
+  const select = page.getByLabel("Workspace default landing");
+  await expect(select).toBeVisible({ timeout: 15000 });
+  const next = (await select.inputValue()) === "/goals" ? "/chat" : "/goals";
+  await select.selectOption(next);
+  const toast = page.getByRole("status").filter({ hasText: "Couldn't save default landing" });
   await expect(toast).toBeVisible({ timeout: 15000 });
-  await page.unroute("**/v1/tasks*");
+  await page.unroute("**/v1/profile");
 });
 
 test("a refused workspace invite is announced as an alert", async () => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-switcher-btn").click();
   await page.getByRole("button", { name: /^Share \(/ }).click();
   await page.getByLabel("Invite user id", { exact: true }).fill("nobody-of-that-name");
   // Adding a member used to be refused to the daily user by the permission
@@ -72,14 +80,18 @@ test("a refused workspace invite is announced as an alert", async () => {
     }),
   );
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  const alert = page.getByRole("alert");
+  // Scope to the Share panel so Home's Eisenhower source-outage banner
+  // (e.g. attention unavailable without dags.write) does not collide with
+  // Playwright strict mode on page-wide getByRole("alert").
+  const alert = page.locator(".workspace-share-panel").getByRole("alert");
   await expect(alert).toBeVisible({ timeout: 15000 });
-  await expect(alert).not.toHaveText("");
+  await expect(alert).toContainText("only an owner can add workspace members");
   await page.unroute("**/v1/workspaces/*/members");
 });
 
 test("persona wizard fields are named by their visible labels", async () => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-switcher-btn").click();
   await page.getByRole("button", { name: "New persona", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create a new persona" });
   await expect(dialog).toBeVisible();

@@ -6,6 +6,7 @@ import pytest
 
 from maistro.classifier.engine import ClassifierEngine
 from maistro.container import Container
+from maistro.graph.events import GraphEvent
 from maistro.graph.phases import GraphPhase
 from maistro.graph.types import (
     AgentRole,
@@ -26,7 +27,7 @@ from maistro.testing.faux_provider import (
     review_output,
 )
 from maistro.testing.harness import HarnessEnvironment, create_test_environment
-from maistro.types.config import AgentConfig
+from maistro.types.config import AgentConfig, SecurityConfig
 
 
 class TestFactoryWiring:
@@ -292,3 +293,47 @@ class TestRunGraphOutput:
         assert env.graph_run.phase == GraphPhase.COMPLETED
         assert len(env.graph_run.node_runs) > 0
         assert all(nr.phase.value == "succeeded" for nr in env.graph_run.node_runs)
+
+
+@pytest.mark.asyncio
+async def test_harness_mutation_contracts() -> None:
+    # L142 strike_tracking_enabled True vs False
+    env_on = create_test_environment(
+        config=AgentConfig(security=SecurityConfig(strike_tracking_enabled=True))
+    )
+    assert env_on.container.strike_tracker is not None
+    env_off = create_test_environment(
+        config=AgentConfig(security=SecurityConfig(strike_tracking_enabled=False))
+    )
+    assert env_off.container.strike_tracker is None
+
+    # L47/L48 repr=False on _event_filter and _graph_config
+    assert "_event_filter=" not in repr(env_on)
+    assert "_graph_config=" not in repr(env_on)
+
+    # L59/L64/L65/L67 get_events & assert_event_type exact matching, default count=1,
+    # non-interned strings & ints (>256), actual > count raises AssertionError
+    env_on.events.extend(
+        [
+            GraphEvent(type="aaa_evt", run_id="r"),
+            GraphEvent(type="mid_evt", run_id="r"),
+            GraphEvent(type="zzz_evt", run_id="r"),
+        ]
+    )
+    assert len(env_on.get_events("".join(["mid", "_evt"]))) == 1
+    assert len(env_on.assert_event_type("".join(["mid", "_evt"]))) == 1
+    with pytest.raises(AssertionError):
+        env_on.assert_event_type("mid_evt", count=0)
+
+    env_on.events.extend(GraphEvent(type="bulk_evt", run_id="r") for _ in range(260))
+    assert len(env_on.assert_event_type("bulk_evt", count=int("260"))) == 260
+
+    # L217 initial graph_run._capture callback with event_filter=None and explicit event_filter
+    env_no_filter = create_test_environment(event_filter=None)
+    await env_no_filter.graph_run.event_callbacks[-1](GraphEvent(type="any_evt", run_id="r"))
+    assert [e.type for e in env_no_filter.events] == ["any_evt"]
+
+    env_filtered = create_test_environment(event_filter={"allowed_evt"})
+    await env_filtered.graph_run.event_callbacks[-1](GraphEvent(type="blocked_evt", run_id="r"))
+    await env_filtered.graph_run.event_callbacks[-1](GraphEvent(type="allowed_evt", run_id="r"))
+    assert [e.type for e in env_filtered.events] == ["allowed_evt"]

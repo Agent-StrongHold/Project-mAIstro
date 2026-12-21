@@ -16,6 +16,18 @@ SCAN = (
     "uv run python scripts/check-vulture-baseline.py packages/*/src "
     "--min-confidence 60 --exclude '*/third_party/*'"
 )
+#: The exact `run` command each dedicated prerequisite step must carry. The
+#: pin is exact equality on purpose: these steps must remain unconditional
+#: mandatory prerequisites with their commands intact, so when a command
+#: legitimately changes (the shipped-surface gate became strict with
+#: `--require-clean`, #465) the pin moves to the new exact command rather
+#: than loosening into a prefix/substring match.
+PREREQUISITE_COMMANDS = {
+    "check-ratchet-provenance.py": "uv run python scripts/check-ratchet-provenance.py",
+    "check-shipped-surface-truth.py": (
+        "uv run python scripts/check-shipped-surface-truth.py --require-clean"
+    ),
+}
 PROTECTED = {"develop", "integration", "main"}
 PR_ACTIONS = {"opened", "reopened", "synchronize"}
 OWNERS = {"quality.yml": "quality-vulture", "vulture-ratchet.yml": "exact-debt-ledger"}
@@ -136,8 +148,8 @@ def _assert_contract(documents):
     # remain mandatory prerequisites, with their existing commands intact.
     steps = workflows["vulture-ratchet.yml"]["jobs"]["exact-debt-ledger"]["steps"]
     scan = next(step for step in steps if "check-vulture-baseline.py" in step.get("run", ""))
-    for script in ("check-ratchet-provenance.py", "check-shipped-surface-truth.py"):
-        step = next(step for step in steps if step.get("run") == f"uv run python scripts/{script}")
+    for command in PREREQUISITE_COMMANDS.values():
+        step = next(step for step in steps if step.get("run") == command)
         assert "if" not in step
         _assert_execution(step)
         assert not step.get("env")
@@ -342,9 +354,7 @@ def test_duplicate_or_queue_overlap_is_not_a_valid_fallback(documents, condition
 def test_dedicated_prerequisite_cannot_run_after_scan(documents, script):
     changed = copy.deepcopy(documents)
     steps = changed["workflows"]["vulture-ratchet.yml"]["jobs"]["exact-debt-ledger"]["steps"]
-    prerequisite = next(
-        step for step in steps if step.get("run") == f"uv run python scripts/{script}"
-    )
+    prerequisite = next(step for step in steps if step.get("run") == PREREQUISITE_COMMANDS[script])
     steps.remove(prerequisite)
     steps.extend([prerequisite, {"run": "echo trailing step"}])
     with pytest.raises(AssertionError):

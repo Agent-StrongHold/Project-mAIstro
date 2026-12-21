@@ -141,37 +141,6 @@ class TestWebhookAction:
         assert _seen[0]["headers"]["Authorization"] == "Bearer explicit"
 
 
-class TestConductorChatAction:
-    @pytest.mark.asyncio
-    async def test_without_message_template_builds_default_message(self) -> None:
-        trigger = _trigger(action_config={})
-        await handlers.conductor_chat_action(trigger, _event())
-        content = _seen[0]["json"]["messages"][0]["content"]
-        assert "my-trigger" in content
-        assert "agent.fitness_low" in content
-
-    @pytest.mark.asyncio
-    async def test_with_message_template_renders_payload(self) -> None:
-        trigger = _trigger(action_config={"message": "Agent {agent_id} fired"})
-        await handlers.conductor_chat_action(trigger, _event())
-        content = _seen[0]["json"]["messages"][0]["content"]
-        assert content == "Agent abc fired"
-
-    @pytest.mark.asyncio
-    async def test_with_api_key_sets_authorization(self) -> None:
-        trigger = _trigger(action_config={"api_key": "secret"})
-        await handlers.conductor_chat_action(trigger, _event())
-        assert _seen[0]["headers"]["Authorization"] == "Bearer secret"
-
-    @pytest.mark.asyncio
-    async def test_with_service_client(self) -> None:
-        client = _FakeServiceClient()
-        handlers.set_service_client(client)
-        trigger = _trigger(action_config={"conductor_url": "http://conductor:8100"})
-        await handlers.conductor_chat_action(trigger, _event())
-        assert client.calls[0]["url"] == "http://conductor:8100/v1/chat/completions"
-
-
 class TestCoinswarmAction:
     @pytest.mark.asyncio
     async def test_renders_string_params_and_passes_through_others(self) -> None:
@@ -361,7 +330,6 @@ class TestBuiltinHandlers:
     def test_all_handlers_registered(self) -> None:
         assert set(handlers.BUILTIN_HANDLERS) == {
             "webhook",
-            "conductor_chat",
             "coinswarm",
             "ha",
             "ntfy",
@@ -374,3 +342,55 @@ class TestBuiltinHandlers:
         bus = EventBus()
         handlers.install_builtin_handlers(bus)
         assert set(bus._handlers) == set(handlers.BUILTIN_HANDLERS)
+
+
+class TestHandlersMutationContracts:
+    @pytest.mark.asyncio
+    async def test_default_timeouts_and_priority_bounds(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen_shared_timeouts: list[Any] = []
+
+        class _SpySharedClient(_FakeAsyncClient):
+            def __init__(self, *args: Any, timeout: Any = None, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                seen_shared_timeouts.append(timeout)
+
+        monkeypatch.setattr(
+            handlers,
+            "shared_client",
+            lambda **kw: _SpySharedClient(**kw),
+        )
+
+        # Fallback (shared_client) timeouts: webhook=10, coinswarm=15, ha=10, ntfy=10
+        await handlers.webhook_action(_trigger(action_config={"url": "http://w.local"}), _event())
+        await handlers.coinswarm_action(_trigger(action_config={"endpoint": "/x"}), _event())
+        await handlers.ha_action(_trigger(action_config={}), _event())
+        await handlers.ntfy_action(
+            _trigger(action_config={"ntfy_url": "http://n.local", "topic": "t"}), _event()
+        )
+        assert seen_shared_timeouts == [10, 15, 10, 10]
+
+        # ServiceKeyClient timeouts: webhook=10, coinswarm=15, ha=10
+        svc = _FakeServiceClient()
+        handlers.set_service_client(svc)  # type: ignore[arg-type]
+        await handlers.webhook_action(_trigger(action_config={"url": "http://w.local"}), _event())
+        await handlers.coinswarm_action(_trigger(action_config={"endpoint": "/x"}), _event())
+        await handlers.ha_action(_trigger(action_config={}), _event())
+        assert [c["timeout"] for c in svc.calls] == [10, 15, 10]
+
+        # L205: exact priority range 1 <= priority <= 5 and priority != 3
+        handlers.set_service_client(None)
+        for prio, expected in [(0, None), (1, "1"), (2, "2"), (3, None), (5, "5"), (6, None)]:
+            _seen.clear()
+            await handlers.ntfy_action(
+                _trigger(
+                    action_config={
+                        "ntfy_url": "http://n.local",
+                        "topic": "t",
+                        "priority": prio,
+                    }
+                ),
+                _event(),
+            )
+            assert _seen[0]["headers"].get("Priority") == expected

@@ -21,8 +21,9 @@
 # builder's exact CPython installation so the copied venv runs on the contract
 # interpreter without any managed download. See the stage comments below.
 # ---- frontend build ----
-# Digest-pinned (#349); node:26-alpine resolved to this index digest 2026-10-25.
-FROM node:26-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS frontend
+# Digest-pinned (#349); node:26.15.0-alpine index digest verified 2026-12-17 (#3092:
+# grype HIGH CVE-2026-143941 on 26.13.x/26.14.x frontend bases; fixed in 26.15.0).
+FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS frontend
 WORKDIR /build
 COPY packages/hive-conductor/frontend/package.json packages/hive-conductor/frontend/package-lock.json ./
 # `--audit-level=high` as a flag, not `npm config set audit-level=high && npm ci`:
@@ -68,8 +69,12 @@ RUN npm run build
 # age-keygen's stdlib 1.27.3 in the #2375 Container scan gate (security.yml run
 # 44477475371 job 135401410021, 2026-11-19), so the builder moved to
 # 1.27.4-alpine, retiring the 2026-10-22 1.27.3 index (#1152 lineage).
-# Digest-pinned (#349); golang:1.27.4-alpine resolved to this index digest 2026-11-19.
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS agebuild
+# That 1.27.4 builder aged out in turn: five stdlib HIGHs (CVE-2026-97044/97047/
+# 97048/97049/97053, fixed in go1.26.12/1.27.5) flagged age/age-keygen's stdlib
+# 1.27.4 in the Container scan gate (security.yml run 49950069748 job
+# 153959445807, 2026-12-16), so the builder moved to 1.27.5-alpine.
+# Digest-pinned (#349); golang:1.27.5-alpine resolved to this index digest 2026-12-16.
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS agebuild
 ARG AGE_VERSION=1.3.1
 ARG AGE_COMMIT_SHORT=b8564ad
 RUN apk add --no-cache git && \
@@ -270,6 +275,12 @@ ENV PATH="/app/venv/bin:$PATH" \
     # by rename, and a mount point cannot be renamed (EBUSY). See README.md,
     # "Persistent state".
     CONDUCTOR_DATA_DIR=/data/conductor \
+    # #309 grammar (rsi-canonical-containment): the runtime stage ships only
+    # packages/hive-conductor/backend, so the policy's workspace-layout lookup
+    # cannot find packages/maistro-rsi/src/maistro_rsi/model_identifiers.py.
+    # Copy the canonical grammar file and point RSI_MODEL_GRAMMAR_FILE at it —
+    # the module is stdlib-only by design, safe to load standalone.
+    RSI_MODEL_GRAMMAR_FILE=/app/maistro_rsi_grammar/model_identifiers.py \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     # Timezone source contract (#290): the pinned `tzdata` wheel inside the
@@ -293,6 +304,7 @@ COPY --from=pybuild /usr/local/lib/python3.13 /usr/local/lib/python3.13
 RUN ldconfig
 COPY --from=pybuild /app/venv /app/venv
 COPY --from=agebuild /out/age /out/age-keygen /usr/bin/
+COPY packages/maistro-rsi/src/maistro_rsi/model_identifiers.py /app/maistro_rsi_grammar/model_identifiers.py
 COPY packages/hive-conductor/backend/ /app/backend/
 COPY packages/hive-conductor/cage/ /app/cage/
 COPY packages/hive-conductor/eval/ /app/eval/

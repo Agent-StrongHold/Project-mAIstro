@@ -426,7 +426,7 @@ class TestFitnessScoringIsContained:
 
     @pytest.fixture
     def contained_sandbox(self, monkeypatch: pytest.MonkeyPatch) -> type[_FakeContainedSandbox]:
-        module = pytest.importorskip("maistro_bootstrap.builders.container_sandbox")
+        module = pytest.importorskip("maistro.builders.container_sandbox")
         monkeypatch.setattr(module, "ContainerBuilderSandbox", _FakeContainedSandbox)
         _FakeContainedSandbox.instances = []
         return _FakeContainedSandbox
@@ -545,7 +545,7 @@ class TestFitnessScoringIsContained:
         def _broken(repo_root: Any, *, image: str = "") -> Any:
             raise RuntimeError("docker run failed: no such image")
 
-        import maistro_bootstrap.builders.container_sandbox as sandbox_module
+        import maistro.builders.container_sandbox as sandbox_module
 
         monkeypatch.setattr(sandbox_module, "ContainerBuilderSandbox", _broken)
 
@@ -564,7 +564,7 @@ class TestFitnessScoringIsContained:
         """The other half of the routing decision: an operator's own machine
         is the one place host evaluation was never a problem, and a loop that
         contained everything anyway would have broken it."""
-        import maistro_bootstrap.builders.container_sandbox as sandbox_module
+        import maistro.builders.container_sandbox as sandbox_module
 
         def _refuse(*_a: Any, **_kw: Any) -> Any:
             raise AssertionError("local isolation must not open a sandbox")
@@ -604,7 +604,7 @@ class TestBaselineMeasurementsAreContained:
 
     @pytest.fixture
     def contained_sandbox(self, monkeypatch: pytest.MonkeyPatch) -> type[_FakeContainedSandbox]:
-        module = pytest.importorskip("maistro_bootstrap.builders.container_sandbox")
+        module = pytest.importorskip("maistro.builders.container_sandbox")
         monkeypatch.setattr(module, "ContainerBuilderSandbox", _FakeContainedSandbox)
         _FakeContainedSandbox.instances = []
         return _FakeContainedSandbox
@@ -692,7 +692,7 @@ class TestBaselineMeasurementsAreContained:
         def _broken(repo_root: Any, *, image: str = "") -> Any:
             raise RuntimeError("docker run failed: no such image")
 
-        import maistro_bootstrap.builders.container_sandbox as sandbox_module
+        import maistro.builders.container_sandbox as sandbox_module
 
         monkeypatch.setattr(sandbox_module, "ContainerBuilderSandbox", _broken)
         loop = self._baseline_loop(tmp_path)
@@ -711,7 +711,7 @@ class TestBaselineMeasurementsAreContained:
         measures its own baseline directly, and no sandbox is opened for it."""
         import sys
 
-        import maistro_bootstrap.builders.container_sandbox as sandbox_module
+        import maistro.builders.container_sandbox as sandbox_module
 
         def _refuse(*_a: Any, **_kw: Any) -> Any:
             raise AssertionError("local isolation must not open a baseline sandbox")

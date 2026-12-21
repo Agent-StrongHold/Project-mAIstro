@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,12 +10,17 @@ import pytest
 
 import maistro.personas.rubric as rubric_module
 from maistro.personas.rubric import (
+    DEFAULT_TEMPLATES_DIR,
     LEGACY_DEPARTMENT_YAML,
     PERSONA_TEMPLATE_YAML,
+    EvalResult,
+    RubricEval,
+    _source_format,
     load_evals,
     load_template,
     load_templates,
 )
+from maistro.personas.schema import CriterionSpec, EvalSpec, PersonaTemplateSource
 
 FIXTURES = Path(__file__).parent / "fixtures"
 LEGACY_DEPT_YAML = (
@@ -161,3 +167,114 @@ def test_invalid_binding_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="unknown evals"):
         load_template(bad)
+
+
+def test_default_templates_dir_points_to_templates_subdirectory() -> None:
+    assert Path(rubric_module.__file__).parent / "templates" == DEFAULT_TEMPLATES_DIR
+    assert DEFAULT_TEMPLATES_DIR.name == "templates"
+
+
+async def test_eval_result_is_frozen_and_reports_exact_points_max_and_zero_weight() -> None:
+    empty_eval = RubricEval("dept", EvalSpec(name="empty", criteria=[]))
+    empty_result = await empty_eval.score("anything")
+    assert empty_result.score == 0
+    assert isinstance(empty_result, EvalResult)
+    with pytest.raises(FrozenInstanceError):
+        empty_result.score = 99  # type: ignore[misc]
+
+    mixed_eval = RubricEval(
+        "dept",
+        EvalSpec(
+            name="mixed",
+            criteria=[
+                CriterionSpec(
+                    name="c_pass", weight=3, check={"op": "keywords_any", "words": ["hello"]}
+                ),
+                CriterionSpec(
+                    name="c_fail", weight=7, check={"op": "keywords_any", "words": ["missing"]}
+                ),
+            ],
+        ),
+    )
+    mixed_result = await mixed_eval.score("hello world")
+    assert mixed_result.score == 30
+    assert mixed_result.details["criteria"] == [
+        {"name": "c_pass", "passed": True, "points": 3, "max": 3},
+        {"name": "c_fail", "passed": False, "points": 0, "max": 7},
+    ]
+
+
+async def test_score_forwards_context_dict_to_vocabulary_evaluator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict[str, object]] = []
+
+    def fake_evaluate(check: dict[str, object], output: str, ctx: dict[str, object]) -> bool:
+        seen.append(ctx)
+        return ctx.get("allow") is True
+
+    monkeypatch.setattr(rubric_module, "evaluate", fake_evaluate)
+    rubric = RubricEval(
+        "dept",
+        EvalSpec(name="ctx_check", criteria=[CriterionSpec(name="c", weight=1, check={})]),
+    )
+    res = await rubric.score("out", context={"allow": True})
+    assert res.score == 100
+    assert seen == [{"allow": True}]
+
+
+def test_source_format_distinguishes_legacy_and_native_shapes() -> None:
+    assert _source_format({"department": "marketing"}) == LEGACY_DEPARTMENT_YAML
+    assert _source_format({"id": "marketing", "department": "marketing"}) == PERSONA_TEMPLATE_YAML
+    assert _source_format({"kind": "creator"}) == PERSONA_TEMPLATE_YAML
+
+
+@pytest.mark.parametrize(
+    ("source_format", "source_locator"),
+    [
+        ("", "/tmp/template.yaml"),
+        ("persona_template_yaml", ""),
+    ],
+)
+def test_loader_refuses_partially_empty_source_attestation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_format: str,
+    source_locator: str,
+) -> None:
+    path = tmp_path / "template.yaml"
+    path.write_text("kind: creator\nid: partial\n", encoding="utf-8")
+    monkeypatch.setattr(
+        rubric_module,
+        "PersonaTemplateSource",
+        lambda **_: SimpleNamespace(source_format=source_format, source_locator=source_locator),
+    )
+    with pytest.raises(RuntimeError, match="source attestation is incomplete"):
+        rubric_module.load_template(path)
+
+
+def test_loader_accepts_equal_distinct_provenance_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "template.yaml"
+    path.write_text("kind: creator\nid: equal_copy\n", encoding="utf-8")
+
+    class CopyingPersonaTemplate:
+        def __init__(self, **_: object) -> None:
+            self.source_provenance: PersonaTemplateSource | None = None
+
+        def model_copy(self, *, update: dict[str, object]) -> CopyingPersonaTemplate:
+            prov = update["source_provenance"]
+            assert isinstance(prov, PersonaTemplateSource)
+            clone = CopyingPersonaTemplate()
+            clone.source_provenance = PersonaTemplateSource(
+                source_format=prov.source_format,
+                source_locator=prov.source_locator,
+            )
+            assert clone.source_provenance is not prov
+            return clone
+
+    monkeypatch.setattr(rubric_module, "PersonaTemplate", CopyingPersonaTemplate)
+    loaded = rubric_module.load_template(path)
+    assert loaded.source_provenance is not None
+    assert loaded.source_provenance.source_locator == str(path)
