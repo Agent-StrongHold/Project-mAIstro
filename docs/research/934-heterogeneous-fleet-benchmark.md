@@ -339,9 +339,83 @@ and confirm the endpoint refuses (connection refused), then restart — the
 real analog of the registry availability seam. Hosted credential revocation
 is not injectable without hosted credentials (nothing to revoke).
 
-### Results (filled after the pinned run)
+### Results (recorded 2026-12-21, after the pinned run)
 
-_TBD — recorded in the same slice, second commit._
+**Pre-run corrections to the record above** (verified this attempt, not assumed):
+
+- `nvidia-smi` is not on `PATH` in this WSL host; it lives at
+  `/usr/lib/wsl/lib/nvidia-smi` (driver 610.88, RTX 3070, 8 192 MiB confirmed).
+- `/v1/models` on the proxy returned **0 entries** in this attempt's shell (the
+  record above lists a fleet); either way no upstream credential is set, so
+  hosted capacity remains unmeasured.
+- The GPU was **not idle**: another lane's 35B `llama-server` (`-ngl 999
+  --cpu-moe`, restarted once during the window) held 7 066–7 224 MiB of the
+  8 192 MiB, leaving **795–953 MiB free**, and host load average rose from 23
+  to 35.7 on 20 logical CPUs (i5-13500). Neither pinned entry fits in <1 GiB
+  with `-ngl 99` (0.6B Q8 ≈ 639 MB weights + ≈1.75 GiB KV at 16 384 +
+  buffers), so **the pinned GPU configuration was not executable**, and no
+  process of another lane was stopped to make it so.
+
+**Runner** (new, committed): `scripts/bench_fleet_routing_real.py` executes
+the pinned protocol against a real OpenAI-compat endpoint — the frozen
+bench's `make_corpus("fleet-bench-v1", 8)` rows, class-appropriate prompts
+padded toward `context_tokens` (`FILLER_WORDS_PER_TOKEN = 0.75`, a stated
+constant; the endpoint's achieved `prompt_tokens` is recorded per row), the
+pinned rubric, the four-step hardware procedure (nvidia-smi,
+`/proc/<pid>/status` RSS, Prometheus `/metrics`), outage injection (stop →
+probe → restart), and a cost basis of `cost_cents = 0.0` with the basis stated
+(operator-owned hardware; no per-token billing; capital cost deliberately not
+converted into a per-token figure). 32 tests in
+`tests/test_bench_fleet_routing_real.py` pin the rubric, the derivability of
+every classification answer from its own prompt text (all three forms, both
+yes/no branches), the hardware parsers, and that the offline path opens no
+socket (an autouse guard fails any real `urlopen`).
+
+**Executed probes** (CPU-only `-ngl 0 -t 20 -c 16384 --jinja`, co-tenanted host):
+
+| probe | target ctx | achieved prompt | result | server-side timing |
+|---|---:|---:|---|---|
+| classification-00000 (calibration, 60 s bound) | 431 | 604 | delivered, **answer correct** (`even`); 14.6 s vs SLO 2 461 ms | — |
+| chat-00004 (calibration, 120 s bound) | 3 907 | — | **timed out** at 120 s, 0 tokens reported | — |
+| extraction-00005 (calibration) | 16 052 | **20 031** | `capacity_refusal`: HTTP 400 "request (20031 tokens) exceeds the available context size" | — |
+| pinned run, request 1 | — | 1 090 | 15 s harness bound exceeded (18.7 s total) | prompt eval 125.85 tok/s; **generation 0.10 tok/s** (10 016 ms for 2 tokens) |
+| pinned run, request 2 | — | 963 | 15 s harness bound exceeded (16.7 s total) | prompt eval 148.43 tok/s; generation 0.10 tok/s |
+
+- Achieved/target prompt ratio on the over-context probe: **1.25×** (the
+  filler is word-dense for this tokenizer) — recorded, not tuned away.
+- The pinned 48-row run was started through the committed runner with a
+  recorded 15 s harness bound (`--request-timeout 15`) and **did not complete
+  within the attempt window**: at host load 32–35.7 the server completed two
+  requests before the attempt's wall-clock bound killed the runner, and the
+  runner writes its report only at the end, so **no report file was written**
+  (`docs/benchmarks/fleet-routing-real-infra.json` does not exist). What is
+  recorded here is what the server's own log recorded. The second entry
+  (`local-gemma-4-e2b`, 3 356 MB) was **not run**: it fits neither the free
+  VRAM nor, at 0.1 tok/s generation, the window. Outage injection was **not
+  reached** (scheduled after the `classification` batch).
+- Hardware/memory evidence: the procedure is the runner's four steps; the
+  idle snapshot before the run showed 795 MiB free of 8 192 MiB with
+  7 224 MiB held by another lane's process. `/metrics` was not served by this
+  `llama-server` build (connection closed), so KV-cache and utilization
+  counters are **not** recorded for this attempt.
+
+**What this does and does not establish** (the #2121 AC3 honesty rule):
+
+- Measured: on a shared workstation whose GPU is fully occupied by another
+  tenant and whose CPUs are ~1.6× oversubscribed, the 0.6B local fast tier
+  delivers ≈125–148 tok/s prompt eval and **≈0.10 tok/s generation**; it misses
+  the corpus's smallest SLO by ≈6× on its smallest task and cannot finish a
+  3.9k-token task in 120 s. Under that condition the REJECT trigger's first
+  clause holds exactly: the local executor's throughput ceiling dominates any
+  saving.
+- Not measured: the dedicated-GPU condition the protocol pinned (`-ngl 99`),
+  any hosted entry (no credentials), quality beyond the single-token
+  classification floor, the gemma entry, and outage behavior. No number here
+  may be read as a dedicated-accelerator or hosted result.
+- Structural update for the frozen bench: its `LOCAL_CONCURRENCY = 1`
+  executor is a *dedicated* executor. Reality delivered two orders of
+  magnitude less generation throughput under co-tenancy — a condition the
+  simulator does not model and the most common one for workstation capacity.
 
 ## Threats to validity
 
@@ -415,3 +489,23 @@ at realistic fleet sizes, or if failover behavior under real gateway outages
 diverges from the availability-seam model. No adoption is authorized by this
 note; the epic's seam rule is both the thing tested and the boundary the
 result must respect.
+
+**Attempt record (slice `fleet-benchmark-real-infrastructure`, 2026-12-21):**
+the pinned run's trigger outcome is **REJECT-clause-1 fired for the
+shared-workstation condition** (throughput ceiling dominates: ≈0.10 tok/s
+generation under co-tenancy) and **INCUBATE not reached** — the
+cost/resilience-at-fixed-quality gain is unmeasured because hosted capacity
+was unreachable and the dedicated-accelerator condition never became
+available. The disposition therefore stays **WATCH**, now with a named
+condition: *local-first is REJECT on a co-tenanted workstation; it is
+UNEVIDENCED on a dedicated accelerator.* A future attempt that obtains an
+idle GPU runs the committed runner unchanged (`--entry` with `-ngl 99`, no
+`--request-timeout` reduction) and fills the Results section from
+`docs/benchmarks/fleet-routing-real-infra.json`. **No adoption is
+recommended**, so nothing routes to the routing owner this round. **ADR-079
+(Proposed) does not block this record**: the slice ships a measurement tool
+and a disposition — no routing change, no registry/metadata change, no
+`CostAwareRouter` behavior change — and the ADR gates *adoption*, which this
+note explicitly does not propose. Were a future run to propose INCUBATE, ADR-079
+must be accepted (or waived with recorded rationale) *first*, per procedure
+step 5 above.
