@@ -95,6 +95,7 @@ def wire_agent_implementations(
     *,
     llm: Any | None = None,
     prompt_manager: Any | None = None,
+    coin_ledger: Any | None = None,
 ) -> AgentRuntimeExtensions:
     """Compose auditor / feedback / spawner / store / tournament on the roster.
 
@@ -113,7 +114,10 @@ def wire_agent_implementations(
         tracker,
     )
     selector = VariantSelector()
-    spawner = Spawner(_as_llm_caller(llm), variant_selector=selector)
+    # #2889 slice 2: the composed spawn funnel carries the roster's coin
+    # ledger, so a spec that demands its own balance is allocated on it;
+    # without one, such a spec is refused (fail closed).
+    spawner = Spawner(_as_llm_caller(llm), variant_selector=selector, coin_ledger=coin_ledger)
     store = InMemoryAgentStore(agents, prompt_manager=prompt_manager)
     http_tools = HTTPToolExecutor()
     # Touch the auditor pure-function catalog so checks stay imported.
