@@ -625,42 +625,83 @@ class Agent:
         delegate's response before persisting anything of its own, so the
         identity is not spent twice on one turn.
         """
-        if session_id and self._session_store and result.response:
-            save_msgs: list[dict[str, str]] = []
-            if user_text:
-                save_msgs.append({"role": "user", "content": user_text})
-            save_msgs.append({"role": "assistant", "content": result.response})
-            await self._session_store.append_messages(
-                session_id,
-                save_msgs,
-                turn_id,
-                # Bound to the authenticated principal in the Run's Workspace.
-                # A session first written under another pair is refused
-                # (SessionNotOwned) rather than appended to.
-                owner_id=getattr(auth, "user_id", "") or "",
-                workspace_id=workspace_id or "",
-            )
+        await self._append_turn_messages(
+            result,
+            auth=auth,
+            user_text=user_text,
+            session_id=session_id,
+            workspace_id=workspace_id,
+            turn_id=turn_id,
+        )
 
         if self._outcome_store:
             await self._record_outcome(
                 result, auth, model, session_id, org_id, team_id, tool_had_failures
             )
 
-        if injected_learning_ids and self._learning_store:
-            await self._learning_store.mark_outcome(
-                injected_learning_ids,
-                success=not tool_had_failures,
-                org_id=org_id,
-            )
-            if tool_had_failures and self._learning_promoter:
-                # Failure knowledge capture (#121, ADR-100126-8c2d): this turn's
-                # recorded failure is the evidence that just moved. When a
-                # learning's recorded failures now dominate its successes,
-                # the promoter reclassifies it as retained ANTI_PATTERN
-                # knowledge, so later Runs stop re-buying the failure.
-                # Reclassification is not validation: the repertoire still
-                # requires the Gauntlet like any other learning.
-                await self._learning_promoter.capture_anti_patterns(org_id)
+        await self._mark_learning_outcome(
+            injected_learning_ids,
+            org_id=org_id,
+            tool_had_failures=tool_had_failures,
+        )
+
+    async def _append_turn_messages(
+        self,
+        result: Any,
+        *,
+        auth: Any,
+        user_text: str,
+        session_id: str | None,
+        workspace_id: str | None,
+        turn_id: str | None,
+    ) -> None:
+        """Append this turn's user and assistant messages to the session store.
+
+        The append is bound to the authenticated principal in the Run's
+        Workspace — a session first written under another pair is refused
+        (SessionNotOwned) rather than appended to. ``turn_id` names the turn,
+        so a second Attempt under the same Run appends nothing rather than
+        recording the user's message twice.
+        """
+        if not (session_id and self._session_store and result.response):
+            return
+        save_msgs: list[dict[str, str]] = []
+        if user_text:
+            save_msgs.append({"role": "user", "content": user_text})
+        save_msgs.append({"role": "assistant", "content": result.response})
+        await self._session_store.append_messages(
+            session_id,
+            save_msgs,
+            turn_id,
+            owner_id=getattr(auth, "user_id", "") or "",
+            workspace_id=workspace_id or "",
+        )
+
+    async def _mark_learning_outcome(
+        self,
+        injected_learning_ids: list[int] | None,
+        *,
+        org_id: str,
+        tool_had_failures: bool,
+    ) -> None:
+        """Mark the turn's injected learnings, then capture failure knowledge.
+
+        Failure knowledge capture (#121, ADR-100126-8c2d): this turn's
+        recorded failure is the evidence that just moved. When a learning's
+        recorded failures now dominate its successes, the promoter
+        reclassifies it as retained ANTI_PATTERN knowledge, so later Runs
+        stop re-buying the failure. Reclassification is not validation: the
+        repertoire still requires the Gauntlet like any other learning.
+        """
+        if not (injected_learning_ids and self._learning_store):
+            return
+        await self._learning_store.mark_outcome(
+            injected_learning_ids,
+            success=not tool_had_failures,
+            org_id=org_id,
+        )
+        if tool_had_failures and self._learning_promoter:
+            await self._learning_promoter.capture_anti_patterns(org_id)
 
     async def _prepare_user_input(
         self,

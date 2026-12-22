@@ -420,6 +420,24 @@ def _graph_hash_of(template: GraphTemplate) -> str:
     ).content_hash
 
 
+def _paused_hitl_pause(record: DurableRunRecord) -> tuple[str, dict[str, object]] | None:
+    """The (node, pause) the run is waiting on, or ``None`` when no active
+    node pauses on a human.
+
+    A machine-paused run — no active node carries a durable HITL pause —
+    is not waiting on the user, and neither is one whose pause entries are
+    settled or malformed: the monitor answers a question, it does not
+    invent waiting.
+    """
+    for node_id in record.graph_state.active_node_ids:
+        try:
+            pause = hitl_pause(record, node_id)
+        except HitlSettlementError:
+            continue
+        return node_id, pause
+    return None
+
+
 class GraphAuthoringService:
     """Drive one goal's graph from plan to durable run, audited at every step.
 
@@ -485,75 +503,13 @@ class GraphAuthoringService:
         """
         current = await self._require_live(session)
         plan = await planner.plan_graph(request)
-
-        try:
-            entry = _entry_node_of(plan)
-            graph = Graph(
-                workspace_id=current.workspace_id,
-                project_id=project_id,
-                name=name,
-                nodes=[node.model_copy(deep=True) for node in plan.nodes],
-                edges=[edge.model_copy(deep=True) for edge in plan.edges],
-                metadata={"entry_node": entry.node_id},
-            )
-        except (PlanInvalid, ValidationError) as exc:
-            findings = getattr(exc, "findings", [])
-            await self._record(
-                current,
-                AUTHOR_ACTION_KIND,
-                ActionOutcome.FAILED,
-                reason=_action_reason(request.goal_id, "", ""),
-                detail={"refusal": str(exc), "findings": _findings_payload(findings)},
-            )
-            if isinstance(exc, ValidationError):
-                raise PlanInvalid(f"the plan is not a constructible Graph: {exc}") from exc
-            raise
-
-        try:
-            _check_bindings(graph.nodes, authorized_binding_ids)
-            report = validate_dag(_dag_projection(graph))
-            if not report.is_valid:
-                raise PlanInvalid("the planner's graph failed DAG validation", report.findings)
-        except PlanInvalid as exc:
-            await self._record(
-                current,
-                AUTHOR_ACTION_KIND,
-                ActionOutcome.FAILED,
-                reason=_action_reason(request.goal_id, "", graph.content_hash),
-                detail={"refusal": str(exc), "findings": _findings_payload(exc.findings)},
-            )
-            raise
-
-        line_id = template_id or _new_line_id()
-        known: list[int] = []
-        if template_id is not None:
-            known = await self._templates.versions(template_id)
-            if not known:
-                raise TemplateLineUnknown(
-                    f"no GraphTemplate line {template_id!r} is registered; author a "
-                    "first version without template_id"
-                )
-        head = await self._templates.get(line_id, version=max(known)) if known else None
-        # The genesis convention: with no head, the base is the reserved
-        # empty version-1 slot; the ledger spells the same fact as
-        # baseline_graph_hash="".
-        base_version = head.version if head else GENESIS_BASE_VERSION
-        base_content_hash = _graph_hash_of(head) if head else ""
-        if head is not None and graph.content_hash == base_content_hash:
-            await self._record(
-                current,
-                AUTHOR_ACTION_KIND,
-                ActionOutcome.FAILED,
-                reason=_action_reason(request.goal_id, "", graph.content_hash),
-                detail={
-                    "refusal": "candidate is identical to the live head; a new "
-                    "version must be new content, never an in-place rewrite",
-                },
-            )
-            raise InPlaceEditRefused(
-                f"the plan is byte-identical to the active version of template "
-                f"{line_id!r}; author a changed version or keep the incumbent"
-            )
+        graph = await self._graph_from_plan(
+            current, request, plan, name=name, project_id=project_id
+        )
+        await self._validated_graph(current, request, graph, authorized_binding_ids)
+        line_id, base_version, base_content_hash = await self._proposal_base(
+            current, request, graph, template_id
+        )
 
         proposal = await self._proposals.propose(
             graph_id=line_id,
@@ -609,70 +565,17 @@ class GraphAuthoringService:
         """
         current = await self._require_live(session)
         proposal = await self._require_proposal_in_workspace(current, proposal_id)
-        if not proposal.is_open:
-            raise ProposalRefused(
-                f"proposal {proposal_id!r} is {proposal.status.value!r} and can no "
-                "longer be acted on"
-            )
-
-        try:
-            candidate = Graph.model_validate_json(proposal.candidate_json)
-        except ValidationError as exc:
-            raise ProposalRefused(
-                f"proposal {proposal_id!r} candidate_json does not parse as a Graph: {exc}"
-            ) from exc
-        if candidate.content_hash != proposal.candidate_content_hash:
-            raise ProposalRefused(
-                f"proposal {proposal_id!r} candidate content hash "
-                f"{candidate.content_hash!r} does not match the recorded "
-                f"{proposal.candidate_content_hash!r}; the applied candidate must "
-                "be the evaluated candidate"
-            )
-        _check_bindings(candidate.nodes, authorized_binding_ids)
+        candidate = await self._promotion_candidate(
+            current, proposal_id, proposal, authorized_binding_ids
+        )
 
         line_id = proposal.graph_id
         known = await self._templates.versions(line_id)
         head = await self._templates.get(line_id, version=max(known)) if known else None
         current_version = head.version if head else GENESIS_BASE_VERSION
         next_version = current_version + 1
-        if proposal.base_version != current_version:
-            await self._record(
-                current,
-                PROMOTE_ACTION_KIND,
-                ActionOutcome.FAILED,
-                reason=_action_reason(
-                    proposal.goal_id or "", proposal_id, proposal.candidate_content_hash
-                ),
-                detail={
-                    "refusal": "the template line has moved past the proposal's base",
-                    "base_version": proposal.base_version,
-                    "current_version": current_version,
-                },
-            )
-            raise ProposalRefused(
-                f"proposal {proposal_id!r} targets base version "
-                f"{proposal.base_version} but template {line_id!r} is at "
-                f"{current_version}; supersede the proposal instead"
-            )
-
-        if proposal.status is ProposalStatus.PROPOSED:
-            try:
-                proposal = await self._proposals.approve(
-                    proposal_id,
-                    approved_by=approval.approver,
-                    note=approval.reason,
-                )
-            except ProposalEvidenceMissing as exc:
-                await self._record(
-                    current,
-                    PROMOTE_ACTION_KIND,
-                    ActionOutcome.FAILED,
-                    reason=_action_reason(
-                        proposal.goal_id or "", proposal_id, proposal.candidate_content_hash
-                    ),
-                    detail={"refusal": str(exc)},
-                )
-                raise
+        await self._refuse_superseded_base(current, proposal_id, proposal, line_id, current_version)
+        proposal = await self._approve_if_proposed(current, proposal_id, proposal, approval)
 
         # from_graph snapshots the candidate (lineage recorded in
         # ``saved_from``); the explicit ``candidate`` lifecycle is the ADR's
@@ -851,25 +754,14 @@ class GraphAuthoringService:
             )
         if record.status is not RunStatus.PAUSED:
             return None
-        paused_node: str | None = None
-        pause: dict[str, object] | None = None
-        for node_id in record.graph_state.active_node_ids:
-            try:
-                pause = hitl_pause(record, node_id)
-            except HitlSettlementError:
-                continue
-            paused_node = node_id
-            break
-        if paused_node is None or pause is None:
+        paused = _paused_hitl_pause(record)
+        if paused is None:
             return None
+        paused_node, pause = paused
 
-        for action in await self._sessions.list_actions(current.session_id, limit=100):
-            if (
-                action.kind == HITL_ACTION_KIND
-                and action.outcome is ActionOutcome.AWAITING_CONFIRMATION
-                and action.detail.get("run_id") == run_id
-            ):
-                return action
+        existing = await self._awaiting_action(current.session_id, run_id)
+        if existing is not None:
+            return existing
 
         return await self._record(
             current,
@@ -944,6 +836,250 @@ class GraphAuthoringService:
             reason=reason,
             detail=detail,
         )
+
+    async def _graph_from_plan(
+        self,
+        current: AgentSession,
+        request: AuthoringRequest,
+        plan: GraphPlan,
+        *,
+        name: str,
+        project_id: str,
+    ) -> Graph:
+        """Construct the candidate :class:`Graph` from the planner's output.
+
+        A plan that is not a constructible Graph is a failed author action,
+        not an exception the caller must translate: the audit trail records
+        the refusal with the plan's findings before the error propagates.
+        """
+        try:
+            entry = _entry_node_of(plan)
+            return Graph(
+                workspace_id=current.workspace_id,
+                project_id=project_id,
+                name=name,
+                nodes=[node.model_copy(deep=True) for node in plan.nodes],
+                edges=[edge.model_copy(deep=True) for edge in plan.edges],
+                metadata={"entry_node": entry.node_id},
+            )
+        except (PlanInvalid, ValidationError) as exc:
+            findings = getattr(exc, "findings", [])
+            await self._record(
+                current,
+                AUTHOR_ACTION_KIND,
+                ActionOutcome.FAILED,
+                reason=_action_reason(request.goal_id, "", ""),
+                detail={"refusal": str(exc), "findings": _findings_payload(findings)},
+            )
+            if isinstance(exc, ValidationError):
+                raise PlanInvalid(f"the plan is not a constructible Graph: {exc}") from exc
+            raise
+
+    async def _validated_graph(
+        self,
+        current: AgentSession,
+        request: AuthoringRequest,
+        graph: Graph,
+        authorized_binding_ids: frozenset[str],
+    ) -> None:
+        """Refuse a graph whose bindings or DAG shape are not authorable.
+
+        The refusal is recorded as a failed author action with the
+        validator's findings before the error propagates.
+        """
+        try:
+            _check_bindings(graph.nodes, authorized_binding_ids)
+            report = validate_dag(_dag_projection(graph))
+            if not report.is_valid:
+                raise PlanInvalid("the planner's graph failed DAG validation", report.findings)
+        except PlanInvalid as exc:
+            await self._record(
+                current,
+                AUTHOR_ACTION_KIND,
+                ActionOutcome.FAILED,
+                reason=_action_reason(request.goal_id, "", graph.content_hash),
+                detail={"refusal": str(exc), "findings": _findings_payload(exc.findings)},
+            )
+            raise
+
+    async def _proposal_base(
+        self,
+        current: AgentSession,
+        request: AuthoringRequest,
+        graph: Graph,
+        template_id: str | None,
+    ) -> tuple[str, int, str]:
+        """Resolve ``(line_id, base_version, base_content_hash)`` for a proposal.
+
+        ``template_id`` targets an existing version line (iteration: anchor
+        on its head, which must exist); omitted, a fresh line is minted. The
+        genesis convention: with no head, the base is the reserved empty
+        version-1 slot, which the ledger spells as ``baseline_graph_hash=""``.
+        """
+        line_id = template_id or _new_line_id()
+        known: list[int] = []
+        if template_id is not None:
+            known = await self._templates.versions(template_id)
+            if not known:
+                raise TemplateLineUnknown(
+                    f"no GraphTemplate line {template_id!r} is registered; author a "
+                    "first version without template_id"
+                )
+        head = await self._templates.get(line_id, version=max(known)) if known else None
+        base_version = head.version if head else GENESIS_BASE_VERSION
+        base_content_hash = _graph_hash_of(head) if head else ""
+        await self._refuse_identical_head(current, request, graph, line_id, head, base_content_hash)
+        return line_id, base_version, base_content_hash
+
+    async def _refuse_identical_head(
+        self,
+        current: AgentSession,
+        request: AuthoringRequest,
+        graph: Graph,
+        line_id: str,
+        head: GraphTemplate | None,
+        base_content_hash: str,
+    ) -> None:
+        """Refuse a candidate byte-identical to the line's live head.
+
+        A new version must be new content, never an in-place rewrite; the
+        refusal is recorded as a failed author action.
+        """
+        if head is None or graph.content_hash != base_content_hash:
+            return
+        await self._record(
+            current,
+            AUTHOR_ACTION_KIND,
+            ActionOutcome.FAILED,
+            reason=_action_reason(request.goal_id, "", graph.content_hash),
+            detail={
+                "refusal": "candidate is identical to the live head; a new "
+                "version must be new content, never an in-place rewrite",
+            },
+        )
+        raise InPlaceEditRefused(
+            f"the plan is byte-identical to the active version of template "
+            f"{line_id!r}; author a changed version or keep the incumbent"
+        )
+
+    async def _promotion_candidate(
+        self,
+        current: AgentSession,
+        proposal_id: str,
+        proposal: Proposal,
+        authorized_binding_ids: frozenset[str],
+    ) -> Graph:
+        """The evaluated candidate the promotion must apply, or a refusal.
+
+        A proposal no longer open, a candidate that does not parse as a
+        :class:`Graph`, one whose content hash does not match the recorded
+        hash, or a binding outside the authorized set each refuse before
+        anything moves.
+        """
+        if not proposal.is_open:
+            raise ProposalRefused(
+                f"proposal {proposal_id!r} is {proposal.status.value!r} and can no "
+                "longer be acted on"
+            )
+        try:
+            candidate = Graph.model_validate_json(proposal.candidate_json)
+        except ValidationError as exc:
+            raise ProposalRefused(
+                f"proposal {proposal_id!r} candidate_json does not parse as a Graph: {exc}"
+            ) from exc
+        if candidate.content_hash != proposal.candidate_content_hash:
+            raise ProposalRefused(
+                f"proposal {proposal_id!r} candidate content hash "
+                f"{candidate.content_hash!r} does not match the recorded "
+                f"{proposal.candidate_content_hash!r}; the applied candidate must "
+                "be the evaluated candidate"
+            )
+        _check_bindings(candidate.nodes, authorized_binding_ids)
+        return candidate
+
+    async def _refuse_superseded_base(
+        self,
+        current: AgentSession,
+        proposal_id: str,
+        proposal: Proposal,
+        line_id: str,
+        current_version: int,
+    ) -> None:
+        """Refuse a promotion whose base version has been superseded.
+
+        The template line moving past the proposal's base means the
+        proposal describes a history that no longer ends here; the failure
+        is recorded as a promote action before the refusal propagates.
+        """
+        if proposal.base_version == current_version:
+            return
+        await self._record(
+            current,
+            PROMOTE_ACTION_KIND,
+            ActionOutcome.FAILED,
+            reason=_action_reason(
+                proposal.goal_id or "", proposal_id, proposal.candidate_content_hash
+            ),
+            detail={
+                "refusal": "the template line has moved past the proposal's base",
+                "base_version": proposal.base_version,
+                "current_version": current_version,
+            },
+        )
+        raise ProposalRefused(
+            f"proposal {proposal_id!r} targets base version "
+            f"{proposal.base_version} but template {line_id!r} is at "
+            f"{current_version}; supersede the proposal instead"
+        )
+
+    async def _approve_if_proposed(
+        self,
+        current: AgentSession,
+        proposal_id: str,
+        proposal: Proposal,
+        approval: PromotionApproval,
+    ) -> Proposal:
+        """Approve a still-PROPOSED proposal, or pass an already-reviewed one.
+
+        The approval is a required caller-supplied policy decision; the
+        evidence fence refuses a hollow proposal *before* anything moves,
+        and that refusal is recorded as a failed promote action.
+        """
+        if proposal.status is not ProposalStatus.PROPOSED:
+            return proposal
+        try:
+            return await self._proposals.approve(
+                proposal_id,
+                approved_by=approval.approver,
+                note=approval.reason,
+            )
+        except ProposalEvidenceMissing as exc:
+            await self._record(
+                current,
+                PROMOTE_ACTION_KIND,
+                ActionOutcome.FAILED,
+                reason=_action_reason(
+                    proposal.goal_id or "", proposal_id, proposal.candidate_content_hash
+                ),
+                detail={"refusal": str(exc)},
+            )
+            raise
+
+    async def _awaiting_action(self, session_id: str, run_id: str) -> AgentAction | None:
+        """The already-recorded AWAITING_CONFIRMATION action for this run.
+
+        Idempotent per run: a second monitor pass returns the action the
+        first one recorded rather than letting the audit trail grow by
+        re-reading — an audit trail that grows by re-reading is a lie.
+        """
+        for action in await self._sessions.list_actions(session_id, limit=100):
+            if (
+                action.kind == HITL_ACTION_KIND
+                and action.outcome is ActionOutcome.AWAITING_CONFIRMATION
+                and action.detail.get("run_id") == run_id
+            ):
+                return action
+        return None
 
 
 __all__ = [

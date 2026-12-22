@@ -232,22 +232,10 @@ async def elevate(
 
     client_key = _client_key(request)
     await _throttle(_ELEVATE_THROTTLE, client_key=client_key, account=maistro_session or "")
-    try:
-        user = await store.authenticate(data.username, body.password)
-    except InvalidCredentials as exc:
-        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=maistro_session or "")
-        raise HTTPException(status_code=401, detail="Invalid password") from exc
-    except UserDisabled as exc:
-        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=maistro_session or "")
-        raise HTTPException(status_code=403, detail="Account disabled") from exc
-
-    requested = body.permissions if body.permissions is not None else list(user.permissions)
-    granted = [permission for permission in requested if permission in user.permissions]
-    if requested and not granted:
-        raise HTTPException(
-            status_code=403,
-            detail="None of the requested permissions are assigned to your account",
-        )
+    user = await _reauthenticate_session_user(
+        store, data, body.password, maistro_session, client_key
+    )
+    granted = _task_scoped_permissions(user, body)
 
     now = datetime.now(UTC)
     data.grants[body.task_id] = {
@@ -262,3 +250,46 @@ async def elevate(
         "permissions": granted,
         "expires_at": (now + _ELEVATION_TTL).isoformat(),
     }
+
+
+async def _reauthenticate_session_user(
+    store: UserStore,
+    data: _SessionData,
+    password: str,
+    maistro_session: str | None,
+    client_key: str,
+) -> User:
+    """Re-verify the session user's credential, throttling every failure.
+
+    The password is re-verified rather than trusted from the cookie, and
+    the canonical store keeps the equal-cost contract: unknown user and
+    wrong password are indistinguishable (401), while the right password on
+    a disabled account is told why (403) — the holder of the correct
+    credential learns the account's state, an attacker learns nothing.
+    """
+    try:
+        return await store.authenticate(data.username, password)
+    except InvalidCredentials as exc:
+        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=maistro_session or "")
+        raise HTTPException(status_code=401, detail="Invalid password") from exc
+    except UserDisabled as exc:
+        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=maistro_session or "")
+        raise HTTPException(status_code=403, detail="Account disabled") from exc
+
+
+def _task_scoped_permissions(user: User, body: ElevateBody) -> list[str]:
+    """The permissions this elevation grants, narrowed to the account's own.
+
+    Omitted ``permissions`` means the task may use the account's full set;
+    an explicit request is intersected with the account's set, and a
+    request the account cannot satisfy any part of is refused whole rather
+    than partially granted.
+    """
+    requested = body.permissions if body.permissions is not None else list(user.permissions)
+    granted = [permission for permission in requested if permission in user.permissions]
+    if requested and not granted:
+        raise HTTPException(
+            status_code=403,
+            detail="None of the requested permissions are assigned to your account",
+        )
+    return granted
