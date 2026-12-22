@@ -250,6 +250,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-121926-3807 | v1 | Proposed | 2026-12-19 | — | — | Revision bound convergence and retirement evidence. |
 | ADR-121926-b398 | v1 | Proposed | 2026-12-19 | — | — | Version pinned operations and portable project configuration. |
 | ADR-121926-d5af | v1 | Proposed | 2026-12-19 | — | — | Core owns execution and packages supply operations. |
+| ADR-122126-3109 | v1 | Proposed | 2026-12-21 | — | — | Acceptance evidence names its shipped door and its required proof level (#3109); amends ADR-032/aef8 ladder with per-criterion contracts. |
 | ADR-121926-e6f9 | v1 | Proposed | 2026-12-19 | — | — | Portable operation descriptions with host enforced transport. |
 | ADR-121926-e83d | v1 | Proposed | 2026-12-19 | — | — | Independent checkout forge and tracker bindings. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`

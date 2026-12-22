@@ -154,6 +154,48 @@ Example explicit deferral:
 
 The mandate cannot be banked away. Legacy retrofit debt stays grandfathered to the ratchet; new claims do not become legacy merely because a PR wants to merge.
 
+### Per-criterion contracts and proof levels (#3109)
+
+A criterion may additionally carry an `ac-contract` body block naming what it
+is about (`kind: component|structural|tooling|product|provider`), the shipped
+door its behavior is observable at (`entry-point:` — a `route:` resolved
+against `quality/shipped-surface-truth.json`, a real `workflow:`, a production
+`module:`, or a `cli:` script), the observable `outcome:`, the `required:`
+proof level (`component|integration|shipped|certification`, floored by kind),
+and the `evidence:`/`negatives:` test node ids. The kind floors the level: a
+component criterion need not run production E2E; a tool names its real
+workflow door; product and provider behavior floors at `shipped`.
+
+On a measured run the gate computes how far the evidence actually reaches —
+`declared`, `component`, `integration` (integration/e2e-scoped evidence at a
+resolved door), `shipped` (door resolved, evidence bound to it by naming it,
+negatives passing) — and records it beside the legacy rung in
+`quality/ac-state.json` (`contracts` and `evidence` sections, with per-node
+outcomes where a skip or abstention is recorded, never discharged, and a
+sha256 contract revision that invalidates evidence bound to an older text).
+`certification` is never awarded statically; it reads as *unverified* until
+owner/provider evidence exists.
+
+The per-change mandate holds touched criteria to their declared contract:
+absent, ambiguous or unmet contracts fail the PR exactly like an unproven
+rung. Untouched criteria are never mandated and never re-labeled — their rung
+is the ratchet's number, unchanged.
+
+Example contract:
+
+```markdown
+<!-- ac-contract AC-3
+kind: product
+entry-point: route:POST /v1/external/invitations
+outcome: an invitation row with a single-use token is persisted
+required: shipped
+evidence:
+  - packages/…/test_deliver.py::test_invitation_reaches_the_email
+negatives:
+  - packages/…/test_deliver.py::test_forged_identity_is_refused
+-->
+```
+
 ## ADR lifecycle evidence
 
 ADR-097 defines `Proposed` as under discussion and `Accepted` as a decision made. From the M0 closeout boundary (2026-08-24), `maistro-registry` prospectively requires newly-authored records to carry dated lifecycle history whose latest entry matches front matter; taken decisions require their acceptance metadata/owner evidence. Legacy/backfilled records remain readable and continue through the acceptance-state debt process rather than being bulk-rewritten by a schema change. See #239.
