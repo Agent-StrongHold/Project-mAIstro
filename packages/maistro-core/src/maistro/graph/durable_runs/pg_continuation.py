@@ -207,19 +207,25 @@ class PgGraphContinuationStore:
             rows = await conn.fetch(sql, *params)
         return [str(row["run_id"]) for row in rows]
 
-    async def list_hitl_due_run_ids(self, *, now: datetime, limit: int = 100) -> list[str]:
+    async def list_hitl_due_run_ids(
+        self,
+        *,
+        now: datetime,
+        limit: int = 100,
+        after: tuple[str, str] | None = None,
+    ) -> list[str]:
+        sql = """SELECT run_id FROM graph_continuations
+            WHERE status = $1
+              AND hitl_deadline_at IS NOT NULL
+              AND hitl_deadline_at <= $2"""
+        params: list[object] = [RunStatus.PAUSED.value, now]
+        if after is not None:
+            sql += " AND (hitl_deadline_at, run_id) > (?, ?)"
+            params.extend(after)
+        sql += " ORDER BY hitl_deadline_at ASC, run_id ASC LIMIT $3"
+        params.append(limit)
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                """SELECT run_id FROM graph_continuations
-                    WHERE status = $1
-                      AND hitl_deadline_at IS NOT NULL
-                      AND hitl_deadline_at <= $2
-                 ORDER BY hitl_deadline_at ASC, run_id ASC
-                    LIMIT $3""",
-                RunStatus.PAUSED.value,
-                now,
-                limit,
-            )
+            rows = await conn.fetch(sql, *params)
         return [str(row["run_id"]) for row in rows]
 
     async def list_hitl_paused_run_ids(
