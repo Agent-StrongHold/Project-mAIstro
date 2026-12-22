@@ -92,6 +92,11 @@ this is enforced structure, not advice:
   major boundary it already pinned as its ceiling.
 - Changes to product-private internals never require a contract bump (or any
   extension change at all) — only the public contract surfaces here.
+- **Bumping the version is a three-party edit.** The SDK, the host
+  (`maistro.extensions.compat`) and the conformance harness each state the
+  contract version as an independent literal, and they must remain equal —
+  see the [contract-version bump procedure](contract-version-bump-procedure.md),
+  which names the test that refuses a one-sided bump.
 
 The reference extension pins `>=1.0.0,<2.0.0`; its own tests assert the range
 pins exactly one major.
