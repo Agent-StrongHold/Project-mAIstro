@@ -7,9 +7,26 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from maistro.memory.types import EpisodicMemory, MemoryScope
-from maistro.types.memory import SCOPE_RANK
+from maistro.types.memory import SCOPE_RANK, MemoryScopeRef
 
 ConsentStatus = Literal["pending", "approved", "rejected"]
+
+
+def _scope_type(memory: EpisodicMemory) -> MemoryScope:
+    """The record's scope *type*, read through the ownership shape (W1 #3231).
+
+    ``EpisodicMemory.scope`` is normalized to a :class:`MemoryScopeRef` by
+    ``__post_init__`` but is *declared* as a union for legacy callers, so every
+    read here goes through the ref's ``type`` rather than trusting the
+    annotation. A record that somehow carries neither is not in any ranked
+    scope; the caller's comparison answers ``False`` for it, fail closed.
+    """
+    scope = memory.scope
+    if isinstance(scope, MemoryScopeRef):
+        return scope.type
+    if isinstance(scope, MemoryScope):
+        return scope
+    return MemoryScope(str(scope))
 
 
 class Principal(Protocol):
@@ -38,11 +55,12 @@ class ScopeNarrowingError(ValueError):
 
 def _is_own_memory(reader: Principal, memory: EpisodicMemory) -> bool:
     """Whether the reader is the exact owner of this memory at its own scope."""
-    if memory.scope != reader.scope:
+    scope = _scope_type(memory)
+    if scope != reader.scope:
         return False
-    if memory.scope == MemoryScope.AGENT:
+    if scope == MemoryScope.AGENT:
         return memory.agent_id == reader.agent_id
-    if memory.scope == MemoryScope.USER:
+    if scope == MemoryScope.USER:
         return memory.user_id == reader.user_id
     return True
 
@@ -51,20 +69,32 @@ def can_read(reader: Principal, memory: EpisodicMemory) -> bool:
     """Own-scope reads always pass; wider/cross-agent reads require explicit sharing."""
     if _is_own_memory(reader, memory):
         return True
-    return memory.shared and SCOPE_RANK[reader.scope] <= SCOPE_RANK[memory.scope]
+    memory_scope = _scope_type(memory)
+    if memory_scope not in SCOPE_RANK:
+        # An ownership scope (global / project / system) is not on ADR-080's
+        # widening ladder; cross-scope sharing of it is the §6.5 explicit,
+        # scoped, audited path, never this rank comparison.
+        return False
+    return memory.shared and SCOPE_RANK[reader.scope] <= SCOPE_RANK[memory_scope]
 
 
 def propose_widen(memory: EpisodicMemory, target_scope: MemoryScope) -> ConsentTask:
     """Build a pending ConsentTask widening memory.scope to target_scope (must be broader)."""
-    if SCOPE_RANK[target_scope] <= SCOPE_RANK[memory.scope]:
+    current_scope = _scope_type(memory)
+    if current_scope not in SCOPE_RANK or target_scope not in SCOPE_RANK:
         raise ScopeNarrowingError(
-            f"target scope {target_scope} is not broader than current scope {memory.scope}"
+            f"scope widening is defined only on ADR-080's ladder; "
+            f"current {current_scope!r}, target {target_scope!r}"
+        )
+    if SCOPE_RANK[target_scope] <= SCOPE_RANK[current_scope]:
+        raise ScopeNarrowingError(
+            f"target scope {target_scope} is not broader than current scope {current_scope}"
         )
     owner = memory.user_id or memory.agent_id or ""
     return ConsentTask(
         memory_id=memory.memory_id,
         summary=memory.content,
-        current_scope=memory.scope,
+        current_scope=current_scope,
         target_scope=target_scope,
         owner=owner,
     )
