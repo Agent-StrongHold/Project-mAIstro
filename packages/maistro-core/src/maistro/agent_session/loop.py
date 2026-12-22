@@ -394,8 +394,8 @@ class AgentLoop:
                 results.append(await self._apply_goal_revision(turn, revision))
             for retirement in interpretation.goal_retirements:
                 results.append(await self._apply_goal_retirement(turn, retirement))
-            for index, creation in enumerate(interpretation.task_creations):
-                results.append(await self._apply_task_creation(turn, creation, index))
+            for index, task_creation in enumerate(interpretation.task_creations):
+                results.append(await self._apply_task_creation(turn, task_creation, index))
             await self._focus_after_turn(session, turn, results)
             return TurnOutcome(turn_id=turn.turn_id, results=tuple(results))
 
@@ -981,14 +981,14 @@ def _new_terminal_reasons(
     the same wake fact instead of piling duplicates onto the pending set.
     """
     reasons: dict[str, WakeReason] = {}
-    for view in task_views:
-        if view.goal_id is None or view.status not in _TASK_TERMINAL:
+    for task_view in task_views:
+        if task_view.goal_id is None or task_view.status not in _TASK_TERMINAL:
             continue
-        if last_tasks.get(view.task_id) != view.status:
-            reasons.setdefault(view.goal_id, WakeReason.EVIDENCE_UPDATED)
-    for view in run_views:
-        if view.goal_id is None or view.status not in _RUN_TERMINAL:
+        if last_tasks.get(task_view.task_id) != task_view.status:
+            reasons.setdefault(task_view.goal_id, WakeReason.EVIDENCE_UPDATED)
+    for run_view in run_views:
+        if run_view.goal_id is None or run_view.status not in _RUN_TERMINAL:
             continue
-        if last_runs.get(view.run_id) != view.status:
-            reasons[view.goal_id] = WakeReason.RUN_TERMINAL
+        if last_runs.get(run_view.run_id) != run_view.status:
+            reasons[run_view.goal_id] = WakeReason.RUN_TERMINAL
     return reasons

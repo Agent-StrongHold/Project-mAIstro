@@ -497,6 +497,18 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 
+# maistro-core's `maistro install` delegates to `maistro_bootstrap.cli` — the
+# one cross-package import maistro-core's src tree makes. The bootstrap
+# package ships py.typed and ci.yml type-checks it under this same strict
+# config, but from the repo root (where every mypy invocation here runs) the
+# package scan of maistro-core/src alone cannot resolve it: mypy does not
+# follow editable-install .pth entries. pyright's root config solves the same
+# problem with extraPaths; this is the mypy equivalent. Runtime optionality is
+# unchanged — the import stays behind its try/except ImportError guard, and a
+# minimal install without the bootstrap extra still resolves (the check reads
+# the source, not the installed wheel).
+mypy_path = ["packages/maistro-bootstrap/src"]
+
 # `maistro.models.*` lives in the hive-conductor app (not on the mypy src path
 # for the package type-check); treat its imports as missing rather than erroring.
 [[tool.mypy.overrides]]

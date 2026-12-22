@@ -144,7 +144,7 @@ class InMemoryUserStore:
         user_id: str | None = None,
     ) -> User:
         user = User(
-            id=user_id or User.model_fields["id"].default_factory(),  # type: ignore[misc]
+            id=user_id or User.model_fields["id"].get_default(call_default_factory=True),
             username=username,
             display_name=display_name,
             email=email,

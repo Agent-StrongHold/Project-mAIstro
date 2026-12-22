@@ -156,7 +156,8 @@ class InMemoryAgentSessionStore:
         config: dict[str, Any] | None = None,
     ) -> AgentSession:
         session = AgentSession(
-            session_id=session_id or AgentSession.model_fields["session_id"].default_factory(),  # type: ignore[misc]
+            session_id=session_id
+            or AgentSession.model_fields["session_id"].get_default(call_default_factory=True),
             user_id=user_id,
             workspace_id=workspace_id,
             focus=dict(focus or {}),
@@ -212,7 +213,8 @@ class InMemoryAgentSessionStore:
         action_id: str | None = None,
     ) -> AgentAction:
         action = AgentAction(
-            action_id=action_id or AgentAction.model_fields["action_id"].default_factory(),  # type: ignore[misc]
+            action_id=action_id
+            or AgentAction.model_fields["action_id"].get_default(call_default_factory=True),
             session_id=session_id,
             user_id=user_id,
             kind=kind,
@@ -251,7 +253,8 @@ class InMemoryAgentSessionStore:
         entry_id: str | None = None,
     ) -> AgentRunLedgerEntry:
         entry = AgentRunLedgerEntry(
-            entry_id=entry_id or AgentRunLedgerEntry.model_fields["entry_id"].default_factory(),  # type: ignore[misc]
+            entry_id=entry_id
+            or AgentRunLedgerEntry.model_fields["entry_id"].get_default(call_default_factory=True),
             session_id=session_id,
             goal_id=goal_id,
             baseline_graph_hash=baseline_graph_hash,

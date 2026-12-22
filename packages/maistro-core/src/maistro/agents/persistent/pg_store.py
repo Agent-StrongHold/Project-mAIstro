@@ -158,7 +158,8 @@ class PgPersistentAgentStore(PersistentAgentStore):
     ) -> PersistentAgent:
         await self._validate_owner(owner)
         agent = PersistentAgent(
-            agent_id=agent_id or PersistentAgent.model_fields["agent_id"].default_factory(),  # type: ignore[misc]
+            agent_id=agent_id
+            or PersistentAgent.model_fields["agent_id"].get_default(call_default_factory=True),
             org_id=org_id,
             owner=owner,
             configuration_ref=configuration_ref,
