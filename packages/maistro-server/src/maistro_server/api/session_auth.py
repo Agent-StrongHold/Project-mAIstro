@@ -53,7 +53,11 @@ def _client_key(request: Request) -> str:
 def _user_store(request: Request) -> UserStore:
     container = getattr(request.app.state, "container", None)
     store = getattr(container, "user_store", None)
-    if store is None:
+    # `UserStore` is a runtime-checkable Protocol: this both narrows the
+    # container's `Any` for the type checker and fails closed (503) when the
+    # attribute is missing or the container carries something not shaped like
+    # a UserStore, instead of returning `Any` from a misconfigured container.
+    if not isinstance(store, UserStore):
         raise HTTPException(status_code=503, detail="User store is not configured")
     return store
 
