@@ -368,8 +368,9 @@ op.create_table(
     sa.Column("seq", sa.Integer, primary_key=True),
     sa.Column("role", sa.Text, nullable=False),
     sa.Column("content", sa.Text, nullable=False),
-    sa.Column("timestamp", sa.DateTime(timezone=True), nullable=False,
-              server_default=sa.func.now()),
+    sa.Column(
+        "timestamp", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    ),
 )
 op.create_index("ix_sessions_timestamp", "sessions", ["timestamp"])
 ```
