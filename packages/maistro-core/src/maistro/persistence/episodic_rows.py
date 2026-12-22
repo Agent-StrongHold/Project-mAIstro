@@ -11,6 +11,16 @@ The readers are deliberately tolerant of both drivers' representations: asyncpg
 hands back `datetime`, `bool` and (with the JSON codecs registered) `dict`,
 while SQLite hands back ISO strings, integers and JSON text. One `from_row`
 that accepts both is one place to be right.
+
+**W1 re-key (#3231, spec §4.3/§4.4).** The row now carries the ownership
+model the record carries: `agent_id` is the authoritative owner (NULL for a
+pre-re-key row nobody claimed -- invisible to scoped reads, never guessed),
+`scope` holds the scope-ref *type* (`global`/`project`/`system`),
+`project_id` the ref's project id (empty string = not project-bound), and
+`provenance` the contributors/evidence JSON. `user_id` stays a written column
+for legacy SQL readers, derived from the first contributor -- never a key.
+The embedding stays inline in the row (§4.4: inherit the row's keys), so a
+derived artifact carries the row's owner and scope by construction (AC-34).
 """
 
 from __future__ import annotations
@@ -19,7 +29,13 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from maistro.types.memory import EpisodicMemory, MemoryScope, MemoryTier
+from maistro.types.memory import (
+    EpisodicMemory,
+    MemoryProvenance,
+    MemoryScope,
+    MemoryScopeRef,
+    MemoryTier,
+)
 
 #: How many scope-matching rows `retrieve` ranks over, taken in weight order.
 #:
@@ -58,6 +74,7 @@ COLUMNS: tuple[str, ...] = (
     "run_id",
     "node_run_id",
     "attempt_id",
+    "provenance",
 )
 
 
@@ -84,6 +101,14 @@ def to_row(memory: EpisodicMemory, *, text_timestamps: bool) -> tuple[Any, ...]:
     reason `ExecutionProvenance.as_columns` gives — an empty string in a
     nullable column reads as a Run whose id is empty, which is a claim no
     memory outside an execution should be making.
+
+    W1 re-key (#3231): `agent_id` and `user_id` follow the same `or None`
+    discipline — an ownerless record stores NULL in the owner column, the one
+    spelling the scope predicates and the migration backfill both treat as
+    "invisible until claimed"; the derived legacy attribution column stores
+    the first contributor or NULL. `scope` holds the scope-ref *type* and
+    `project_id` the ref's project id; `provenance` is JSON text exactly the
+    way `context` is, and for the same driver-portability reason.
     """
     context = json.dumps(dict(memory.context), sort_keys=True)
     created: Any = memory.created_at
@@ -91,6 +116,8 @@ def to_row(memory: EpisodicMemory, *, text_timestamps: bool) -> tuple[Any, ...]:
     if text_timestamps:
         created = memory.created_at.isoformat()
         accessed = memory.last_accessed_at.isoformat()
+    scope = memory.scope
+    scope_type = str(scope.type) if isinstance(scope, MemoryScopeRef) else str(scope)
     return (
         memory.memory_id,
         str(memory.tier),
@@ -98,9 +125,9 @@ def to_row(memory: EpisodicMemory, *, text_timestamps: bool) -> tuple[Any, ...]:
         memory.weight,
         memory.org_id,
         memory.team_id,
-        memory.agent_id,
-        memory.user_id,
-        str(memory.scope),
+        memory.agent_id or None,
+        memory.user_id or None,
+        scope_type,
         memory.project_id,
         memory.source,
         context,
@@ -115,6 +142,24 @@ def to_row(memory: EpisodicMemory, *, text_timestamps: bool) -> tuple[Any, ...]:
         memory.run_id or None,
         memory.node_run_id or None,
         memory.attempt_id or None,
+        _provenance_json(memory.provenance),
+    )
+
+
+def _provenance_json(provenance: MemoryProvenance) -> str:
+    """Provenance as JSON text, the `context` discipline, `sort_keys` and all.
+
+    A fresh list is built from the record's lists rather than dumping the
+    record itself: `to_row` callers hand the store a record they keep a
+    reference to, and a mapping later mutation into a stored string would be
+    a durability claim the caller never made.
+    """
+    return json.dumps(
+        {
+            "contributors": list(provenance.contributors),
+            "evidence_refs": list(provenance.evidence_refs),
+        },
+        sort_keys=True,
     )
 
 
@@ -149,13 +194,74 @@ def _context(value: Any) -> dict[str, Any]:
     if isinstance(value, dict):
         return {str(key): item for key, item in value.items()}
     if isinstance(value, str) and value:
-        loaded = json.loads(value)
+        # Fail-loud is the design: this column is written by to_row's
+        # json.dumps, and an unparseable value is corruption a store must
+        # surface, not context a compatibility shim should silently drop.
+        loaded = json.loads(
+            value
+        )  # pi-lens-ignore: unchecked-throwing-call-python -- written by to_row's json.dumps; corruption must fail loud
         return {str(key): item for key, item in loaded.items()} if isinstance(loaded, dict) else {}
     return {}
 
 
+def _provenance(value: Any) -> MemoryProvenance | None:
+    """A stored provenance column as the record holds it, `None` when absent.
+
+    Both driver shapes are accepted, as `_context` does. The migration's
+    `"unowned"` marker reads as what it is — an empty contributor/evidence
+    record — because invisibility of unowned rows comes from the NULL owner
+    column, never from a marker a later write could strip. Corrupt text
+    raises, matching `_context`'s fail-loud discipline.
+    """
+    if isinstance(value, dict):
+        loaded = value
+    elif isinstance(value, str) and value:
+        # Corrupt text raises, matching `_context`'s fail-loud discipline:
+        # the column is written by `_provenance_json`'s json.dumps.
+        parsed = json.loads(
+            value
+        )  # pi-lens-ignore: unchecked-throwing-call-python -- written by _provenance_json; corruption must fail loud
+        if not isinstance(parsed, dict):
+            return MemoryProvenance()
+        loaded = parsed
+    else:
+        return None
+    return MemoryProvenance(
+        contributors=[str(item) for item in loaded.get("contributors") or []],
+        evidence_refs=[str(item) for item in loaded.get("evidence_refs") or []],
+    )
+
+
+def _row_provenance(row: Any) -> MemoryProvenance:
+    """The provenance a row contributes to its record.
+
+    The JSONB column when present; otherwise — a pre-re-key row — the legacy
+    `user_id` column becomes the first contributor, the same derivation the
+    record's own compatibility layer makes. A row with neither reads as empty
+    provenance: contributor-less, and if it is also ownerless, invisible.
+    """
+    getter = getattr(row, "get", None)
+    if getter is not None:
+        provenance = _provenance(getter("provenance"))
+        if provenance is not None:
+            return provenance
+        legacy_user = getter("user_id")
+        if legacy_user:
+            return MemoryProvenance(contributors=[str(legacy_user)])
+    return MemoryProvenance()
+
+
 def from_row(row: Any) -> EpisodicMemory:
-    """A row -- anything indexable by column name -- as an `EpisodicMemory`."""
+    """A row -- anything indexable by column name -- as an `EpisodicMemory`.
+
+    The row's legacy spelling is accepted and normalized by the record's own
+    `__post_init__` (the same migration-084 rule that re-keyed the row):
+    `scope` arrives as the enum value from the column, `project_id` as the
+    plain column, and a row with no `provenance` JSON but a `user_id` derives
+    its first contributor from that column — so a pre-migration row and its
+    migrated self construct identically. An ownerless row (NULL `agent_id`)
+    constructs with an empty owner and stays invisible to every scoped read.
+    """
     return EpisodicMemory(
         memory_id=str(row["memory_id"] or ""),
         tier=MemoryTier(row["tier"]),
@@ -163,11 +269,10 @@ def from_row(row: Any) -> EpisodicMemory:
         weight=float(row["weight"]),
         org_id=str(row["org_id"] or ""),
         team_id=str(row["team_id"] or ""),
-        agent_id=row["agent_id"],
-        user_id=row["user_id"],
-        scope=MemoryScope(row["scope"]),
+        agent_id=str(row["agent_id"]) if row["agent_id"] is not None else "",
+        scope=MemoryScope(row["scope"]) if row["scope"] else MemoryScope.GLOBAL,
         project_id=str(row["project_id"] or ""),
-        source=str(row["source"] or ""),
+        provenance=_row_provenance(row),
         context=_context(row["context"]),
         reinforcement_count=int(row["reinforcement_count"] or 0),
         contradiction_count=int(row["contradiction_count"] or 0),

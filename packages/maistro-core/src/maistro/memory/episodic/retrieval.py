@@ -24,6 +24,7 @@ from maistro.memory.episodic.ranking import VectorFn, keyword_overlap, rank
 from maistro.memory.learnings.embeddings import cosine_similarity
 
 if TYPE_CHECKING:
+    from maistro.memory.scopes import MemoryAccess
     from maistro.protocols.embeddings import EmbeddingClient
     from maistro.protocols.memory import EpisodicStore
     from maistro.types.memory import EpisodicMemory
@@ -59,21 +60,19 @@ class ScoredEpisodicRetrieval:
         self,
         query: str,
         *,
-        org_id: str | None = None,
-        team_id: str | None = None,
-        user_id: str | None = None,
-        agent_id: str | None = None,
-        project_id: str | None = None,
+        access: MemoryAccess | None = None,
         min_weight: float = 0.0,
         limit: int = 5,
     ) -> list[EpisodicMemory]:
-        """Retrieve relevant memories, scope-filtered and scored."""
+        """Retrieve relevant memories inside `access`, scored.
+
+        The candidate pool is the store's scoped answer to one access
+        context (owner AND scope, §4.2): an absent or unresolved context
+        recalls nothing — reranking cannot widen what the recall stage
+        refused (AC-28).
+        """
         candidates = await self._store.list_by_scope(
-            agent_id=agent_id,
-            user_id=user_id,
-            team_id=team_id,
-            org_id=org_id,
-            project_id=project_id,
+            access=access,
             min_weight=min_weight,
             limit=max(limit, 1) * _POOL_FACTOR,
         )

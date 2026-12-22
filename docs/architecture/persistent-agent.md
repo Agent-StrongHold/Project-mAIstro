@@ -892,6 +892,10 @@ settle lifecycle state owned by a canonical service:
 
 Satisfies: AC-05, AC-24 (one authority, one owner, at every seam).
 
+*Design note (Provisional, §13.3.1):* the matrix is to be made structural as **capability
+ticks** — each row names the tick a method requires, and an actor without the tick cannot
+reach the method. Until the W0 spike lands, the matrix is enforced by per-service checks.
+
 ### 10.3 Delegation and temporal authorization
 
 Bounded delegation, not impersonation. The agent holds a distinct attributable actor identity
@@ -1197,6 +1201,10 @@ widget operations are denied at the server boundary.
 
 Satisfies: AC-22.
 
+*Design note (Provisional, §13.3.3):* the contract is declared as four **facets**
+(`contract` / `server` / `worker` / `web`), each versioned against the host independently; the
+W4 spike re-expresses one existing widget this way before the shape is normative.
+
 ### 12.3 Communication channels
 
 A common communication-channel abstraction covers Workshop, email, messaging, voice,
@@ -1347,6 +1355,90 @@ for autonomous structural changes proposed with CUT-40 are re-evaluated when sha
 are designed: under one agent per project there are no contesting instances to arbitrate.
 
 Satisfies: AC-38, AC-60, AC-61, AC-62.
+
+### 13.3 Collaboration primitives (Provisional — §0.4; W8 design input)
+
+Three primitives for shared-project state, authority and contribution are adopted as the
+**design input** for W8, pending a W0 spike. They are drawn from Pi Roam's published model
+(`earendil-works/pi`, `apps/roam`, 2026-12 — Rooms v3, the things layer, plugin contract
+facets; evidence and adopter's notes in `reviews/2026-12-22-collaboration-primitives.md`).
+They are **Primitives, not packages**: that code is a single-owner prototype and is not a
+dependency; the boundary here remains canonical identity (`maistro.users`), never filesystem.
+
+#### 13.3.1 Capability ticks — authority is computed per answer, never read from a role
+
+A role (Owner / Editor / Participant / None) on a thing in the project tree is a *fact*. What
+a caller may do is an **answer**: computed per `(caller, thing, workspace)` from the role rows,
+the thing's place in the tree and the kind's **rung table**, and yielding a set of **ticks** —
+`read`, `propose`, `submit`, `settle`, `interrupt` — each naming the canonical methods it
+*gives* (`propose → [GoalProposer.submit, GraphProposal.create]`, `settle → [GoalService.transition]`).
+
+- Authorization code MUST consume answers, never roles. A role is data; a tick is what a
+  method checks. (A role row without a rung-table entry grants nothing.)
+- `caller` MUST come from trusted admission (§3.1 rule (e)), never from request input.
+- **The agent's ticks are a strict subset of the delegating principal's.** The authority matrix
+  (§10.2) becomes structural: an agent has no `settle` tick on a goal because no rung grants
+  it one to an agent actor, so "the agent submits, never settles" holds by construction rather
+  than by a check that can be omitted. Delegation (§10.3) **narrows** ticks; it never widens.
+- **The attention budget (#3300) is a tick**: the user's interrupt mode is a grant (or refusal)
+  of the `interrupt` tick on their own attention thing; *never disturb* is the absence of the
+  tick, which is why the model cannot override it (AC-64).
+- Ticks are **carried in the operation contract** (§12.4): every typed operation names the
+  tick it requires, so the transport adapter and the capability invocation runtime check the
+  same thing.
+
+Spike (W0): confirm the goal, graph-proposal and run services can express their authority
+checks as rung tables over a single tick vocabulary without a second authorization path.
+
+#### 13.3.2 Sequenced inputs — the server orders, every view folds
+
+Shared project state under one agent per project is a **deterministic fold over a sequenced
+journal**, not a CRDT and not leader election:
+
+- Every state change is an **input** `{kind, args, editor, n, seq, from, at}`; the server stamps
+  `seq` from one sequence per project and **never runs the model**. `from` is the
+  authenticated principal — a member, or `agent` for the project agent, which is an ordinary
+  input source, never a privileged writer.
+- Exactly-once by per-editor counter: the server drops `n ≤ watermark[editor]`; clients resend
+  unconfirmed inputs after reconnect (§12.4 replay and cursor obligations).
+- **Determinism is the model's contract**: `apply(state, input, meta)` uses only its arguments
+  and `meta` (`seq`, `at`, seeded `rand`); no clock, I/O or network. Views publish
+  `hash@seq`; a mismatch is a refold from checkpoint, not a merge.
+- **Checkpoints** (`{modelVersion, epoch, seq, value}`) let members and the agent join late and
+  let the server trim. A project's fold state is the canonical projection the §10.7
+  reconciler already maintains; the agent reads through the same barrier a view does.
+- **Goal state, graph proposals, and attention escalations are inputs.** They inherit ordering,
+  dedup, replay and crash recovery for free; none needs a private eventing path.
+- Presence, cursors and in-progress selection are **peer state**, bypass the sequence, and are
+  never persisted as project truth.
+- A model-version bump starts a new `epoch`; inputs from the old epoch are refused, not
+  reinterpreted. This is the §11.4 rollback seam for the collaboration layer.
+
+Spike (W0): express `Goal` transitions and `GraphProposal` lifecycle as `apply` functions over
+one journal and prove the reconciler's lease/fencing produces the same fold on two pods (AC-02).
+
+#### 13.3.3 Contribution facets — the contract a Workshop contribution declares
+
+§12.2 lists what a contribution declares. The shape is **facets**, each a separately versioned
+surface against `/v1/<facet>` so a contribution type-checks against an installed host:
+
+| Facet | Runs in | Declares |
+|---|---|---|
+| `contract` | everywhere | kinds, operations, ticks required, events, version |
+| `server` | server | data access, state ownership, authorization answers consumed |
+| `worker` | session worker | long work, tool execution, resource limits |
+| `web` | browser | rendering, layout, the operations it submits |
+
+- A contribution that submits an operation MUST name the tick; one that renders MUST NOT
+  assume a tick — it asks the answer. This is what makes "the agent and the UI share
+  authorized capabilities" (AC-22) checkable rather than aspirational.
+- Facets are **hot-reloadable independently**; a `contract` change is a version bump and a
+  new epoch (§13.3.2), never a silent reinterpretation.
+
+Spike (W4, feeds W0 contract): one existing widget re-expressed as four facets against a
+stub host, type-checked from outside the repo.
+
+Satisfies (on adoption): AC-05, AC-22, AC-24, AC-38, AC-64 (with #3300).
 
 ---
 

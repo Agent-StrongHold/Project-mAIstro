@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 
 from maistro.memory.exposure import MemoryExposureMode
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.types import EpisodicMemory, MemoryScope, MemoryTier
 from maistro.memory.working.dreaming import collect_candidates
 from maistro.memory.working.extraction import GovernedEntityExtractor
@@ -78,7 +79,7 @@ def _mem(
     memory_id: str = "",
     tier: MemoryTier = MemoryTier.LESSON,
     weight: float = 0.7,
-    agent_id: str | None = "agent-1",
+    agent_id: str = "agent-1",
     org_id: str = "org-1",
     project_id: str = "proj-1",
     run_id: str = "run-1",
@@ -118,6 +119,11 @@ def _projection(
     )
 
 
+def _access(agent_id: str = "agent-1", project_id: str | None = "proj-1") -> MemoryAccess:
+    """The resolved access context every scoped read in this file acts under."""
+    return MemoryAccess(agent_id=agent_id, principal_id=agent_id, project_id=project_id)
+
+
 class TestProtocolConformance:
     async def test_projection_satisfies_working_memory_protocol(self) -> None:
         assert isinstance(_projection(), WorkingMemory)
@@ -151,13 +157,15 @@ class TestHydration:
             [_mem("postgres needs pgvector", memory_id="m1", weight=0.8)]
         )
         assert moved.updated == 1
-        recalled = await projection.recall_lexical("postgres")
+        recalled = await projection.recall_lexical("postgres", access=_access())
         assert recalled[0].memory.weight == 0.8
 
         rewritten = await projection.hydrate([_mem("kafka partitions", memory_id="m1")])
         assert rewritten.updated == 1
-        assert await projection.recall_lexical("postgres") == []
-        assert [h.memory.memory_id for h in await projection.recall_lexical("kafka")] == ["m1"]
+        assert await projection.recall_lexical("postgres", access=_access()) == []
+        assert [
+            h.memory.memory_id for h in await projection.recall_lexical("kafka", access=_access())
+        ] == ["m1"]
 
     async def test_deleted_durable_record_leaves_projection_on_rehydrate(self) -> None:
         projection = _projection()
@@ -171,7 +179,7 @@ class TestHydration:
     async def test_hydration_preserves_canonical_provenance(self) -> None:
         projection = _projection()
         await projection.hydrate([_mem("postgres needs pgvector", memory_id="m1")])
-        hits = await projection.recall_lexical("postgres")
+        hits = await projection.recall_lexical("postgres", access=_access())
         memory = hits[0].memory
         assert (memory.run_id, memory.node_run_id, memory.attempt_id) == (
             "run-1",
@@ -207,12 +215,14 @@ class TestSnapshotReconciliation:
 
         assert (
             await manager.ensure_hydrated(
-                memories=[_mem("postgres needs pgvector", memory_id="m1")]
+                access=_access(), memories=[_mem("postgres needs pgvector", memory_id="m1")]
             )
             is True
         )
         assert CountingStore.reads == 0
-        hits = await manager.projection().recall_lexical("postgres")
+        hits = await manager.projection(agent_id="agent-1").recall_lexical(
+            "postgres", access=_access()
+        )
         assert [h.memory.memory_id for h in hits] == ["m1"]
 
     async def test_snapshot_reconciliation_drops_records_missing_from_durable(self) -> None:
@@ -226,20 +236,33 @@ class TestSnapshotReconciliation:
         # no longer returns it.
         assert (
             await manager.ensure_hydrated(
+                access=_access(),
                 memories=[
                     _mem("postgres needs pgvector", memory_id="m1"),
                     _mem("absorbed consolidation note", memory_id="m2"),
-                ]
+                ],
             )
             is True
         )
-        assert await manager.projection().recall_lexical("absorbed") != []
+        assert (
+            await manager.projection(agent_id="agent-1").recall_lexical(
+                "absorbed", access=_access()
+            )
+            != []
+        )
 
         # Snapshot hydrate: m2 is absent from the read, so reconciliation
         # drops it; m1 is unchanged and stays searchable.
-        assert await manager.ensure_hydrated() is True
-        assert await manager.projection().recall_lexical("absorbed") == []
-        hits = await manager.projection().recall_lexical("postgres")
+        assert await manager.ensure_hydrated(access=_access()) is True
+        assert (
+            await manager.projection(agent_id="agent-1").recall_lexical(
+                "absorbed", access=_access()
+            )
+            == []
+        )
+        hits = await manager.projection(agent_id="agent-1").recall_lexical(
+            "postgres", access=_access()
+        )
         assert [h.memory.memory_id for h in hits] == ["m1"]
 
 
@@ -252,7 +275,7 @@ class TestIndexedRecall:
             _mem("weekly notes about the team and the plan", memory_id="filler"),
         ]
         await projection.hydrate(records)
-        hits = await projection.recall_lexical("postgres pgvector similarity")
+        hits = await projection.recall_lexical("postgres pgvector similarity", access=_access())
         assert [hit.memory.memory_id for hit in hits] == ["rare"]
         assert hits[0].lexical_score > 0.0
 
@@ -277,7 +300,7 @@ class TestIndexedRecall:
         hydrated_calls = client.embed_calls
         assert hydrated_calls == 3  # stored at write time
 
-        hits = await projection.recall("postgres pgvector")
+        hits = await projection.recall("postgres pgvector", access=_access())
         assert client.embed_calls == hydrated_calls + 1  # the query alone
         assert hits[0].memory.memory_id == "pg"
         assert hits[0].vector_score > 0.0
@@ -286,7 +309,7 @@ class TestIndexedRecall:
         client = TopicEmbeddingClient()
         projection = _projection(client=client)
         await projection.hydrate([_mem("kafka partitions and brokers", memory_id="kf")])
-        hits = await projection.recall_vector(client.vector_for("kafka"))
+        hits = await projection.recall_vector(client.vector_for("kafka"), access=_access())
         assert [hit.memory.memory_id for hit in hits] == ["kf"]
         assert client.embed_calls == 1  # hydrate only; no query embed
 
@@ -295,38 +318,60 @@ class TestIndexedRecall:
         await projection.hydrate([_mem("postgres needs pgvector", memory_id="pg")])
         assert projection.stats.vector_ready is False
         assert projection.stats.degraded_reason != ""
-        hits = await projection.recall_lexical("postgres")
+        hits = await projection.recall_lexical("postgres", access=_access())
         assert [hit.memory.memory_id for hit in hits] == ["pg"]
 
 
 class TestScopePreservation:
-    async def test_agent_scoped_memory_invisible_to_another_agent(self) -> None:
+    """The hot index answers by the one scope rule the durable stores use.
+
+    W1 #3231: owner AND scope, through `matches_scope` against a resolved
+    `MemoryAccess`. The projection is per-(workspace, owner), so the index
+    already holds only its owner's rows; these tests pin that a *read* from
+    that set is still decided per access context — never widened, never
+    guessed — and that the pre-ownership org axis no longer exists.
+    """
+
+    async def test_memory_is_invisible_to_another_agent(self) -> None:
         projection = _projection()
         await projection.hydrate([_mem("postgres secrets", memory_id="m1")])
-        assert await projection.recall("postgres", agent_id="agent-2") == []
-        hits = await projection.recall("postgres", agent_id="agent-1")
+        assert await projection.recall("postgres", access=_access("agent-2")) == []
+        hits = await projection.recall("postgres", access=_access("agent-1"))
         assert [hit.memory.memory_id for hit in hits] == ["m1"]
 
-    async def test_org_scoped_memory_hidden_from_other_orgs(self) -> None:
+    async def test_unresolved_access_reads_nothing(self) -> None:
+        # No access context, a blank owner, a blank principal: each is an
+        # unresolved context, and each selects nothing — the hot path's
+        # spelling of the `FALSE` the durable predicate compiles to.
+        projection = _projection()
+        await projection.hydrate([_mem("postgres secrets", memory_id="m1")])
+        assert await projection.recall("postgres") == []
+        assert await projection.recall("postgres", access=None) == []
+        assert await projection.recall("postgres", access=_access("")) == []
+        assert (
+            await projection.recall(
+                "postgres", access=MemoryAccess(agent_id="agent-1", principal_id="", project_id="p")
+            )
+            == []
+        )
+
+    async def test_owner_global_memory_is_visible_in_and_out_of_projects(self) -> None:
+        # The owner's global memory follows it everywhere; project memory is
+        # reachable only from inside that project; no project context means
+        # project rows are unreachable (§4.2) — on the hot path as in SQL.
         projection = _projection()
         await projection.hydrate(
             [
-                _mem(
-                    "postgres secrets",
-                    memory_id="m1",
-                    agent_id=None,
-                    org_id="org-1",
-                    scope=MemoryScope.ORGANIZATION,
-                )
+                _mem("postgres global", memory_id="g", project_id=""),
+                _mem("postgres in a", memory_id="a", project_id="proj-a"),
+                _mem("postgres in b", memory_id="b", project_id="proj-b"),
             ]
         )
-        # Mirrors `EpisodicStore.list_by_scope`: no scope axis named means
-        # project-style selection, not an implicit wildcard denial.
-        assert len(await projection.recall("postgres")) == 1
-        assert len(await projection.recall("postgres", org_id="org-1")) == 1
-        assert await projection.recall("postgres", org_id="org-2") == []
+        for project, expected in (("proj-a", {"g", "a"}), ("proj-b", {"g", "b"}), (None, {"g"})):
+            hits = await projection.recall("postgres", access=_access("agent-1", project))
+            assert {h.memory.memory_id for h in hits} == expected, project
 
-    async def test_min_weight_and_project_filters_apply(self) -> None:
+    async def test_min_weight_is_a_floor_inside_scope_never_a_widening(self) -> None:
         projection = _projection()
         await projection.hydrate(
             [
@@ -335,12 +380,10 @@ class TestScopePreservation:
                 _mem("postgres here", memory_id="kept"),
             ]
         )
-        ids = {hit.memory.memory_id for hit in await projection.recall("postgres", min_weight=0.3)}
-        assert ids == {"other-project", "kept"}
-        ids = {
-            hit.memory.memory_id for hit in await projection.recall("postgres", project_id="proj-1")
-        }
-        assert ids == {"kept", "low"}  # project filter, no weight floor
+        hits = await projection.recall("postgres", access=_access(), min_weight=0.3)
+        assert {hit.memory.memory_id for hit in hits} == {"kept"}  # other-project is out of scope
+        hits = await projection.recall("postgres", access=_access(), min_weight=0.0)
+        assert {hit.memory.memory_id for hit in hits} == {"kept", "low"}  # no floor, still scoped
 
 
 class TestUpdateConsistency:
@@ -350,14 +393,14 @@ class TestUpdateConsistency:
         await projection.store(_mem("postgres needs pgvector", memory_id="m1"))
 
         await projection.update("m1", content="kafka partitions and brokers")
-        assert await projection.recall_lexical("postgres") == []
-        hits = await projection.recall_lexical("kafka")
+        assert await projection.recall_lexical("postgres", access=_access()) == []
+        hits = await projection.recall_lexical("kafka", access=_access())
         assert [hit.memory.memory_id for hit in hits] == ["m1"]
         # The stored vector now describes the new content: a kafka query
         # vector finds it, a postgres one does not.
-        found = await projection.recall_vector(client.vector_for("kafka"))
+        found = await projection.recall_vector(client.vector_for("kafka"), access=_access())
         assert [hit.memory.memory_id for hit in found] == ["m1"]
-        assert await projection.recall_vector(client.vector_for("postgres")) == []
+        assert await projection.recall_vector(client.vector_for("postgres"), access=_access()) == []
 
     async def test_weight_only_update_keeps_embedding(self) -> None:
         client = TopicEmbeddingClient()
@@ -366,7 +409,7 @@ class TestUpdateConsistency:
         before = client.embed_calls
         await projection.update("m1", weight=0.9)
         assert client.embed_calls == before  # content unchanged: no re-embed
-        hits = await projection.recall_lexical("postgres")
+        hits = await projection.recall_lexical("postgres", access=_access())
         assert hits[0].memory.weight == 0.9
 
     async def test_failed_reembed_leaves_record_lexical_only_never_stale(self) -> None:
@@ -382,7 +425,7 @@ class TestUpdateConsistency:
         assert stats.vector_ready is False
         assert "lexical-only" in stats.degraded_reason
         # Lexically the new content is served; the old vector is gone.
-        assert await projection.recall_lexical("kafka")
+        assert await projection.recall_lexical("kafka", access=_access())
 
     async def test_model_identity_change_drops_stale_vectors(
         self, caplog: pytest.LogCaptureFixture
@@ -401,9 +444,9 @@ class TestUpdateConsistency:
             "dropping 1 vectors from model 'embedder-v1'" in r.message for r in caplog.records
         )
         assert stats.embedded_records == 1  # only the v2 record carries a vector
-        found = await projection.recall_vector(client.vector_for("kafka"))
+        found = await projection.recall_vector(client.vector_for("kafka"), access=_access())
         assert [hit.memory.memory_id for hit in found] == ["m2"]
-        assert await projection.recall_vector(client.vector_for("postgres")) == []
+        assert await projection.recall_vector(client.vector_for("postgres"), access=_access()) == []
 
 
 class TestEntityGraph:
@@ -538,9 +581,9 @@ class TestWorkspaceIsolation:
         await ws_a.hydrate([record_a])
         await ws_b.hydrate([record_b])
 
-        a_hits = await ws_a.recall_lexical("rollback")
+        a_hits = await ws_a.recall_lexical("rollback", access=_access())
         assert a_hits == []
-        b_hits = await ws_b.recall_lexical("rollback")
+        b_hits = await ws_b.recall_lexical("rollback", access=_access())
         assert [h.memory.memory_id for h in b_hits] == ["shared-id"]
 
         # Same entity name in both Workspaces, but each graph cites only its
@@ -566,11 +609,41 @@ class TestWorkspaceIsolation:
 
     async def test_manager_hands_out_distinct_projections(self) -> None:
         manager = self._manager()
-        a = manager.projection("ws-a")
-        b = manager.projection("ws-b")
+        a = manager.projection("ws-a", agent_id="agent-1")
+        b = manager.projection("ws-b", agent_id="agent-1")
         assert a is not b
         assert a.workspace_id == "ws-a" and b.workspace_id == "ws-b"
-        assert manager.projection("ws-a") is a
+        assert manager.projection("ws-a", agent_id="agent-1") is a
+
+    async def test_projections_are_keyed_by_owning_agent(self) -> None:
+        # W1 #3231 (§4.4): one projection per (workspace, agent). Two agents
+        # in one Workspace never share an index, and each is hydrated from
+        # its owner's rows alone — agent-2's index cannot hold agent-1's
+        # memory even though both live in the same Workspace.
+        from maistro.memory.episodic.store import InMemoryEpisodicStore
+
+        store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+        await store.store(_mem("postgres secrets", memory_id="m1", agent_id="agent-1"))
+        await store.store(_mem("kafka secrets", memory_id="m2", agent_id="agent-2"))
+        manager = WorkingMemoryManager(workspace_id="ws-a", episodic_store=store)
+
+        assert await manager.ensure_hydrated(access=_access("agent-1")) is True
+        assert await manager.ensure_hydrated(access=_access("agent-2")) is True
+        a = manager.projection(agent_id="agent-1")
+        b = manager.projection(agent_id="agent-2")
+        assert a is not b
+        assert [r.memory_id for r in a.records()] == ["m1"]
+        assert [r.memory_id for r in b.records()] == ["m2"]
+        assert manager.active_workspace_ids == ["ws-a"]  # one Workspace, two owners
+
+    async def test_blank_agent_cannot_address_a_projection(self) -> None:
+        manager = self._manager()
+        with pytest.raises(WorkingMemoryError, match="blank"):
+            manager.projection(agent_id="")
+        with pytest.raises(WorkingMemoryError, match="blank"):
+            manager.projection(agent_id="   ")
+        assert await manager.ensure_hydrated(access=None) is False
+        assert await manager.ensure_hydrated(access=_access("")) is False
 
     def _manager(self, **kwargs: Any) -> WorkingMemoryManager:
         from maistro.memory.episodic.store import InMemoryEpisodicStore
@@ -587,25 +660,31 @@ class TestEvictionAndRebuild:
         from maistro.memory.episodic.store import InMemoryEpisodicStore
 
         store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
-        durable_before = await store.list_by_scope(limit=100)
+        durable_before = await store.list_owned("agent-1")
         manager = WorkingMemoryManager(workspace_id="ws-a", episodic_store=store)
         await store.store(_mem("postgres needs pgvector", memory_id="m1"))
 
-        assert await manager.ensure_hydrated() is True
-        hits = await manager.projection().recall_lexical("postgres")
+        assert await manager.ensure_hydrated(access=_access()) is True
+        hits = await manager.projection(agent_id="agent-1").recall_lexical(
+            "postgres", access=_access()
+        )
         assert [h.memory.memory_id for h in hits] == ["m1"]
 
-        assert manager.evict() is True
+        assert manager.evict(agent_id="agent-1") is True
         assert manager.active_workspace_ids == []
         # Durable state untouched by eviction.
-        durable_after = await store.list_by_scope(limit=100)
+        durable_after = await store.list_owned("agent-1")
         assert len(durable_after) == len(durable_before) + 1
 
         # Rehydrate: same answers from a fresh projection.
-        assert await manager.ensure_hydrated() is True
-        hits = await manager.projection().recall_lexical("postgres")
+        assert await manager.ensure_hydrated(access=_access()) is True
+        hits = await manager.projection(agent_id="agent-1").recall_lexical(
+            "postgres", access=_access()
+        )
         assert [h.memory.memory_id for h in hits] == ["m1"]
-        report = await manager.projection().hydrate(await store.list_by_scope(limit=100))
+        report = await manager.projection(agent_id="agent-1").hydrate(
+            await store.list_owned("agent-1")
+        )
         assert report.unchanged == 1  # idempotent across rebuild
 
     async def test_reset_discards_content_and_counts_a_rebuild(self) -> None:
@@ -615,7 +694,7 @@ class TestEvictionAndRebuild:
         stats = projection.stats
         assert stats.records == 0
         assert stats.rebuilds == 1
-        assert await projection.recall_lexical("postgres") == []
+        assert await projection.recall_lexical("postgres", access=_access()) == []
 
     async def test_idle_ttl_sweep_evicts_only_stale_projections(self) -> None:
         from maistro.memory.episodic.store import InMemoryEpisodicStore
@@ -633,15 +712,15 @@ class TestEvictionAndRebuild:
             idle_ttl_seconds=100.0,
             clock=FakeClock,
         )
-        manager.projection("ws-hot")
+        manager.projection(agent_id="agent-hot")
         FakeClock.now = 1050.0
-        manager.projection("ws-cold")
+        manager.projection(agent_id="agent-cold")
         FakeClock.now = 1150.0
-        manager.projection("ws-hot")  # recent use keeps it hot
+        manager.projection(agent_id="agent-hot")  # recent use keeps it hot
         FakeClock.now = 1200.0
         evicted = manager.evict_idle()
-        assert evicted == ["ws-cold"]
-        assert manager.active_workspace_ids == ["ws-hot"]
+        assert evicted == ["ws-a/agent-cold"]
+        assert manager.active_workspace_ids == ["ws-a"]  # the hot owner keeps the Workspace listed
         assert manager.evictions == 1
 
     async def test_access_sweeps_idle_projections_and_counts_them(self) -> None:
@@ -660,18 +739,18 @@ class TestEvictionAndRebuild:
             idle_ttl_seconds=100.0,
             clock=FakeClock,
         )
-        manager.projection("ws-hot")
+        manager.projection("ws-hot", agent_id="agent-1")
         FakeClock.now = 1200.0
 
-        # Serving one Workspace is the amortized sweep point: the graph being
-        # served never evicts itself, but the Workspace idle past the TTL is
-        # dropped on the way in, with the lifetime counters to show for it.
-        manager.projection("ws-a")
+        # Serving one projection is the amortized sweep point: the graph being
+        # served never evicts itself, but the one idle past the TTL is dropped
+        # on the way in, with the lifetime counters to show for it.
+        manager.projection("ws-a", agent_id="agent-1")
         assert manager.active_workspace_ids == ["ws-a"]
         assert manager.evictions == 1
-        # The evicted Workspace lazily rehydrates on next use; durable state
+        # The evicted projection lazily rehydrates on next use; durable state
         # is untouched by any of this.
-        assert manager.projection("ws-hot") is not None
+        assert manager.projection("ws-hot", agent_id="agent-1") is not None
         assert manager.evictions == 1
 
 
@@ -680,12 +759,12 @@ class TestFailureObservability:
         from maistro.memory.episodic.store import InMemoryEpisodicStore
 
         class FailingStore(InMemoryEpisodicStore):
-            async def list_by_scope(self, **kwargs: Any) -> list[EpisodicMemory]:
+            async def list_owned(self, agent_id: str, **kwargs: Any) -> list[EpisodicMemory]:
                 raise RuntimeError("durable store unreachable")
 
         manager = WorkingMemoryManager(workspace_id="ws-a", episodic_store=FailingStore())
-        assert await manager.ensure_hydrated() is False
-        assert "durable store unreachable" in manager.degraded_reason()
+        assert await manager.ensure_hydrated(access=_access()) is False
+        assert "durable store unreachable" in manager.degraded_reason(agent_id="agent-1")
 
     async def test_backend_init_failure_raises_and_degrades(
         self, monkeypatch: pytest.MonkeyPatch
@@ -703,9 +782,9 @@ class TestFailureObservability:
 
         monkeypatch.setattr(manager_module, "WorkspaceWorkingMemoryProjection", explode)
         with pytest.raises(WorkingMemoryError, match="ladybug cannot open"):
-            manager.projection()
-        assert "ladybug cannot open" in manager.degraded_reason()
-        assert await manager.ensure_hydrated() is False
+            manager.projection(agent_id="agent-1")
+        assert "ladybug cannot open" in manager.degraded_reason(agent_id="agent-1")
+        assert await manager.ensure_hydrated(access=_access()) is False
 
     async def test_rebuild_recovers_after_recorded_degradation(
         self, monkeypatch: pytest.MonkeyPatch
@@ -723,12 +802,14 @@ class TestFailureObservability:
             "WorkspaceWorkingMemoryProjection",
             lambda **kwargs: (_ for _ in ()).throw(RuntimeError("transient backend failure")),
         )
-        assert await manager.rebuild() is False
+        assert await manager.rebuild(access=_access()) is False
         monkeypatch.setattr(manager_module, "WorkspaceWorkingMemoryProjection", real)
 
-        assert await manager.rebuild() is True
-        assert manager.degraded_reason() == ""
-        hits = await manager.projection().recall_lexical("postgres")
+        assert await manager.rebuild(access=_access()) is True
+        assert manager.degraded_reason(agent_id="agent-1") == ""
+        hits = await manager.projection(agent_id="agent-1").recall_lexical(
+            "postgres", access=_access()
+        )
         assert [h.memory.memory_id for h in hits] == ["m1"]
 
 
