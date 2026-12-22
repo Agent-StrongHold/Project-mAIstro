@@ -252,6 +252,9 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-121926-d5af | v1 | Accepted | 2026-12-19 | 2026-12-21 | — | Core owns execution and packages supply operations. |
 | ADR-121926-e6f9 | v1 | Accepted | 2026-12-19 | 2026-12-21 | — | Portable operation descriptions with host enforced transport. |
 | ADR-121926-e83d | v1 | Proposed | 2026-12-19 | — | — | Independent checkout forge and tracker bindings. |
+| ADR-122226-567f | v1 | Proposed | 2026-12-22 | — | — | Capability ticks — authority is computed per answer over a rung table, never read from a role; the agent's ticks are a strict subset of its delegating principal's. |
+| ADR-122226-bc61 | v1 | Proposed | 2026-12-22 | — | — | Sequenced inputs — shared project state is a deterministic fold over one server-sequenced journal; the agent is an ordinary input source. |
+| ADR-122226-e64f | v1 | Proposed | 2026-12-22 | — | — | Contribution facets — a Workshop contribution declares its contract as four independently versioned facets (contract / server / worker / web), each type-checked against the installed host. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*
