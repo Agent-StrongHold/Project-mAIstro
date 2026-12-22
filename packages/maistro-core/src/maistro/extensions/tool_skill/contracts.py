@@ -195,6 +195,20 @@ def effect_risk(effect: EffectClass) -> int:
     return _EFFECT_RISK[effect]
 
 
+def capability_effect_floor(capabilities: Iterable[str]) -> EffectClass | None:
+    """The highest effect class the given capabilities imply, or ``None``.
+
+    The one owner of the capability-to-floor table: the manifest contract's
+    :attr:`ExtensionContract.effect_floor` and the data-only descriptor's
+    classification both derive their implied floors through this function, so
+    there is never a second answer to "what does requesting this capability
+    risk".
+    """
+    return highest_risk(
+        EffectClass(floor) for floor in map(_CAPABILITY_EFFECT_FLOOR.get, capabilities) if floor
+    )
+
+
 def highest_risk(effects: Iterable[EffectClass]) -> EffectClass | None:
     """The highest-risk effect in ``effects``, or ``None`` when empty."""
     ordered = sorted(effects, key=effect_risk, reverse=True)
@@ -324,11 +338,7 @@ class ExtensionContract:
         asks for nothing classifies ``read-only``.
         """
         declared = highest_risk(self.effects)
-        implied = highest_risk(
-            EffectClass(floor)
-            for floor in map(_CAPABILITY_EFFECT_FLOOR.get, self.capabilities)
-            if floor
-        )
+        implied = capability_effect_floor(self.capabilities)
         if declared is None and implied is None:
             # Nothing declared and nothing implied: an extension that
             # promises nothing and touches nothing. A tool family package
