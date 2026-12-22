@@ -13,6 +13,7 @@ import { randomId } from "../lib/ids";
 import type { Message } from "../lib/chatUi";
 import type { ChatSessionDetail, ChatSessionKind, ChatSessionSummary, ChatStreamFrame, ChatTurnStatus, WorksurfaceTurnContext } from "../lib/chatSessions";
 import { chatTurnStatusPath, fetchModelsCatalog, openChatStream, sessionPath, sessionsListPath } from "../lib/chatSessions";
+import { applyChatStreamFrame, initialChatStreamAccumulator, settleChatStream } from "../lib/chatSessions";
 import type { AdaptivePlaceResult, AdaptiveSlotsFullDetail, AdaptiveUndoResult } from "../lib/composition";
 import { ADDABLE_MODULES, mintIdempotencyKey, projectViewAdaptivePath, regionTitle } from "../lib/composition";
 import type { DictationSessionHandle } from "../lib/dictation";
@@ -402,8 +403,10 @@ export function WorksurfaceComposer({
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        let finalContent = "";
-        let finalRunId: string | null = null;
+        // #3144: the stream's frames fold into a typed accumulator; the
+        // outcome is what the canonical Run recorded, and a transport EOF
+        // alone is never success.
+        let streamAcc = initialChatStreamAccumulator();
         let frameMatchedActive = true;
 
         for (;;) {
@@ -444,11 +447,8 @@ export function WorksurfaceComposer({
             }
             if (evt.type === "status" && evt.message) {
               setPhaseDetail(evt.message);
-            } else if (evt.type === "delta" && evt.content) {
-              finalContent += evt.content;
-            } else if (evt.type === "done") {
-              finalContent = evt.content || finalContent;
-              finalRunId = evt.run_id ?? null;
+            } else if (evt.type === "delta" || evt.type === "done") {
+              streamAcc = applyChatStreamFrame(streamAcc, evt);
             }
           }
         }
@@ -457,29 +457,90 @@ export function WorksurfaceComposer({
           return;
         }
 
+        const outcome = settleChatStream(streamAcc);
+
         const userMsg: Message = {
           id: `${turnId}:u`,
           role: "user",
           content: trimmed,
           timestamp: new Date(),
         };
-        const assistantMsg: Message = {
-          id: `${turnId}:a`,
-          role: "assistant",
-          content: finalContent || "(no response)",
-          timestamp: new Date(),
-        };
-        setTurns((prev) => [...prev, userMsg, assistantMsg]);
+        // #3144: only a completed terminal frame is an answer. Failure,
+        // cancellation, a Run still open, and a transport EOF each render
+        // their own truth — with the partial output preserved and the draft
+        // restored for retry — and none of them paints an assistant success.
+        if (outcome.kind === "completed") {
+          const assistantMsg: Message = {
+            id: `${turnId}:a`,
+            role: "assistant",
+            content: outcome.content || "(no response)",
+            timestamp: new Date(),
+          };
+          setTurns((prev) => [...prev, userMsg, assistantMsg]);
+          setBanner({
+            kind: "ok",
+            text: outcome.content
+              ? outcome.content.length > 160
+                ? `${outcome.content.slice(0, 157)}…`
+                : outcome.content
+              : "Workspace Agent answered in your conversation.",
+            originKey,
+            runId: outcome.runId,
+            turnId,
+          });
+          return;
+        }
+        setTurns((prev) => [...prev, userMsg]);
+        if (outcome.kind === "failed") {
+          setBanner({
+            kind: "error",
+            text: outcome.error
+              ? `Workspace Agent turn failed (${outcome.error}). Your draft is preserved — retry when ready.`
+              : "Workspace Agent turn failed. Your draft is preserved — retry when ready.",
+            originKey,
+            runId: outcome.runId,
+            turnId: outcome.turnId ?? turnId,
+            canCheckStatus: true,
+            canRetry: true,
+            retryPrompt: trimmed,
+          });
+          return;
+        }
+        if (outcome.kind === "cancelled") {
+          setBanner({
+            kind: "info",
+            text: "Workspace Agent turn was cancelled on the server — nothing was committed. Safe to retry.",
+            originKey,
+            runId: outcome.runId,
+            turnId: outcome.turnId ?? turnId,
+            canCheckStatus: true,
+            canRetry: true,
+            retryPrompt: trimmed,
+          });
+          return;
+        }
+        if (outcome.kind === "pending") {
+          setBanner({
+            kind: "warn",
+            text: "Workspace Agent turn is still running on the server. Check status before retrying — a retry is refused while the Run is open.",
+            originKey,
+            runId: outcome.runId,
+            turnId: outcome.turnId ?? turnId,
+            canCheckStatus: true,
+          });
+          return;
+        }
+        // Transport ended with no truthful terminal status (#3144): unknown,
+        // never success.
         setBanner({
-          kind: "ok",
-          text: finalContent
-            ? finalContent.length > 160
-              ? `${finalContent.slice(0, 157)}…`
-              : finalContent
-            : "Workspace Agent answered in your conversation.",
+          kind: "warn",
+          text: "The connection ended before a terminal answer arrived. Completion is unknown — check status before retrying.",
           originKey,
-          runId: finalRunId,
+          runId: outcome.runId,
           turnId,
+          canCheckStatus: true,
+          canRetry: true,
+          retryPrompt: trimmed,
         });
       } catch (err) {
         restoreOriginDraft(originKey, trimmed);

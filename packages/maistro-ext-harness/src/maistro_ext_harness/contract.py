@@ -62,6 +62,13 @@ FAMILIES: tuple[str, ...] = (
     "mcp-gateway",
     "capability-provider",
     "renderer-plugin",
+    # The M9-E package families (#3034): the scaffold emits provider-adapter
+    # and connector-source templates bound to the landed provider/connector
+    # SDKs. The harness mirrors the SDK manifest contract's closed family
+    # vocabulary — the SDK's ``maistro_ext_sdk.manifest.ExtensionFamily`` is
+    # the one authority for it.
+    "provider-adapter",
+    "connector-source",
 )
 
 #: The closed capability vocabulary — what a manifest may declare and what a
