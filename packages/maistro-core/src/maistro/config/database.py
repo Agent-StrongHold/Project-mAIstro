@@ -39,6 +39,7 @@ import os
 from collections.abc import Mapping
 from typing import Final
 
+from maistro.config.redaction import redact_url
 from maistro.types.errors import ConfigError
 
 #: The `DB_*` names `DatabaseSettings` reads, without its `DB_` prefix.
@@ -174,10 +175,8 @@ def require_database_url(env: Mapping[str, str] | None = None) -> str:
         )
         raise ConfigError(msg)
     if not url.startswith(_MIGRATABLE_SCHEMES):
-        from maistro.container import _redact_url
-
         msg = (
-            f"database_url {_redact_url(url)!r} is not a PostgreSQL URL, and the "
+            f"database_url {redact_url(url)!r} is not a PostgreSQL URL, and the "
             "migration chain writes JSONB and depends on the `vector` extension. "
             "Migrations require postgresql://; sqlite: and memory:// are runtime "
             "choices for the container only."
