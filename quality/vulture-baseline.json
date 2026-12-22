@@ -15,7 +15,6 @@
         "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py::unused function 'delete_canvas'",
         "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py::unused function 'list_layer_jobs'",
         "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py::unused function 'start_generate'",
-        "packages/maistro-server/src/maistro_server/api/health.py::unused function 'health_check'",
         "packages/maistro-server/src/maistro_server/api/health.py::unused function 'liveness'",
         "packages/maistro-server/src/maistro_server/api/health.py::unused function 'readiness'",
         "packages/maistro-server/src/maistro_server/api/health.py::unused function 'startup'",
@@ -164,7 +163,6 @@
         "packages/maistro-core/src/maistro/config/settings.py::unused variable 'asyncpg_max_size'",
         "packages/maistro-core/src/maistro/config/settings.py::unused variable 'asyncpg_min_size'",
         "packages/maistro-core/src/maistro/config/settings.py::unused variable 'cache_breakpoints_enabled'",
-        "packages/maistro-core/src/maistro/config/settings.py::unused variable 'client_secret'",
         "packages/maistro-core/src/maistro/config/settings.py::unused variable 'cors'",
         "packages/maistro-core/src/maistro/config/settings.py::unused variable 'gate_model'",
         "packages/maistro-core/src/maistro/config/settings.py::unused variable 'gate_query_improve'",
@@ -328,7 +326,6 @@
         "packages/maistro-core/src/maistro/types/config.py::unused variable 'allowed_methods'",
         "packages/maistro-core/src/maistro/types/config.py::unused variable 'allowed_origins'",
         "packages/maistro-core/src/maistro/types/config.py::unused variable 'cache_breakpoints_enabled'",
-        "packages/maistro-core/src/maistro/types/config.py::unused variable 'client_secret'",
         "packages/maistro-core/src/maistro/types/config.py::unused variable 'cors'",
         "packages/maistro-core/src/maistro/types/config.py::unused variable 'gate_model'",
         "packages/maistro-core/src/maistro/types/config.py::unused variable 'gate_query_improve'",
@@ -946,7 +943,6 @@
         "packages/maistro-core/src/maistro/orchestrator/hierarchy.py::unused method 'disconnect'",
         "packages/maistro-core/src/maistro/orchestrator/hierarchy.py::unused method 'spawn_wave_across_harnesses'",
         "packages/maistro-core/src/maistro/orchestrator/hierarchy.py::unused method 'spawn_with_fallback'",
-        "packages/maistro-core/src/maistro/orchestrator/hierarchy.py::unused method 'unregister'",
         "packages/maistro-core/src/maistro/orchestrator/master.py::unused method 'get_progress'",
         "packages/maistro-core/src/maistro/orchestrator/planner.py::unused method 'build_orchestrator'",
         "packages/maistro-core/src/maistro/orchestrator/planner.py::unused method 'build_validated_orchestrator'",
@@ -1022,7 +1018,6 @@
         "packages/maistro-core/src/maistro/protocols/memory.py::unused method 'list_outcomes'",
         "packages/maistro-core/src/maistro/protocols/memory.py::unused method 'list_thumbs'",
         "packages/maistro-core/src/maistro/protocols/quota.py::unused method 'get_all_usage'",
-        "packages/maistro-core/src/maistro/protocols/secrets.py::unused method 'get_secret'",
         "packages/maistro-core/src/maistro/protocols/secrets.py::unused method 'watch_changes'",
         "packages/maistro-core/src/maistro/protocols/skills.py::unused method 'forge'",
         "packages/maistro-core/src/maistro/protocols/skills.py::unused method 'merge_into_tools'",
@@ -1409,6 +1404,15 @@
       "findings": [
         "packages/maistro-bootstrap/src/maistro_bootstrap/session.py::unused function 'get_session_defaults'"
       ]
+    },
+    {
+      "id": "commerce-unused-function",
+      "category": "declarative_model_field",
+      "owner": "@BlakeMatthews-dev",
+      "path_regex": "packages/commerce/src/commerce/types.py",
+      "message_regex": "unused function",
+      "rationale": "Unused functions in commerce/types.py are not banked by default: validate_order_status_transition was deleted as a duplicate of OrderRecord.can_transition_to and validate_shipping_address is now called by LuluFulfillmentProvider.submit_order. A future helper that is genuinely public API belongs here with its own rationale.",
+      "findings": []
     }
   ]
 }

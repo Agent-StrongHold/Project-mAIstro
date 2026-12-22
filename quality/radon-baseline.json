@@ -1000,7 +1000,7 @@
       "classname": null,
       "rank": "C",
       "complexity": 18,
-      "rationale": "M5-B stall-intervention change (#111): the per-cycle learnings recall and the intervention-record merge moved into _recall_prior_learnings/_extend_interventions_unique (D(22) -> C(17)), then the autorun-15 policy-state round added the ObjectiveParked step-checkpoint and intervention-merge handling, re-measured at C(18) — still below the merge-base D(22); recorded at the exact measured complexity so the ledger matches the scan."
+      "rationale": "M5-B stall-intervention change (#111): the per-cycle learnings recall and the intervention-record merge moved into _recall_prior_learnings/_extend_interventions_unique (D(22) -> C(17)), then the autorun-15 policy-state round added the ObjectiveParked step-checkpoint and intervention-merge handling, re-measured at C(18) \u2014 still below the merge-base D(22); recorded at the exact measured complexity so the ledger matches the scan."
     },
     {
       "key": "packages/maistro-rsi/src/maistro_rsi/candidate_fitness.py::_uncollectable_tests",
