@@ -1041,7 +1041,6 @@
         "packages/maistro-core/src/maistro/quota/pg_invocation_quota.py::unused method 'register_budget'",
         "packages/maistro-core/src/maistro/quota/recorder.py::unused function 'build_quota_recording_hook'",
         "packages/maistro-core/src/maistro/quota/sqlite_invocation_quota.py::unused attribute 'row_factory'",
-        "packages/maistro-core/src/maistro/quota/sqlite_invocation_quota.py::unused method 'balance'",
         "packages/maistro-core/src/maistro/quota/sqlite_invocation_quota.py::unused method 'register_budget'",
         "packages/maistro-core/src/maistro/quota/tracker.py::unused method 'get_all_usage'",
         "packages/maistro-core/src/maistro/quota/usage_log.py::unused function 'set_default_usage_log'",

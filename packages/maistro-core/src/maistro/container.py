@@ -75,6 +75,7 @@ from maistro.memory.working_graph.wiring import (
 )
 from maistro.personas.wiring import PERSONA_PG_TABLES, wire_persona_store
 from maistro.projects.scope_store import ProjectScopeStore
+from maistro.protocols.exchange import ExchangeBalanceRefused
 from maistro.quota.recorder import set_default_quota_tracker
 from maistro.quota.tracker import InMemoryQuotaTracker
 from maistro.quota.usage_log import InMemoryUsageLog, get_default_usage_log
@@ -193,6 +194,7 @@ if TYPE_CHECKING:
     from maistro.personas.golden import GoldenRecordStore
     from maistro.personas.store import PersonaStore
     from maistro.protocols.embeddings import EmbeddingClient
+    from maistro.protocols.exchange import CreditExchange
     from maistro.protocols.memory import (
         ContextAssemblyPolicy,
         EpisodicStore,
@@ -371,6 +373,16 @@ class Container:
     #: admitter because the two have different retention: a task's Run is kept
     #: as long as its receipt, a chat turn's is swept behind a small window.
     chat_admitter: ChatRunAdmitter = None  # type: ignore[assignment]
+    #: The sats → provider-credit exchange whose counterparty is the conductor
+    #: (#2891). Protocol-typed (`maistro.protocols.exchange`) and optional the
+    #: way every commercial seam is: the implementation is an adapter owned by
+    #: the commercial product (ADR-120826-2711), wired here by the composition
+    #: root. When wired, the canonical admission door consults it *before*
+    #: minting a Run: a principal with no balance is refused with
+    #: `ExchangeBalanceRefused` — no Run, no provider call, no charge — the
+    #: hard budget the orchestrator never had (#2889). Unwired, admission is
+    #: unconstrained by it, exactly as an unwired coin ledger charges nothing.
+    credit_exchange: CreditExchange | None = None
     #: Where a Graph definition comes from when a Run is not trivial work — a
     #: schedule firing, or anything else that instantiates a drawn topology
     #: rather than a one-node stand-in (#132). Optional in the same way the rest
@@ -1048,6 +1060,29 @@ class Container:
                 raise
             raise ChatTurnRefused("chat turn could not be recorded as an Attempt") from exc
 
+    async def _require_exchange_balance(self, auth: Any) -> None:
+        """Refuse before admission when the principal has no balance (#2891).
+
+        A principal with no balance is refused outright — no Run, no provider
+        call, no charge — instead of being admitted into work that could only
+        bounce off the ledger afterwards. The guard reaches every principal
+        the door resolves, including the anonymous fallback: an identity-free
+        turn holds no grant and cannot pay, so under a wired exchange it
+        refuses fail closed (the ADR-072726-0d6b posture — armed even when
+        empty, it denies). A deployment that wants anonymous turns either
+        funds that principal or does not wire an exchange. Unwired, this is
+        the same door that has always admitted.
+        """
+        if self.credit_exchange is None:
+            return
+        principal = self._chat_actor_principal(auth)
+        if principal is None:
+            return
+        position = await self.credit_exchange.balance(agent_principal_id=principal)
+        available_sats = int(position.get("available_sats", 0))
+        if available_sats <= 0:
+            raise ExchangeBalanceRefused(principal, available_sats)
+
     async def _admit_chat_turn(
         self,
         messages: list[dict[str, Any]],
@@ -1079,6 +1114,13 @@ class Container:
             raise ChatTurnRefused("no chat admitter is wired, so the turn cannot get a Run")
         authenticated = auth is not None
         auth = self._resolve_chat_auth(auth)
+        # #2891: the exchange-backed hard budget is consulted at the one door
+        # that mints Runs, before any Run exists — see
+        # `_require_exchange_balance` for the rule. The check lives before the
+        # admission failure net: nothing has been persisted yet, so a refusal
+        # strands nothing and needs no compensation. Unwired, the guard
+        # returns immediately and admission is unconstrained by it.
+        await self._require_exchange_balance(auth)
         run: Run | None = None
         try:
             admitter = self.chat_admitter
