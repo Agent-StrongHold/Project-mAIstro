@@ -103,6 +103,12 @@ def _utcnow() -> datetime:
 class SqliteAgentSessionStore(AgentSessionStore):
     """The durable twin over one ``aiosqlite`` connection.
 
+    M1 product-local projection: Agent
+
+    SQLite twin of the session/loop-state projection of the canonical
+    ``Agent`` (ontology owner: ``maistro.agents``) — conversation/loop state
+    only; identity is ``maistro.users``, not this store.
+
     One connection, one operation lock: read-guard-write stays one operation
     for ordinary callers. Terminality is *also* expressed in the guarded
     statement, so a CLOSED refusal is the row's state and not only the

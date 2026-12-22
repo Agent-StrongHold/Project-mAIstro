@@ -142,7 +142,14 @@ def _utcnow() -> datetime:
 
 class PgAgentSessionStore(AgentSessionStore):
     """The PostgreSQL agent-session store. One pool; append-only surfaces and
-    terminality are enforced by the statements, not only by a check."""
+    terminality are enforced by the statements, not only by a check.
+
+    M1 product-local projection: Agent
+
+    PostgreSQL twin of the session/loop-state projection of the canonical
+    ``Agent`` (ontology owner: ``maistro.agents``) — conversation/loop state
+    only; identity is ``maistro.users``, not this store.
+    """
 
     async def ensure_schema(self) -> None:
         """Create the agent-session tables if the database does not have

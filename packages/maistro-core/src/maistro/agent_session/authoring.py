@@ -423,6 +423,14 @@ def _graph_hash_of(template: GraphTemplate) -> str:
 class GraphAuthoringService:
     """Drive one goal's graph from plan to durable run, audited at every step.
 
+    M1 product-local projection: Graph
+
+    This service authors proposals *for* the canonical ``Graph`` (ontology
+    owner: ``maistro.graph``) through the proposal pipeline; it does not own
+    ``Graph``. A graph becomes durable only when a proposal is promoted
+    through the template lifecycle, which is exactly what this service
+    drives.
+
     Holds only the stores it drives — no state of its own, so a restart
     resumes from what the stores already say (the proposal, the template
     lifecycle, the run record), which is the whole point of riding them.

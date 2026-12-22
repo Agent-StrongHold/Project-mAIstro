@@ -44,7 +44,15 @@ from maistro.agent_session.model import (
 
 @runtime_checkable
 class AgentSessionStore(Protocol):
-    """Durable home of the persistent agent's state (`maistro.agent_session`)."""
+    """Durable home of the persistent agent's state (`maistro.agent_session`).
+
+    M1 product-local projection: Agent
+
+    This store is the M1 product-local projection of the canonical ``Agent``
+    (ontology owner: ``maistro.agents``) for conversation/loop state — it
+    persists one agent's session, actions, and run ledger, not who the agent
+    is: identity resolves through ``maistro.users``, not this store.
+    """
 
     async def create_session(
         self,
@@ -138,7 +146,14 @@ class AgentSessionStore(Protocol):
 
 class InMemoryAgentSessionStore:
     """Reference agent-session store: the contract the durable twins are
-    held to."""
+    held to.
+
+    M1 product-local projection: Agent
+
+    In-memory twin of the session/loop-state projection of the canonical
+    ``Agent`` (ontology owner: ``maistro.agents``) — conversation/loop state
+    only; identity is ``maistro.users``, not this store.
+    """
 
     def __init__(self) -> None:
         self._sessions: dict[str, AgentSession] = {}
