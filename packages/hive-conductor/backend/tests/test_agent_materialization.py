@@ -578,7 +578,7 @@ def _engine_with(*, warden: Any) -> SimpleNamespace:
 class TestCanonicalWardenComposition:
     """`scan_config` judges with the process's canonical detector (#66/#1171).
 
-    Conductor chat, voice and the HITL agent door all reach the Warden through
+    Conductor chat and the HITL agent door all reach the Warden through
     this walk, so a detector constructed here is a pipeline every one of them
     silently inherits — and one that would stay pattern-only if canonical
     composition gained layers.

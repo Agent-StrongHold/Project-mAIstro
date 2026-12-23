@@ -1,9 +1,13 @@
-"""#1037: conversation-only Hive chat and voice turns run as canonical chat Runs.
+"""#1037: conversation-only Hive chat turns run as canonical chat Runs.
 
 Driven through the shipped routes on a real embedded Container (in-memory
 stores) bound where the bridge binds it. The model is faked only at its HTTP
 boundary: `build_llm_port` builds the real `HttpOpenAIProtocolLLM`, and the
 socket underneath it is an `httpx.MockTransport`.
+
+The `/v1/voice/intent` route these admission tests also drove was deleted
+with its module (e4b7f01d5 removed the dead-weight Conductor routers); its
+`admit_turn` legs were the same seam the chat legs below still pin.
 """
 
 from __future__ import annotations
@@ -419,7 +423,7 @@ def test_model_failure_on_complete_fails_the_run(
 
 
 @pytest.mark.contract("behavioral")
-@pytest.mark.parametrize("route", ["/v1/chat/complete", "/v1/chat/stream", "/v1/voice/intent"])
+@pytest.mark.parametrize("route", ["/v1/chat/complete", "/v1/chat/stream"])
 def test_admission_failure_refuses_with_retryable_503_before_the_model(
     authed_client: Any,
     container: Container,
@@ -431,11 +435,7 @@ def test_admission_failure_refuses_with_retryable_503_before_the_model(
         raise RuntimeError("run store down")
 
     monkeypatch.setattr(ChatRunAdmitter, "admit", _refuse)
-    body: dict[str, Any] = (
-        {"text": "hi"}
-        if route.endswith("intent")
-        else {"messages": [{"role": "user", "content": "hi"}], "model": "m"}
-    )
+    body: dict[str, Any] = {"messages": [{"role": "user", "content": "hi"}], "model": "m"}
 
     r = authed_client.post(route, json=body)
 
@@ -458,27 +458,6 @@ def test_no_run_store_refuses_with_retryable_503(
     assert r.status_code == 503
     assert r.headers["Retry-After"]
     assert gateway.requests == []
-
-
-@pytest.mark.contract("behavioral")
-def test_voice_intent_turn_runs_under_the_default_workspace_agent(
-    authed_client: Any, container: Container, gateway: _Gateway
-) -> None:
-    r = authed_client.post("/v1/voice/intent", json={"text": "hi", "room": "kitchen"})
-
-    assert r.status_code == 200
-    assert r.json()["reply"] == "hello"
-    run, node_runs, attempts = _evidence(container, r.json()["run_id"])
-    default = _run(default_workspace.resolve_default_workspace(USER))
-    assert run.status is RunStatus.COMPLETED
-    assert run.workspace_id == default.id
-    assert len(node_runs) == 1 and len(attempts) == 1
-    assert attempts[0].result["agent"] == f"workspace-agent:{default.id}"
-    assert all("tools" not in sent for sent in gateway.requests)
-    # The voice turn's Invocation joins the same authenticated actor (#1084).
-    (invocation,) = _invocations_for(container, run.run_id)
-    assert invocation.actor_id == run.actor_principal_id == USER
-    assert invocation.status is InvocationStatus.COMPLETED
 
 
 @pytest.mark.contract("behavioral")
@@ -697,7 +676,7 @@ def _snapshot(container: Container, workspace_id: str) -> dict[str, RunStatus]:
     ("route", "scope"),
     [
         (route, scope)
-        for route in ("/v1/chat/complete", "/v1/chat/stream", "/v1/voice/intent")
+        for route in ("/v1/chat/complete", "/v1/chat/stream")
         for scope in ("principal", "workspace")
     ],
 )
@@ -710,29 +689,24 @@ def test_chat_capacity_refusal_returns_429_before_model_or_stream(
 ) -> None:
     """#1182: a full canonical admission ceiling is backpressure, answered 429.
 
-    Complete, stream, and voice sit on the one shared `admit_turn` admission
-    service, so all three carry the same refusal -- before the model is called
-    and, for the stream, before any SSE response starts. The seeds saturate
-    the actual configured store: the caller's own principal for the principal
-    scope, other principals in the turn's Workspace (the caller's default one
-    for voice, which selects no Workspace) for the Workspace scope.
+    Complete and stream sit on the one shared `admit_turn` admission service,
+    so both carry the same refusal -- before the model is called and, for the
+    stream, before any SSE response starts. The seeds saturate the actual
+    configured store: the caller's own principal for the principal scope,
+    other principals in the turn's Workspace for the Workspace scope.
     """
     limits = RunConcurrencyLimits.configured()
-    if route.endswith("intent"):
-        target = _run(default_workspace.resolve_default_workspace(USER)).id
-        submit: Any = lambda: authed_client.post(route, json={"text": "hi"})  # noqa: E731
-    else:
-        target = _workspace()
+    target = _workspace()
 
-        def submit() -> Any:
-            return authed_client.post(
-                route,
-                json={
-                    "messages": [{"role": "user", "content": "hi"}],
-                    "model": "m",
-                    "workspace_id": target,
-                },
-            )
+    def submit() -> Any:
+        return authed_client.post(
+            route,
+            json={
+                "messages": [{"role": "user", "content": "hi"}],
+                "model": "m",
+                "workspace_id": target,
+            },
+        )
 
     if scope == "principal":
         principals = [USER] * limits.per_principal

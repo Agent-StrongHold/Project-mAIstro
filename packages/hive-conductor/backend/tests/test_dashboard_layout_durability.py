@@ -10,7 +10,6 @@ file, closed and reopened, because against a fake a restart proves nothing.
 
 from __future__ import annotations
 
-import ast
 import json
 from pathlib import Path
 from typing import Any
@@ -18,10 +17,6 @@ from typing import Any
 import pytest
 import stores
 from services import dashboard_layouts
-
-from maistro.identity import Principal
-
-ROUTE_SOURCE = Path(__file__).resolve().parents[1] / "routes" / "dashboard_layout.py"
 
 LAYOUT: dict[str, Any] = {
     "widgets": [{"id": "w1", "type": "stat-score", "title": "Score", "size": "md"}],
@@ -110,17 +105,6 @@ def test_a_saved_layout_survives_the_store_being_closed_and_reopened(
 
 
 @pytest.mark.ac("SPEC-082926-3b80/AC-1")
-def test_the_route_names_no_path_it_writes_layouts_to() -> None:
-    """The old code wrote `backend/data/dashboard_layouts.json` — inside the
-    image, beside the code. Structural because the claim is about where the
-    module points, which no request can observe."""
-    source = ROUTE_SOURCE.read_text(encoding="utf-8")
-
-    assert "dashboard_layouts.json" not in source
-    assert "stores" not in source or "dashboard_layouts.json" not in source
-
-
-@pytest.mark.ac("SPEC-082926-3b80/AC-1")
 def test_the_layout_store_is_registered_for_persistence() -> None:
     """A `JsonStore` that `configure_persistence` never reaches is a dict."""
     assert stores.dashboard_layouts in stores._all_json_stores
@@ -146,52 +130,6 @@ def test_a_write_that_is_silently_dropped_raises(store: Any) -> None:
         dashboard_layouts.save("alice", LAYOUT)
 
 
-@pytest.mark.ac("SPEC-082926-3b80/AC-2")
-def test_a_refused_save_answers_503_rather_than_ok(
-    authed_client: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def refuse(*_args: Any, **_kwargs: Any) -> None:
-        raise dashboard_layouts.LayoutPersistenceError("the store refused the write")
-
-    monkeypatch.setattr(dashboard_layouts, "save", refuse)
-
-    r = authed_client.put("/v1/dashboard/layout", json=LAYOUT)
-
-    assert r.status_code == 503
-    assert "not saved" in r.json()["detail"]
-
-
-@pytest.mark.ac("SPEC-082926-3b80/AC-2")
-def test_the_route_does_not_wrap_the_save_in_a_broad_handler() -> None:
-    """Structural, because the defect was the handler rather than the call.
-
-    A `try` around `dashboard_layouts.save` may catch the two failures that have
-    an answer of their own. `except Exception` is what turned a failed write
-    into `{"ok": true}`, and it is what must not come back.
-    """
-    tree = ast.parse(ROUTE_SOURCE.read_text(encoding="utf-8"))
-    offenders: list[str] = []
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Try):
-            continue
-        calls = [
-            child
-            for child in ast.walk(node)
-            if isinstance(child, ast.Call)
-            and isinstance(child.func, ast.Attribute)
-            and child.func.attr == "save"
-        ]
-        if not calls:
-            continue
-        for handler in node.handlers:
-            name = ast.unparse(handler.type) if handler.type else "bare except"
-            if name in {"Exception", "BaseException", "bare except"}:
-                offenders.append(name)
-
-    assert offenders == [], f"the durable save is inside {offenders}"
-
-
 # --- AC-3: per principal, and no shared fallback ------------------------------
 
 
@@ -205,22 +143,6 @@ def test_two_principals_do_not_share_a_layout(store: Any) -> None:
 
     assert dashboard_layouts.load("alice").layout["widgets"][0]["id"] == "a"
     assert dashboard_layouts.load("bob").layout["widgets"][0]["id"] == "b"
-
-
-@pytest.mark.ac("SPEC-082926-3b80/AC-3")
-def test_a_request_with_no_principal_is_refused_rather_than_pooled() -> None:
-    """The `"dev"` fallback pooled every unauthenticated caller into one key."""
-    from types import SimpleNamespace
-
-    from fastapi import HTTPException
-    from routes import dashboard_layout
-
-    request = SimpleNamespace(state=SimpleNamespace(user=None))
-
-    with pytest.raises(HTTPException) as raised:
-        dashboard_layout._user_id(request)  # type: ignore[arg-type]
-
-    assert raised.value.status_code == 401
 
 
 # --- AC-4: conflicts are explicit --------------------------------------------
@@ -261,32 +183,6 @@ def test_a_save_without_an_expectation_is_last_write_wins(store: Any) -> None:
     dashboard_layouts.save("alice", {"widgets": [{"id": "new", "type": "x", "title": "N"}]})
 
     assert dashboard_layouts.load("alice").layout["widgets"][0]["id"] == "new"
-
-
-@pytest.mark.ac("SPEC-082926-3b80/AC-4")
-def test_a_stale_expectation_answers_409_with_the_current_record(authed_client: Any) -> None:
-    """Through the API, against the store the app is actually wired to — a
-    per-call replacement would have made every save its own fresh dict, which
-    is how the first draft of this test passed for the wrong reason."""
-    authed_client.put("/v1/dashboard/layout", json=LAYOUT)
-    second = authed_client.put("/v1/dashboard/layout", json=LAYOUT)
-    current = second.json()["revision"]
-
-    r = authed_client.put("/v1/dashboard/layout", json={**LAYOUT, "expectedRevision": current - 1})
-
-    assert r.status_code == 409
-    assert r.json()["detail"]["revision"] == current
-
-
-@pytest.mark.ac("SPEC-082926-3b80/AC-4")
-def test_the_expected_revision_is_not_stored_as_part_of_the_layout(authed_client: Any) -> None:
-    """It is a claim about the record, not a field of it."""
-    saved = authed_client.put("/v1/dashboard/layout", json={**LAYOUT, "expectedRevision": 0})
-    assert saved.status_code == 200
-
-    read_back = authed_client.get("/v1/dashboard/layout")
-
-    assert "expectedRevision" not in read_back.json()
 
 
 # --- AC-5: a read does not depend on a write ---------------------------------
@@ -381,25 +277,6 @@ def test_an_unreadable_preset_seeds_nothing_rather_than_raising(
         assert dashboard_layouts.preset_for("brokenuser") is None
     finally:
         broken.unlink()
-
-
-@pytest.mark.ac("SPEC-082926-3b80/AC-5")
-@pytest.mark.asyncio
-async def test_a_principal_with_a_preset_reads_it_at_revision_zero(store: Any) -> None:
-    """The seed is offered, not written: revision stays 0 until a real save."""
-    from types import SimpleNamespace
-
-    from routes import dashboard_layout
-    from services.model_store import JsonStore
-
-    backing = store(JsonStore("dashboard_layouts"))
-    request = SimpleNamespace(state=SimpleNamespace(principal=Principal(user_id="demo")))
-
-    body = await dashboard_layout.get_layout(request)  # type: ignore[arg-type]
-
-    assert body["revision"] == 0
-    assert body["tabs"]
-    assert "demo" not in backing
 
 
 # --- the durable half: the read-back must not read the cache ------------------

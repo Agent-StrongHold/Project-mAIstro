@@ -297,16 +297,6 @@ def test_metrics_route_requires_a_principal() -> None:
     assert r.status_code == 401
 
 
-def test_metrics_route_serves_envelopes(admin_client) -> None:
-    r = admin_client.get("/v1/dashboard/metrics")
-    assert r.status_code == 200
-    kpis = r.json()
-    assert "active_agents" in kpis
-    for env in kpis.values():
-        assert env["state"] in dashboard_metrics.STATES
-        assert env["query"] and env["scope"] and env["window"] and env["unit"]
-
-
 def test_widget_metrics_route_happy_path(authed_client) -> None:
     _seed_chat_metrics("user", latency_ms=2500.0)
     r = authed_client.get("/v1/widgets/metrics", params={"metric": "latency"})

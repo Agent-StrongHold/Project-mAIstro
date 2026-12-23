@@ -182,7 +182,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-082526-cb51 | v2 | Accepted | 2026-08-25 | 2026-08-25 | 2026-08-30 05:07 CDT | The diff gate declares what it measures; absent from the report is a failure, not a skip. |
 | ADR-082526-ef55 | v2 | Accepted | 2026-08-25 | 2026-08-25 | 2026-08-30 05:07 CDT | An absent link in the ADR → spec → AC chain is a per-change mandate, not only a ratchet. |
 | ADR-082826-08f0 | v2 | Accepted | 2026-08-28 | 2026-08-28 | 2026-08-28 20:33 CDT | Interrupted-Run recovery has one disposition table, keyed on proven liveness. |
-| ADR-082826-51b9 | v2 | Accepted | 2026-08-28 | 2026-08-28 | 2026-08-30 05:07 CDT | Voice intent reports only the capability containment actually leaves it. |
+| ADR-082826-51b9 | v2 | Deprecated | 2026-08-28 | 2026-08-28 | 2026-08-30 05:07 CDT | Voice intent reports only the capability containment actually leaves it. |
 | ADR-082826-b601 | v2 | Accepted | 2026-08-28 | 2026-08-28 | 2026-09-14 19:12 CDT | A canonical consumer executes admitted Runs that no caller drives. |
 | ADR-082826-d9f5 | v3 | Accepted | 2026-08-28 | 2026-08-28 | 2026-08-28 22:34 CDT | The durable Graph store becomes a projection over the canonical Run store. |
 | ADR-082926-061d | v1 | Accepted | 2026-08-29 | 2026-08-29 | 2026-08-29 07:05 CDT | The convergence matrix states an unreachable share, not a transcribed count. |

@@ -53,89 +53,6 @@ class TestHealth:
         assert r.status_code in (200, 404)  # 404 if no frontend-dist
 
 
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Dashboard Layout
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-
-class TestDashboardLayout:
-    def test_get_layout(self, admin_client):
-        r = admin_client.get("/v1/dashboard/layout")
-        assert r.status_code == 200
-        data = r.json()
-        assert "tabs" in data or "widgets" in data
-
-    def test_put_layout_with_tabs(self, admin_client):
-        layout = {
-            "tabs": [
-                {
-                    "name": "Overview",
-                    "widgets": [
-                        {
-                            "id": "w1",
-                            "type": "kpi",
-                            "title": "Test",
-                            "size": "1",
-                            "config": {"field": "active_agents"},
-                        }
-                    ],
-                }
-            ],
-            "activeTab": 0,
-        }
-        r = admin_client.put("/v1/dashboard/layout", json=layout)
-        assert r.status_code == 200
-
-    def test_layout_persists(self, admin_client):
-        layout = {
-            "tabs": [
-                {
-                    "name": "T1",
-                    "widgets": [
-                        {"id": "x", "type": "kpi", "title": "X", "size": "1", "config": {}}
-                    ],
-                }
-            ],
-            "activeTab": 0,
-        }
-        admin_client.put("/v1/dashboard/layout", json=layout)
-        r = admin_client.get("/v1/dashboard/layout")
-        assert r.json()["tabs"][0]["name"] == "T1"
-
-    def test_metrics_endpoint(self, admin_client):
-        r = admin_client.get("/v1/dashboard/metrics")
-        assert r.status_code == 200
-        data = r.json()
-        assert "active_agents" in data
-
-    def test_widget_examples(self, admin_client):
-        r = admin_client.get("/v1/dashboard/widget-examples")
-        assert r.status_code == 200
-        assert isinstance(r.json(), list)
-
-    def test_demos_list(self, admin_client):
-        r = admin_client.get("/v1/dashboard/demos")
-        assert r.status_code == 200
-
-    def test_deck_templates(self, admin_client):
-        r = admin_client.get("/v1/dashboard/deck-templates")
-        assert r.status_code == 200
-        templates = r.json()
-        assert len(templates) >= 30
-        assert all("id" in t and "category" in t and "html" in t for t in templates)
-
-    def test_deck_templates_filter_by_category(self, admin_client):
-        r = admin_client.get("/v1/dashboard/deck-templates?category=KPI")
-        assert r.status_code == 200
-        templates = r.json()
-        assert all(t["category"] == "KPI" for t in templates)
-
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Widgets (Airtable / Jira)
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-
 class TestWidgets:
     def test_airtable_widget_no_creds(self, admin_client):
         r = admin_client.get("/v1/widgets/airtable?table=test&group_by=Status&max_records=10")
@@ -477,9 +394,6 @@ class TestImports:
 
     def test_widgets_imports(self):
         from routes import widgets  # noqa: F401
-
-    def test_dashboard_layout_imports(self):
-        from routes import dashboard_layout  # noqa: F401
 
     def test_credentials_imports(self):
         from routes import credentials  # noqa: F401

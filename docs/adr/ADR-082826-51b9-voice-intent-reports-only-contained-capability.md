@@ -3,7 +3,7 @@ id: ADR-082826-51b9
 title: "Voice intent reports only the capability containment actually leaves it"
 repo: maistro-engine
 kind: adr
-status: Accepted
+status: Deprecated
 created: 2026-08-28
 accepted: 2026-08-28
 history:
@@ -11,6 +11,8 @@ history:
     date: 2026-08-28
   - status: Accepted
     date: 2026-08-28
+  - status: Deprecated
+    date: 2026-12-23
 substrate: []
 implements: []
 related: []
@@ -19,21 +21,24 @@ blocks: []
 blocked-by: []
 contracts:
   - boundary
-ac-modules:
-  AC-1: '@flat/hive-conductor/routes.voice'
-  AC-2: '@flat/hive-conductor/routes.voice'
-  AC-3: '@flat/hive-conductor/routes.voice'
-  AC-4: '@flat/hive-conductor/routes.voice'
-tests:
-  - packages/hive-conductor/backend/tests/test_voice_intent_contract.py
-  - packages/hive-conductor/backend/tests/test_m0_tool_containment.py
-  - packages/hive-conductor/backend/tests/test_voice_auth.py
+tests: []
 layer: UserClient
 owners:
   - '@BlakeMatthews-dev'
 ---
 
 # ADR-082826-51b9: Voice intent reports only the capability containment actually leaves it
+
+> **Retirement note (2026-12-23).** The voice surface this decision governed
+> was deleted outright with the dead-weight Conductor routers
+> (`routes/voice.py`, its device-credential gate, and `services/voice_identity.py`):
+> `/v1/voice/*` had no remaining consumer, and the containment invariants it
+> carried — conversation-only turns, one `build_llm_port` seam, no tools
+> offered to the model — live on and are pinned on the chat paths
+> (`test_m0_tool_containment.py`, `test_chat_voice_gates.py`). The decision is
+> kept as history for the contract it once set, not as a claim about code
+> that runs: deprecated, with its module anchors and test citations cleared
+> alongside the surface they named.
 
 ## Context
 
@@ -80,8 +85,9 @@ that must gate the tools before any of them may run again.
 
 ## Acceptance criteria
 
-All four are carried by `routes.voice` and proven in
-`packages/hive-conductor/backend/tests/test_voice_intent_contract.py`.
+All four were carried by `routes.voice` and proven in
+`packages/hive-conductor/backend/tests/test_voice_intent_contract.py` — both
+now deleted with the surface (see the retirement note above).
 
 - [x] **AC-1** No field of `VoiceIntentResponse` is one the route cannot fill.
   `actions_taken` is absent rather than defaulted to `[]`, because an

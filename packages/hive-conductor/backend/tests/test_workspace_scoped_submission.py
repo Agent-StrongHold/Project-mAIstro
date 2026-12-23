@@ -2,11 +2,11 @@
 
 Hive task Runs were all admitted into the deployment's default Workspace, so
 two users in two workspaces produced Runs that were indistinguishable by scope.
-The Workspace now travels with the submission. These tests hold the route half
-of that: the parameter reaches the engine, a non-member is refused in the same
-403 shape `routes/agents.py` uses for its own workspace-scoped writes, and a
-submission that names no Workspace still succeeds with the default named
-explicitly rather than inferred.
+The Workspace now travels with the submission. The route half of that
+(POST /v1/tasks and the work-items confirm door) was deleted with the
+dead-weight Conductor routers; what remains here is the backend half: the
+HTTP backend refuses a Workspace it cannot bind, still accepts an unscoped
+submission, and forwards the correlation and delegation headers unchanged.
 """
 
 from __future__ import annotations
@@ -61,179 +61,6 @@ class _CapturingEngine:
     async def submit_task(self, *args: Any, **kwargs: Any) -> _FakeTaskRecord:
         self.calls.append(kwargs)
         return _FakeTaskRecord()
-
-
-def _create_workspace(client, persona_template_id: str = "pm_fleet") -> str:
-    r = client.post(
-        "/v1/workspaces",
-        json={"persona_template_id": persona_template_id, "name": "Test WS"},
-    )
-    assert r.status_code == 201
-    return r.json()["id"]
-
-
-# --- missions (POST /v1/tasks) -------------------------------------------
-
-
-def test_a_members_submission_carries_its_workspace(admin_client, monkeypatch) -> None:
-    import routes.missions as missions_routes
-
-    engine = _CapturingEngine()
-    monkeypatch.setattr(missions_routes, "get_engine", lambda: engine)
-    ws_id = _create_workspace(admin_client)
-
-    r = admin_client.post(f"/v1/tasks?workspace_id={ws_id}", json={"name": "Ship it"})
-
-    assert r.status_code == 200
-    assert engine.calls[0]["workspace_id"] == ws_id
-
-
-def test_a_non_members_submission_is_refused_with_403(authed_client, admin_client) -> None:
-    ws_id = _create_workspace(admin_client)
-
-    r = authed_client.post(f"/v1/tasks?workspace_id={ws_id}", json={"name": "Ship it"})
-
-    assert r.status_code == 403
-    assert r.json()["detail"] == "only a workspace member can submit work to it"
-
-
-def test_an_unknown_workspace_is_refused_rather_than_falling_back(admin_client) -> None:
-    # Not 404: the caller is not a member of a workspace that does not exist,
-    # and answering "no such workspace" would let anyone probe which ids are
-    # real -- the same reason routes/agents.py answers 403 here.
-    r = admin_client.post("/v1/tasks?workspace_id=nope", json={"name": "Ship it"})
-
-    assert r.status_code == 403
-
-
-def test_an_unscoped_submission_names_the_default_explicitly(admin_client, monkeypatch) -> None:
-    import routes.missions as missions_routes
-
-    engine = _CapturingEngine()
-    monkeypatch.setattr(missions_routes, "get_engine", lambda: engine)
-
-    r = admin_client.post("/v1/tasks", json={"name": "Ship it"})
-
-    assert r.status_code == 200
-    # Present and None, not absent: the route states "no Workspace named" and
-    # lets the engine's default answer it, rather than omitting the argument
-    # and leaving the answer to whatever the call chain happens to default to.
-    assert engine.calls[0]["workspace_id"] is None
-
-
-def test_the_mission_response_exposes_its_canonical_run_id(admin_client, monkeypatch) -> None:
-    """#41: admission yields a canonical run_id, and the /v1/tasks receipt
-    must carry it back — the UI's run links and the operator's run queries
-    both key off this field, so dropping it severs the mission-to-Run spine."""
-    import routes.missions as missions_routes
-
-    engine = _CapturingEngine()
-    monkeypatch.setattr(missions_routes, "get_engine", lambda: engine)
-
-    r = admin_client.post("/v1/tasks", json={"name": "Ship it"})
-
-    assert r.status_code == 200
-    assert r.json()["run_id"] == "run-canonical-1"
-
-
-def test_mission_creation_is_audited_to_the_authenticated_principal(
-    admin_client, monkeypatch
-) -> None:
-    """#41 provenance: the audit trail names the human who submitted the
-    work, not a literal "system" — workspace scoping and later forensic
-    queries both depend on the actor being the authenticated principal."""
-    import routes.missions as missions_routes
-    import stores
-
-    engine = _CapturingEngine()
-    monkeypatch.setattr(missions_routes, "get_engine", lambda: engine)
-    before = set(stores.audit_log.keys())
-
-    r = admin_client.post("/v1/tasks", json={"name": "Ship it"})
-
-    assert r.status_code == 200
-    new_keys = stores.audit_log.keys() - before
-    creates = [
-        stores.audit_log[k] for k in new_keys if stores.audit_log[k]["action"] == "mission_create"
-    ]
-    assert len(creates) == 1
-    assert creates[0]["actor"] == "admin"
-    assert creates[0]["target"] == "task-1"
-
-
-def test_mission_creation_on_the_in_memory_fallback_is_audited_to_the_principal(
-    admin_client, monkeypatch
-) -> None:
-    """#41 provenance holds on the engine-less fallback path too: when no
-    engine is configured the route still mints a mission into the in-memory
-    stores, and that receipt's audit entry must name the authenticated
-    principal — falling back to a literal "system" actor here would leave the
-    unconfigured tier's missions unattributable, exactly what the engine-path
-    test above forbids."""
-    import routes.missions as missions_routes
-    import stores
-
-    class _UnconfiguredEngine:
-        is_configured = False
-        _backend = None
-
-    monkeypatch.setattr(missions_routes, "get_engine", lambda: _UnconfiguredEngine())
-    before = set(stores.audit_log.keys())
-
-    r = admin_client.post("/v1/tasks", json={"name": "Ship it"})
-
-    assert r.status_code == 200
-    mission = r.json()
-    assert mission["id"]
-    assert mission["status"] == "pending"
-    new_keys = stores.audit_log.keys() - before
-    creates = [
-        stores.audit_log[k] for k in new_keys if stores.audit_log[k]["action"] == "mission_create"
-    ]
-    assert len(creates) == 1
-    assert creates[0]["actor"] == "admin"
-    assert creates[0]["target"] == mission["id"]
-
-
-# --- work items (POST /v1/work-items/{id}/confirm) ------------------------
-
-
-def _ready_draft(client, ws_id: str) -> str:
-    r = client.post(
-        f"/v1/work-items/suggest?workspace_id={ws_id}",
-        json={"work_type": "epic", "reason": "test"},
-    )
-    assert r.status_code == 200
-    draft_id = r.json()["draft"]["id"]
-    client.post(
-        f"/v1/work-items/{draft_id}/clarify",
-        json={
-            "answers": {
-                "summary": "Do the thing",
-                "description": "Because reasons",
-                "parent_key": "X-1",
-            }
-        },
-    )
-    return draft_id
-
-
-def test_a_draft_cannot_be_suggested_without_a_workspace(admin_client) -> None:
-    """The one #158 behaviour #129 changed, and deliberately.
-
-    An unscoped draft used to be legal, and its confirmation submitted with
-    `workspace_id=None`. There is no roster to resolve its agent against, so
-    what it produced was a Run naming an agent from a global fleet the
-    deployment-wide POC flag synthesised. With that flag gone the draft has
-    to name a workspace up front. `/v1/tasks` is untouched -- an unscoped
-    *task* submission is still legal and still names the default explicitly.
-    """
-    r = admin_client.post("/v1/work-items/suggest", json={"work_type": "epic", "reason": "test"})
-
-    assert r.status_code == 404
-
-
-# --- the backend that cannot honour a Workspace ---------------------------
 
 
 async def test_the_http_backend_refuses_a_named_workspace() -> None:
@@ -378,43 +205,6 @@ async def test_the_http_backend_omits_the_header_with_no_request_in_scope(monkey
     await backend.submit(TaskCreate(description="d"), user_id="u")
 
     assert "X-Request-ID" not in sink["headers"]
-
-
-# --- review findings ------------------------------------------------------
-
-
-def test_confirm_preserves_the_scope_where_the_draft_was_suggested(admin_client) -> None:
-    """Confirmation preserves the draft scope without reviving PM execution."""
-    ws_id = _create_workspace(admin_client)
-    draft_id = _ready_draft(admin_client, ws_id)
-
-    r = admin_client.post(f"/v1/work-items/{draft_id}/confirm")
-
-    assert r.status_code == 200
-    assert r.json()["draft"]["project_id"] == ws_id
-    assert r.json()["task_id"] is None
-    assert "retired" in r.json()["execution_note"].lower()
-
-
-def test_confirm_refuses_a_workspace_the_draft_was_not_suggested_under(admin_client) -> None:
-    first = _create_workspace(admin_client)
-    second = _create_workspace(admin_client)
-    draft_id = _ready_draft(admin_client, first)
-
-    r = admin_client.post(f"/v1/work-items/{draft_id}/confirm?workspace_id={second}")
-
-    assert r.status_code == 409
-
-
-def test_confirm_refuses_a_non_member_before_the_pm_gate(
-    authed_client, admin_client, monkeypatch
-) -> None:
-    """403, not the 404 the capability gate would have answered first."""
-    ws_id = _create_workspace(admin_client)
-
-    r = authed_client.post(f"/v1/work-items/does-not-matter/confirm?workspace_id={ws_id}")
-
-    assert r.status_code == 403
 
 
 async def test_the_http_backend_refuses_user_scoped_calls_without_a_delegation_key(
