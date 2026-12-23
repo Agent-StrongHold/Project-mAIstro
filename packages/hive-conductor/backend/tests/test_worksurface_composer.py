@@ -677,7 +677,11 @@ def test_chat_stream_drops_unauthorized_context_disambiguates_and_scans_maliciou
     # 2c) Cancelling an already-started stream updates the turn receipt to `cancelled`!
     cancel_turn_id = "turn-cancelled-in-flight"
 
-    async def _cancel_mid_stream(*_a: Any, **_k: Any) -> Any:
+    async def _cancel_mid_stream(turn: Any, *_a: Any, **_k: Any) -> Any:
+        # Mirror the real `execute_turn`, which closes the Run as cancelled
+        # before the CancelledError reaches the route: `GET /v1/chat/turns/{id}`
+        # reports the canonical Run's state, not the receipt's word (#3144).
+        await turn.container._close_chat_run(turn.run, cancelled=True)
         raise asyncio.CancelledError
 
     with monkeypatch.context() as mp:
