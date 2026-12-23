@@ -877,6 +877,20 @@ class EvolutionCycle:
             eps_sp = epsilon_indicator(scalar_tuples, pareto_tuples)
         return survivor_count, pareto_keep, hv_pareto, hv_scalar, eps_ps, eps_sp
 
+    @staticmethod
+    def _front_rankings(
+        vectors: list[ObjectiveVector],
+    ) -> tuple[list[list[int]], dict[int, int], dict[int, float]]:
+        """Non-dominated fronts over the measured vectors, plus the per-index
+        rank and crowding-distance maps that the genome stamps and the
+        survivor ordering read. Pure function of the vectors (deterministic)."""
+        fronts = non_dominated_sort(vectors)
+        rank_by_index = {idx: rank for rank, front in enumerate(fronts) for idx in front}
+        crowding_by_index: dict[int, float] = {}
+        for front in fronts:
+            crowding_by_index.update(crowding_distance(vectors, front))
+        return fronts, rank_by_index, crowding_by_index
+
     def _selection_bookkeeping(
         self, population: PopulationStore, cfg: EvolutionConfig
     ) -> SelectionReport | None:
@@ -898,14 +912,16 @@ class EvolutionCycle:
 
         genome_map = {g.id: g for g in population.list_all()}
         measured = self._measured_vectors(genome_map)
+        if not measured:
+            # No eligible candidates this cycle (everything failed the hard
+            # gate or no genome has evaluation evidence). There is no front to
+            # sort, no rankings to stamp, and no protected set — fall through
+            # to an unprotected cull so a bad first generation degrades
+            # gracefully instead of aborting run_cycle with an IndexError.
+            return None
         ids = sorted(measured)
         vectors = [measured[gid] for gid in ids]
-
-        fronts = non_dominated_sort(vectors)
-        rank_by_index = {idx: rank for rank, front in enumerate(fronts) for idx in front}
-        crowding_by_index: dict[int, float] = {}
-        for front in fronts:
-            crowding_by_index.update(crowding_distance(vectors, front))
+        fronts, rank_by_index, crowding_by_index = self._front_rankings(vectors)
         front_ids = [ids[i] for i in fronts[0]]
 
         self._stamp_front_rankings(

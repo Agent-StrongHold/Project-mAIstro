@@ -455,6 +455,46 @@ async def test_pareto_mode_survivors_protect_the_front() -> None:
     assert "a-dom" in surviving_ids and "b-cheap" in surviving_ids
 
 
+@pytest.mark.parametrize("mode", ["pareto", "quality_diversity"])
+async def test_no_measured_candidates_degrades_to_unprotected_cull(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """A generation in which nothing passes the hard gate has no front to
+    sort: ``non_dominated_sort([])`` is ``[]``, so indexing front 0 would
+    abort the whole campaign with IndexError before the cull even ran. The
+    cycle must instead complete with no report, no rankings, no stamps and an
+    UNprotected cull — a bad generation (benchmark outage, provider failure)
+    is culled by fitness like any other, never a crash. Both multi-objective
+    modes share the bookkeeping, so both are pinned."""
+    random.seed(23)
+    population = PopulationStore()
+    for gid in ("g1", "g2", "g3"):
+        population.add(_stamped(gid, {"b1": 0.0}))  # measured total failure
+    harness = _table_harness({"g1": 0.0, "g2": 0.0, "g3": 0.0}, {}, {})
+    cycle = EvolutionCycle(harness=harness)
+    config = _PARETO_CONFIG.model_copy(update={"selection_mode": mode})
+
+    protect_seen: list[set[str] | None] = []
+    original_cull = population.cull_bottom
+
+    def spy(pct: float, archive: object = None, *, protect: set[str] | None = None) -> int:
+        protect_seen.append(protect)
+        return original_cull(pct, archive=archive, protect=protect)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(population, "cull_bottom", spy)
+    evolved = await cycle.run_cycle(population, llm_call=None, config=config)
+
+    assert cycle.selection_reports == []
+    assert cycle._pareto_rank == {}
+    assert cycle._pareto_crowding == {}
+    assert cycle._novelty_by_id == {}
+    assert protect_seen == [None]  # the cull ran, unprotected
+    for genome in evolved.list_all():
+        assert "pareto_rank" not in genome.harness_params
+        assert "pareto_crowding" not in genome.harness_params
+        assert "novelty" not in genome.harness_params
+
+
 async def test_match_budget_comparison_quantifies_divergence() -> None:
     population = _two_objective_population()
     harness = _table_harness(

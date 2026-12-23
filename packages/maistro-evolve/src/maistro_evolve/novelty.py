@@ -115,11 +115,18 @@ class NoveltyArchive:
         population: dict[str, tuple[float, ...]] | None = None,
     ) -> float:
         """Novelty of one candidate against the archive plus the current
-        population's behaviors (its own entries excluded by id)."""
-        others = [d for gid, d in self._entries if gid != genome_id]
+        population's behaviors (its own entries excluded by id). Neighbors are
+        merged by genome ID so a candidate present in both the archive and the
+        population is counted once; distinct IDs with identical descriptors
+        still each count as separate neighbors."""
+        neighbors: dict[str, tuple[float, ...]] = {
+            gid: d for gid, d in self._entries if gid != genome_id
+        }
         if population:
-            others.extend(d for gid, d in population.items() if gid != genome_id)
-        return novelty_score(descriptor, others, self._k)
+            for gid, d in population.items():
+                if gid != genome_id:
+                    neighbors[gid] = d
+        return novelty_score(descriptor, list(neighbors.values()), self._k)
 
     def __len__(self) -> int:
         return len(self._entries)

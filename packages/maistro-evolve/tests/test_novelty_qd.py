@@ -143,6 +143,30 @@ def test_novelty_archive_counts_current_population() -> None:
     assert archive.novelty("a", (0.0, 0.0, 0.0), population) == pytest.approx(3.0)
 
 
+def test_novelty_archive_counts_neighbor_in_archive_and_population_once() -> None:
+    """A survivor is in the campaign archive (recorded last cycle) AND in the
+    current measured population. It is one neighbor, counted once: the kNN
+    mean must not double-weight exactly the behaviors that already dominated
+    the previous cycle."""
+    archive = NoveltyArchive(k=3)
+    archive.record("a", (1.0, 0.0, 0.0))
+    archive.record("b", (10.0, 0.0, 0.0))
+    population = {"a": (1.0, 0.0, 0.0), "b": (10.0, 0.0, 0.0), "c": (0.0, 0.0, 0.0)}
+    # neighbors: a at distance 1, b at distance 10 — k=3 over two neighbors →
+    # mean(1, 10) = 5.5. Counting the survivors twice would make the nearest-3
+    # [1, 1, 10] → 4.0.
+    score = archive.novelty("c", (0.0, 0.0, 0.0), population)
+    assert score == pytest.approx(5.5)
+    assert score != pytest.approx(4.0)
+    # merging is by id, not by descriptor: a DISTINCT clone of a still counts
+    # as its own (distance-1) neighbor → nearest-3 [1, 1, 10] → 4.0
+    with_clone = {**population, "a-clone": (1.0, 0.0, 0.0)}
+    assert archive.novelty("c", (0.0, 0.0, 0.0), with_clone) == pytest.approx(4.0)
+    # the scored candidate is excluded from both sources once it is recorded
+    archive.record("c", (0.0, 0.0, 0.0))
+    assert archive.novelty("c", (0.0, 0.0, 0.0), population) == pytest.approx(5.5)
+
+
 # --------------------------------------------------------------------------
 # MAP-Elites grid
 # --------------------------------------------------------------------------
@@ -248,6 +272,52 @@ async def test_qd_mode_stamps_novelty_and_elites() -> None:
     assert report.front_ids == ["a"]
     for gid in ("a", "b"):
         assert "pareto_rank" in genomes[gid].harness_params
+
+
+async def test_qd_novelty_counts_survivors_once_across_cycles() -> None:
+    """Cycle 2 scores a fresh candidate against the campaign archive (cycle
+    1's record) plus the current measured population. Survivors of cycle 1
+    sit in BOTH; each must count as one kNN neighbor. Double-counting them
+    would bias novelty toward exactly the behaviors that already won the
+    previous cycle — the opposite of the escape-from-local-optima the slice
+    asks the archive for."""
+    random.seed(22)
+    scores = {"a": 0.9, "b": 0.8, "c": 0.7}
+    population = PopulationStore()
+    genomes: dict[str, PipelineGenome] = {}
+    for gid, score in scores.items():
+        g = _genome(gid, node_count=1 + "abc".index(gid))
+        g.eval_scores = {"b1": score}
+        population.add(g)
+        genomes[gid] = g
+
+    cycle = EvolutionCycle(harness=_table_harness(scores))
+    await cycle.run_cycle(population, llm_call=None, config=_QD_CONFIG)
+    assert len(cycle._novelty_archive) == 3  # cycle 1 recorded every measured candidate
+    survivors = {g.id for g in population.list_all() if g.id in scores}
+    assert 0 < len(survivors) < 3, "fixture: the cull must leave a strict subset alive"
+
+    # cycle 2: a fresh, structurally different candidate joins the survivors
+    fresh = _genome("fresh", node_count=6, temperature=0.9, max_cycles=40)
+    fresh.eval_scores = {"b1": 0.6}
+    population.add(fresh)
+    genomes["fresh"] = fresh
+    scores["fresh"] = 0.6  # the table harness reads scores at call time
+    await cycle.run_cycle(population, llm_call=None, config=_QD_CONFIG)
+
+    assert "fresh" in cycle._pareto_rank  # measured and gate-passing this cycle
+    # descriptors are a pure function of the genome objects (culled or not)
+    descriptor = {gid: behavior_descriptor(g) for gid, g in genomes.items()}
+    recorded = [descriptor[gid] for gid in sorted(scores) if gid != "fresh"]
+    once = novelty_score(descriptor["fresh"], recorded, DEFAULT_NOVELTY_K)
+    twice = novelty_score(
+        descriptor["fresh"],
+        recorded + [descriptor[gid] for gid in sorted(survivors)],
+        DEFAULT_NOVELTY_K,
+    )
+    assert once != twice, "fixture must discriminate once- from twice-counted neighbors"
+    assert cycle._novelty_by_id["fresh"] == pytest.approx(once)
+    assert fresh.harness_params["novelty"] == round(once, 6)
 
 
 async def test_qd_novelty_separates_structurally_diverse_candidates() -> None:

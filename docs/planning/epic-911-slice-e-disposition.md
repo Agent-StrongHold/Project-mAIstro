@@ -60,13 +60,17 @@ landscape sits on the conflicting side.
   characterization over `diversity.trait_vector`, kNN novelty with a
   pessimistic floor (no recorded behavior ⇒ 0.0, never "infinitely novel"),
   append-only `NoveltyArchive` (self-excluded by id; clones count as
-  distance-0 neighbors), and `MAPElitesGrid` with strict admission (ties never
+  distance-0 neighbors; a candidate present in both the archive and the
+  current population is one neighbor, merged by id), and `MAPElitesGrid` with strict admission (ties never
   overturn; missing-evidence candidates claim empty cells only).
 - `EvolutionCycle` integration: per-cycle front computation over the measured,
   gate-passing candidates; pareto/novelty stamps on genomes; per-cycle
   `SelectionReport` (front, comparison numbers, table, scatter) kept on
   `cycle.selection_reports` and logged; survivor protection along the front
-  (via `PopulationStore.cull_bottom(..., protect=...)`); parent draw through a
+  (via `PopulationStore.cull_bottom(..., protect=...)`); a cycle in which no
+  candidate passes the gate produces no report and falls through to the
+  standard unprotected cull (a failed generation is culled by fitness, never
+  aborts the campaign); parent draw through a
   pareto/QD tournament that mirrors the Elo tournament's shape.
 - `PopulationStore.cull_bottom` gained a keyword-only `protect` set (default
   `None` preserves pre-slice behavior exactly).
