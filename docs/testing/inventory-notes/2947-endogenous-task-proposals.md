@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +1
-  packages/maistro-turing/tests: +16
+  packages/maistro-turing/tests: +19
 ---
 # 2947-endogenous-task-proposals
 
@@ -13,7 +13,7 @@ is hidden in these numbers. One existing core test,
 `(AgentBacklogSurface.create_item, "actor")` to its keyword-only contract
 table and does not change the count.
 
-`packages/maistro-turing/tests/test_initiative.py` (new, 16) pins the slice's
+`packages/maistro-turing/tests/test_initiative.py` (new, 19) pins the slice's
 five acceptance criteria against the new `maistro_turing.initiative` surface:
 
 - Traceability (AC1): `test_proposal_is_a_canonical_goal_of_the_root_agent_traceable_by_an_auditor`
@@ -36,9 +36,23 @@ five acceptance criteria against the new `maistro_turing.initiative` surface:
   and `test_backlog_proposals_and_leases_are_workspace_scoped`.
 - Bounded cardinality (AC5): `test_runaway_drives_cannot_exhaust_the_work_surface`,
   `test_runaway_backlog_proposals_are_bounded_and_human_items_still_land`,
-  `test_the_bound_is_a_projection_of_canonical_state_not_a_counter`.
+  `test_the_bound_is_a_projection_of_canonical_state_not_a_counter`,
+  `test_the_bound_is_shared_across_both_proposal_paths` (one envelope over
+  Goals and items: spending the bound through one path closes the other,
+  each side counted under the identity that store authorizes — the Goal seam
+  for the Workspace principal, the surface for the agent actor — and the
+  count requires `principal_id` alongside `goals`, never an identity the
+  seam would refuse), and
+  `test_scan_exhaustion_refuses_admission_instead_of_undercounting` (a
+  Workspace whose Goals run past the scan bound hides older proposals from
+  the newest-first scan, so the count is a floor; admission is refused and
+  nothing written rather than admitted on an unverifiable count).
 - Composition discipline: `test_initiative_composes_only_onto_an_install_that_declares_it`,
-  `test_composition_refuses_lookalike_seams_and_blank_identity`.
+  `test_composition_refuses_lookalike_seams_and_blank_identity`, and
+  `test_refuse_refuses_a_blank_goal_id_before_touching_the_record` — a
+  repair that pins `refuse_goal_proposal` validating the `goal_id` it was
+  given: it validated `principal_id` twice, once under the `goal_id` label,
+  so a blank id slipped past the surface to the store.
 
 `packages/maistro-core/tests/backlog/test_agent_surface.py` (+1):
 `test_create_is_an_attributed_write_that_fails_closed` pins the new

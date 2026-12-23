@@ -22,6 +22,10 @@ What these tests pin (acceptance criteria of the slice):
    nothing written past it, human work is never counted against the bound,
    and the bound is a projection of canonical state (refusing one proposal
    frees capacity; a fresh seam over the same store sees the same count).
+   The bound is one envelope shared by both proposal paths, each side of the
+   count taken under the identity that store authorizes — the Goal seam for
+   the Workspace principal, the backlog surface for the agent actor — and a
+   scan that cannot complete refuses admission instead of undercounting.
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ from maistro.goals.reconciliation.store import InMemoryGoalStore as ControlStore
 from maistro.goals.store import InMemoryGoalStore
 from maistro.workspaces.model import WorkspaceRole
 from maistro.workspaces.store import InMemoryWorkspaceStore
+from maistro_turing import initiative
 from maistro_turing.goal_persistence import REVISION_AUTHOR, active_goals, goal_revisions
 from maistro_turing.initiative import (
     MAX_OPEN_PROPOSALS_PER_WORKSPACE,
@@ -821,6 +826,118 @@ async def test_the_bound_is_a_projection_of_canonical_state_not_a_counter() -> N
 
 
 # --------------------------------------------------------------------------
+# 5b. One budget across both proposal paths
+# --------------------------------------------------------------------------
+
+
+def _ws_surface(store: InMemoryBacklogStore) -> AgentBacklogSurface:
+    """An item surface over WORKSPACE_A, authorized for the agent actor."""
+
+    async def authorize(actor: str, workspace_id: str, action: str):
+        if workspace_id == WORKSPACE_A:
+            return {(ROOT_AGENT, WORKSPACE_A): "editor"}.get((actor, workspace_id))
+        return None
+
+    return AgentBacklogSurface(store, authorize)
+
+
+async def test_the_bound_is_shared_across_both_proposal_paths() -> None:
+    """The Workspace holds one proposal budget across both canonical paths.
+
+    ``MAX_OPEN_PROPOSALS_PER_WORKSPACE`` bounds open Goals *plus* open items
+    from the extension: a Workspace that has spent the bound through one
+    proposal path cannot take a second budget through the other. Each side of
+    the count runs under the identity that store authorizes — the Goal seam
+    for the Workspace principal, the backlog surface for the agent actor —
+    and both are filtered to the same Workspace.
+    """
+    workspaces = await _two_workspaces()
+    goals = _seam(workspaces)
+    store = InMemoryBacklogStore()
+    surface = _ws_surface(store)
+    bound = 2
+
+    # The bound spent through the Goal path closes the item path: the item
+    # proposal counts the Workspace's open Goal proposals and refuses before
+    # any write.
+    await _propose(goals, bound)
+    with pytest.raises(ProposalBudgetExhausted):
+        await propose_backlog_item(
+            surface,
+            actor=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            title="second budget",
+            goals=goals,
+            principal_id=PRINCIPAL_A,
+            max_open=bound,
+        )
+    assert len(await store.list_items(WORKSPACE_A)) == 0
+
+    # The mirror direction: a fresh Goal surface, the bound spent on items
+    # refuses a Goal proposal that counts them.
+    item_store = InMemoryBacklogStore()
+    for i in range(bound):
+        await propose_backlog_item(
+            _ws_surface(item_store), actor=ROOT_AGENT, workspace_id=WORKSPACE_A, title=f"item {i}"
+        )
+    goals_fresh = _seam(workspaces, InMemoryGoalStore())
+    with pytest.raises(ProposalBudgetExhausted):
+        await propose_goal(
+            goals_fresh,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            project_id=PROJECT_A,
+            desired_state="second budget",
+            backlog_surface=_ws_surface(item_store),
+            max_open=bound,
+        )
+    assert await goals_fresh.goal_store.list_goals(WORKSPACE_A) == []
+
+    # The shared envelope follows the record: refusing one Goal proposal frees
+    # capacity on the item path, and the freed capacity is spent exactly once.
+    first = (await open_goal_proposals(goals, principal_id=PRINCIPAL_A, workspace_id=WORKSPACE_A))[
+        0
+    ]
+    await refuse_goal_proposal(
+        goals, principal_id=PRINCIPAL_A, goal_id=first.goal_id, expected_revision=1
+    )
+    await propose_backlog_item(
+        surface,
+        actor=ROOT_AGENT,
+        workspace_id=WORKSPACE_A,
+        title="capacity freed by the refused Goal",
+        goals=goals,
+        principal_id=PRINCIPAL_A,
+        max_open=bound,
+    )
+    assert len(await store.list_items(WORKSPACE_A)) == 1
+    with pytest.raises(ProposalBudgetExhausted):
+        await propose_backlog_item(
+            surface,
+            actor=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            title="one more than the shared bound allows",
+            goals=goals,
+            principal_id=PRINCIPAL_A,
+            max_open=bound,
+        )
+    assert len(await store.list_items(WORKSPACE_A)) == 1
+
+    # Counting Goal proposals requires the principal the seam decides for:
+    # the check would otherwise run under an identity the seam refuses.
+    with pytest.raises(ValueError, match="principal_id"):
+        await propose_backlog_item(
+            surface,
+            actor=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            title="no principal to count Goals for",
+            goals=goals,
+            max_open=bound,
+        )
+
+
+# --------------------------------------------------------------------------
 # Composition discipline
 # --------------------------------------------------------------------------
 
@@ -890,3 +1007,82 @@ async def test_composition_refuses_lookalike_seams_and_blank_identity() -> None:
             goals, principal_id=PRINCIPAL_A, workspace_id=WORKSPACE_A, limit=0
         )
     assert await goals.goal_store.list_goals(WORKSPACE_A) == []
+
+
+class _NeverShortPagesSeam(ScopedGoalStore):
+    """The real seam, with ``list_goals`` never reporting a short page early.
+
+    It asks the inner store for one extra record and trims to the requested
+    page size, so pagination never signals exhaustion while records remain —
+    the shape a Workspace far larger than the scan bound presents.
+    """
+
+    async def list_goals(self, workspace_id, *, principal_id=None, limit=None, offset=0):
+        page = await super().list_goals(
+            workspace_id, principal_id=principal_id, limit=(limit or 0) + 1, offset=offset
+        )
+        return page[:limit]
+
+
+async def test_scan_exhaustion_refuses_admission_instead_of_undercounting() -> None:
+    workspaces = await _two_workspaces()
+    goals = _seam(workspaces)
+    # Extension proposals first, then enough human Goals that the
+    # newest-first scan's pages are all full and all human: the proposals
+    # sit past the scan horizon, exactly the reviewer's scenario.
+    for _ in range(3):
+        await _propose(goals, 1)
+    for i in range(5):
+        await goals.create_goal(
+            principal_id=PRINCIPAL_A,
+            workspace_id=WORKSPACE_A,
+            project_id=PROJECT_A,
+            agent_id=ROOT_AGENT,
+            draft=GoalRevisionDraft(desired_state=f"human work {i}", author="human"),
+        )
+    wrapped = _NeverShortPagesSeam(goals.goal_store, workspaces)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(initiative, "MAX_SCAN_PAGES", 2)
+        mp.setattr(initiative, "MIN_SCAN_PAGE_SIZE", 2)
+        with pytest.raises(ProposalBudgetExhausted, match="cannot be established"):
+            await count_open_goal_proposals(
+                wrapped, principal_id=PRINCIPAL_A, workspace_id=WORKSPACE_A, ceiling=2
+            )
+        with pytest.raises(ProposalBudgetExhausted, match="cannot be established"):
+            await propose_goal(
+                wrapped,
+                principal_id=PRINCIPAL_A,
+                agent_id=ROOT_AGENT,
+                workspace_id=WORKSPACE_A,
+                project_id=PROJECT_A,
+                desired_state="past the scan horizon",
+                max_open=2,
+            )
+    # Nothing was written by the refused attempt, and an untruncated scan of
+    # the real store still sees the three proposals.
+    assert len(await goals.goal_store.list_goals(WORKSPACE_A)) == 8
+    assert (
+        await count_open_goal_proposals(goals, principal_id=PRINCIPAL_A, workspace_id=WORKSPACE_A)
+        == 3
+    )
+
+
+async def test_refuse_refuses_a_blank_goal_id_before_touching_the_record() -> None:
+    """Identity discipline (#858): the surface validates every identity it acts on.
+
+    ``refuse_goal_proposal`` validated ``principal_id`` twice — the second
+    time under the ``goal_id`` label — so a blank ``goal_id`` slipped past the
+    surface into the store. The surface refuses it itself, before any read.
+    """
+    workspaces = await _two_workspaces()
+    goals = _seam(workspaces)
+    await _propose(goals, 1)
+    with pytest.raises(ValueError, match="goal_id"):
+        await refuse_goal_proposal(
+            goals, principal_id=PRINCIPAL_A, goal_id="   ", expected_revision=1
+        )
+    # The refused call touched nothing: the proposal is still open.
+    assert (
+        await count_open_goal_proposals(goals, principal_id=PRINCIPAL_A, workspace_id=WORKSPACE_A)
+        == 1
+    )

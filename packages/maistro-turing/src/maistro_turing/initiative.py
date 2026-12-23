@@ -91,11 +91,18 @@ MAX_OPEN_PROPOSALS_PER_WORKSPACE = 32
 #: human Goals cannot make the bound check an unbounded read.
 MAX_SCAN_PAGES = 100
 
+#: Minimum raw page size per scan read.
+MIN_SCAN_PAGE_SIZE = 100
+
 
 class ProposalBudgetExhausted(RuntimeError):
     """The Workspace already holds the bound of open proposals from this extension.
 
     Raised *before* any write, so the refusal leaves the record untouched.
+    Raised too when the bounded Goal scan cannot establish a complete count:
+    a Workspace whose Goals run past ``MAX_SCAN_PAGES`` pages hides older
+    proposals from the newest-first scan, so admission is refused rather than
+    proceed on a count that could understate the Workspace's hold.
     """
 
 
@@ -146,7 +153,7 @@ async def open_goal_proposals(
     _require_text(workspace_id, "workspace_id")
     if limit <= 0:
         raise ValueError("limit must be positive")
-    page_size = max(limit, 100)
+    page_size = max(limit, MIN_SCAN_PAGE_SIZE)
     matched: list[Goal] = []
     seam_offset = 0
     for _ in range(MAX_SCAN_PAGES):
@@ -167,7 +174,67 @@ async def open_goal_proposals(
         if len(page) < page_size:
             break
         seam_offset += page_size
+    else:
+        # The scan exhausted MAX_SCAN_PAGES without a short page and without
+        # reaching ``limit`` matches: older proposals may sit past the last
+        # page, so this count is a floor, not a total. Refuse rather than
+        # admit on an unverifiable count.
+        raise ProposalBudgetExhausted(
+            f"workspace {workspace_id!r} has more Goals than a {MAX_SCAN_PAGES}-page "
+            "scan can read; the open-proposal count cannot be established, so "
+            "admission is refused and nothing was written"
+        )
     return matched
+
+
+async def count_open_proposals(
+    *,
+    principal_id: str,
+    workspace_id: str,
+    goals: ScopedGoalStore | None = None,
+    surface: AgentBacklogSurface | None = None,
+    actor: str | None = None,
+    ceiling: int = MAX_OPEN_PROPOSALS_PER_WORKSPACE,
+) -> int:
+    """Combined open-proposal count: open Goal proposals plus open backlog items.
+
+    The shared capacity decision behind :data:`MAX_OPEN_PROPOSALS_PER_WORKSPACE`:
+    the bound is on unanswered Goals *plus* open items, so a Workspace that has
+    spent its budget through one proposal path cannot take a second budget
+    through the other. Each projection is counted through its canonical store,
+    each capped at ``ceiling`` so the check never reads more than the bound, and
+    both are filtered to the same ``workspace_id``.
+
+    The two stores authorize different canonical identities: the Goal seam
+    decides for the Workspace ``principal_id``, the backlog surface for the
+    extension's ``actor`` (the accountable root Agent). Pass ``actor`` when the
+    caller holds both identities; it defaults to ``principal_id`` for a caller
+    with one. A store that refuses its count (an identity it does not know, a
+    scan that cannot complete) propagates that refusal: admission is refused
+    and nothing is written.
+    """
+    _require_text(principal_id, "principal_id")
+    _require_text(workspace_id, "workspace_id")
+    if actor is not None:
+        _require_text(actor, "actor")
+    if ceiling <= 0:
+        raise ValueError("ceiling must be positive")
+    total = 0
+    if goals is not None:
+        total += await count_open_goal_proposals(
+            goals, principal_id=principal_id, workspace_id=workspace_id, ceiling=ceiling
+        )
+        if total >= ceiling:
+            return total
+    if surface is not None:
+        items = await open_backlog_proposals(
+            surface,
+            actor=actor if actor is not None else principal_id,
+            workspace_id=workspace_id,
+            limit=ceiling - total,
+        )
+        total += len(items)
+    return total
 
 
 async def count_open_goal_proposals(
@@ -180,7 +247,9 @@ async def count_open_goal_proposals(
     """Number of open Goal proposals in the Workspace, stopping at ``ceiling``.
 
     Stops scanning once ``ceiling`` matches are found: a caller asking "is the
-    bound reached" never pays for a Workspace larger than the bound.
+    bound reached" never pays for a Workspace larger than the bound. Raises
+    :class:`ProposalBudgetExhausted` when the bounded scan cannot establish a
+    complete count.
     """
     found = await open_goal_proposals(
         goals, principal_id=principal_id, workspace_id=workspace_id, limit=ceiling
@@ -199,6 +268,7 @@ async def propose_goal(
     success_conditions: Iterable[str] = (),
     stop_conditions: Iterable[str] = (),
     max_open: int = MAX_OPEN_PROPOSALS_PER_WORKSPACE,
+    backlog_surface: AgentBacklogSurface | None = None,
 ) -> Goal:
     """Ask the canonical authority for work: record a proposal as a Goal.
 
@@ -212,8 +282,11 @@ async def propose_goal(
     unchanged and writes nothing.
 
     Before the write, the Workspace's open-proposal count is checked against
-    ``max_open``; at the bound :class:`ProposalBudgetExhausted` is raised and
-    nothing is written. The count is taken for the Workspace as a whole.
+    ``max_open`` — open Goals counted at the seam for the Workspace principal,
+    open items counted at the surface for the accountable Agent when
+    ``backlog_surface`` is given; at the bound :class:`ProposalBudgetExhausted`
+    is raised and nothing is written. The count is taken for the Workspace as
+    a whole.
     """
     _require_seam(goals)
     _require_text(principal_id, "principal_id")
@@ -223,12 +296,17 @@ async def propose_goal(
     _require_text(desired_state, "desired_state")
     if max_open <= 0:
         raise ValueError("max_open must be positive")
-    open_now = await count_open_goal_proposals(
-        goals, principal_id=principal_id, workspace_id=workspace_id, ceiling=max_open
+    open_now = await count_open_proposals(
+        principal_id=principal_id,
+        workspace_id=workspace_id,
+        goals=goals,
+        surface=backlog_surface,
+        actor=agent_id,
+        ceiling=max_open,
     )
     if open_now >= max_open:
         raise ProposalBudgetExhausted(
-            f"workspace {workspace_id!r} already holds {open_now} open goal proposals "
+            f"workspace {workspace_id!r} already holds {open_now} open proposals "
             f"from {REVISION_AUTHOR!r} (bound {max_open}); nothing was written"
         )
     return await goals.create_goal(
@@ -263,7 +341,7 @@ async def refuse_goal_proposal(
     cancelling other people's work.
     """
     _require_seam(goals)
-    _require_text(principal_id, "goal_id")
+    _require_text(goal_id, "goal_id")
     _require_text(principal_id, "principal_id")
     goal = await read_goal(goals, principal_id=principal_id, goal_id=goal_id)
     author = await _current_revision_author(goals, principal_id=principal_id, goal=goal)
@@ -326,6 +404,8 @@ async def propose_backlog_item(
     goal_id: str | None = None,
     goal_revision: int | None = None,
     max_open: int = MAX_OPEN_PROPOSALS_PER_WORKSPACE,
+    goals: ScopedGoalStore | None = None,
+    principal_id: str | None = None,
 ) -> BacklogItem:
     """File a proposal as a backlog item through the authorized surface.
 
@@ -339,7 +419,10 @@ async def propose_backlog_item(
 
     Before the write, the Workspace's open-proposal count is checked against
     ``max_open``; at the bound :class:`ProposalBudgetExhausted` is raised and
-    nothing is written.
+    nothing is written. ``goals`` (with the Workspace ``principal_id`` the
+    seam decides for) extends that check to the Goal path: the proposal then
+    counts the Workspace's open Goal proposals too, under the principal the
+    seam authorizes — the agent actor alone cannot read them.
     """
     _require_surface(surface)
     _require_text(actor, "actor")
@@ -347,13 +430,23 @@ async def propose_backlog_item(
     _require_text(title, "title")
     if max_open <= 0:
         raise ValueError("max_open must be positive")
-    open_now = await open_backlog_proposals(
-        surface, actor=actor, workspace_id=workspace_id, limit=max_open
+    if goals is not None and principal_id is None:
+        raise ValueError(
+            "counting open Goal proposals is a seam decision for the Workspace "
+            "principal: pass principal_id alongside goals"
+        )
+    open_now = await count_open_proposals(
+        principal_id=principal_id if principal_id is not None else actor,
+        workspace_id=workspace_id,
+        goals=goals,
+        surface=surface,
+        actor=actor,
+        ceiling=max_open,
     )
-    if len(open_now) >= max_open:
+    if open_now >= max_open:
         raise ProposalBudgetExhausted(
-            f"workspace {workspace_id!r} already holds {len(open_now)} open backlog "
-            f"proposals from {PROPOSAL_SOURCE!r} (bound {max_open}); nothing was written"
+            f"workspace {workspace_id!r} already holds {open_now} open proposals "
+            f"from {PROPOSAL_SOURCE!r} (bound {max_open}); nothing was written"
         )
     return await surface.create_item(
         actor=actor,
@@ -370,10 +463,12 @@ async def propose_backlog_item(
 __all__ = [
     "MAX_OPEN_PROPOSALS_PER_WORKSPACE",
     "MAX_SCAN_PAGES",
+    "MIN_SCAN_PAGE_SIZE",
     "PROPOSAL_SOURCE",
     "PROPOSAL_TAG",
     "ProposalBudgetExhausted",
     "count_open_goal_proposals",
+    "count_open_proposals",
     "ensure_endogenous_initiative_enabled",
     "open_backlog_proposals",
     "open_goal_proposals",
