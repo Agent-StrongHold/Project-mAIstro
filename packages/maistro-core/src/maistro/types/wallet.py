@@ -34,6 +34,15 @@ transaction; a reader that fetched a balance can detect that the row moved
 underneath it before it commits a decision. The engine reads balances only
 through adapter responses to protocol calls (ADR-120826-2711 Decision 3) —
 never inside admission or graph execution, which stay commercial-free.
+
+**The system conductor wallet** (#2893, #3087). Every conductor fee lands in
+one dedicated principal, `system-conductor`: a chain root — nobody's subset,
+so no revocation above it can freeze the platform's own operating funds —
+carrying the platform-operations cap ref. :class:`SystemWallet` is its typed
+form, and :class:`AdminAuthorization` is what a withdrawal of platform revenue
+to cold storage must carry: the engine fixes that a withdrawal is an authorized
+operator act naming who authorized it, and the adapter verifies the signature
+against its admin registry (ADR-120826-2711 keeps money movement Stronghold's).
 """
 
 from __future__ import annotations
@@ -49,6 +58,17 @@ MICROCHIP_MAX = (1 << 63) - 1
 #: does not parse as ``<ancestor><separator><segment>`` for the claimed
 #: ancestor grants nothing.
 CAP_REF_SEPARATOR = "/"
+
+#: The system conductor wallet: the platform's own principal, where every
+#: conductor fee accumulates (#2893, #3087). A dedicated principal rather
+#: than an account on some user's chain, so platform revenue is one balance
+#: an operator can read and withdraw, and never a subset of anyone's grant.
+SYSTEM_CONDUCTOR_PRINCIPAL_ID = "system-conductor"
+
+#: The authority the system conductor wallet acts under: platform operations
+#: (crediting fees, withdrawing revenue). Elevated by construction — a root
+#: ref, derived from no one's — and never granted downward through the wallet.
+SYSTEM_CONDUCTOR_CAP_REF = "cap:system-conductor"
 
 
 def require_positive_microchips(value: int, name: str) -> None:
@@ -167,6 +187,83 @@ class PrincipalBalance:
             f"cap={self.cap_ref or '-'} "
             f"v{self.version}"
         )
+
+
+@dataclass(frozen=True)
+class SystemWallet:
+    """The dedicated platform principal as the ledger reports it (#3087).
+
+    Two invariants make a balance row *the* system wallet rather than a row
+    that happens to be named like one: it is the canonical principal
+    (`SYSTEM_CONDUCTOR_PRINCIPAL_ID`), and it is a chain root holding the
+    platform-operations cap ref — `allocation_parent_id` is `None` because the
+    platform's operating funds are nobody's subset, and `cap_ref` is
+    `SYSTEM_CONDUCTOR_CAP_REF` because the authority to move them derives from
+    no user's grant. A row that breaks either is not the system wallet, and a
+    caller that treats it as one would be reading platform revenue off a
+    user's balance.
+
+    Build it from a ledger snapshot with :meth:`from_balance`; the frozen
+    `snapshot` is a `PrincipalBalance` value, as that type documents.
+    """
+
+    snapshot: PrincipalBalance
+
+    def __post_init__(self) -> None:
+        if self.snapshot.principal_id != SYSTEM_CONDUCTOR_PRINCIPAL_ID:
+            raise ValueError(
+                "a system wallet is the canonical principal "
+                f"{SYSTEM_CONDUCTOR_PRINCIPAL_ID!r}, not {self.snapshot.principal_id!r}"
+            )
+        if self.snapshot.allocation_parent_id is not None:
+            raise ValueError(
+                "the system wallet is a chain root: it is allocated from no principal, "
+                f"not {self.snapshot.allocation_parent_id!r}"
+            )
+        if self.snapshot.cap_ref != SYSTEM_CONDUCTOR_CAP_REF:
+            raise ValueError(
+                "the system wallet acts under the platform-operations cap ref "
+                f"{SYSTEM_CONDUCTOR_CAP_REF!r}, not {self.snapshot.cap_ref!r}"
+            )
+
+    @classmethod  # noqa: V105 - typed reading of a ledger snapshot, exercised in tests/agents
+    def from_balance(cls, snapshot: PrincipalBalance) -> SystemWallet:
+        """The typed reading of a ledger snapshot, or `ValueError` if the row
+        is not the system wallet's."""
+        return cls(snapshot=snapshot)
+
+    @property
+    def balance_microchips(self) -> int:
+        """Platform revenue currently held, in microchips (one sat each)."""
+        return self.snapshot.balance_microchips
+
+    @property
+    def version(self) -> int:
+        """The row's mutation version, so a revenue decision can detect that
+        the wallet moved between the read and the withdrawal."""
+        return self.snapshot.version
+
+
+@dataclass(frozen=True)
+class AdminAuthorization:
+    """An operator's authorization of one treasury movement (#3087).
+
+    Withdrawing platform revenue to cold storage is an admin act, never a
+    caller's whim: the request must name the admin principal and carry that
+    admin's signature over the withdrawal. The engine fixes the shape and the
+    rule — no authorization, no withdrawal — and treats the signature as
+    opaque; verifying it against the admin's registered key is the adapter's
+    (ADR-120826-2711: money movement and its operator registry are
+    Stronghold's). The signature is never logged or echoed into a receipt.
+    """
+
+    admin_principal_id: str
+    signature: str
+
+    def __post_init__(self) -> None:
+        require_principal_id(self.admin_principal_id, "admin_principal_id")
+        if not isinstance(self.signature, str) or not self.signature.strip():
+            raise ValueError("an admin authorization must carry a non-blank signature")
 
 
 @dataclass(frozen=True)
