@@ -169,7 +169,10 @@ async def test_tool_result_reenters_context_governed_identically(
     assert not response.blocked
     assert _FINAL_GOVERNED in response.content
     assert "jane.doe@example.com" not in response.content
-    history = await session_store.get_history("s1")
+    # Read as the bound owner (the authenticated principal): sessions are
+    # owned since 2026-12-20, so an owner-less read of a named-owner session
+    # is correctly empty.
+    history = await session_store.get_history("s1", owner_id=_AUTH.user_id)
     assert history[-1]["role"] == "assistant"
     assert history[-1]["content"] == response.content
 
@@ -197,7 +200,7 @@ def _shipped_strategy(name: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     return BuildersLearningStrategy()
 
 
-class _BoundaryRecordingWarden:
+class _BoundaryRecordingWarden(Warden):
     """Delegate to the real detector; remember which boundaries were judged.
 
     A stub could make "same sequence" pass vacuously, so every scan runs the
@@ -207,12 +210,12 @@ class _BoundaryRecordingWarden:
     """
 
     def __init__(self) -> None:
-        self._real = Warden()
+        super().__init__()
         self.surfaces: list[str] = []
 
-    async def scan(self, text: str, surface: str, **kwargs: Any) -> Any:
-        self.surfaces.append(surface)
-        return await self._real.scan(text, surface, **kwargs)
+    async def scan(self, content: str, boundary: str, **kwargs: Any) -> Any:
+        self.surfaces.append(boundary)
+        return await super().scan(content, boundary, **kwargs)
 
 
 def _sweep_agent(

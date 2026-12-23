@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
@@ -41,6 +42,7 @@ from maistro_server.api.rate_limit import RateLimitMiddleware, _match_route_temp
 def _make_app() -> FastAPI:
     """Build a minimal app with only the rate limit middleware + test routes."""
     app = FastAPI()
+    install_user_store(app)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -486,6 +488,7 @@ class TestAdr037RequestDuration:
         """ADR-037's maistro_request_duration_seconds records the matched route
         TEMPLATE (low-cardinality), never the raw URL with embedded ids."""
         app = FastAPI()
+        install_user_store(app)
 
         @app.get("/items/{item_id}")
         def item(item_id: str) -> dict[str, str]:
@@ -504,6 +507,7 @@ class TestAdr037RequestDuration:
 
     def test_unrouted_request_uses_fallback_label(self) -> None:
         app = FastAPI()
+        install_user_store(app)
         app.add_middleware(RateLimitMiddleware)
         client = TestClient(app)
         assert client.get("/no-such-route").status_code == 404
@@ -535,6 +539,7 @@ class TestAdr037RequestDuration:
 class TestBoundedRouteLabels:
     def test_legacy_request_metrics_use_route_templates(self) -> None:
         app = FastAPI()
+        install_user_store(app)
 
         @app.get("/items/{item_id}")
         def item(item_id: str) -> dict[str, str]:
@@ -565,6 +570,7 @@ class TestBoundedRouteLabels:
 
     def test_many_unknown_paths_collapse_to_one_fallback_series(self) -> None:
         app = FastAPI()
+        install_user_store(app)
         app.add_middleware(RateLimitMiddleware)
         client = TestClient(app)
         counter_series_before = len(http_requests_total.collect())
@@ -591,6 +597,7 @@ class TestBoundedRouteLabels:
         arbitrary 404 UUID paths are exactly the traffic that must not mint
         one metric series per URL — across every middleware-emitted metric."""
         app = FastAPI()
+        install_user_store(app)
 
         @app.get("/items/{item_id}")
         def item(item_id: str) -> dict[str, str]:
@@ -629,6 +636,7 @@ class TestBoundedRouteLabels:
         observability — two real routes stay two series, and no label value
         carries a request-controlled identifier."""
         app = FastAPI()
+        install_user_store(app)
 
         @app.get("/items/{item_id}")
         def item(item_id: str) -> dict[str, str]:
@@ -831,6 +839,7 @@ class TestRateLimitExactContracts:
         self, tight_limits: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         app = FastAPI()
+        install_user_store(app)
 
         @app.get("/exact-dur")
         def exact_dur() -> dict[str, str]:

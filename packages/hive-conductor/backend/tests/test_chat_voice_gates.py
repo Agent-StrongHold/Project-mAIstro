@@ -1,6 +1,6 @@
-"""The #315 Warden boundaries on Conductor chat and voice.
+"""The #315 Warden boundaries on Conductor chat.
 
-Every external chat/voice message now crosses the canonical input boundary
+Every external chat message now crosses the canonical input boundary
 (`routes.agents.scan_config` — the same detector the HITL door and harness
 use) before model dispatch; model-authored tool calls and tool results cross
 their boundaries inside the tool loop; and every failure mode of the scanner
@@ -8,6 +8,11 @@ itself is an explicit refusal, never a bypass. These tests cover the payload
 families the issue names: prompt injection, indirect injection in tool
 results, encoded variants, scanner outage, and a benign request — on both
 streaming and non-streaming surfaces.
+
+The voice surface these gates also covered was deleted with its route module
+(e4b7f01d5 removed the dead-weight Conductor routers, `/v1/voice/*` among
+them); what it pinned — conversation-only, no tools offered to the model —
+lives on here on the chat paths that still exist.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ import services.chat_completion as service
 import services.chat_gate as chat_gate
 from fastapi import HTTPException
 from models.schemas import ChatCompletionRequest
-from routes import chat, voice
+from routes import chat
 
 from maistro.identity import Principal
 
@@ -270,62 +275,6 @@ async def test_malformed_scanner_output_is_a_refusal_not_a_pass(
 
     with pytest.raises(HTTPException) as exc_info:
         await chat.complete(req, FakeRequest())
-    assert exc_info.value.status_code == 503
-    assert fake.requests == []
-
-
-# --------------------------------------------------------------------------- #
-# Voice
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.asyncio
-async def test_voice_intent_refuses_prompt_injection(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeLLM()
-    monkeypatch.setattr(voice, "build_llm_port", lambda: fake)
-    _reset_audit()
-
-    result = await voice.voice_intent(
-        voice.VoiceIntentBody(text=INJECTION, room="office"), FakeRequest()
-    )
-
-    assert result.understood is False
-    assert result.intent == "unknown"
-    assert "security scanner" in result.reply
-    assert fake.requests == []
-    rows = [e for e in _audit_entries() if e["detail"]["surface"] == "voice_intent"]
-    assert rows and rows[-1]["detail"]["reason"] == "flagged"
-
-
-@pytest.mark.asyncio
-async def test_voice_intent_benign_utterance_answers(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeLLM()
-    monkeypatch.setattr(voice, "build_llm_port", lambda: fake)
-
-    result = await voice.voice_intent(
-        voice.VoiceIntentBody(text="what is on my dashboard?", room="office"), FakeRequest()
-    )
-
-    assert result.understood is True
-    assert result.intent == "conversation"
-    assert result.reply == "safe conversation"
-    assert len(fake.requests) == 1
-
-
-@pytest.mark.asyncio
-async def test_voice_intent_scanner_outage_fails_closed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake = FakeLLM()
-    monkeypatch.setattr(voice, "build_llm_port", lambda: fake)
-
-    async def broken_scan(payload: object, **kwargs: Any):
-        raise RuntimeError("warden exploded")
-
-    monkeypatch.setattr(chat_gate, "scan_config", broken_scan)
-
-    with pytest.raises(HTTPException) as exc_info:
-        await voice.voice_intent(voice.VoiceIntentBody(text="hello"), FakeRequest())
     assert exc_info.value.status_code == 503
     assert fake.requests == []
 

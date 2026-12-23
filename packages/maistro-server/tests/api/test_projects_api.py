@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -43,6 +44,7 @@ async def api() -> AsyncIterator[
     projects = InMemoryProjectScopeStore()
     workspaces = InMemoryWorkspaceStore(project_store=projects)
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(project_scope_store=projects)
     app.include_router(workspace_api.router)
     workspace_api.configure_workspace_store(workspaces)
@@ -1085,6 +1087,7 @@ def test_production_app_mounts_project_routes_at_v1_and_legacy_paths() -> None:
 
 async def test_project_routes_fail_closed_without_container_store() -> None:
     app = FastAPI()
+    install_user_store(app)
     app.include_router(workspace_api.router)
     workspaces = InMemoryWorkspaceStore()
     workspace_api.configure_workspace_store(workspaces)

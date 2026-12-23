@@ -3,12 +3,16 @@ id: ADR-121926-b398
 title: "Version pinned operations and portable project configuration"
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Accepted
 created: 2026-12-19
+accepted: 2026-12-21
 history:
   - status: Proposed
     date: 2026-12-19
     reason: "Provider independence design review for initiative #3114"
+  - status: Accepted
+    date: 2026-12-21
+    reason: "Accepted by the project owner on 2026-12-21: the Persistent Agent specification (docs/architecture/persistent-agent.md, PR #3196) applies this work against this ADR; the owner ratified every ADR that specification binds to."
 substrate: ["maistro-engine#ADR-104","maistro-engine#ADR-100526-9c55"]
 implements: []
 related: []
@@ -18,7 +22,8 @@ blocked-by: []
 contracts: []
 tests: []
 layer: Governance
-owners: []
+owners:
+  - '@BlakeMatthews-dev'
 ---
 
 # ADR-121926-b398 | Version pinned operations and portable project configuration

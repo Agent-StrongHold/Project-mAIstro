@@ -522,9 +522,12 @@ def _assert_losslessly_migrated() -> None:
     # that as `079` — its own table, no ownership column touched — and the
     # decision preference heads and feedback events (ADR-121626-ebe5) append
     # past that as `080` — two tables of their own, keyed by user id, with no
-    # ownership column — so none of them touches the ownership rows asserted
+    # ownership column — and the #3196 identity resolutions append past that:
+    # `081` adds `canonical_users` and `session_owners`, `082` the Graph
+    # proposal ledger, `083` the persistent agent identity — all tables of
+    # their own, so none of them touches the ownership rows asserted
     # above.
-    assert _versions() == {"080"}
+    assert _versions() == {"083"}
 
 
 class TestMixedDataMigratesLosslessly:

@@ -83,6 +83,10 @@
     "models.schemas::MissionStep.status": {
       "classification": "DOMAIN",
       "rationale": "Mission-step progress is a Hive product-domain projection; it does not replace canonical Run/NodeRun/Attempt state."
+    },
+    "maistro.agent_session.model::ActionOutcome": {
+      "classification": "DOMAIN",
+      "rationale": "The persistent agent's per-action terminal outcome, confirmation-policy gate included: AWAITING_CONFIRMATION has no counterpart on Run/NodeRun/Attempt, and the action ledger's record is domain state of the agent-session family (docs/architecture/persistent-agent.md \u00a73.1), not a claim on the execution spine."
     }
   }
 }

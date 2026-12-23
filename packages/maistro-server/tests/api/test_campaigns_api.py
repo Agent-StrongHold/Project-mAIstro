@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -50,6 +51,7 @@ async def api() -> AsyncIterator[
     campaigns = InMemoryCampaignStore()
     workspaces = InMemoryWorkspaceStore()
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(campaign_store=campaigns)
     app.include_router(workspace_api.router)
     workspace_api.configure_workspace_store(workspaces)

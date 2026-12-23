@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -55,6 +56,7 @@ async def _seed(store: InMemoryUserModelStore, user: str) -> str:
 async def api() -> AsyncIterator[tuple[FastAPI, TestClient, InMemoryUserModelStore, str]]:
     """One store seeded with the same fact for two colliding principals."""
     app = FastAPI()
+    install_user_store(app)
     app.include_router(user_model_api.router)
     store = InMemoryUserModelStore()
     user_model_api.configure_user_model_service(
@@ -142,6 +144,7 @@ def test_recall_is_relevance_gated_for_the_calling_principal(api) -> None:
 
 def test_unconfigured_service_is_a_503_never_a_fake_answer() -> None:
     app = FastAPI()
+    install_user_store(app)
     app.include_router(user_model_api.router)
     app.dependency_overrides[verify_api_key] = lambda: _principal("alice")
     user_model_api.configure_user_model_service(None)

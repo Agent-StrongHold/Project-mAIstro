@@ -303,9 +303,8 @@
       "replaced_by": "canonical service under the declared permission table",
       "delete_by": "M3",
       "owner": "#82",
-      "importers": [
-        "packages/hive-conductor/backend/main.py"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "router",
@@ -315,9 +314,8 @@
       "replaced_by": "canonical service under the declared permission table",
       "delete_by": "M3",
       "owner": "#82",
-      "importers": [
-        "packages/hive-conductor/backend/main.py"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "router",
@@ -375,9 +373,8 @@
       "replaced_by": "canonical service under the declared permission table",
       "delete_by": "M3",
       "owner": "#1049",
-      "importers": [
-        "packages/hive-conductor/backend/main.py"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "router",
@@ -411,9 +408,8 @@
       "replaced_by": "canonical service under the declared permission table",
       "delete_by": "M3",
       "owner": "#1048",
-      "importers": [
-        "packages/hive-conductor/backend/main.py"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "router",
@@ -423,9 +419,8 @@
       "replaced_by": "canonical service under the declared permission table",
       "delete_by": "M3",
       "owner": "#59",
-      "importers": [
-        "packages/hive-conductor/backend/main.py"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "router",

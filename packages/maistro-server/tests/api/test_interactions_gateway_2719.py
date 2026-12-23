@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI, status
 from fastapi.testclient import TestClient
 
@@ -50,6 +51,7 @@ def gateway(store: InMemoryInteractionInviteStore) -> ExternalInteractionGateway
 def app(gateway: ExternalInteractionGateway) -> FastAPI:
     """A minimal FastAPI app with only the interactions router mounted."""
     test_app = FastAPI()
+    install_user_store(test_app)
     test_app.include_router(router, prefix="/v1")
     configure_gateway(gateway)
     yield test_app
@@ -337,6 +339,7 @@ class TestGatewayNotConfigured:
     def test_view_returns_503_when_not_configured(self) -> None:
         configure_gateway(None)
         test_app = FastAPI()
+        install_user_store(test_app)
         test_app.include_router(router, prefix="/v1")
         client = TestClient(test_app, raise_server_exceptions=False)
 
@@ -373,6 +376,7 @@ class TestMemberRoutes:
         from maistro_server.api.principal import Principal
 
         app = FastAPI()
+        install_user_store(app)
         app.include_router(interactions_api.router, prefix="/v1")
         workspace_store = InMemoryWorkspaceStore()
         configure_gateway(gateway)
@@ -599,6 +603,7 @@ class TestExternalRateLimiting:
         monkeypatch.setenv("RATE_LIMIT_BURST", "0")
         get_settings.cache_clear()
         app = FastAPI()
+        install_user_store(app)
         app.include_router(router, prefix="/v1")
         app.add_middleware(RateLimitMiddleware)
         configure_gateway(gateway)
@@ -678,6 +683,7 @@ class TestRouteRegistration:
     @pytest.fixture
     def schema(self) -> dict:
         app = FastAPI()
+        install_user_store(app)
         app.include_router(router, prefix="/v1")
         return app.openapi()
 

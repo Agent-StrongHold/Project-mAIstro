@@ -304,7 +304,7 @@ def _chat_spine_container():
 
 @pytest.fixture
 def chat_run_spine(_chat_spine_container, monkeypatch: pytest.MonkeyPatch):
-    """Give the engine a canonical Run spine, so model-reaching chat and voice
+    """Give the engine a canonical Run spine, so model-reaching chat
     turns are admitted as Runs rather than refused with a 503 (#1037).
 
     The Container's Workspace store is exposed alongside the spine (#37): the

@@ -14,7 +14,12 @@ from pydantic import BaseModel
 from maistro.config.settings import Settings, get_settings
 from maistro.tasks.models import TaskResponse
 from maistro.tasks.queue import TaskQueue, get_task_queue
-from maistro_server.api.auth import auth_enabled, resolve_principal
+from maistro_server.api.auth import (
+    _user_store_from_app,
+    auth_enabled,
+    ensure_canonical_user,
+    resolve_principal,
+)
 
 logger = structlog.get_logger()
 
@@ -82,6 +87,7 @@ async def _ws_owner_id(
     token: str | None,
     settings: Settings,
     headers: dict[str, str] | None = None,
+    app: Any = None,
 ) -> str | None:
     """Return user_id for WS stream, or None when auth fails.
 
@@ -90,13 +96,25 @@ async def _ws_owner_id(
     REST (#2315). Required for BFF deployments: an HttpOnly cookie is
     unreadable to browser JS, so a cookie-only client cannot supply a
     bearer token via header, subprotocol or query string.
+
+    The returned id is backed by its canonical ``maistro.users`` row (the
+    auth-off ``dev`` admin, or the credential-less service account an
+    API-key names), the same identity the REST boundary resolves.
     """
     if not auth_enabled(settings):
-        return "dev"
-    if not token and not headers:
+        owner_id = "dev"
+    else:
+        if not token and not headers:
+            return None
+        principal = await resolve_principal(token or "", settings, headers=headers)
+        if principal is None:
+            return None
+        owner_id = principal.user_id
+    store = _user_store_from_app(app)
+    if store is None:
         return None
-    principal = await resolve_principal(token or "", settings, headers=headers)
-    return principal.user_id if principal else None
+    await ensure_canonical_user(store, owner_id, admin=owner_id == "dev")
+    return owner_id
 
 
 def _extract_ws_token(websocket: WebSocket, query_token: str | None) -> str | None:
@@ -144,7 +162,10 @@ async def _authorize_ws(
     if not _ws_origin_allowed(websocket, settings):
         return None
     return await _ws_owner_id(
-        _extract_ws_token(websocket, query_token), settings, dict(websocket.headers)
+        _extract_ws_token(websocket, query_token),
+        settings,
+        dict(websocket.headers),
+        app=websocket.scope.get("app"),
     )
 
 

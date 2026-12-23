@@ -36,9 +36,20 @@ from maistro_server.api.ws import (
 )
 
 
+def _stub_app() -> Any:
+    """App-like holder with an in-memory User store, mirroring the
+    production container wiring canonical identity resolution reads."""
+    from types import SimpleNamespace
+
+    from maistro.users.store import InMemoryUserStore
+
+    return SimpleNamespace(state=SimpleNamespace(user_store=InMemoryUserStore()))
+
+
 def _make_app() -> FastAPI:
     app = FastAPI()
     app.include_router(ws_router)
+    app.state.user_store = _stub_app().state.user_store
     return app
 
 
@@ -137,8 +148,8 @@ class TestIsTerminal:
 class TestWsOwnerId:
     def test_no_api_keys_returns_dev(self) -> None:
         settings = Settings(api_keys=[])
-        assert asyncio.run(_ws_owner_id(None, settings)) == "dev"
-        assert asyncio.run(_ws_owner_id("anything", settings)) == "dev"
+        assert asyncio.run(_ws_owner_id(None, settings, app=_stub_app())) == "dev"
+        assert asyncio.run(_ws_owner_id("anything", settings, app=_stub_app())) == "dev"
 
     def test_no_token_with_keys_returns_none(self) -> None:
         settings = Settings(api_keys=["ops:secret"])
@@ -150,7 +161,7 @@ class TestWsOwnerId:
 
     def test_valid_token_returns_user_id(self) -> None:
         settings = Settings(api_keys=["alice:secret"])
-        assert asyncio.run(_ws_owner_id("secret", settings)) == "alice"
+        assert asyncio.run(_ws_owner_id("secret", settings, app=_stub_app())) == "alice"
 
     def test_legacy_plain_key_fails_closed_on_ws_too(self) -> None:
         """#843: a plain key never resolves — the WS path shares the same
@@ -169,7 +180,7 @@ class TestWsOwnerId:
         (``if not settings.api_keys`` -> ``"dev"``), under which every
         assertion here would return ``"dev"`` instead."""
         settings = Settings(api_keys=[], admin_api_keys=["ops:secret"])
-        assert asyncio.run(_ws_owner_id("secret", settings)) == "ops"
+        assert asyncio.run(_ws_owner_id("secret", settings, app=_stub_app())) == "ops"
         assert asyncio.run(_ws_owner_id("wrong", settings)) is None
         assert asyncio.run(_ws_owner_id(None, settings)) is None
 
@@ -198,7 +209,9 @@ class TestWsOwnerId:
         )
         settings = Settings(api_keys=["ops:secret"])
         assert (
-            asyncio.run(_ws_owner_id(None, settings, {"cookie": "maistro_session=jwt"}))
+            asyncio.run(
+                _ws_owner_id(None, settings, {"cookie": "maistro_session=jwt"}, app=_stub_app())
+            )
             == "bff-user"
         )
         assert asyncio.run(_ws_owner_id(None, settings, None)) is None
@@ -351,7 +364,7 @@ class TestStreamTaskEndpoint:
         queue = TaskQueue()
         app.dependency_overrides[get_task_queue] = lambda: queue
 
-        async def seed() -> None:
+        async def seed() -> Any:
             from maistro.tasks.models import TaskCreate
 
             task = await queue.submit(TaskCreate(description="d"), user_id="dev")

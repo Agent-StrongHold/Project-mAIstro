@@ -8,6 +8,8 @@ API-key index classifies its own credentials before the issuer sees them.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
@@ -35,18 +37,28 @@ def _reset_providers() -> None:
 
 
 def _bare_request(cookie: str | None = None) -> Request:
+    from types import SimpleNamespace
+
+    from maistro.users.store import InMemoryUserStore
+
     headers = [(b"cookie", cookie.encode())] if cookie else []
-    return Request({"type": "http", "headers": headers})
+    request = Request({"type": "http", "headers": headers})
+    # Canonical identity resolution reads the container's User store off the
+    # app state; the stub mirrors the production wiring.
+    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(user_store=InMemoryUserStore()))
+    return request
 
 
-def _jwt_settings(**overrides: str) -> Settings:
-    values = {
+def _jwt_settings(auth_session_cookie: str | None = None) -> Settings:
+    kwargs: dict[str, Any] = {
+        "api_keys": ["ops:index-secret"],
         "auth_jwks_url": "https://idp.example/jwks",
         "auth_jwt_issuer": "https://idp.example",
         "auth_jwt_audience": "maistro-api",
     }
-    values.update(overrides)
-    return Settings(api_keys=["ops:index-secret"], **values)
+    if auth_session_cookie is not None:
+        kwargs["auth_session_cookie"] = auth_session_cookie
+    return Settings(**kwargs)
 
 
 def _creds(token: str) -> HTTPAuthorizationCredentials:
@@ -249,7 +261,8 @@ async def test_jwt_only_deployment_never_yields_the_dev_principal() -> None:
     )
     (provider,) = build_auth_providers(settings)
     provider._decode_token = _fake_decode({"sub": "dan"})  # type: ignore[method-assign]
-    assert (await verify_api_key(_bare_request(), _creds("jwt"), settings)).user_id == "dan"
+    principal = await verify_api_key(_bare_request(), _creds("jwt"), settings)
+    assert principal is not None and principal.user_id == "dan"
     with pytest.raises(HTTPException) as raised:
         await verify_api_key(_bare_request(), None, settings)
     assert raised.value.status_code == 401

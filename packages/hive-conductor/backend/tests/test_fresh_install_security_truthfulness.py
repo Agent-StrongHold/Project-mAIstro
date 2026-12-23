@@ -11,17 +11,13 @@ The fix follows the #840 precedent for the fabricated agent roster:
 - production (the default) seeds no messages at all -- an empty inbox
   renders as "no messages", the same honesty rule the audit log already
   follows;
-- the fixture survives only behind the explicit demo mode
-  (``hive_mode == "demo"``), every row stamped ``synthetic=True``
-  (machine-readable provenance) with deterministic ``msg-seed-*`` ids so
-  it is unmistakable and trivially removable;
-- the API offers no way to forge the stamp: ``CreateMessageBody`` has
-  ``extra="ignore"``, so a POST body naming ``synthetic`` silently drops
-  it and the stored row reads ``synthetic=False``.
-
-These tests drive both the store layer and the HTTP surface (the E2E
-fresh-install assertion) so the regression is pinned at the same boundary
-a user or reviewer would meet it.
+The demo-mode messages fixture and its HTTP surface (``/v1/messages``)
+were later deleted outright -- routes/messages.py retired with the other
+dead-weight Conductor routers, the inbox absorbed by attention, and
+``stores._seed_messages`` a documented no-op -- so the demo/stamp and
+API halves of this file went with them. What remains is the half that
+still ships: production boots seed nothing, and a fresh install reports
+an empty, truthful security surface.
 """
 
 from __future__ import annotations
@@ -54,10 +50,6 @@ def _clean_inbox():
 
 def _production_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("config.get_settings", lambda: SimpleNamespace(hive_mode="production"))
-
-
-def _demo_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("config.get_settings", lambda: SimpleNamespace(hive_mode="demo"))
 
 
 class TestFreshInstallSeedsNoSecurityEvents:
@@ -97,101 +89,3 @@ class TestFreshInstallSeedsNoSecurityEvents:
         for _ in range(2):
             stores.initialize_stores()
         assert len(stores.messages) == 0
-
-
-class TestDemoModeFixture:
-    """The fixture survives -- isolated, stamped, and removable."""
-
-    def test_demo_mode_still_seeds(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        _demo_settings(monkeypatch)
-
-        stores._seed_messages()
-
-        assert set(stores.messages.keys()) == {"msg-seed-1", "msg-seed-2", "msg-seed-3"}
-        assert any(msg["body"] == "XSS in /v1/auth/callback" for msg in stores.messages.values())
-
-    def test_every_demo_row_carries_machine_readable_synthetic_provenance(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _demo_settings(monkeypatch)
-
-        stores._seed_messages()
-
-        assert stores.messages, "demo seed produced nothing to stamp"
-        for row in stores.messages.values():
-            assert row["synthetic"] is True
-            assert row["id"].startswith("msg-seed-")
-
-    def test_reseeding_in_demo_mode_is_deterministic(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The fixture is a when-empty guard, so re-seeding restores the same
-        stamped rows -- and never invents a row without the stamp."""
-        _demo_settings(monkeypatch)
-        stores._seed_messages()
-        first_ids = set(stores.messages.keys())
-        _clear_messages()
-
-        stores._seed_messages()
-
-        assert set(stores.messages.keys()) == first_ids
-        assert all(row["synthetic"] is True for row in stores.messages.values())
-
-
-class TestApiSurface:
-    """The HTTP boundary agrees with the store: empty when fresh, stamped
-    when demo, and impossible to forge."""
-
-    def test_fresh_install_api_reports_an_empty_truthful_security_state(
-        self, monkeypatch: pytest.MonkeyPatch, authed_client
-    ) -> None:
-        _production_settings(monkeypatch)
-        stores.initialize_stores()
-
-        r_all = authed_client.get("/v1/messages")
-        assert r_all.status_code == 200
-        assert r_all.json() == []
-
-        r_security = authed_client.get("/v1/messages", params={"category": "security"})
-        assert r_security.status_code == 200
-        assert r_security.json() == []
-
-        r_unread = authed_client.get("/v1/messages/unread-count")
-        assert r_unread.status_code == 200
-        assert r_unread.json() == {"count": 0}
-
-    def test_api_cannot_forge_the_synthetic_stamp(self, authed_client) -> None:
-        r = authed_client.post(
-            "/v1/messages",
-            json={
-                "from_agent": "RedTeam",
-                "to": "admin",
-                "subject": "forged",
-                "body": "XSS in /v1/auth/callback",
-                "priority": "critical",
-                "category": "security",
-                "synthetic": True,
-            },
-        )
-        assert r.status_code == 201
-        stored = stores.messages[r.json()["id"]]
-        assert stored["synthetic"] is False
-        assert r.json()["synthetic"] is False
-
-    def test_demo_rows_are_readable_and_removable_over_the_api(
-        self, monkeypatch: pytest.MonkeyPatch, authed_client
-    ) -> None:
-        _demo_settings(monkeypatch)
-        stores._seed_messages()
-
-        r = authed_client.get("/v1/messages")
-        assert r.status_code == 200
-        rows = r.json()
-        assert len(rows) == 3
-        assert all(row["synthetic"] is True for row in rows)
-
-        r_del = authed_client.delete("/v1/messages/msg-seed-1")
-        assert r_del.status_code == 204
-        assert "msg-seed-1" not in stores.messages
-
-        r_after = authed_client.get("/v1/messages", params={"category": "security"})
-        assert r_after.status_code == 200
-        assert r_after.json() == []

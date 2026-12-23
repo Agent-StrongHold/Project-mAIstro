@@ -26,7 +26,7 @@ blocked-by: []
 contracts:
   - behavioral
 tests:
-  - packages/hive-conductor/backend/tests/test_dashboard_layout.py
+  - packages/hive-conductor/backend/tests/test_dashboard_layout_durability.py
 source:
   - packages/hive-conductor/backend/services/dashboard_layouts.py
 ac-modules:

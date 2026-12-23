@@ -27,7 +27,9 @@ proxy-trust, secret_equal) and ``maistro-server`` (``PayloadSizeLimitMiddleware`
    - Forged `X-Forwarded-Proto: https` from an untrusted peer NEVER emits HSTS.
    - Missing / invalid / ambiguous bearer tokens fail closed with 401; valid
      regular and admin tokens resolve to the exact `AuthenticatedPrincipal`
-     roles without ever leaking across authority tiers.
+     roles without ever leaking across authority tiers, and canonicalize onto
+     real `maistro.users` rows through the app-state User store
+     (`install_user_store`, the server suite's own in-memory double).
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from maistro.config.settings import Settings
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SERVER_SRC = _REPO_ROOT / "packages" / "maistro-server" / "src"
+_SERVER_TESTS_API = _REPO_ROOT / "packages" / "maistro-server" / "tests" / "api"
 
 
 def _load_server_modules() -> tuple[Any, Any]:
@@ -63,6 +66,27 @@ def _load_server_modules() -> tuple[Any, Any]:
     finally:
         if added and str(_SERVER_SRC) in sys.path:
             sys.path.remove(str(_SERVER_SRC))
+
+
+def _load_identity_test_support() -> Any:
+    """Import the maistro-server suite's shared identity test double.
+
+    ``_identity_test_support.install_user_store`` is how the server's own API
+    tests wire ``app.state.user_store`` — the attribute
+    ``maistro_server.api.auth._user_store_from_app`` reads — so this model
+    reuses the product's store double rather than inventing its own shape.
+    """
+    if not _SERVER_TESTS_API.is_dir():
+        pytest.skip("maistro-server test support not present in checkout")
+    added = False
+    if str(_SERVER_TESTS_API) not in sys.path:
+        sys.path.insert(0, str(_SERVER_TESTS_API))
+        added = True
+    try:
+        return importlib.import_module("_identity_test_support")
+    finally:
+        if added and str(_SERVER_TESTS_API) in sys.path:
+            sys.path.remove(str(_SERVER_TESTS_API))
 
 
 _PRINCIPAL_ST = st.text(
@@ -181,6 +205,7 @@ def test_real_maistro_server_asgi_middleware_and_auth_chain(
 ) -> None:
     """End-to-end maistro-server ASGI stack: SecurityHeaders -> PayloadSizeLimit -> verify_api_key."""
     auth_mod, mw_mod = _load_server_modules()
+    install_user_store = _load_identity_test_support().install_user_store
     monkeypatch.delenv("MAISTRO_TRUSTED_PROXY_IPS", raising=False)
 
     test_settings = Settings(
@@ -190,6 +215,12 @@ def test_real_maistro_server_asgi_middleware_and_auth_chain(
 
     route_hits = 0
     app = FastAPI()
+    # Canonical identity owner (#3196): verify_api_key resolves every principal
+    # through _user_store_from_app (app.state.user_store) and fails closed with
+    # 503 when the store is absent, so the chain needs the same app-state User
+    # store the server suite's bare-app tests install — the shared double, not
+    # a mock that bypasses ensure_canonical_user.
+    install_user_store(app)
     app.dependency_overrides[auth_mod.get_settings] = lambda: test_settings
     # Mirror maistro-server wiring: outermost SecurityHeaders + PayloadSizeLimit.
     app.add_middleware(mw_mod.PayloadSizeLimitMiddleware, max_bytes=64)

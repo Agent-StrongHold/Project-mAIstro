@@ -10,16 +10,19 @@ from __future__ import annotations
 
 import base64
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from maistro.container import Container, create_container
 from maistro.persistence.audit_pages import AUDIT_PAGE_INDEXES
 from maistro.persistence.decision_evidence import DECISION_COLUMNS
+from maistro.persistence.sqlite_audit import SqliteAuditLog
 from maistro.providers.errors import ProviderConfigError
+from maistro.providers.registry import InMemoryProviderRegistry
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.types.config import AgentConfig
 
@@ -237,9 +240,7 @@ async def test_sentinel_decision_reaches_durable_policy_decision_topic() -> None
     from maistro.security.sentinel.authz_types import Principal
     from maistro.types.config import SecurityConfig
 
-    container = await _container(
-        security=SecurityConfig(permissions={"deploy": frozenset({"admin"})})
-    )
+    container = await _container(security=SecurityConfig(permissions={"deploy": ["admin"]}))
     decision = await container.sentinel.authorize(
         "deploy", Principal("owner-1", "human", ("admin",)), args={"change": "42"}
     )
@@ -284,7 +285,7 @@ async def test_signed_tool_decisions_survive_container_restart_with_scope(
     monkeypatch.setenv("MAISTRO_AUDIT_SIGNING_KEY", seed)
     config = {
         "database_url": f"sqlite:///{tmp_path / 'signed.db'}",
-        "security": SecurityConfig(permissions={"deploy": frozenset({"admin"})}),
+        "security": SecurityConfig(permissions={"deploy": ["admin"]}),
     }
     first = await _container(**config)
     try:
@@ -301,14 +302,16 @@ async def test_signed_tool_decisions_survive_container_restart_with_scope(
         await first.aclose()
     second = await _container(**config)
     try:
-        rows = await second.audit_log.get_entries(org_id="tenant-a")
+        audit = cast(SqliteAuditLog, second.audit_log)
+        rows = await audit.get_entries(org_id="tenant-a")
         assert {row.verdict for row in rows} == {"allowed", "denied"}
-        assert await second.audit_log.get_entries(org_id="tenant-b") == []
+        assert await audit.get_entries(org_id="tenant-b") == []
         events = await second.durable_event_log.query(event_type="policy.decision")
         assert len(events) == 2
         for row in rows:
+            assert row.integrity is not None
             assert verify_decision(row, trusted_keys=pinned)
-            assert second.audit_log.verify(row)
+            assert audit.verify(row)
             assert not verify_decision(replace(row, org_id="tenant-b"), trusted_keys=pinned)
             assert any(
                 event.payload["integrity"]["signature"] == row.integrity.signature
@@ -1188,7 +1191,8 @@ async def test_llm_router_routes_over_registered_models() -> None:
     with pytest.raises(NoEligibleModelError):
         await container.llm_router.select(task)
 
-    container.provider_registry.register_model(
+    registry = cast(InMemoryProviderRegistry, container.provider_registry)
+    registry.register_model(
         ModelMetadata(
             name="local-small",
             provider="ollama",
@@ -1409,7 +1413,7 @@ async def test_persona_scorer_falls_back_to_rubric() -> None:
     container = await _container()
     scorer = container.persona_scorer(str(PERSONA_YAML))
     score = await scorer.score("some output", {})
-    assert scorer.provider == "rubric"
+    assert cast(Any, scorer).provider == "rubric"
     assert 0.0 <= score.value <= 1.0
 
 
@@ -1494,7 +1498,7 @@ async def test_invoke_code_sandbox_failure_keeps_unknown_isolation() -> None:
 
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    from maistro.code_registry.execution import CodeInvoker, CodeSandbox
+    from maistro.code_registry.execution import CodeInvoker, CodeSandboxOutcome
     from maistro.code_registry.types import CodeEntry, CodeKind
     from maistro.code_registry.verify import Ed25519Verifier
     from maistro.security.sentinel.authz_types import Principal
@@ -1503,7 +1507,7 @@ async def test_invoke_code_sandbox_failure_keeps_unknown_isolation() -> None:
     class _ExplodingSandbox:
         """Sandbox that accepts the invocation, then dies mid-run (timeout-like)."""
 
-        async def execute(self, entry: CodeEntry, payload: dict) -> CodeSandbox:
+        async def execute(self, entry: CodeEntry, payload: Mapping[str, Any]) -> CodeSandboxOutcome:
             raise TimeoutError("microVM over budget: killed")
 
     container = await _container(
@@ -1650,7 +1654,9 @@ def test_build_node_resolver_resolves_spawn_harness_with_injected_adapters() -> 
         async def cancel(self, handle: object) -> None: ...
 
     fake_adapter = _StubHarnessAdapter()
-    resolver = build_node_resolver(harness_adapters={"rsi_cycle": fake_adapter})
+    resolver = build_node_resolver(
+        harness_adapters=cast("dict[str, Any]", {"rsi_cycle": fake_adapter})
+    )
 
     dag = {"nodes": [{"id": "n1", "kind": "agent.spawn_harness"}]}
     node = resolver("n1", dag)
@@ -1933,7 +1939,8 @@ async def test_parent_only_recovery_progress_consumes_budget() -> None:
         expected_current_attempt_id=attempt.attempt_id,
     )
     assert parked_node.status is RunStatus.WAITING
-    assert (await store.get_run(run.run_id)).status is RunStatus.RUNNING
+    settled_run = await store.get_run(run.run_id)
+    assert settled_run is not None and settled_run.status is RunStatus.RUNNING
 
     assert await container.recover_abandoned_attempts(now=after_lapse, limit=1) == 1
     settled_node = await store.get_node_run(node_run.node_run_id)

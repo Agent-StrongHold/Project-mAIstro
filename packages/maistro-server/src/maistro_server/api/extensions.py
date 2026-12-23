@@ -440,14 +440,14 @@ def _record_view(
             publisher=manifest.publisher,
             api_version=manifest.api_version,
             permissions=manifest.permissions,
-            entry_points=[
+            entry_points=tuple(
                 {"name": point.name, "module": point.module, "attribute": point.attribute}
                 for point in manifest.entry_points
-            ],
-            dependencies=[
+            ),
+            dependencies=tuple(
                 {"extension_id": dep.extension_id, "range_spec": dep.range_spec}
                 for dep in manifest.dependencies
-            ],
+            ),
             artifact_sha256=manifest.artifact_sha256,
             artifact_size=manifest.artifact_size,
             source_sha256=manifest.source_sha256,

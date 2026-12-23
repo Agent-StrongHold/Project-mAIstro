@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import pathlib
 import sys
-from typing import Any
 
 import pytest
 
@@ -405,38 +404,3 @@ async def test_compare_variants_thumbs_for_unseeded_node_creates_bucket() -> Non
     out = await compare_variants("d", group_by="node_id")
     labels = {v["label"] for v in out["variants"]}
     assert "n-only-thumbs" in labels
-
-
-# --- HTTP routes ---------------------------------------------------------
-
-
-def test_topology_compare_endpoint_returns_payload(authed_client: Any) -> None:
-    _seed_obs(dag_id="d-http", node_id="n", model="gpt-4", kind="k", latency=100)
-    _seed_obs(dag_id="d-http", node_id="n", model="claude", kind="k", latency=100, phase="FAILED")
-    r = authed_client.get("/v1/topology/d-http/compare")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["winner"] == "gpt-4"
-
-
-def test_topology_compare_endpoint_400_on_invalid_group_by(authed_client: Any) -> None:
-    r = authed_client.get("/v1/topology/d/compare?group_by=bogus")
-    assert r.status_code == 400
-
-
-def test_topology_group_fields_endpoint(authed_client: Any) -> None:
-    r = authed_client.get("/v1/topology/group-fields")
-    assert r.status_code == 200
-    fields = r.json()
-    assert "model_used" in fields
-    assert "node_id" in fields
-    assert "node_kind" in fields
-
-
-def test_topology_compare_endpoint_unauthenticated() -> None:
-    from fastapi.testclient import TestClient
-    from main import app
-
-    client = TestClient(app)
-    r = client.get("/v1/topology/d/compare")
-    assert r.status_code == 401

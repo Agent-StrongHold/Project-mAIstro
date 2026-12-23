@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -54,6 +55,7 @@ async def wired() -> AsyncIterator[tuple[TaskQueue, Any, FastAPI]]:
         admitter=admitter, idempotency_store=InMemoryTaskIdempotencyStore()
     )
     app = FastAPI()
+    install_user_store(app)
     app.include_router(tasks_router)
     app.dependency_overrides[get_settings] = lambda: Settings(
         api_keys=["alice:alice-secret", "bob:bob-secret"]

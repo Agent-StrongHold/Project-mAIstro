@@ -28,6 +28,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -206,6 +207,7 @@ def store() -> FakeCanvasStore:
 
 def _make_app(store: FakeCanvasStore | None, api_keys: list[str] | None = None) -> FastAPI:
     app = FastAPI()
+    install_user_store(app)
     app.include_router(canvas_router)
     if store is not None:
         app.state.canvas_store = store

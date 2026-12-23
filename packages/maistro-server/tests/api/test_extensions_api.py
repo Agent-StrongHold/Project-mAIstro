@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -176,6 +177,7 @@ async def harness() -> AsyncIterator[tuple[_Harness, InMemoryWorkspaceStore, Rec
     )
     workspaces = InMemoryWorkspaceStore()
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(ensure_extension_install_service=lambda: service)
     app.include_router(extensions_api.router)
     workspace_api.configure_workspace_store(workspaces)
@@ -424,6 +426,7 @@ class TestAuditTrailEndpoint:
 
     def test_missing_service_is_503(self) -> None:
         app = FastAPI()
+        install_user_store(app)
         app.include_router(extensions_api.router)
         client = TestClient(app)
         response = client.post(
@@ -475,6 +478,7 @@ class TestReadsAreAuthenticated:
             platform_api_version="1.0.0",
         )
         app = FastAPI()
+        install_user_store(app)
         app.state.container = SimpleNamespace(ensure_extension_install_service=lambda: service)
         app.include_router(extensions_api.router)
         app.dependency_overrides[get_settings] = lambda: Settings(api_keys=["ops:s3cret"])
@@ -577,6 +581,7 @@ class TestFailClosedDefaultLoader:
             platform_api_version="1.0.0",
         )
         app = FastAPI()
+        install_user_store(app)
         app.state.container = SimpleNamespace(ensure_extension_install_service=lambda: service)
         app.include_router(extensions_api.router)
         client = TestClient(app)
