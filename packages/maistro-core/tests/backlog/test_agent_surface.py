@@ -250,6 +250,44 @@ async def test_viewer_reads_but_cannot_claim_or_write(store) -> None:
         await surface.write("eng-001", actor="agent:v", expected_version=1, title="nope")
 
 
+async def test_create_is_an_attributed_write_that_fails_closed(store) -> None:
+    surface = AgentBacklogSurface(store, _roles({"agent:e": "editor", "agent:v": "viewer"}))
+
+    # An editor files an open, unclaimed item attributed to its canonical
+    # identity; ``source`` records who authored the request separately.
+    created = await surface.create_item(
+        actor="agent:e",
+        workspace_id=WS,
+        title="Filed by an agent",
+        details="details",
+        tags=("turing-proposal",),
+        goal_id="goal-1",
+        goal_revision=2,
+        source="turing",
+    )
+    assert created.status == BacklogItemStatus.OPEN
+    assert created.created_by == "agent:e"
+    assert created.source == "turing"
+    assert created.tags == ("turing-proposal",)
+    assert (created.goal_id, created.goal_revision) == ("goal-1", 2)
+    assert await store.active_claim(created.item_id) is None
+    assert [
+        item.item_id for item in await surface.list_items(actor="agent:e", workspace_id=WS)
+    ] == [created.item_id]
+
+    # Creating is a write: a viewer may read the workspace but not file work
+    # into it, and the refusal writes nothing.
+    with pytest.raises(AgentSurfaceError, match="may not write"):
+        await surface.create_item(actor="agent:v", workspace_id=WS, title="nope")
+    assert len(await store.list_items(WS)) == 1
+
+    # A stranger's workspace answers with the same refusal, never an
+    # existence oracle — and never a write.
+    with pytest.raises(AgentSurfaceError, match="may not write"):
+        await surface.create_item(actor="agent:e", workspace_id="ws-other", title="nope")
+    assert await store.list_items("ws-other") == []
+
+
 async def test_unknown_item_and_unknown_workspace_answer_not_found(store) -> None:
     surface = AgentBacklogSurface(store, _roles({"agent:a": "editor"}))
     with pytest.raises(AgentSurfaceError, match="no such backlog item"):
@@ -307,6 +345,7 @@ async def test_agent_surface_mutation_contracts(store: InMemoryBacklogStore) -> 
     # L91/L103/L136/L161/L184/L219/L235 keyword-only parameters
     for method, param in (
         (AgentBacklogSurface.list_items, "actor"),
+        (AgentBacklogSurface.create_item, "actor"),
         (AgentBacklogSurface.select, "actor"),
         (AgentBacklogSurface._claimable, "at"),
         (AgentBacklogSurface.claim, "actor"),
