@@ -41,6 +41,8 @@ from maistro.runs.shadow_evaluation import (
     BurnedHoldoutReuseError,
     ConcurrencyMode,
     EpisodeOutcome,
+    EvaluationLimits,
+    HoldoutBatch,
     HoldoutLedger,
     HoldoutObservation,
     PreRegisteredBounds,
@@ -77,7 +79,7 @@ def _comparison(
     episodes: int = _EPISODES,
     exploration_seed: str = _EXPLORATION_SEED,
     holdout_seed: str = _HOLDOUT_SEED,
-    revision_steered_on: str | None = None,
+    revision_steered_on: HoldoutBatch | None = None,
 ) -> ShadowComparisonReport:
     """A default-size comparison; override seeds, episode count or steering."""
     return run_shadow_comparison(
@@ -467,7 +469,7 @@ def test_holdout_used_to_steer_is_burned_for_its_claim_family() -> None:
     ledger = HoldoutLedger()
     batch = holdout_batch(CLAIM_FAMILY, _observations("final", 1))
     other_family = holdout_batch("some-other-family", _observations("final", 1))
-    ledger.record_steering_use(CLAIM_FAMILY, batch.batch_digest)
+    ledger.record_steering_use(CLAIM_FAMILY, batch)
     assert ledger.is_burned(CLAIM_FAMILY, batch.batch_digest)
     assert ledger.burned_batch_count == 1
     ledger.assert_fresh_final_batch(other_family)
@@ -475,8 +477,24 @@ def test_holdout_used_to_steer_is_burned_for_its_claim_family() -> None:
         ledger.assert_fresh_final_batch(batch)
 
 
-def _holdout_batch_digest(holdout_seed: str, episodes: int, workload: WorkloadSpec) -> str:
-    """The batch digest the comparison will finalize on, from its contract."""
+def test_content_overlap_is_burned_even_under_a_new_batch_digest() -> None:
+    """Different envelope, same evidence: content-level burn still rejects it."""
+    ledger = HoldoutLedger()
+    ledger.record_steering_use(CLAIM_FAMILY, holdout_batch(CLAIM_FAMILY, _observations("same", 8)))
+    # Same content, more episodes -> different batch digest, same evidence.
+    superset = holdout_batch(CLAIM_FAMILY, _observations("same", 9))
+    with pytest.raises(BurnedHoldoutReuseError, match="already burned"):
+        ledger.assert_fresh_final_batch(superset)
+    # Re-stamped artifacts over burned content are rejected too.
+    restamped = holdout_batch(CLAIM_FAMILY, _observations("same", 2))
+    with pytest.raises(BurnedHoldoutReuseError, match="already burned"):
+        ledger.assert_fresh_final_batch(restamped)
+    # Genuinely fresh content passes.
+    ledger.assert_fresh_final_batch(holdout_batch(CLAIM_FAMILY, _observations("final", 1)))
+
+
+def _holdout_batch(holdout_seed: str, episodes: int, workload: WorkloadSpec) -> HoldoutBatch:
+    """The batch the comparison will finalize on, from its contract."""
     observations = tuple(
         HoldoutObservation(
             claim_family=CLAIM_FAMILY,
@@ -490,23 +508,41 @@ def _holdout_batch_digest(holdout_seed: str, episodes: int, workload: WorkloadSp
         for policy in ALL_SELECTION_POLICIES
         for index in range(episodes)
     )
-    return holdout_batch(CLAIM_FAMILY, observations).batch_digest
+    return holdout_batch(CLAIM_FAMILY, observations)
 
 
 def test_run_refuses_to_finalize_on_a_steered_holdout() -> None:
     """Steering on the final holdout burns it; the flow refuses to launder it."""
     workload = bounded_synthetic_workload(20261218)
-    holdout_digest = _holdout_batch_digest(_HOLDOUT_SEED, 8, workload)
+    holdout = _holdout_batch(_HOLDOUT_SEED, 8, workload)
     with pytest.raises(BurnedHoldoutReuseError, match="fresh"):
-        _comparison(episodes=8, revision_steered_on=holdout_digest)
+        _comparison(episodes=8, revision_steered_on=holdout)
+
+
+def test_run_refuses_a_final_batch_extending_a_steered_one() -> None:
+    """More episodes over the same burned evidence do not launder the holdout."""
+    workload = bounded_synthetic_workload(20261218)
+    steered = _holdout_batch(_HOLDOUT_SEED, 8, workload)
+    bigger = _holdout_batch(_HOLDOUT_SEED, 9, workload)
+    assert bigger.batch_digest != steered.batch_digest
+    with pytest.raises(BurnedHoldoutReuseError, match="already burned"):
+        _comparison(episodes=9, revision_steered_on=steered)
 
 
 def test_steering_a_different_batch_leaves_this_holdout_fresh() -> None:
     """A revision steered elsewhere does not contaminate this final batch."""
-    report = _comparison(episodes=8, revision_steered_on="some-earlier-batch")
+    workload = bounded_synthetic_workload(20261218)
+    other = _holdout_batch("some-other-holdout-seed", 8, workload)
+    report = _comparison(episodes=8, revision_steered_on=other)
     assert report.steered_batches == 1
     assert report.requirements.holdout_not_used_for_steering
     assert report.holdout_independent_observations == len(ALL_SELECTION_POLICIES) * 8
+
+
+def test_identical_exploration_and_holdout_seeds_are_rejected() -> None:
+    """Equal seeds replay the same episodes, defeating independent evaluation."""
+    with pytest.raises(ValueError, match="must differ"):
+        _comparison(exploration_seed=_HOLDOUT_SEED)
 
 
 # --- the separate concurrency experiment ---------------------------------------------
@@ -565,6 +601,55 @@ def test_lane_count_is_granted_through_limits_not_ignored() -> None:
     competing = report.metrics[(INCUMBENT_POLICY, ConcurrencyMode.COMPETING)]
     assert competing.lanes == 3
     assert competing.duplicate_attempts > 0
+
+
+def test_competing_coordination_charges_only_lanes_that_attempt() -> None:
+    """Regression guard: arbitration is counted over lanes that actually attempt.
+
+    When the attempt budget runs out mid-round, the lanes beyond the remaining
+    budget never attempt, so their collisions are not arbitration events.
+    Before the fix the incumbent at 5 lanes charged 12 coordination events
+    over 9 actual duplicate attempts — an inflated fully loaded cost for work
+    that never happened.
+    """
+    workload = bounded_synthetic_workload(20261218)
+    limits = EvaluationLimits(max_attempts_per_episode=12, verifier_capacity_per_episode=5, lanes=5)
+    incumbent = run_shadow_episode(
+        workload,
+        DEFAULT_COST_MODEL,
+        limits,
+        ConcurrencyMode.COMPETING,
+        INCUMBENT_POLICY,
+        "shadow-test-lanes",
+        0,
+    )
+    assert incumbent.attempts == 12, "the budget must run out mid-round to exercise truncation"
+    assert incumbent.duplicate_attempts == 9
+    assert incumbent.coordination_events == incumbent.duplicate_attempts
+    model = DEFAULT_COST_MODEL
+    assert math.isclose(
+        incumbent.cost_usd,
+        incumbent.attempts * model.attempt_cost_usd
+        + incumbent.submissions * model.verifier_cost_usd
+        + incumbent.coordination_events * model.coordination_cost_usd,
+    )
+    # The invariant holds for every policy and episode: a charged arbitration
+    # always maps to a duplicate attempt that was actually made.
+    for policy in ALL_SELECTION_POLICIES:
+        for index in range(20):
+            episode = run_shadow_episode(
+                workload,
+                DEFAULT_COST_MODEL,
+                limits,
+                ConcurrencyMode.COMPETING,
+                policy,
+                "shadow-test-lanes",
+                index,
+            )
+            assert episode.coordination_events == episode.duplicate_attempts, (
+                f"{policy.value} episode {index} charged {episode.coordination_events} "
+                f"arbitrations over {episode.duplicate_attempts} duplicate attempts"
+            )
 
 
 def test_lane_experiment_summary_covers_every_policy_and_mode() -> None:

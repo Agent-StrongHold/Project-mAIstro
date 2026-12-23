@@ -825,6 +825,11 @@ def run_shadow_episode(
         picks = _lane_picks(mode, state)
         if not picks:
             break
+        # Only lanes that will actually attempt can be charged coordination:
+        # drop picks beyond the remaining attempt budget before counting
+        # claim syncs / collision arbitration events.
+        remaining = limits.max_attempts_per_episode - state.attempts_used
+        picks = picks[:remaining]
         coordination = _coordination_events(mode, picks)
         state.coordinations += coordination
         round_attempts = 0
@@ -1111,28 +1116,54 @@ class HoldoutLedger:
     """Burns holdouts used to steer revisions, per claim family (#3105).
 
     A holdout used to steer any revision is no longer the final holdout for
-    that claim family. Reuse is refused by :meth:`assert_fresh_final_batch`;
-    independence of a fresh batch's observations is counted by content digest.
+    that claim family. Reuse is refused by :meth:`assert_fresh_final_batch`,
+    which tracks the *content* of burned evidence per claim family: any final
+    batch overlapping a burned observation is rejected, whether it reuses the
+    exact burned batch under a new envelope, extends it with more episodes, or
+    re-stamps observations under fresh artifact digests.
     """
 
     def __init__(self) -> None:
         self._steering_batches: dict[str, set[str]] = {}
+        self._burned_content: dict[str, set[str]] = {}
 
-    def record_steering_use(self, claim_family: str, batch_digest: str) -> None:
-        """Burn ``batch_digest``: it may never serve as this family's final holdout."""
-        self._steering_batches.setdefault(claim_family, set()).add(batch_digest)
+    def record_steering_use(self, claim_family: str, batch: HoldoutBatch) -> None:
+        """Burn ``batch``: it or its content may never serve as this family's final holdout."""
+        self._steering_batches.setdefault(claim_family, set()).add(batch.batch_digest)
+        self._burned_content.setdefault(claim_family, set()).update(
+            o.content_digest for o in batch.observations
+        )
 
     def is_burned(self, claim_family: str, batch_digest: str) -> bool:
         """Whether this batch was already used to steer the claim family."""
         return batch_digest in self._steering_batches.get(claim_family, set())
 
+    def overlapping_burned_content(self, batch: HoldoutBatch) -> set[str]:
+        """Burned observation content digests that also appear in ``batch``."""
+        burned = self._burned_content.get(batch.claim_family, set())
+        return {o.content_digest for o in batch.observations} & burned
+
     def assert_fresh_final_batch(self, batch: HoldoutBatch) -> None:
-        """Raise unless ``batch`` is fresh for its claim family."""
+        """Raise unless ``batch`` is fresh for its claim family.
+
+        Freshness means content-level freshness, not just a different batch
+        digest: no observation in ``batch`` may reuse evidence already burned
+        by steering, and the batch itself may not be a burned one.
+        """
         if self.is_burned(batch.claim_family, batch.batch_digest):
             raise BurnedHoldoutReuseError(
                 f"holdout {batch.batch_digest[:12]} was already used to steer "
                 f"claim family {batch.claim_family!r}; a final claim needs a "
                 "fresh batch"
+            )
+        overlap = self.overlapping_burned_content(batch)
+        if overlap:
+            raise BurnedHoldoutReuseError(
+                f"holdout {batch.batch_digest[:12]} reuses "
+                f"{len(overlap)} observation(s) already burned by steering for "
+                f"claim family {batch.claim_family!r} "
+                f"(e.g. content {sorted(overlap)[0][:12]}); a final claim needs "
+                "a fully fresh batch"
             )
 
     def independent_observation_count(self, batch: HoldoutBatch) -> int:
@@ -1293,7 +1324,7 @@ def run_shadow_comparison(
     exploration_seed: str,
     holdout_seed: str,
     episodes: int,
-    revision_steered_on: str | None = None,
+    revision_steered_on: HoldoutBatch | None = None,
 ) -> ShadowComparisonReport:
     """Run the head-to-head proof: every policy, two independent batches.
 
@@ -1302,12 +1333,20 @@ def run_shadow_comparison(
     is fresh for the claim family (#3105: a holdout used to steer a revision
     is burned, and the locked claim runs against a fresh final batch).
 
-    ``revision_steered_on`` records the digest of a holdout batch that steered
-    a revision of the claim. If it names the batch this run is about to
-    finalize on, :class:`BurnedHoldoutReuseError` is raised — the locked claim
-    must run against a fresh final batch, and this flow refuses to launder a
-    burned one.
+    ``revision_steered_on`` is the holdout batch that steered a revision of
+    the claim. If it is the batch this run is about to finalize on — or even
+    a different-shaped batch reusing any of its observations —
+    :class:`BurnedHoldoutReuseError` is raised: the locked claim must run
+    against a fresh final batch, and this flow refuses to launder burned
+    evidence under a new batch envelope or re-stamped artifacts.
+
     """
+    if exploration_seed == holdout_seed:
+        raise ValueError(
+            "exploration_seed and holdout_seed must differ: identical seeds "
+            "replay the same episodes in both batches, so the holdout would "
+            "not be independent of steering"
+        )
     exploration = _run_batch(workload, cost_model, limits, exploration_seed, episodes)
     holdout = _run_batch(workload, cost_model, limits, holdout_seed, episodes)
     observations = tuple(

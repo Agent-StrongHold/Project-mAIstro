@@ -41,11 +41,18 @@ Either side having zero surviving decisions is inconclusive, not a benefit.
 Verdicts are computed on the final holdout batch only, after
 `HoldoutLedger.assert_fresh_final_batch` proves the batch is fresh for the
 claim family `explore-selection-quality-cost`. A holdout used to steer a
-revision is burned per claim family; `run_shadow_comparison(...,
-revision_steered_on=...)` refuses to finalize a claim on a batch that steered
-its own revision, and duplicated observations are counted by content digest —
-re-stamping a duplicate with a new artifact digest changes the batch digest
-without ever manufacturing a second independent observation.
+revision is burned per claim family **by content**: `HoldoutLedger` records
+every burned observation's content digest, and `assert_fresh_final_batch`
+refuses a final batch that reuses any of them — whether it is the burned
+batch itself, an extension of it with more episodes, or the same evidence
+re-stamped under fresh artifact digests (a different batch digest launders
+nothing). `run_shadow_comparison(..., revision_steered_on=...)` therefore
+refuses to finalize a claim on a batch that steered its own revision, refuses
+identical exploration and holdout seeds (they would replay the same episodes,
+so the holdout could not be independent of steering), and duplicated
+observations are counted by content digest — re-stamping a duplicate with a
+new artifact digest changes the batch digest without ever manufacturing a
+second independent observation.
 
 ## Executed run
 
@@ -91,6 +98,15 @@ Concurrency experiment (separate, 100 episodes per policy per mode, 2 lanes):
 | contextual-thompson / competing | 0.410 | 172 | 172 | $39.81 |
 
 ## Findings
+
+Coordination cost is charged only over lanes that actually attempt: when the
+attempt budget runs out mid-round, the lanes beyond the remaining budget
+never attempt, so their collisions are not arbitration events (a regression
+guard pins `coordination_events == duplicate_attempts` across every policy
+and episode in competing mode; the pre-fix harness charged 12 events over 9
+duplicate attempts for the incumbent at 5 lanes). The run recorded above was
+re-executed after that fix and reproduces the same tables byte for byte —
+its 2-lane arrangement never truncates a round.
 
 1. **The incumbent loses to everything on this workload.** Best-branch-first
    buys the specious family first (apparent 0.90), converts most of its
