@@ -745,6 +745,18 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # container to open a second one against the same server.
     container, governed_egress = await _build_container(settings, spine_pool)
     app.state.container = container
+    # The container's User store is the identity owner every principal is
+    # canonicalized against. Auth reads it as `app.state.user_store`
+    # (`auth._user_store_from_app`), session auth reads the same store through
+    # `app.state.container` — one store, two accessors. Bridge the container's
+    # selection to the attribute auth reads, wherever the container is set,
+    # so an authenticated request on the real app resolves its principal
+    # instead of 503-ing while a live store sits on the container (#3196).
+    # `wire_user_store` always selects a backend — memory is the no-database
+    # fallback — so this carries a real store; a construction path that ever
+    # left it unset would still fail closed at auth's 503, not silently
+    # authenticate an unowned identity.
+    app.state.user_store = container.user_store
     run_store = container.run_store
     if spine_pool is None:
         await logger.awarning(

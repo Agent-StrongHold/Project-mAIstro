@@ -1,8 +1,15 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests/agent_session: +19
+  packages/maistro-core/tests: +19
 ---
 # persistent-agent-slice-2-agent-loop
+
+Delta-key note: the original front matter recorded the sub-path
+`packages/maistro-core/tests/agent_session`, which has no collection recipe in
+`scripts/check-suite-inventory.py` (the ledger gates suite keys, and the
+`maistro-core/tests` recipe already collects this subdirectory). The key was
+repaired to the parent suite in the #3196 production-wiring change; the
+count is untouched.
 
 Added `packages/maistro-core/tests/agent_session/test_agent_loop.py`
 (+19 tests, 0 removed) — the conversation-loop acceptance suite for

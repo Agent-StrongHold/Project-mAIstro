@@ -1,8 +1,11 @@
----
-inventory-delta:
-  packages/maistro-server/tests/api: +0 tests, +2 support files, 12 restored-to-green files
----
 # identity-store-app-state-test-repair
+
+Front-matter note: this change moved no collected counts (0 tests added,
+0 removed — `install_user_store` repairs existing tests; the two new files
+are non-collecting support modules), so per the ledger's grammar it records
+no `inventory-delta` block. The earlier prose delta line violated
+`DELTA_LINE_RE` and made `scripts/check-suite-inventory.py` exit 2 before
+the ledger could load; repaired in the #3196 production-wiring change.
 
 Mechanical test repair accompanying the production change in
 `packages/maistro_server/api/auth.py` / `api/ws.py`: `verify_api_key` (and the

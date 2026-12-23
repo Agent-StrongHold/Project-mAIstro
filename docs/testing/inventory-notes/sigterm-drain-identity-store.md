@@ -1,8 +1,11 @@
----
-inventory-delta:
-  packages/maistro-server/tests: +0 tests, 1 driver-fixture repair
----
 # sigterm-drain-identity-store
+
+Front-matter note: this change moved no collected counts (0 tests added,
+0 removed — a driver-fixture repair inside an existing test), so per the
+ledger's grammar it records no `inventory-delta` block. The earlier prose
+delta line violated `DELTA_LINE_RE` and made
+`scripts/check-suite-inventory.py` exit 2 before the ledger could load;
+repaired in the #3196 production-wiring change.
 
 Follow-on to `identity-store-app-state-test-repair.md`: the one #3196 fixture
 gap that repair could not reach. The drain test in

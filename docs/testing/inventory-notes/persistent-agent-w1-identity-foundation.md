@@ -1,8 +1,15 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests/agents: +32
+  packages/maistro-core/tests: +32
 ---
 # persistent-agent-w1-identity-foundation
+
+Delta-key note: the original front matter recorded the sub-path
+`packages/maistro-core/tests/agents`, which has no collection recipe in
+`scripts/check-suite-inventory.py` (the ledger gates suite keys, and the
+`maistro-core/tests` recipe already collects this subdirectory). The key was
+repaired to the parent suite in the #3196 production-wiring change; the
+count is untouched.
 
 Added three test files under `packages/maistro-core/tests/agents/` (+32 test
 functions, 68 collected items with the PostgreSQL legs enabled, 0 removed) for

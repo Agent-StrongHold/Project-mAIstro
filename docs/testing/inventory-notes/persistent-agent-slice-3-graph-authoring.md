@@ -1,8 +1,15 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests/agent_session: +10
+  packages/maistro-core/tests: +10
 ---
 # persistent-agent-slice-3-graph-authoring
+
+Delta-key note: the original front matter recorded the sub-path
+`packages/maistro-core/tests/agent_session`, which has no collection recipe in
+`scripts/check-suite-inventory.py` (the ledger gates suite keys, and the
+`maistro-core/tests` recipe already collects this subdirectory). The key was
+repaired to the parent suite in the #3196 production-wiring change; the
+count is untouched.
 
 Added `packages/maistro-core/tests/agent_session/test_authoring.py`
 (+10 tests, 0 removed) — the graph-authoring path of the persistent agent
