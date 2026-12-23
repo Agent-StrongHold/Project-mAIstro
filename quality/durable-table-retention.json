@@ -1824,6 +1824,97 @@
       "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
       "issue": "#325",
       "notes": "Append-only per-user routing feedback (override, pin, not-this, silent approval) with the propensity and features the preference refit replays (ADR-121626-ebe5). Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. The refit reads only the newest rows per user, but nothing prunes the older ones: the only DELETE is the user's own reset (reset_user on both backends), which removes that user's events with their head. No retention sweep, so rows accumulate until a horizon is decided on #325."
+    },
+    {
+      "table": "canonical_users",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/users/pg_store.py",
+      "data_class": "customer_pii",
+      "retention": "indefinite_by_decision",
+      "deletion_path": "maistro.users.pg_store:PgUserStore.delete",
+      "issue": "#3196",
+      "notes": "The identity owner row: every per-person record's user_id names canonical_users.id (migration 081). Lifetime is the account's (persistent-agent.md \u00a73.1 identity table): only ACTIVE may authenticate or act, DISABLING revokes without deleting so attributions survive, and DELETED is reached through set_status \u2014 the module contract deliberately discourages the hard delete in its favor (docs/architecture/IDENTITY-AND-USERS.md). Nothing sweeps user rows. PgUserStore.delete (SqliteUserStore.delete on the other backend) is the \u00a74.5 scoped-erasure door \u2014 an explicit DELETE by id that raises UserNotFound when absent, not a retention sweep \u2014 so a user who is never erased keeps the row for the life of the deployment and deletion is itself the retention decision (the user_model_facts shape)."
+    },
+    {
+      "table": "session_owners",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/persistence/pg_sessions.py",
+      "data_class": "security_evidence",
+      "retention": "undecided",
+      "deletion_path": "maistro.persistence.pg_sessions:PgSessionStore.delete_session",
+      "issue": "#325",
+      "notes": "One binding row per session (session_id \u2192 owner_id + workspace_id), written under the session lock on the first append and never rewritten; the table that closes the conversation IDOR (migration 081, DATA-OWNERSHIP-AND-LINKAGE.md \u00a73). delete_session is the only door that removes a binding, deleting owner row, messages and turn markers in one owner-scoped transaction on both backends \u2014 driven today only by the retiring hive backend's session route, with no canonical-server route. The sessions TTL purge (_purge_through) removes messages and markers but leaves the binding, so a binding can outlive its purged conversation as a one-row access-control remnant. Whether bindings age out with their conversations is the same open owner decision as the audit_log horizon on #325: the mechanism exists, no driver names the policy."
+    },
+    {
+      "table": "agent_sessions",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/agent_session/pg_store.py",
+      "data_class": "conversation_history",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "The persistent agent's interaction context \u2014 loop state, current focus and pending decisions for one conversation (persistent-agent.md \u00a73.1/\u00a73.2), not the agent. CLOSED is terminal and reachable only through set_status; no DELETE anywhere in the tree, so closed rows accumulate for the life of the deployment. The pre-#3196 sessions entry is the precedent this family should align with \u2014 conversation retention driven inline by chat traffic (ttl_purge on append_messages) \u2014 but agent_sessions has no driven path on either backend yet; the closed-session horizon is the owner decision tracked on #325."
+    },
+    {
+      "table": "agent_actions",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/agent_session/pg_store.py",
+      "data_class": "audit",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Append-only action audit trail: one row per agent action (kind, outcome) hanging off a real session and the canonical User. The store accepts INSERT and SELECT and nothing else by design \u2014 an audit trail the agent could rewrite would be worse than no record \u2014 so audit rows deliberately outlive the sessions they audit. No DELETE anywhere in the tree; the horizon is the same open owner decision as audit_log on #325 (legal hold and tamper-evidence belong to the importing product per the policy_scope)."
+    },
+    {
+      "table": "agent_run_ledger",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/agent_session/pg_store.py",
+      "data_class": "audit",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "The \u00a711.2 ledger: one append-only row per promoted graph version (baseline hash, candidate hash, verdict) \u2014 the record a user diffs and rolls back against, since definition rollback (\u00a711.4) needs the evidence of which version won and why. INSERT and SELECT only, by the same store design as agent_actions; no DELETE anywhere in the tree, so the ledger outlives the Runs and graphs it audits. The horizon is the same open owner decision as audit_log on #325."
+    },
+    {
+      "table": "persistent_agents",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/agents/persistent/pg_store.py",
+      "data_class": "configuration",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "The durable intelligence identity (migration 083, persistent-agent.md \u00a73.1): exactly one row per canonical user, surviving restarts and hibernation so a restart never mints a new identity; DISABLED is terminal and keeps the record readable and attributable. No DELETE anywhere in the tree on either backend, so today the row outlives its owner's erasure \u2014 the \u00a74.5 data-subject invariant (a user's deletion request must cover agent-owned state) is W1 verification work, and whether an erased owner's agent row is deleted, anonymized, or kept as attribution is the open owner decision tracked on #325."
+    },
+    {
+      "table": "canonical_graph_proposals",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/graph/pg_proposals.py",
+      "data_class": "audit",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "The durable record of what the persistent agent offered to graph.editing (migration 082): candidate definition, evidence, authority, base revision, and the editor's resolution \u2014 riding the governed promotion path (\u00a76) whose review/approval is shared with the user (\u00a711.2). Supersede marks the older row superseded rather than deleting it, so the history stays diffable and replayable. No DELETE anywhere in the tree, matching the graph-family precedent (durable_graph_runs, graph_templates: rows accumulate for the life of the deployment); the horizon is the owner decision tracked on #325."
     }
   ]
 }
