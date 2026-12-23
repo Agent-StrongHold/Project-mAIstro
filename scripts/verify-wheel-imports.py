@@ -213,6 +213,18 @@ CORE_PUBLIC_SURFACE = [
     "maistro.sandbox",
     "maistro.tasks",
     "maistro.tools",
+    # Canonical identity resolution (#3196): `maistro.users` is the canonical
+    # User store (model, protocol, in-memory reference; the SQLite/PG twins
+    # are imported lazily by `wire_user_store` on the deployment's chosen
+    # database) and `maistro.agent_session` is the persistent agent's durable
+    # state (session, append-only action audit, run ledger, authoring
+    # service; its PG/SQLite twins are likewise lazy). Both are pure-library
+    # surfaces — stdlib + pydantic + maistro-internal imports only — so the
+    # bare tier asserts they import from a no-extras install, and the
+    # enumeration ratchet's core-surface check sees them covered here rather
+    # than as gaps.
+    "maistro.agent_session",
+    "maistro.users",
 ]
 
 
