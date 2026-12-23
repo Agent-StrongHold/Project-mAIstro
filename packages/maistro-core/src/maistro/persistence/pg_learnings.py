@@ -289,79 +289,94 @@ class PgLearningStore:
             attempt_id=learning.attempt_id,
         )
         async with self._pool.acquire() as conn:
-            dedup_id = await self._bump_dedup_hit(conn, learning, provenance)
-            if dedup_id is not None:
-                return dedup_id
+            return await self._dedup_or_insert(conn, learning, provenance)
 
-            row = await conn.fetchrow(
-                # source_query, team_id and hit_count are written, not
-                # omitted: all three are columns the read paths select, and a
-                # column the writer skips is a column that always reads back as
-                # its default. `hit_count` is usually 0 on a new learning, but
-                # a caller that supplies one — a re-import, a merge — must get
-                # it back, and `find_relevant` orders by it. The lifecycle
-                # fields (ADR-100126-8c2d) are written for the same reason: a restart
-                # must not demote a validated learning back to a local belief.
-                """INSERT INTO learnings
-                   (category, trigger_keys, learning, tool_name, source_query,
-                    agent_id, user_id, org_id, team_id, scope, hit_count, status,
-                    rca_category, rca_prevention,
-                    success_after_use, failure_after_use,
-                    run_id, node_run_id, attempt_id,
-                    epistemic_type, works_when, avoid_in, confidence,
-                    evidence_run_ids, evaluation_ids,
-                    applicability, reinforcement_count, contradiction_count,
-                    created_at, last_confirmed_at,
-                    stage, validated_by, validated_at,
-                    validated_evaluator_version, validation_run_ids,
-                    validation_content_hash, promoted_by,
-                    supersedes, superseded_by)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-                           $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
-                           $23, $24, $25, $26, $27, $28, $29, $30, $31, $32,
-                           $33, $34, $35, $36, $37, $38, $39)
-                   RETURNING id""",
-                learning.category,
-                _dump_keys(learning.trigger_keys),
-                learning.learning,
-                learning.tool_name,
-                learning.source_query,
-                learning.agent_id or "",
-                learning.user_id,
-                learning.org_id or "",
-                learning.team_id or "",
-                learning.scope,
-                learning.hit_count,
-                learning.status,
-                learning.rca_category,
-                learning.rca_prevention,
-                learning.success_after_use,
-                learning.failure_after_use,
-                # `as_columns` owns the "blank means absent" rule for every
-                # store that writes it (#709).
-                *provenance.as_columns(),
-                learning.epistemic_type,
-                _dump_keys(learning.works_when),
-                _dump_keys(learning.avoid_in),
-                learning.confidence,
-                _dump_keys(learning.evidence_run_ids),
-                _dump_keys(learning.evaluation_ids),
-                json.dumps(learning.applicability),
-                learning.reinforcement_count,
-                learning.contradiction_count,
-                learning.created_at,
-                learning.last_confirmed_at,
-                learning.stage,
-                learning.validated_by,
-                learning.validated_at,
-                learning.validated_evaluator_version,
-                _dump_keys(learning.validation_run_ids),
-                learning.validation_content_hash,
-                learning.promoted_by,
-                learning.supersedes,
-                learning.superseded_by,
-            )
-            return int(row["id"]) if row else 0
+    async def _dedup_or_insert(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        learning: Learning,
+        provenance: ExecutionProvenance,
+    ) -> int:
+        """Run the dedup probe then insert on an existing connection/transaction.
+
+        Shared by `store` and `supersede` so a superseding write can join the
+        retirement, replacement and lineage updates into one transaction: any
+        failure rolls the whole supersession back, leaving the original row
+        active instead of retired with no replacement.
+        """
+        dedup_id = await self._bump_dedup_hit(conn, learning, provenance)
+        if dedup_id is not None:
+            return dedup_id
+
+        row = await conn.fetchrow(
+            # source_query, team_id and hit_count are written, not
+            # omitted: all three are columns the read paths select, and a
+            # column the writer skips is a column that always reads back as
+            # its default. `hit_count` is usually 0 on a new learning, but
+            # a caller that supplies one — a re-import, a merge — must get
+            # it back, and `find_relevant` orders by it. The lifecycle
+            # fields (ADR-100126-8c2d) are written for the same reason: a restart
+            # must not demote a validated learning back to a local belief.
+            """INSERT INTO learnings
+               (category, trigger_keys, learning, tool_name, source_query,
+                agent_id, user_id, org_id, team_id, scope, hit_count, status,
+                rca_category, rca_prevention,
+                success_after_use, failure_after_use,
+                run_id, node_run_id, attempt_id,
+                epistemic_type, works_when, avoid_in, confidence,
+                evidence_run_ids, evaluation_ids,
+                applicability, reinforcement_count, contradiction_count,
+                created_at, last_confirmed_at,
+                stage, validated_by, validated_at,
+                validated_evaluator_version, validation_run_ids,
+                validation_content_hash, promoted_by,
+                supersedes, superseded_by)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                       $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
+                       $23, $24, $25, $26, $27, $28, $29, $30, $31, $32,
+                       $33, $34, $35, $36, $37, $38, $39)
+               RETURNING id""",
+            learning.category,
+            _dump_keys(learning.trigger_keys),
+            learning.learning,
+            learning.tool_name,
+            learning.source_query,
+            learning.agent_id or "",
+            learning.user_id,
+            learning.org_id or "",
+            learning.team_id or "",
+            learning.scope,
+            learning.hit_count,
+            learning.status,
+            learning.rca_category,
+            learning.rca_prevention,
+            learning.success_after_use,
+            learning.failure_after_use,
+            # `as_columns` owns the "blank means absent" rule for every
+            # store that writes it (#709).
+            *provenance.as_columns(),
+            learning.epistemic_type,
+            _dump_keys(learning.works_when),
+            _dump_keys(learning.avoid_in),
+            learning.confidence,
+            _dump_keys(learning.evidence_run_ids),
+            _dump_keys(learning.evaluation_ids),
+            json.dumps(learning.applicability),
+            learning.reinforcement_count,
+            learning.contradiction_count,
+            learning.created_at,
+            learning.last_confirmed_at,
+            learning.stage,
+            learning.validated_by,
+            learning.validated_at,
+            learning.validated_evaluator_version,
+            _dump_keys(learning.validation_run_ids),
+            learning.validation_content_hash,
+            learning.promoted_by,
+            learning.supersedes,
+            learning.superseded_by,
+        )
+        return int(row["id"]) if row else 0
 
     async def _bump_dedup_hit(
         self,
@@ -1076,21 +1091,32 @@ class PgLearningStore:
         retires nothing and stores nothing.
         """
         require_write_authority(self._exposure_mode, "write", actor, subject=type(self).__name__)
-        async with self._pool.acquire() as conn, conn.transaction():
-            row = await conn.fetchrow(
-                "SELECT * FROM learnings WHERE id = $1 AND ($2 = '' OR org_id = $2) FOR UPDATE",
-                old_id,
-                org_id,
-            )
-            if row is None:
-                raise KeyError(f"no learning #{old_id} visible in this scope")
-            await conn.execute(
-                "UPDATE learnings SET status = 'superseded' WHERE id = $1",
-                old_id,
-            )
-        new_id = await self.store(replacement, actor=actor)
+        provenance = observed_provenance(
+            run_id=replacement.run_id,
+            node_run_id=replacement.node_run_id,
+            attempt_id=replacement.attempt_id,
+        )
         async with self._pool.acquire() as conn:
-            survivor = await conn.fetchrow("SELECT * FROM learnings WHERE id = $1", new_id)
+            # One transaction for the whole supersession (#120): retirement,
+            # replacement storage/dedup and both lineage updates commit or
+            # roll back together. Retiring the old row inside the transaction
+            # still precedes the dedup probe, so the probe (which folds into
+            # `active` rows only) cannot merge the replacement into the very
+            # row it replaces; a failure leaves the original row active.
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    "SELECT * FROM learnings WHERE id = $1 AND ($2 = '' OR org_id = $2) FOR UPDATE",
+                    old_id,
+                    org_id,
+                )
+                if row is None:
+                    raise KeyError(f"no learning #{old_id} visible in this scope")
+                await conn.execute(
+                    "UPDATE learnings SET status = 'superseded' WHERE id = $1",
+                    old_id,
+                )
+                new_id = await self._dedup_or_insert(conn, replacement, provenance)
+                survivor = await conn.fetchrow("SELECT * FROM learnings WHERE id = $1", new_id)
             if survivor is None:  # pragma: no cover - store() just returned this id
                 raise RuntimeError(f"store returned id {new_id} that cannot be read back")
             new_learning = _row_to_learning(survivor)
