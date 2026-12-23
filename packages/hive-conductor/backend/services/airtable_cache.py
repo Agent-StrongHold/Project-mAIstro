@@ -27,6 +27,12 @@ def airtable_cache_ttl_seconds() -> float:
 _FINGERPRINT_SALT = os.urandom(16)
 
 
+#: Per-process salt for the cache key derived from a token. The cache is
+#: process-local, so the derivation only has to be stable within one process;
+#: keying it means the fingerprint cannot be matched against a token offline.
+_FINGERPRINT_SALT = os.urandom(16)
+
+
 def _token_fingerprint(token: str) -> str:
     digest = hashlib.pbkdf2_hmac("sha256", token.encode("utf-8"), _FINGERPRINT_SALT, 10_000)
     return digest.hex()[:12]

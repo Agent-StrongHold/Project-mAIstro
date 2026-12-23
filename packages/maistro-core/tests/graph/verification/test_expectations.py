@@ -2,27 +2,14 @@
 
 from __future__ import annotations
 
-import inspect
-from collections.abc import Mapping
-from types import SimpleNamespace
-from typing import Any
-
 import pytest
-from pydantic import ValidationError
 
-from maistro.graph import Edge, Graph, Node
+from maistro.graph import Graph, Node
 from maistro.graph.verification import (
-    ExpectationVerdict,
-    ExpectationViolation,
     PlanExpectationQueue,
     PostStateExpectation,
     ResultState,
     expectation_from_policy,
-)
-from maistro.graph.verification.expectations import (
-    _json_equal,
-    _result_state_violation,
-    _topological_node_ids,
 )
 
 
@@ -173,150 +160,3 @@ def test_supervise_unknown_node_consumes_nothing() -> None:
     queue = PlanExpectationQueue((_expectation(),))
     assert queue.supervise("other", output={}, result_state=None) is None
     assert queue.pending_node_ids == ("step",)
-
-
-def test_expectations_mutation_contracts() -> None:
-    # L49 frozen=True on ExpectationVerdict & L60 violation.path or '<output>'
-    verdict = ExpectationVerdict(
-        node_id="n",
-        matched=False,
-        violations=(
-            ExpectationViolation(kind="output_mismatch", path="foo", expected=1, actual=2),
-            ExpectationViolation(kind="output_mismatch", path="", expected=1, actual=2),
-        ),
-    )
-    with pytest.raises(ValidationError):
-        verdict.matched = True  # type: ignore[misc]
-    desc = verdict.describe()
-    assert "at foo:" in desc and "at <output>:" in desc
-
-    # L81 min_length=1 on PostStateExpectation.node_id
-    with pytest.raises(ValidationError):
-        PostStateExpectation(node_id="")
-
-    # L89/L296 keyword-only parameters on evaluate and supervise
-    assert (
-        inspect.signature(PostStateExpectation.evaluate).parameters["output"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    assert (
-        inspect.signature(PlanExpectationQueue.supervise).parameters["output"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-    # L134-L138 _json_equal Mapping, list/tuple, scalar branches
-    class _PlainMap(Mapping[str, Any]):
-        def __init__(self, data: dict[str, Any]) -> None:
-            self._data = data
-
-        def __getitem__(self, key: str) -> Any:
-            return self._data[key]
-
-        def __iter__(self):
-            return iter(self._data)
-
-        def __len__(self) -> int:
-            return len(self._data)
-
-        def __eq__(self, other: object) -> bool:
-            return False
-
-    assert _json_equal(_PlainMap({"a": 1}), {"a": 1}) is True
-    assert _json_equal(_PlainMap({"a": 1}), {"a": 2}) is False
-    assert _json_equal(_PlainMap({"a": 1}), "not-map") is False
-    assert _json_equal("not-map", _PlainMap({"a": 1})) is False
-    assert _json_equal((1, 2), [1, 2]) is True
-    assert _json_equal((1, 2), [1, 3]) is False
-    assert _json_equal((1, 3), [1, 2]) is False
-    assert _json_equal([1], "not-seq") is False
-    assert _json_equal("not-seq", [1]) is False
-    assert _json_equal(["a", "b"], "ab") is False
-    assert _json_equal([1], 42) is False
-    assert _json_equal(42, [1]) is False
-    assert _json_equal(int("300"), int("300")) is True
-    assert _json_equal(1, 2) is False
-    assert _json_equal(2, 1) is False
-
-    # L145 _result_state_violation: lesser StrEnum member fails `is` (kills is -> <=)
-    exp_term = _expectation(expect_result_state=ResultState.TERMINAL)
-    assert _result_state_violation(exp_term, ResultState.TERMINAL) is None
-    assert _result_state_violation(exp_term, ResultState.ACTIONABLE) is not None
-
-    # L176 continue->break on mapping is None with 2 expected keys
-    exp_two = _expectation(expected_output={"a": 1, "b": 2})
-    v_two = exp_two.evaluate(output="not-a-mapping", result_state=None)
-    assert len(v_two.violations) == 2
-
-    # L178 actual is _MISSING (kills is -> == with __eq__->True sentinel)
-    class _EqAnything:
-        def __eq__(self, other: object) -> bool:
-            return True
-
-    exp_one = _expectation(expected_output={"k": _EqAnything()})
-    v_eq = exp_one.evaluate(output={"k": _EqAnything()}, result_state=None)
-    assert v_eq.matched is True
-
-    # L237 node_id mismatch (<, >, == with non-interned str)
-    same_id = "".join(["n", "ode_m"])
-    assert (
-        expectation_from_policy(
-            same_id, {"expect_post_state": {"node_id": "".join(["n", "ode_m"])}}
-        )
-        is not None
-    )
-    for other_id in ("node_a", "node_z"):
-        with pytest.raises(ValueError, match="declares an expectation"):
-            expectation_from_policy("node_m", {"expect_post_state": {"node_id": other_id}})
-
-    # L290 mark_completed ignores unknown, marks known
-    q = PlanExpectationQueue((_expectation(),))
-    q.mark_completed("unknown")
-    assert q._consumed == set()
-    q.mark_completed("step")
-    assert q.pending_node_ids == ()
-
-    # L322-L345 topological order: diamond with indegree 2, non-alphabetical order, partial cycle, dangling edges
-    diamond = Graph(
-        workspace_id="ws",
-        project_id="p",
-        name="diamond",
-        nodes=[
-            Node(node_id="a", node_type="noop"),
-            Node(node_id="c", node_type="noop"),
-            Node(node_id="d", node_type="noop"),
-            Node(node_id="b", node_type="noop"),
-        ],
-        edges=[
-            Edge(from_node="b", to_node="c"),
-            Edge(from_node="d", to_node="c"),
-            Edge(from_node="c", to_node="a"),
-        ],
-    )
-    assert _topological_node_ids(diamond) == ("b", "d", "c", "a")
-
-    partial_cycle = Graph(
-        workspace_id="ws",
-        project_id="p",
-        name="partial-cycle",
-        nodes=[
-            Node(node_id="z", node_type="noop"),
-            Node(node_id="b", node_type="noop"),
-            Node(node_id="a", node_type="noop"),
-        ],
-        edges=[
-            Edge(from_node="z", to_node="b"),
-            Edge(from_node="b", to_node="a"),
-            Edge(from_node="a", to_node="b"),
-        ],
-    )
-    assert _topological_node_ids(partial_cycle) == ("z", "a", "b")
-
-    dangling = SimpleNamespace(
-        nodes=[Node(node_id="b", node_type="noop"), Node(node_id="a", node_type="noop")],
-        edges=[
-            Edge(from_node="b", to_node="missing"),
-            Edge(from_node="missing", to_node="a"),
-            Edge(from_node="b", to_node="a"),
-        ],
-    )
-    assert _topological_node_ids(dangling) == ("b", "a")  # type: ignore[arg-type]

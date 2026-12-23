@@ -75,21 +75,6 @@ def stub_llm_allowed() -> bool:
         return False
 
 
-def refuse_ungoverned_llm(_on_response: OnResponseHook | None = None) -> Any:
-    """Preserve the unconfigured-gateway refusal and explicit stub opt-in without opening raw egress."""
-    if not llm_gateway_configured():
-        if not stub_llm_allowed():
-            logger.error("llm_not_configured_refusing_stub")
-            raise StubLLMNotAllowedError(STUB_LLM_REFUSAL)
-
-        async def _stub_llm(messages: list[dict], **kwargs: Any) -> str:
-            logger.warning("llm_stub_response_emitted (ALLOW_STUB_LLM opt-in is on)")
-            return json.dumps({"response": "stub: no LLM configured", "done": True, "stub": True})
-
-        return _stub_llm
-    raise RuntimeError("governed model authority unavailable for DAG node")
-
-
 _NODE_SCRIPT = """
 import json, os, sys
 import httpx
@@ -600,15 +585,7 @@ async def _run_llm_node(
                 model=model,
             )
         else:
-            builder = (
-                llm_builder
-                if llm_builder is not None
-                else (
-                    _build_llm_call
-                    if _build_llm_call is not _RAW_LLM_BUILDER
-                    else refuse_ungoverned_llm
-                )
-            )
+            builder = llm_builder or _build_llm_call
             response = await builder(on_response)(
                 [
                     {"role": "system", "content": system},
@@ -728,9 +705,6 @@ def _build_llm_call(on_response: OnResponseHook | None = None):
             return content or ""
 
     return _httpx_llm
-
-
-_RAW_LLM_BUILDER = _build_llm_call
 
 
 class _LegacyInputs(BaseModel):

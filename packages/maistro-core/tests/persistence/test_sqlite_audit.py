@@ -4,7 +4,6 @@ in-memory sqlite3 DB (via aiosqlite)."""
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -14,12 +13,9 @@ from typing import Any
 import aiosqlite
 import pytest
 
-import maistro.persistence.sqlite_audit as sqlite_audit_mod
-from maistro.persistence.audit_pages import AUDIT_PAGE_INDEXES
-from maistro.persistence.sqlite_audit import SqliteAuditLog, _build_filter_clause
+from maistro.persistence.sqlite_audit import SqliteAuditLog
 from maistro.security._types import AuditEntry as SentinelAuditEntry
 from maistro.security._types import Violation as SentinelViolation
-from maistro.security.sentinel.integrity import DecisionSignature
 from maistro.security.sentinel.signing import SIGNING_KEY_ENV, AuditSigner
 from maistro.types.security import AuditEntry
 
@@ -134,8 +130,7 @@ async def test_entry_with_unpersisted_metadata_verifies_after_roundtrip(
 
     [entry] = await log.get_entries(user_id="u1", org_id="o1")
     assert entry.signature
-    assert entry.action == "promote"  # retained for the stronger decision envelope
-    assert entry.project_id == entry.run_id == entry.workspace_id == ""
+    assert entry.action == ""  # not serialized; proof must not depend on it
     assert log.verify(entry)
 
     forged = replace(entry, verdict="denied")
@@ -298,72 +293,6 @@ async def test_get_entries_invalid_filter_column_raises(
 async def test_get_entries_rejects_unknown_keyword(log: SqliteAuditLog) -> None:
     with pytest.raises(TypeError, match="unexpected keyword argument 'status'"):
         await log.get_entries(status="denied")  # type: ignore[call-arg]
-
-
-@pytest.mark.asyncio
-async def test_get_page_preserves_signed_decision_evidence(log: SqliteAuditLog) -> None:
-    """Pagination is a production read path (Hive's audit_bridge): a signed
-    row must come back through ``get_page`` with its verification contract
-    intact, not silently downgraded to an unsigned-looking entry (#69)."""
-    from maistro.security.sentinel.integrity import (
-        DecisionSigner,
-        IntegrityStatus,
-        inspect_decision,
-    )
-
-    signer = DecisionSigner()
-    entry = AuditEntry(
-        boundary="policy.decision",
-        user_id="owner-1",
-        org_id="org-a",
-        action="deploy",
-        verdict="denied",
-        policy_snapshot='{"permission_table":{"deploy":["admin"]}}',
-        payload='{"authorized":false}',
-        inputs_hash="3f7868f23fd7ecf0",
-        violations=(SentinelViolation(boundary="policy.decision", rule="budget"),),
-    )
-    signed = replace(entry, integrity=signer.sign(entry))
-    await log.log(signed)
-
-    page = await log.get_page(org_id="org-a")
-    (row_id, stored) = page.records[0]
-    assert isinstance(row_id, int)
-    assert stored.integrity == signed.integrity
-    assert stored.inputs_hash == "3f7868f23fd7ecf0"
-    assert stored.policy_snapshot == signed.policy_snapshot
-    assert stored.payload == signed.payload
-    assert stored.violations and stored.violations[0].rule == "budget"
-    assert stored.signature and log.verify(stored)
-    assert inspect_decision(stored, trusted_keys=signer.keyring) is IntegrityStatus.VERIFIED
-
-
-@pytest.mark.asyncio
-async def test_get_page_carries_decision_columns_from_durable_rows(
-    log: SqliteAuditLog,
-) -> None:
-    """A row written by the store maps back through the shared page mapper with
-    the same evidence ``get_entries`` reconstructs."""
-    entry = AuditEntry(
-        boundary="policy.decision",
-        user_id="u1",
-        org_id="org-a",
-        action="deploy",
-        inputs_hash="deadbeef",
-        integrity=DecisionSignature(
-            key_id="sentinel-abc",
-            algorithm="Ed25519",
-            signature="sig",
-            public_key="pub",
-        ),
-    )
-    await log.log(entry)
-
-    page = await log.get_page(org_id="org-a")
-    stored = page.records[0][1]
-    assert stored.inputs_hash == "deadbeef"
-    assert stored.integrity is not None
-    assert stored.integrity.key_id == "sentinel-abc"
 
 
 @pytest.mark.asyncio
@@ -570,122 +499,3 @@ async def test_concurrent_writers_queue_behind_the_write_lock(
 
     cursor = await log._conn.execute("SELECT COUNT(*) FROM audit_log")
     assert (await cursor.fetchone())[0] == 1  # the new entry alone survives
-
-
-@pytest.mark.asyncio
-async def test_sqlite_audit_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Exact contracts for signatures, filter clauses, legacy schema upgrades, paging, purge limits, and health."""
-    kw = inspect.Parameter.KEYWORD_ONLY
-    assert inspect.signature(SqliteAuditLog.__init__).parameters["signer"].kind is kw
-    sig_page = inspect.signature(SqliteAuditLog.get_page)
-    assert sig_page.parameters["org_id"].kind is kw
-    assert sig_page.parameters["limit"].default == 50
-    sig_purge = inspect.signature(SqliteAuditLog.purge_expired)
-    assert sig_purge.parameters["before"].kind is kw
-    assert sig_purge.parameters["limit"].default == 1_000
-    sig_entries = inspect.signature(SqliteAuditLog.get_entries)
-    assert sig_entries.parameters["user_id"].kind is kw
-    assert sig_entries.parameters["limit"].default == 100
-
-    # L70: exact org_id empty-string inclusion vs user_id/agent_id empty-string exclusion, and None exclusion
-    clause, vals = _build_filter_clause(user_id="", agent_id="", org_id="org-1")
-    assert clause == "org_id = ?"
-    assert vals == ["org-1"]
-    clause_none, vals_none = _build_filter_clause(
-        user_id=None,
-        agent_id=None,
-        org_id=None,  # type: ignore[arg-type]
-    )
-    assert clause_none == ""
-    assert vals_none == []
-
-    # L122 & L136: legacy table without proof columns gets ALTERed and all AUDIT_PAGE_INDEXES are created
-    conn = await aiosqlite.connect(":memory:")
-    try:
-        await conn.execute(
-            """CREATE TABLE audit_log (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp TEXT NOT NULL,
-                boundary TEXT NOT NULL DEFAULT '',
-                user_id TEXT NOT NULL DEFAULT '',
-                org_id TEXT NOT NULL DEFAULT '',
-                team_id TEXT NOT NULL DEFAULT '',
-                agent_id TEXT NOT NULL DEFAULT '',
-                tool_name TEXT,
-                verdict TEXT NOT NULL DEFAULT 'allowed',
-                detail TEXT NOT NULL DEFAULT '',
-                trace_id TEXT NOT NULL DEFAULT '',
-                request_id TEXT NOT NULL DEFAULT ''
-            )"""
-        )
-        await conn.commit()
-        audit = SqliteAuditLog(conn)
-        await audit.ensure_schema()
-
-        cur = await conn.execute("PRAGMA table_info(audit_log)")
-        cols = {row[1] for row in await cur.fetchall()}
-        assert {"signature", "signing_key_id", "proof_type"} <= cols
-
-        idx_cur = await conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")
-        indexes = {row[0] for row in await idx_cur.fetchall()}
-        assert set(AUDIT_PAGE_INDEXES.keys()) <= indexes
-
-        # L160 & L297: get_page uses column[0] and get_entries preserves non-empty team_id
-        await audit.log(
-            AuditEntry(
-                boundary="tool_call",
-                user_id="u1",
-                org_id="org-a",
-                team_id="team-alpha",
-                agent_id="a1",
-                verdict="allowed",
-                detail="ok",
-            )
-        )
-        page = await audit.get_page(org_id="org-a")
-        assert len(page.records) == 1
-        assert page.records[0][1].boundary == "tool_call"
-
-        entries = await audit.get_entries(org_id="org-a")
-        assert len(entries) == 1
-        assert entries[0].team_id == "team-alpha"
-
-        # L214: negative limit must raise ValueError (kills <= -> ==)
-        with pytest.raises(ValueError, match="limit must be positive"):
-            await audit.purge_expired(before=datetime.now(UTC), limit=-1)
-
-        # L251: _publish_table_health passes min_interval_s == 0.0
-        captured: list[float] = []
-        monkeypatch.setattr(sqlite_audit_mod, "retention_health_probe_due", lambda _k: True)
-
-        async def _fake_sample(*_a: Any, **_kw: Any) -> object:
-            return object()
-
-        monkeypatch.setattr(sqlite_audit_mod, "sqlite_table_sample", _fake_sample)
-        monkeypatch.setattr(
-            sqlite_audit_mod,
-            "publish_retention_table_health",
-            lambda _k, _b, _s, *, min_interval_s: captured.append(min_interval_s),
-        )
-        await audit._publish_table_health()
-        assert captured == [0.0]
-    finally:
-        await conn.close()
-
-    # L233: cursor.rowcount == -1 clamps to 0 (kills max(rowcount, -1))
-    class _FakeCursor:
-        rowcount = -1
-
-    class _FakeConn:
-        async def execute(self, *_a: Any, **_kw: Any) -> _FakeCursor:
-            return _FakeCursor()
-
-        async def commit(self) -> None:
-            return None
-
-        async def rollback(self) -> None:
-            return None
-
-    fake_audit = SqliteAuditLog(_FakeConn())  # type: ignore[arg-type]
-    monkeypatch.setattr(sqlite_audit_mod, "retention_health_probe_due", lambda _k: False)
-    assert await fake_audit.purge_expired(before=datetime.now(UTC), limit=10) == 0

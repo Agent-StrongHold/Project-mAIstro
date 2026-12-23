@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { apiDelete, apiGet, apiPost, apiPut } from "../lib/api";
 import { AuthorizationNotice } from "../components/Authorization";
 import { LlmProviders } from "../components/LlmProviders";
-import { useAuthorizedAction } from "../components/Elevation";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { PageHeader, SecretField } from "../components/shared";
 
@@ -51,7 +50,6 @@ export default function Credentials() {
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const authorizedAction = useAuthorizedAction();
   const authorization = useAuthorization();
   const credentialPermission = authorization.surfacePermission("credentials") ?? "credentials.write";
 

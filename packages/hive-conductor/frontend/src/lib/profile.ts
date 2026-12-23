@@ -10,7 +10,6 @@ import { apiGet } from "./api";
 
 export type ProfilePayload = {
   preferences?: Record<string, unknown>;
-  durable?: boolean;
 };
 
 export type ProfileUser = {

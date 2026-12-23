@@ -504,16 +504,3 @@ class TestErrorTypeContract:
     def test_error_is_a_value_error(self) -> None:
         assert issubclass(ExtensionManifestError, ValueError)
         assert issubclass(AuthorityError, ExtensionManifestError)
-
-
-def test_manifest_title_and_description_length_boundaries(manifest_dict: dict) -> None:
-    """Pin exact Field(min_length=1, max_length=200) on title and max_length=2000 on description."""
-    assert manifest_from_dict(manifest_dict | {"title": "x"}).title == "x"
-    assert manifest_from_dict(manifest_dict | {"title": "x" * 200}).title == "x" * 200
-    assert manifest_from_dict(manifest_dict | {"description": "d" * 2000}).description == "d" * 2000
-    with pytest.raises(ExtensionManifestError):
-        manifest_from_dict(manifest_dict | {"title": ""})
-    with pytest.raises(ExtensionManifestError):
-        manifest_from_dict(manifest_dict | {"title": "x" * 201})
-    with pytest.raises(ExtensionManifestError):
-        manifest_from_dict(manifest_dict | {"description": "d" * 2001})

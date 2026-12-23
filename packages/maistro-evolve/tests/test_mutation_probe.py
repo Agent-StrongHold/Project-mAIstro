@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from maistro_evolve import mutation_probe as mp_mod
 from maistro_evolve.mutation_probe import (
     MutationProbe,
     MutationRunner,

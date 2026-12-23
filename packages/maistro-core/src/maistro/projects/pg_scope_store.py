@@ -87,34 +87,6 @@ class PgProjectScopeStore:
             raise ProjectScopeDenied("Project not found")
         await require_project_administer(project, workspace_store, principal_id)
 
-    async def _require_project_administer_on(
-        self, conn: Any, project: Project, principal_id: str | None
-    ) -> None:
-        """Re-decide ADMINISTER for a Project write on the writing connection.
-
-        The pre-write `_authorize_administer` is a fast refusal, not the
-        decision: an administer grant revoked between it and the write's lock
-        still let the write through, because the check had answered about a
-        roster that had already changed (#1150). Re-asking on the connection
-        that holds the lock — through `require_project_administer_on`, so the
-        rule is still the one `WorkspaceAuthorizer` applies — serialises the
-        read that decides with the revocation it races. ``None`` stays the
-        internal/system shape.
-        """
-        if principal_id is None:
-            return
-        from maistro.workspaces.store_boundary import (
-            is_blank_principal,
-            require_project_administer_on,
-        )
-
-        workspace_store = self._workspace_store
-        if workspace_store is None:
-            raise ProjectScopeDenied("Project not found")
-        if is_blank_principal(principal_id):
-            raise ProjectScopeDenied("Project not found")
-        await require_project_administer_on(project, workspace_store, conn, principal_id)
-
     async def _resolve_for_authorization(
         self, project_id: str, principal_id: str | None
     ) -> Project:
@@ -232,27 +204,9 @@ class PgProjectScopeStore:
         let two concurrent callers both find no root and both try to create
         one — the loser gets a unique violation rather than the root that now
         exists.
-
-        The Workspace itself is verified on this connection first, under its
-        own row lock (#37): `SELECT ... FOR UPDATE` is the serialization point
-        `PgWorkspaceStore.delete` also takes, so a delete and an admission
-        order against each other instead of racing — an admission either
-        commits while the Workspace row still exists (the delete then purges
-        the root with everything else) or finds the row gone and refuses
-        before the insert, leaving zero rows. The `canonical_projects` →
-        `canonical_workspaces` foreign key backs the same fence for any
-        write that bypasses this method.
         """
         if not workspace_id.strip():
             raise ValueError("workspace_id must be a non-empty string")
-        from maistro.workspaces.model import WorkspaceNotFound
-
-        exists = await conn.fetchval(
-            "SELECT 1 FROM canonical_workspaces WHERE workspace_id = $1 FOR UPDATE",
-            workspace_id,
-        )
-        if exists is None:
-            raise WorkspaceNotFound(workspace_id)
         root = Project(
             workspace_id=workspace_id,
             name="Root",
@@ -399,17 +353,11 @@ class PgProjectScopeStore:
         # Locking the whole Workspace serialises moves rather than trying to
         # lock the particular rows a lineage walk will visit, which is not
         # knowable before the walk.
-        #
-        # Authority is re-decided under that same lock, on the writing
-        # connection: the pre-lock `_authorize_administer` is only the fast
-        # refusal, and a grant revoked between it and the lock still let the
-        # move complete (#1150's acting-principal write race, closed for #38).
         async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute(
                 "SELECT project_id FROM canonical_projects WHERE workspace_id = $1 FOR UPDATE",
                 project.workspace_id,
             )
-            await self._require_project_administer_on(conn, project, principal_id)
             ancestor_ids = {
                 item.project_id for item in await self._lineage(parent_project_id, conn=conn)
             }
@@ -420,41 +368,6 @@ class PgProjectScopeStore:
                     "parent_project_id": parent_project_id,
                     "updated_at": datetime.now(UTC),
                 }
-            )
-            await self._update_project(updated, conn=conn)
-        return updated
-
-    async def rename_project(
-        self,
-        project_id: str,
-        *,
-        name: str,
-        principal_id: str | None = None,
-    ) -> Project:
-        """Rename a non-root Project and persist the renamed payload.
-
-        Authorization is checked on the pre-transaction read (a rename cannot
-        change what ADMINISTER keys on), but the row is then locked and
-        re-read so the payload written is the one that committed last: a
-        concurrent move or defaults update can commit between authorization
-        and the write, and persisting a payload built from the earlier
-        snapshot would silently revert it (#2553).
-        """
-
-        project = await self._authorize_administer(project_id, principal_id)
-        if project.is_root:
-            raise ProjectIntegrityError("Root Project cannot be renamed")
-        async with self._pool.acquire() as conn, conn.transaction():
-            current = await self._payload(
-                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
-                project_id,
-                conn=conn,
-            )
-            if current is None:
-                raise ProjectNotFound(project_id)
-            updated = model_of(Project, current).model_copy(
-                deep=True,
-                update={"name": name, "updated_at": datetime.now(UTC)},
             )
             await self._update_project(updated, conn=conn)
         return updated

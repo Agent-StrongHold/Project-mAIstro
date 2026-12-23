@@ -20,12 +20,7 @@ contracts:
   - behavioral
 tests:
   - packages/maistro-core/tests/auth/test_oauth.py
-  - packages/maistro-core/tests/auth/test_entra.py
-  - packages/maistro-core/tests/auth/test_google.py
   - packages/hive-conductor/backend/tests/test_oauth_product_wiring.py
-  - packages/hive-conductor/backend/tests/test_entra_oauth_wiring.py
-  - packages/hive-conductor/backend/tests/test_entra_product_wiring.py
-  - packages/hive-conductor/backend/tests/test_google_external_principal.py
 layer: Identity
 owners:
   - '@BlakeMatthews-dev'
@@ -87,16 +82,6 @@ Phased PRs to `integration`, TDD throughout. Negative tests (no token on bad inp
 - `AuthMiddleware` remains unchanged for protected-route session handling
   (OAuth output is a normal session); only the exact start/callback public-route
   decision is added.
-- Explicit progressive conversion (M7/B1 #2714, added later): an unlinked but
-  verified callback may hold the identity server-side and answer with an opaque,
-  single-use, TTL-bound ticket (body + `__Host-` HttpOnly cookie) instead of the
-  subject. `POST /v1/auth/oauth/{provider}/convert` is public on that one method
-  for configured providers only; it requires the ticket in both places, reads the
-  identity back server-side, and is admitted by the durable registration policy
-  (#313) exactly as `/v1/auth/register` — a closed hive offers nothing. The
-  account is `role="user"` with empty permissions, the identity is linked to it,
-  and it receives one isolated personal default Workspace; declining leaves the
-  refusal in place and creates nothing.
 - Tests (TestClient): full start→callback→authenticated-request happy path with a stubbed provider; stubbed provider error → 401, no session.
 
 ### Phase 4 — audit + observability

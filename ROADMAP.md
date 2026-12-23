@@ -60,7 +60,7 @@ Every roadmap and backlog item is tagged by the part of the product it belongs t
 
 ## v1.0 release contract (ratified 2026-10-01)
 
-Ship **maistro-engine v1.0.0** as a stable library **and** a **Workspaces** product (`packages/hive-conductor`) that **deletes** legacy Conductor routes — not a rebrand. Item detail: [`BACKLOG.md`](BACKLOG.md) `[conductor-402]`–`[conductor-413]`, `[engine-112]`–`[engine-115]`. Cutover seam contracts: [`docs/architecture/WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md). **Page-shape authority** (Projects-first tabs, Home scope, modules/widgets): [`docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md). Per-feature Workspace-UI/API/CLI availability and owned gaps: [`docs/architecture/FEATURE-PARITY-MATRIX.md`](docs/architecture/FEATURE-PARITY-MATRIX.md) (#1874) — no parity or gap-completion claim counts without its executable evidence.
+Ship **maistro-engine v1.0.0** as a stable library **and** a **Workspaces** product (`packages/hive-conductor`) that **deletes** legacy Conductor routes — not a rebrand. Item detail: [`BACKLOG.md`](BACKLOG.md) `[conductor-402]`–`[conductor-413]`, `[engine-112]`–`[engine-115]`. Cutover mechanics: [`docs/architecture/WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Per-feature Workspace-UI/API/CLI availability and owned gaps: [`docs/architecture/FEATURE-PARITY-MATRIX.md`](docs/architecture/FEATURE-PARITY-MATRIX.md) (#1874) — no parity or gap-completion claim counts without its executable evidence.
 
 ### Release blockers
 
@@ -145,7 +145,7 @@ Each variant has its own v1.0 acceptance gate; item detail lives in [`BACKLOG.md
 
 #### Workspaces product v1.0 — replaces legacy Conductor page tree
 
-Dominant constraint: ease of self-hosting with an honest product surface. Ships as `packages/hive-conductor`. Phase 0 contract + M1 convergence gate UI work per [`WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md); shell composition per [`PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md).
+Dominant constraint: ease of self-hosting with an honest product surface. Ships as `packages/hive-conductor`. Phase 0 contract + M1 convergence gate all UI work per [`WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md).
 
 | Item | Status | Detail |
 |---|---|---|

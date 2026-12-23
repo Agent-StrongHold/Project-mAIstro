@@ -51,14 +51,8 @@ class WorkspaceStore(Protocol):
         workspace_id: str | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
-        initial_memberships: Mapping[str, WorkspaceRole] | None = None,
     ) -> Workspace:
-        """Atomically create identity, initial roster and Root.
-
-        Explicit identity/timestamps and an initial roster support convergence
-        imports. The creator must remain an owner. No roster write may follow
-        create's commit: a concurrent canonical revocation must win.
-        """
+        """Create a Workspace, preserving identity/timestamps only for convergence imports."""
         ...
 
     async def get(
@@ -159,7 +153,6 @@ class InMemoryWorkspaceStore:
         workspace_id: str | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
-        initial_memberships: Mapping[str, WorkspaceRole] | None = None,
     ) -> Workspace:
         """Create canonical identity, optionally retaining convergence metadata.
 
@@ -176,11 +169,14 @@ class InMemoryWorkspaceStore:
         if updated_at is not None:
             workspace_kwargs["updated_at"] = updated_at
         workspace = Workspace(**workspace_kwargs)
-        if workspace.workspace_id in self._deleted_workspace_ids:
-            raise WorkspaceDeleted(workspace.workspace_id)
         if workspace.workspace_id in self._workspaces:
             raise ValueError(f"Workspace {workspace.workspace_id!r} already exists")
-        memberships = creation_memberships(workspace, creator_user_id, initial_memberships)
+        owner = WorkspaceMembership(
+            workspace_id=workspace.workspace_id,
+            user_id=creator_user_id,
+            role=WorkspaceRole.OWNER,
+            added_at=workspace.created_at,
+        )
         self._workspaces[workspace.workspace_id] = workspace
         for member in memberships:
             self._memberships[(workspace.workspace_id, member.user_id)] = member
@@ -188,8 +184,7 @@ class InMemoryWorkspaceStore:
             await self.project_store.create_root(workspace.workspace_id)
         except BaseException:
             del self._workspaces[workspace.workspace_id]
-            for member in memberships:
-                del self._memberships[(workspace.workspace_id, member.user_id)]
+            del self._memberships[(workspace.workspace_id, creator_user_id)]
             # A failing scope backend may have persisted the Root before
             # reporting the failure; remove it so the operation is atomic in
             # the reference store as well as in the durable transactions.
@@ -266,10 +261,6 @@ class InMemoryWorkspaceStore:
             if persona is not None and self.persona_store is not None:
                 await self.persona_store.create(persona)
             raise
-        # Only a delete that fully committed tombstones the id. The
-        # compensation path above restores everything on a failed half, so
-        # recording there would bar an id whose Workspace still exists.
-        self._deleted_workspace_ids.add(workspace_id)
 
     async def _delete_workspace_row(
         self, workspace_id: str

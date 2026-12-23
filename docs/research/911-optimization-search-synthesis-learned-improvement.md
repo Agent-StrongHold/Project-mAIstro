@@ -134,36 +134,10 @@ substrate, not an M8-L result; ADR-088 marks `maistro-evolve` experimental
 with no stability contract. This change adds no product code, no flag, and no
 optimizer.
 
-## Family dispositions
-
-Every candidate family A–H above carries exactly one terminal disposition.
-No family has a run experiment, so none graduates, none is rejected, and none
-is INCUBATE (INCUBATE would imply a kept prototype, and no prototype is
-kept); the governed improvement substrate is real, so each family is
-dispositioned WATCH with the next required evidence named.
-
-| Family (leaf of #911) | Seam it must ride | Disposition |
-|---|---|---|
-| A. Evolutionary Graph/prompt search | `maistro-evolve` genomes under the frozen `FitnessTermWeights` objective; `promote_audited` for anything promoted | **WATCH** — genome evolution ships (experimental per ADR-088); evolving graph templates or prompts directly has no implementation; whether search beats manual iteration at equal evaluation budget without tripping the archive retention gate is unmeasured |
-| B. Bayesian / black-box optimization | evolve's fitness evaluation loop as the candidate seam | **WATCH** — no optuna/skopt/botorch dependency exists in any package; the sample-efficiency motivation over naive mutation loops is recorded but unmeasured |
-| C. Program/prompt synthesis | RSI fixer loops under the containment surface (`maistro_rsi.sensitive_paths`); `CandidateChange` for prompts | **WATCH** — LLM fixer loops ship; systematic synthesis does not exist; the risk that synthesized prompts game their own proxy judges is unquantified |
-| D. RL / preference optimization from Run outcomes | RLPHD (`maistro.security.sentinel.rlphd.RlphdModel`) + canonical Run outcomes, under the self-approval fence | **WATCH** — RLPHD is deliberately a predictor feeding `PromotionApproval` (ADR-100126-a9c4), not an optimizer, and its uncertainty band is simulation-only; whether preference optimization from Run outcomes helps without crossing the self-approval fence is unmeasured |
-| E. Multi-objective optimization (quality/cost/latency) | scalarized objective + `CostAwareRouter`/`maistro.router` selection | **WATCH** — multi-factor selection ships and no Pareto-front machinery exists; whether Pareto-based selection dominates the scalarized weights at equal budget is unmeasured |
-| F. Search over tool/delegation policies | `maistro.policy` engine/gate/rules + router filter→score→rank + skills catalog | **WATCH** — the policy surfaces are concrete but nothing searches over them; gaming susceptibility (a policy optimized against a proxy benchmark routing around evaluation) is the headline risk and is unmeasured |
-| G. Archive / novelty methods | `maistro_evolve.archive` + historical-retention gate + `diversity.py` bonus | **WATCH** — the DGM-style archive ships with pessimistic missing-evidence credit (0.0 per #853); novelty/complementarity objectives beyond the diversity bonus are unexplored |
-| H. Transfer of improvements across task families | learnings cross-org embedding retrieval + gauntlet promotion | **WATCH** — cross-org retrieval ships; nothing transfers an optimized genome or prompt across task families; generalization beyond the optimization set is the deciding metric and is unmeasured |
-
-WATCH, not REJECT: the promotion fences and improvement substrate are real
-and tested, so a family can be evidenced without new product scaffolding.
-WATCH, not INCUBATE: no prototype is kept and nothing outperformed anything
-yet. The likely first leaves are A and G, because their instrumentation
-(genome objective, archive gate) already ships and only the measurement is
-missing.
-
 ## Disposition
 
-WATCH at epic level, with every candidate family A–H carrying its own
-documented WATCH disposition in the table above. Any GRADUATE result routes
-production adoption to the M4 governed-improvement owners through
-`maistro.governance.promotion` (ADR-100126-a9c4) — it can never authorize
-its own activation.
+WATCH at epic level. Leaves for families A–H end individually in GRADUATE /
+INCUBATE / REJECT / WATCH; any GRADUATE result routes production adoption to
+the M4 governed-improvement owners through `maistro.governance.promotion`
+(ADR-100126-a9c4) — it can never authorize its own activation. The epic is
+done when every leaf carries a documented disposition.

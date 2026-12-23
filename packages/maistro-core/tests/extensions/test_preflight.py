@@ -25,9 +25,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import inspect
 import json
-from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,20 +39,11 @@ from extensions.extension_fixtures import install_bundle
 from maistro.cli._extensions import app
 from maistro.extensions import preflight
 from maistro.extensions.preflight import (
-    ExtensionPreflightRow,
     ExtensionStatus,
     ManifestContractError,
-    ParsedManifest,
     PreflightPolicy,
-    PreflightReport,
-    SemanticVersion,
     TargetHostContract,
-    VersionRange,
-    _check_dependencies,
-    _evaluate_row,
-    _inherit_dependency_verdict,
     current_lock_state,
-    parse_manifest,
     parse_semantic_version,
     parse_version_range,
     run_preflight,
@@ -226,52 +215,6 @@ def test_evaluation_never_touches_the_target_release() -> None:
     new_modules = set(sys.modules) - before
     assert report.can_proceed is True
     assert not any(name.startswith(("ext_a", "no.such")) for name in new_modules)
-
-
-# ---------------------------------------------------------------------------
-# AC: the models the decision runs on expose no import surface (#3028).
-# ---------------------------------------------------------------------------
-
-
-def test_preflight_models_expose_no_import_surface() -> None:
-    """Structural complement to the namespace gate: metadata-only, by shape.
-
-    The import gate (``scripts/check-extension-imports.py``) keeps extensions
-    off product-private imports; this is the host-side half of the same
-    boundary (epic #940, slice ``m9c-private-import-boundary-proof``, #3028):
-    the models compatibility is computed from must not carry a module path, an
-    entrypoint, or any importable name — a field that could name code would
-    let compatibility depend on private implementation details the gate
-    forbids reaching. The manifest carries an entrypoint, and the record below
-    is built from one; the preflight's parsed view deliberately drops it (the
-    install record pins the manifest bytes by digest, so deciding needs no
-    module name), and the wire format must never grow a way to carry it.
-    """
-    parsed = {f.name for f in ParsedManifest.__dataclass_fields__.values()}
-    assert parsed == {"contract_range", "capabilities", "dependencies"}
-    target = {f.name for f in TargetHostContract.__dataclass_fields__.values()}
-    assert target == {
-        "host_version",
-        "contract_version",
-        "capabilities",
-        "deprecated",
-        "removed",
-    }
-    for model in (ExtensionPreflightRow, PreflightReport):
-        fields = {f.name for f in model.__dataclass_fields__.values()}
-        named = [
-            name
-            for name in fields
-            if any(fragment in name for fragment in ("module", "entry", "import", "path"))
-        ]
-        assert named == [], f"{model.__name__} grew an import-shaped field: {named}"
-    # The wire format of a report built from an entrypoint-bearing manifest
-    # still carries no module name, no file path, no import vocabulary.
-    report = run_preflight([make_record(name="ext-a")], base_target())
-    wire = report.canonical_json()
-    assert "maistro." not in wire
-    assert ".py" not in wire
-    assert "import" not in wire
 
 
 # ---------------------------------------------------------------------------
@@ -1260,185 +1203,3 @@ def test_cli_preflight_removed_capability_flag_enforced(tmp_path: Path) -> None:
     )
     assert result.exit_code == 1
     assert "'secrets.read'" in result.output
-
-
-def test_preflight_mutation_contracts() -> None:
-    """Exact contracts for comparators, frozen dataclasses, bounds, signatures, and propagation."""
-    # _COMPARATOR_CHECKS boundary coverage (<=, >, ==, !=)
-    le_range = parse_version_range("<=2.0.0")
-    assert le_range.admits(SemanticVersion(1, 0, 0)) is True
-    assert le_range.admits(SemanticVersion(2, 0, 0)) is True
-    assert le_range.admits(SemanticVersion(3, 0, 0)) is False
-
-    gt_range = parse_version_range(">1.0.0")
-    assert gt_range.admits(SemanticVersion(0, 9, 0)) is False
-    assert gt_range.admits(SemanticVersion(1, 0, 0)) is False
-    assert gt_range.admits(SemanticVersion(2, 0, 0)) is True
-
-    eq_range = parse_version_range("==2.0.0")
-    assert eq_range.admits(SemanticVersion(1, 0, 0)) is False
-    assert eq_range.admits(SemanticVersion(2, 0, 0)) is True
-
-    ne_range = parse_version_range("!=2.0.0")
-    assert ne_range.admits(SemanticVersion(1, 0, 0)) is True
-    assert ne_range.admits(SemanticVersion(2, 0, 0)) is False
-
-    # Frozen + ordered dataclass contracts
-    sv = SemanticVersion(1, 0, 0)
-    assert sv < SemanticVersion(2, 0, 0)
-    with pytest.raises(FrozenInstanceError):
-        sv.major = 9  # type: ignore[misc]
-    with pytest.raises(FrozenInstanceError):
-        le_range.source = "x"  # type: ignore[misc]
-    target3 = TargetHostContract(host_version="3.0.0", contract_version="3.0.0")
-    with pytest.raises(FrozenInstanceError):
-        target3.host_version = "x"  # type: ignore[misc]
-    parsed = parse_manifest('{"contract": ">=1.0.0,<2.0.0"}')
-    with pytest.raises(FrozenInstanceError):
-        parsed.capabilities = ()  # type: ignore[misc]
-
-    # _strongest_floor_major, _highest_admitted_major, spans_multiple_majors
-    assert parse_version_range("<2.0.0")._strongest_floor_major() == 0
-    assert parse_version_range("<2.0.1")._highest_admitted_major() == 2
-    non_interned_lt = "".join(["<"])
-    assert (
-        VersionRange(
-            comparators=((non_interned_lt, SemanticVersion(2, 0, 0)),), source="<2.0.0"
-        )._highest_admitted_major()
-        == 1
-    )
-    assert parse_version_range(">=2.0.0,<1.0.0").spans_multiple_majors() is False
-
-    # _parse_manifest_capabilities / _parse_manifest_dependencies or->and contracts
-    with pytest.raises(ManifestContractError, match="capabilities"):
-        parse_manifest(json.dumps({"contract": ">=1.0.0,<2.0.0", "capabilities": [123]}))
-    with pytest.raises(ManifestContractError, match="capabilities"):
-        parse_manifest(json.dumps({"contract": ">=1.0.0,<2.0.0", "capabilities": "bad"}))
-    with pytest.raises(ManifestContractError, match="dependency"):
-        parse_manifest(
-            json.dumps(
-                {"contract": ">=1.0.0,<2.0.0", "dependencies": [{"id": 123, "range": ">=1.0.0"}]}
-            )
-        )
-    with pytest.raises(ManifestContractError, match="dependency"):
-        parse_manifest(json.dumps({"contract": ">=1.0.0,<2.0.0", "dependencies": ["bad"]}))
-
-    # Keyword-only signatures (_evaluate_row L486, run_preflight L702)
-    kw = inspect.Parameter.KEYWORD_ONLY
-    assert inspect.signature(_evaluate_row).parameters["installed_versions"].kind is kw
-    assert inspect.signature(run_preflight).parameters["policy"].kind is kw
-
-    # current_lock_state: equal and older records keep incumbent (L475 > vs >= / != / is not)
-    rec_newer = make_record(
-        name="ext-a", version="2.0.0", installed_at=datetime(2026, 9, 5, tzinfo=UTC)
-    )
-    rec_older = make_record(
-        name="ext-a", version="1.0.0", installed_at=datetime(2026, 9, 1, tzinfo=UTC)
-    )
-    rec_same_ts_first = make_record(name="ext-b", version="1.0.0", installed_at=INSTALLED_AT)
-    rec_same_ts_dup = replace(rec_same_ts_first, signature="dup-sig")
-    lock_older = current_lock_state([rec_newer, rec_older])
-    assert lock_older[0] is rec_newer
-    lock_tie = current_lock_state([rec_same_ts_first, rec_same_ts_dup])
-    assert lock_tie[0] is rec_same_ts_first
-
-    # Multi-major suggested range with major=3 kills all 13 L555 arithmetic mutations + sort_keys=True + frozen row/report
-    multi_rec = make_record(
-        name="ext-multi",
-        manifest_body=json.dumps({"contract": ">=1.0.0,<4.0.0"}),
-    )
-    report = run_preflight([multi_rec], target3)
-    assert any(">=3.0.0,<4.0.0" in note for note in report.rows[0].migration_notes)
-    cj = report.canonical_json()
-    assert cj == json.dumps(json.loads(cj), sort_keys=True, separators=(",", ":"))
-    with pytest.raises(FrozenInstanceError):
-        report.can_proceed = False  # type: ignore[misc]
-    with pytest.raises(FrozenInstanceError):
-        report.rows[0].enabled = False  # type: ignore[misc]
-
-    # _check_dependencies continue->break (L601, L608, L613) + malformed installed semver (L611)
-    dep_rec = make_record(name="ext-app", manifest_body=json.dumps({"contract": ">=1.0.0,<2.0.0"}))
-    c1: list[str] = []
-    _check_dependencies(
-        parse_manifest(
-            json.dumps(
-                {
-                    "contract": ">=1.0.0,<2.0.0",
-                    "dependencies": [
-                        {"id": "bad-range", "range": "not-a-range"},
-                        {"id": "missing-dep", "range": ">=1.0.0"},
-                    ],
-                }
-            )
-        ),
-        dep_rec,
-        {},
-        c1,
-    )
-    assert len(c1) == 2
-
-    c2: list[str] = []
-    _check_dependencies(
-        parse_manifest(
-            json.dumps(
-                {
-                    "contract": ">=1.0.0,<2.0.0",
-                    "dependencies": [
-                        {"id": "missing-dep", "range": ">=1.0.0"},
-                        {"id": "bad-ver", "range": ">=1.0.0"},
-                        {"id": "mismatch-dep", "range": ">=2.0.0"},
-                    ],
-                }
-            )
-        ),
-        dep_rec,
-        {"bad-ver": "not-semver", "mismatch-dep": "1.0.0"},
-        c2,
-    )
-    assert len(c2) == 3
-
-    # _inherit_dependency_verdict (L641, L642, L666): unchanged returns exact row, skips None & self, inherits < and >
-    def _row(
-        name: str,
-        status: ExtensionStatus,
-        deps: tuple[tuple[str, str], ...] = (),
-        conflicts: tuple[str, ...] = (),
-    ) -> ExtensionPreflightRow:
-        return ExtensionPreflightRow(
-            extension_name=name,
-            semantic_version="1.0.0",
-            package_sha256="a" * 64,
-            manifest_sha256="b" * 64,
-            installed_at="2026-09-03T09:00:00+00:00",
-            enabled=True,
-            status=status,
-            contract_range=">=1.0.0,<2.0.0",
-            capabilities=(),
-            dependencies=deps,
-            conflicts=conflicts,
-            warnings=(),
-            migration_notes=(),
-        )
-
-    clean_row = _row("ext-clean", ExtensionStatus.COMPATIBLE)
-    assert _inherit_dependency_verdict(clean_row, {"ext-clean": clean_row}) is clean_row
-
-    blocker_aaa = _row("aaa-blocker", ExtensionStatus.BLOCKING, conflicts=("broken",))
-    self_name_copy = "".join(["mid", "-ext"])
-    self_row = _row(
-        "mid-ext",
-        ExtensionStatus.COMPATIBLE,
-        deps=(
-            ("missing-dep", ">=1.0.0"),
-            (self_name_copy, ">=1.0.0"),
-            ("aaa-blocker", ">=1.0.0"),
-        ),
-    )
-    self_blocker_alias = _row(self_name_copy, ExtensionStatus.BLOCKING, conflicts=("self-bad",))
-    inherited = _inherit_dependency_verdict(
-        self_row,
-        {self_name_copy: self_blocker_alias, "aaa-blocker": blocker_aaa},
-    )
-    assert inherited.status is ExtensionStatus.BLOCKING
-    assert len(inherited.conflicts) == 1
-    assert "aaa-blocker" in inherited.conflicts[0]

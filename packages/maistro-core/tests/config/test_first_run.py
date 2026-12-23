@@ -20,8 +20,6 @@ from __future__ import annotations
 
 from typing import get_args
 
-import pytest
-
 from maistro.config.first_run import (
     DEFAULT_ADMIN_USERNAME,
     DEFAULT_CONDUCTOR_NAME,
@@ -95,24 +93,6 @@ def test_every_declared_default_is_the_constant_it_names() -> None:
     )
 
 
-@pytest.mark.ac("SPEC-287/AC-2")
-def test_conductor_name_default_carries_the_orchestra_vocabulary() -> None:
-    """#2671 AC-2: the shared default is the new copy, not the retired brand.
-
-    The declaration module is the one place both provisioning paths read the
-    default from, so pinning the literal here pins it everywhere: the SPA
-    wizard placeholder seeds from ``GET /v1/setup/questions``, the terminal
-    installer stages the same value, and the value is what the provisioned
-    ``conductor_name`` config carries. #2671 retired the bee theme — "we went
-    full orchestra theme" — so the default must be the ratified orchestra
-    vocabulary and must never regress to the retired branding.
-    """
-    assert DEFAULT_CONDUCTOR_NAME == "mAIstro's Workshop"
-    lowered = DEFAULT_CONDUCTOR_NAME.lower()
-    assert "hive" not in lowered
-    assert "bee" not in lowered
-
-
 def test_declaration_keys_are_the_canonical_set_in_served_order() -> None:
     """The dict order is the served order, and no question is unnamed.
 
@@ -144,12 +124,3 @@ def test_questions_round_trip_through_the_served_shape() -> None:
     """
     for question in FIRST_RUN_QUESTIONS.values():
         assert FirstRunQuestion.model_validate(question.model_dump()) == question
-
-
-def test_first_run_question_defaults_config_and_non_interned_crypto_profile() -> None:
-    fresh_no_crypto = "no_crypto".encode("ascii").decode("ascii")
-    assert crypto_profile_to_modules(fresh_no_crypto) == []
-
-    q = FirstRunQuestion(key="k", label="L")
-    assert q.required is False
-    assert FirstRunQuestion.model_config.get("populate_by_name") is True

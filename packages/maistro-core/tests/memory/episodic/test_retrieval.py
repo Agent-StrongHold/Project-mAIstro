@@ -188,6 +188,13 @@ class TestVectorScoring:
 
 
 class TestKeywordSimilarityHelper:
+    """The lexical term moved to `ranking.keyword_overlap` (#622).
+
+    It was a private static method here while `InMemoryEpisodicStore.retrieve`
+    computed a different lexical term inline, so "the" ranking was two rankings.
+    Same three cases, asked of the one implementation.
+    """
+
     def test_empty_query_words_returns_zero(self) -> None:
         assert keyword_overlap("", make_memory(content="some content")) == 0.0
 

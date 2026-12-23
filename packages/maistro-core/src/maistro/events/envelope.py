@@ -23,11 +23,7 @@ from maistro.observability.metrics import (
     sqlite_table_sample,
 )
 from maistro.security.redact import redact_structure
-from maistro.sqlite_schema import (
-    connection_transaction_lock,
-    execute_schema_script,
-    serialized_schema_upgrade,
-)
+from maistro.sqlite_schema import execute_schema_script, serialized_schema_upgrade
 
 if TYPE_CHECKING:
     import aiosqlite
@@ -307,21 +303,6 @@ class EventStore(Protocol):
         limit: int = 100,
     ) -> list[EventEnvelope]:
         """Return one stream in ascending sequence order."""
-        ...
-
-
-@runtime_checkable
-class EventStreamWatermarkReader(Protocol):
-    """The durable per-stream high-water sequence of a canonical EventStore.
-
-    The canonical-to-durable-log projection (#2506) reads it to place a newly
-    registered stream's replay cursor at the sequence boundary the pre-projection
-    bridge already owned: everything at or below the watermark was delivered by
-    the old at-most-once bridge and must never be re-projected a second time.
-    """
-
-    async def stream_watermark(self, stream_id: str) -> int:
-        """Return the highest sequence ever allocated in ``stream_id`` (0 if none)."""
         ...
 
 

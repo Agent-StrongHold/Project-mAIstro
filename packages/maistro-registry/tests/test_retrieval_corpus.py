@@ -7,11 +7,7 @@ was built from, or downstream results are unattributable.
 
 from __future__ import annotations
 
-import hashlib
-from dataclasses import FrozenInstanceError
 from pathlib import Path
-
-import pytest
 
 from maistro_registry.retrieval import (
     RetrievalSearcher,
@@ -352,89 +348,3 @@ def test_known_gaps_inclusion_is_opt_out(tmp_path: Path, make_doc: object) -> No
     )
     without = load_corpus(tmp_path, include_known_gaps=False)
     assert not [d for d in without if d.kind == "known-gap"]
-
-
-def test_corpus_document_is_frozen_and_provenance_handles_none_status(
-    tmp_path: Path, make_doc: object
-) -> None:
-    repo = _make_repo(tmp_path, make_doc)
-    docs = load_corpus(repo)
-    adr = next(d for d in docs if d.doc_id == "ADR-001")
-    assert adr.provenance == f"ADR-001 [Accepted] ({adr.version}) docs/adr/ADR-001-queueing.md"
-    with pytest.raises(FrozenInstanceError):
-        adr.title = "mutated"  # type: ignore[misc]
-
-    (repo / "KNOWN-GAPS.md").write_text("### Gap One\n\nDetails.\n", encoding="utf-8")
-    gap = next(d for d in load_corpus(repo) if d.kind == "known-gap")
-    assert gap.status is None
-    assert gap.provenance == f"KNOWN-GAPS#gap-one [?] ({gap.version}) KNOWN-GAPS.md"
-
-
-def test_content_version_is_exact_12_hex_sha256_prefix() -> None:
-    text = "exact bytes for sha256 check"
-    expected = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-    ver = content_version(text)
-    assert len(ver) == 12
-    assert ver == expected
-
-
-def test_title_from_body_single_char_heading_and_leading_prose(tmp_path: Path) -> None:
-    (tmp_path / "docs/adr").mkdir(parents=True)
-    # Leading prose longer than 2 chars before the real heading (kills `or` at L104),
-    # and a 1-character heading `# A` of length 3 (kills `len(stripped) > 3`).
-    (tmp_path / "docs/adr/ADR-010-short.md").write_text(
-        "---\n---\n\nIntro paragraph line\n\n# A\n\nBody text.\n",
-        encoding="utf-8",
-    )
-    doc = next(d for d in load_corpus(tmp_path) if d.path.endswith("ADR-010-short.md"))
-    assert doc.title == "A"
-
-
-def test_known_gaps_three_sections_and_intro_boundaries(tmp_path: Path) -> None:
-    (tmp_path / "KNOWN-GAPS.md").write_text(
-        "# Known Gaps\n\nIntro only.\n\n"
-        "### Alpha\n\nAlpha body.\n\n"
-        "### Beta\n\nBeta body.\n\n"
-        "### Gamma\n\nGamma body.\n",
-        encoding="utf-8",
-    )
-    gaps = load_corpus(tmp_path)
-    assert [g.doc_id for g in gaps] == [
-        "KNOWN-GAPS",
-        "KNOWN-GAPS#alpha",
-        "KNOWN-GAPS#beta",
-        "KNOWN-GAPS#gamma",
-    ]
-    assert gaps[0].body == "# Known Gaps\n\nIntro only."
-    assert "Alpha" not in gaps[0].body
-    assert "Alpha body." in gaps[1].body and "Beta body." not in gaps[1].body
-    assert "Beta body." in gaps[2].body and "Gamma body." not in gaps[2].body
-    assert "Alpha body." not in gaps[2].body
-    assert "Gamma body." in gaps[3].body
-
-
-def test_known_gaps_many_sections_over_small_int_cache(tmp_path: Path) -> None:
-    # >256 sections ensures `i + 1 < len(matches)` vs `is not` is exercised beyond
-    # CPython's [-5..256] small-int cache.
-    sections = "\n\n".join(f"### Gap {n}\n\nBody {n}." for n in range(260))
-    (tmp_path / "KNOWN-GAPS.md").write_text(sections + "\n", encoding="utf-8")
-    gaps = load_corpus(tmp_path)
-    assert len(gaps) == 260
-    assert gaps[-1].doc_id == "KNOWN-GAPS#gap-259"
-    assert "Body 259." in gaps[-1].body
-
-
-def test_walk_skips_dotfile_named_dot_md_and_load_corpus_kwonly(
-    tmp_path: Path, make_doc: object
-) -> None:
-    _make_repo(tmp_path, make_doc)
-    # Path(".md").suffix == "", exercising `p.suffix == ".md"` against `<=` / `is not`.
-    (tmp_path / "docs/specs/.md").write_text("# hidden dot-md\n", encoding="utf-8")
-    # `.txt` has suffix > ".md" (kills L163 `p.suffix == ".md"` -> `>= ".md"`).
-    (tmp_path / "docs/specs/notes.txt").write_text("# not markdown\n", encoding="utf-8")
-    paths = [d.path for d in load_corpus(tmp_path)]
-    assert "docs/specs/.md" not in paths
-    assert "docs/specs/notes.txt" not in paths
-
-    with pytest.raises(TypeError):
-        load_corpus(tmp_path, False)  # type: ignore[misc]

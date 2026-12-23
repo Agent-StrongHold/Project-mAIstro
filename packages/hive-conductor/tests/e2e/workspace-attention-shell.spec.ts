@@ -33,16 +33,13 @@ async function seedActiveWorkspace(p: Page): Promise<WorkspaceRow> {
   return { id: body.id, name: body.name ?? name, active: true };
 }
 
-/** Drive React selection through the workspace switcher — localStorage alone has raced
+/** Drive React selection through the tab strip — localStorage alone has raced
  * past WorkspaceProvider's first paint in CI. */
 async function selectSeededWorkspaceTab(p: Page, name: string, workspaceId: string): Promise<void> {
-  const switcher = p.getByTestId("workspace-switcher-btn");
-  await expect(switcher).toBeVisible({ timeout: 15000 });
-  await switcher.click();
-  const tab = p.getByRole("tablist", { name: "Workspaces" }).getByRole("tab", { name }).first();
+  const tab = p.getByRole("tab", { name }).first();
   await expect(tab).toBeVisible({ timeout: 15000 });
   await tab.click();
-  await expect(switcher).toContainText(name);
+  await expect(tab).toHaveAttribute("aria-selected", "true");
   await p.evaluate((id) => {
     window.localStorage.setItem("hive_active_workspace_id", id);
   }, workspaceId);
@@ -84,11 +81,13 @@ test.afterAll(async () => {
   await context.close();
 });
 
-test("Attention deep link loads the projection (#2862: no permanent nav row)", async () => {
-  // #2862 / ADR-120326-b51e decision 1: Attention holds no permanent rail
-  // entry; its contextual entry is the attention-inbox composition widget.
-  await page.goto("/attention");
+test("Attention is reachable from the icon rail", async () => {
+  await page.goto("/home");
   await selectSeededWorkspaceTab(page, seededWorkspaceName, seededWorkspaceId);
+  const link = page.locator(".icon-sidebar").getByRole("link", { name: "Attention", exact: true });
+  await expect(link).toBeVisible();
+  await link.click();
+  await page.waitForURL("**/attention");
   await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
 });
 

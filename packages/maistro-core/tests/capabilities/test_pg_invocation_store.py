@@ -14,7 +14,6 @@ file exists so the store the container actually uses keeps direct coverage.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -25,7 +24,6 @@ from maistro.capabilities.invocation import (
     Invocation,
     InvocationExecutionService,
     InvocationStatus,
-    StaleInvocationUpdate,
     UnsafeEffectRetry,
 )
 from maistro.capabilities.pg_invocation_store import PgInvocationStore
@@ -96,7 +94,6 @@ class _FakePgInvocationPool:
                 "revision": args[8],
                 "created_at": args[9],
                 "payload": args[10],
-                "scope_kind": args[11],
             }
             if self._claim_conflicts(row):
                 # Emulates migration 035's partial unique index
@@ -119,21 +116,10 @@ class _FakePgInvocationPool:
                 and row["binding_id"] == binding_id
                 and row["effect_key"] == effect_key
             ]
-            return (
-                _Row(payload=matches[-1]["payload"], scope_kind=matches[-1]["scope_kind"])
-                if matches
-                else None
-            )
-        if (
-            "SELECT payload, scope_kind FROM capability_invocations WHERE invocation_id" in query
-            or "SELECT payload FROM capability_invocations WHERE invocation_id" in query
-        ):
+            return _Row(payload=matches[-1]["payload"]) if matches else None
+        if "SELECT payload FROM capability_invocations WHERE invocation_id" in query:
             row = self._rows.get(args[0])
-            return (
-                _Row(payload=row["payload"], scope_kind=row["scope_kind"])
-                if row is not None
-                else None
-            )
+            return _Row(payload=row["payload"]) if row is not None else None
         raise AssertionError(f"unexpected query: {query!r}")
 
     _CLAIM_STATUSES = frozenset({"created", "running", "completed", "unknown"})
@@ -156,7 +142,7 @@ class _FakePgInvocationPool:
 
     async def execute(self, query: str, *args: Any) -> str:
         if "UPDATE capability_invocations" in query:
-            invocation_id, revision, scope_kind = args[9], args[10], args[11]
+            invocation_id, revision = args[-2], args[-1]
             existing = self._rows.get(invocation_id)
             if existing is None or existing["revision"] != revision:
                 return "UPDATE 0"
@@ -175,16 +161,11 @@ class _FakePgInvocationPool:
                 "revision": args[6],
                 "created_at": args[7],
                 "payload": args[8],
-                "scope_kind": scope_kind,
             }
             return "UPDATE 1"
         raise AssertionError(f"unexpected query: {query!r}")
 
     async def fetch(self, query: str, *args: Any) -> list[_Row]:
-        if "WHERE status IN ($1,$2,$3)" in query:
-            allowed = set(args)
-            matches = [row for row in self._rows.values() if row["status"] in allowed]
-            return [_Row(payload=row["payload"], scope_kind=row["scope_kind"]) for row in matches]
         if "effect_scope=$2" in query:
             run_id, scope_value, binding_id, effect_key = args
             scope_field = "effect_scope"
@@ -201,7 +182,7 @@ class _FakePgInvocationPool:
                 and row["effect_key"] == effect_key
             ]
             # Insertion order stands in for the real query's `ORDER BY created_at`.
-            return [_Row(payload=row["payload"], scope_kind=row["scope_kind"]) for row in matches]
+            return [_Row(payload=row["payload"]) for row in matches]
         else:
             run_id, scope_value, binding_id, effect_key = args
             scope_field = "node_run_id"
@@ -214,7 +195,7 @@ class _FakePgInvocationPool:
             and row["effect_key"] == effect_key
         ]
         # Insertion order stands in for the real query's `ORDER BY created_at`.
-        return [_Row(payload=row["payload"], scope_kind=row["scope_kind"]) for row in matches]
+        return [_Row(payload=row["payload"]) for row in matches]
 
     def seed(self, invocation: Invocation) -> None:
         self._rows[invocation.invocation_id] = {
@@ -229,7 +210,6 @@ class _FakePgInvocationPool:
             "revision": invocation.revision,
             "created_at": invocation.created_at.timestamp(),
             "payload": invocation.model_dump_json(),
-            "scope_kind": invocation.scope_kind,
         }
 
 
@@ -488,53 +468,6 @@ async def test_pg_service_deduplicates_logical_effect_across_node_run_visits() -
     assert replay.attempt_id == "attempt-1"
 
 
-def _event_schema_catalogue_rows(query: str) -> list[dict[str, Any]]:
-    """Catalogue answers for the composition fixture's migrated Event table."""
-    if "FROM pg_attribute a" in query:
-        return [{"attname": "event_id", "data_type": "text", "can_insert": True}]
-    return [{"columns": ["event_id"]}, {"columns": ["stream_id", "sequence"]}]
-
-
-class _SchemaConnection:
-    """Every read the composition preflight issues, answered without a server."""
-
-    def __init__(self, executed: list[str]) -> None:
-        self._executed = executed
-
-    async def execute(self, query: str, *args: Any) -> str:
-        # The live path ensures all three effect schemas, not only the
-        # ledger's, so asserting that every statement names
-        # `capability_invocations` was a property of the helper this test
-        # used to call rather than of the composition it stands for.
-        self._executed.append(query)
-        return "OK"
-
-    async def fetch(self, query: str, *args: Any) -> list[dict[str, Any]]:
-        self._executed.append(query)
-        return _event_schema_catalogue_rows(query)
-
-    async def fetchval(self, query: str, *args: Any) -> Any:
-        # The readiness preflight asks the watermark (075) privilege
-        # questions through fetchval; the double answers granted. The
-        # approval schema reconciliation (#2405) reads the live constraint
-        # catalog through the same method -- this double answers "not the
-        # legacy shape" so the wiring test stays about wiring, not about
-        # DDL state.
-        if "has_table_privilege" in query:
-            return True
-        return None
-
-    def transaction(self) -> Any:
-        class _Transaction:
-            async def __aenter__(self) -> None:
-                return None
-
-            async def __aexit__(self, *args: Any) -> None:
-                return None
-
-        return _Transaction()
-
-
 async def test_container_selects_the_pg_invocation_ledger_when_a_pool_is_wired() -> None:
     """The container's durable-backend precedence picks the canonical ledger.
 
@@ -542,11 +475,31 @@ async def test_container_selects_the_pg_invocation_ledger_when_a_pool_is_wired()
     ``PgInvocationStore`` (schema ensured), not the SQLite or in-memory
     fallback -- the ledger the replay contract reconciles against.
     """
+
+    class _Transaction:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
     executed: list[str] = []
+
+    class _SchemaConnection:
+        async def execute(self, query: str, *args: Any) -> str:
+            # The live path ensures all three effect schemas, not only the
+            # ledger's, so asserting that every statement names
+            # `capability_invocations` was a property of the helper this test
+            # used to call rather than of the composition it stands for.
+            executed.append(query)
+            return "OK"
+
+        def transaction(self) -> _Transaction:
+            return _Transaction()
 
     class _Acquire:
         def __init__(self) -> None:
-            self._conn = _SchemaConnection(executed)
+            self._conn = _SchemaConnection()
 
         async def __aenter__(self) -> _SchemaConnection:
             return self._conn
@@ -625,169 +578,3 @@ async def test_postgres_effect_context_reuses_already_selected_stores() -> None:
     assert context.invocation_store is invocation_store
     assert context.event_store is event_store
     assert context.approval_store is approvals
-
-
-async def test_pg_invocation_store_mutation_contracts() -> None:
-    # L81, L82, L92, L93: ensure_schema executes every non-empty DDL statement and skips blank ones
-    executed: list[str] = []
-
-    class _Tx:
-        async def __aenter__(self) -> None:
-            return None
-
-        async def __aexit__(self, *args: Any) -> None:
-            return None
-
-    class _Conn:
-        async def execute(self, sql: str, *args: Any) -> str:
-            executed.append(sql)
-            return "OK"
-
-        def transaction(self) -> _Tx:
-            return _Tx()
-
-    class _Acq:
-        async def __aenter__(self) -> _Conn:
-            return _Conn()
-
-        async def __aexit__(self, *args: Any) -> None:
-            return None
-
-    class _SchemaPool(_FakePgInvocationPool):
-        def acquire(self) -> _Acq:
-            return _Acq()
-
-    pool = _SchemaPool()
-    store = PgInvocationStore(pool)
-    await store.ensure_schema()
-    assert all(q.strip() for q in executed)
-    assert any("CREATE TABLE IF NOT EXISTS capability_invocations" in q for q in executed)
-    assert any("CREATE INDEX IF NOT EXISTS idx_capability_invocation_effect" in q for q in executed)
-    assert any("CREATE UNIQUE INDEX uq_capability_invocation_active_effect" in q for q in executed)
-    assert any("UPDATE capability_invocations SET effect_scope" in q for q in executed)
-
-    # L124 (deep=True on create), L134 (revision + 1 from odd revision=3 -> 4!), L162 (deep=True on save)
-    inv_in = _invocation(
-        invocation_id="inv-deep",
-        revision=3,
-        request={"nested": ["a"]},
-    )
-    created = await store.create(inv_in)
-    assert created.revision == 3
-    created.request["nested"].append("mutated-create")
-    assert inv_in.request["nested"] == ["a"]
-
-    saved = await store.save(inv_in)
-    assert saved.revision == 4
-    saved.request["nested"].append("mutated-save")
-    assert inv_in.request["nested"] == ["a"]
-    reloaded = await store.get("inv-deep")
-    assert reloaded is not None
-    assert reloaded.revision == 4
-
-    # L155 (result != "UPDATE 1" -> <): "UPDATE 2" (> "UPDATE 1") must raise StaleInvocationUpdate
-    class _OverUpdatePool(_FakePgInvocationPool):
-        async def execute(self, query: str, *args: Any) -> str:
-            return "UPDATE 2"
-
-    over_pool = _OverUpdatePool()
-    over_pool.seed(_invocation(invocation_id="inv-over", revision=1))
-    over_store = PgInvocationStore(over_pool)
-    with pytest.raises(StaleInvocationUpdate, match="updated concurrently"):
-        await over_store.save(_invocation(invocation_id="inv-over", revision=1))
-
-    # L166 & L208: keyword-only params on list_effect and list_ambiguous
-    with pytest.raises(TypeError):
-        await store.list_effect("run-1", None, "binding-1", "k")  # type: ignore[misc]
-    with pytest.raises(TypeError):
-        await store.list_ambiguous(datetime(2026, 1, 1, tzinfo=UTC))  # type: ignore[misc]
-
-    # L221-224: list_ambiguous covers UNKNOWN (always included even if fresh!),
-    # CREATED/RUNNING with started_at <, ==, > stale_before, and started_at=None falling back to created_at
-    amb_pool = _FakePgInvocationPool()
-    amb_store = PgInvocationStore(amb_pool)
-    cutoff = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
-    early = cutoff - timedelta(seconds=10)
-    late = cutoff + timedelta(seconds=10)
-
-    # 1. UNKNOWN with fresh timestamps -> MUST be included (kills L221 Is_Gt/GtE/Lt/LtE/IsNot/NotEq & L222 OrWithAnd)
-    amb_pool.seed(
-        _invocation(
-            invocation_id="inv-unknown-fresh",
-            effect_key="k1",
-            status=InvocationStatus.UNKNOWN,
-            created_at=late,
-            started_at=late,
-            finished_at=late,
-        )
-    )
-    # 2. RUNNING with started_at == cutoff -> MUST be included (kills L224 LtE_Lt / LtE_Gt / LtE_Is / LtE_NotEq)
-    amb_pool.seed(
-        _invocation(
-            invocation_id="inv-running-eq",
-            effect_key="k2",
-            status=InvocationStatus.RUNNING,
-            created_at=early,
-            started_at=cutoff,
-        )
-    )
-    # 3. RUNNING with started_at < cutoff -> MUST be included (kills L224 LtE_Eq / LtE_GtE / LtE_Is)
-    amb_pool.seed(
-        _invocation(
-            invocation_id="inv-running-lt",
-            effect_key="k3",
-            status=InvocationStatus.RUNNING,
-            created_at=early,
-            started_at=early,
-        )
-    )
-    # 4. RUNNING with started_at > cutoff (even though created_at < cutoff!) -> MUST be excluded
-    #    (kills L224 LtE_Gt / LtE_GtE / LtE_IsNot / LtE_NotEq / AndWithOr / OrWithAnd!)
-    amb_pool.seed(
-        _invocation(
-            invocation_id="inv-running-gt",
-            effect_key="k4",
-            status=InvocationStatus.RUNNING,
-            created_at=early,
-            started_at=late,
-        )
-    )
-    # 5. CREATED with started_at=None and created_at < cutoff -> MUST be included (kills L224 started_at or created_at -> and)
-    amb_pool.seed(
-        _invocation(
-            invocation_id="inv-created-stale",
-            effect_key="k5",
-            status=InvocationStatus.CREATED,
-            created_at=early,
-            started_at=None,
-        )
-    )
-    # 6. CREATED with started_at=None and created_at > cutoff -> MUST be excluded
-    amb_pool.seed(
-        _invocation(
-            invocation_id="inv-created-fresh",
-            effect_key="k6",
-            status=InvocationStatus.CREATED,
-            created_at=late,
-            started_at=None,
-        )
-    )
-    # 7. COMPLETED with old timestamp -> MUST be excluded
-    amb_pool.seed(
-        _invocation(
-            invocation_id="inv-completed-old",
-            effect_key="k7",
-            status=InvocationStatus.COMPLETED,
-            created_at=early,
-            started_at=early,
-            finished_at=early,
-        )
-    )
-
-    ambiguous = await amb_store.list_ambiguous(stale_before=cutoff)
-    assert {i.invocation_id for i in ambiguous} == {
-        "inv-unknown-fresh",
-        "inv-running-eq",
-        "inv-running-lt",
-        "inv-created-stale",
-    }

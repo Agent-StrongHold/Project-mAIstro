@@ -36,17 +36,6 @@ def _workspace_ids_from_user(user: Mapping[str, Any]) -> frozenset[str]:
     return _frozenset_str(raw)
 
 
-def _task_grants_from_user(user: Mapping[str, Any]) -> tuple[tuple[str, frozenset[str]], ...]:
-    raw = user.get("elevated_task_grants")
-    if not isinstance(raw, Mapping):
-        return ()
-    entries: list[tuple[str, frozenset[str]]] = []
-    for task_id, perms in raw.items():
-        if isinstance(task_id, str) and task_id.strip():
-            entries.append((task_id.strip(), _frozenset_str(perms)))
-    return tuple(entries)
-
-
 @dataclass(frozen=True, slots=True)
 class Principal:
     """One principal crosses each service boundary (P0.1 / AC-P1)."""
@@ -60,7 +49,6 @@ class Principal:
     username: str | None = None
     permissions: frozenset[str] = frozenset()
     elevated_permissions: frozenset[str] = frozenset()
-    elevated_task_grants: tuple[tuple[str, frozenset[str]], ...] = ()
 
     @property
     def primary_role(self) -> str | None:
@@ -80,25 +68,12 @@ class Principal:
         """Human-readable principal label for audit entries."""
         return self.username or self.user_id or "unverified"
 
-    def has_permission(self, perm: str, *, task_id: str | None = None) -> bool:
-        """Task-scoped elevation: perm must be granted and currently elevated.
-
-        # SECURITY-REVIEW: When ``task_id`` is provided (#1239), only an active
-        # grant bound to that exact ``task_id`` authorizes the call — flattened
-        # session-wide permissions are never consulted.
-        """
+    def has_permission(self, perm: str) -> bool:
+        """Task-scoped elevation: perm must be granted and currently elevated."""
         if self.is_admin:
             return True
         if perm not in self.permissions:
             return False
-        if task_id is not None:
-            normalized = task_id.strip()
-            if not normalized:
-                return False
-            return any(
-                grant_task_id == normalized and perm in grant_perms
-                for grant_task_id, grant_perms in self.elevated_task_grants
-            )
         return perm in self.elevated_permissions
 
     @classmethod
@@ -117,30 +92,25 @@ class Principal:
             username=str(username) if username is not None else None,
             permissions=_frozenset_str(user.get("permissions")),
             elevated_permissions=_frozenset_str(user.get("elevated_permissions")),
-            elevated_task_grants=_task_grants_from_user(user),
         )
 
     def to_legacy_dict(self) -> dict[str, Any]:
         """Temporary adapter for code not yet migrated off dict principals."""
         payload: dict[str, Any] = {"id": self.user_id, "roles": sorted(self.roles)}
-        for key, value in (
-            ("role", self.primary_role),
-            ("username", self.username),
-            ("org_id", self.org_id),
-        ):
-            if value is not None:
-                payload[key] = value
-        for key, values in (
-            ("scopes", self.scopes),
-            ("workspace_ids", self.workspace_ids),
-            ("team_ids", self.team_ids),
-            ("permissions", self.permissions),
-            ("elevated_permissions", self.elevated_permissions),
-        ):
-            if values:
-                payload[key] = sorted(values)
-        if self.elevated_task_grants:
-            payload["elevated_task_grants"] = {
-                task_id: sorted(perms) for task_id, perms in self.elevated_task_grants
-            }
+        if self.primary_role is not None:
+            payload["role"] = self.primary_role
+        if self.username is not None:
+            payload["username"] = self.username
+        if self.scopes:
+            payload["scopes"] = sorted(self.scopes)
+        if self.workspace_ids:
+            payload["workspace_ids"] = sorted(self.workspace_ids)
+        if self.org_id is not None:
+            payload["org_id"] = self.org_id
+        if self.team_ids:
+            payload["team_ids"] = sorted(self.team_ids)
+        if self.permissions:
+            payload["permissions"] = sorted(self.permissions)
+        if self.elevated_permissions:
+            payload["elevated_permissions"] = sorted(self.elevated_permissions)
         return payload

@@ -13,11 +13,7 @@ from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 from maistro.runs.aggregation import derive_run_terminal_status, terminal_run_payload
-from maistro.runs.lifecycle import (
-    InvalidLifecycleTransition,
-    is_reclaimed_attempt,
-    latest_node_runs,
-)
+from maistro.runs.lifecycle import InvalidLifecycleTransition, latest_node_runs
 from maistro.runs.model import (
     PAUSE_AWAITS_HUMAN,
     TERMINAL_ATTEMPT_STATUSES,
@@ -265,11 +261,7 @@ class AttemptLifecycleReconciler:
             logical_status=RunStatus.COMPLETED,
             result=physical.result,
         )
-        settled = await self._accept_node_outcome(
-            node_run,
-            outcome,
-            expected_current_attempt_id=persisted.attempt_id,
-        )
+        settled = await self._accept_node_outcome(node_run, outcome)
         await self._settle_run_if_fully_observed(settled.run_id)
         await self._announce(persisted, settled, announce_cause)
         return settled
@@ -383,11 +375,7 @@ class AttemptLifecycleReconciler:
         if physical != outcome.attempt_result:
             raise RunIntegrityError("accepted outcome differs from persisted Attempt evidence")
         await self._require_current_attempt(outcome.node_run_id, persisted.attempt_id)
-        settled = await self._accept_node_outcome(
-            node_run,
-            outcome,
-            expected_current_attempt_id=persisted.attempt_id,
-        )
+        settled = await self._accept_node_outcome(node_run, outcome)
         await self._settle_run_if_fully_observed(settled.run_id)
         return settled
 

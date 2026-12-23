@@ -47,8 +47,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from services.persistence_health import FAMILY_REGISTRATION_POLICY, writing
-
 logger = logging.getLogger("hive.registration_policy")
 
 #: One namespace, one key: the policy is a single document.
@@ -305,11 +303,7 @@ def describe() -> dict[str, Any]:
         "durable": durable(),
         "record_present": present,
         "record_valid": valid,
-        "pending_invitations": sum(
-            1
-            for invitation in invitations
-            if not invitation["redeemed"] and not invitation["expired"]
-        ),
+        "pending_invitations": sum(1 for invitation in invitations if not invitation["redeemed"]),
     }
 
 
@@ -327,15 +321,11 @@ def _write_record(mode: str, *, actor: str) -> None:
         "updated_by": actor,
     }
     document = json.dumps(record, sort_keys=True)
-    # The acknowledgement spans the write AND its read-back comparison (#333):
-    # a store that loses or alters the document is a failed durable write,
-    # and health must say so rather than keep reporting the family healthy.
-    with writing(FAMILY_REGISTRATION_POLICY):
-        _store.write(document)
-        if _store.read() != document:
-            raise RegistrationPolicyError(
-                f"registration policy write was not observed (intended mode {mode!r})"
-            )
+    _store.write(document)
+    if _store.read() != document:
+        raise RegistrationPolicyError(
+            f"registration policy write was not observed (intended mode {mode!r})"
+        )
 
 
 def set_mode(mode: str, *, actor: str) -> dict[str, Any]:
@@ -565,20 +555,3 @@ def host_user_role(user_id: str) -> str:
         return ""
     role = getattr(user, "role", "")
     return str(role) if role else ""
-
-
-def is_single_registered_user(user_id: str) -> bool:
-    """Return True only when at most one user exists and matches ``user_id``.
-
-    Keeps the ``stores.users`` reference inside this already-tracked retiring
-    surface importer so callers like ``github_worksurface`` do not widen
-    importers of ``stores.py::users``. Uses a local import to preserve the
-    existing cycle-avoidance boundary with ``stores``.
-    """
-    try:
-        import stores
-
-        principals = tuple(stores.users.keys())
-    except Exception:  # pragma: no cover - store unavailable in isolation
-        return False
-    return len(principals) <= 1 and (not principals or user_id in principals)

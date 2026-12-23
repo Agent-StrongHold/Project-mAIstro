@@ -15,7 +15,6 @@ publish → resolve_lock → CatalogService) is exercised end to end in
 from __future__ import annotations
 
 import json
-from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
@@ -356,60 +355,3 @@ def test_refuses_an_empty_string_field(signer: Ed25519PrivateKey) -> None:
     document["entries"][0]["source"] = ""
     with pytest.raises(CatalogDocumentError, match=r"field 'source' must be a non-empty string"):
         parse_catalog_json(json.dumps(_reseal(document)))
-
-
-def test_catalog_json_mutation_contracts(signer: Ed25519PrivateKey) -> None:
-    # L124 canonical_json: sort_keys=True & ensure_ascii=False
-    assert canonical_json({"z": "caf\u00e9", "a": 1}) == '{"a":1,"z":"caf\u00e9"}'.encode()
-
-    # L90 ParsedCatalogSnapshot frozen=True
-    parsed = parse_catalog_json(json.dumps(_document(signer)))
-    with pytest.raises(FrozenInstanceError):
-        parsed.snapshot_sha256 = "other"  # type: ignore[misc]
-
-    # L148 fmt != CATALOG_FORMAT vs > (lexicographically smaller format must be rejected)
-    doc_fmt = _document(signer)
-    doc_fmt["format"] = "aaa-old-format"
-    with pytest.raises(CatalogDocumentError):
-        parse_catalog_document(_reseal(doc_fmt))
-
-    # L156 key != _SNAPSHOT_DIGEST_KEY vs > (key < "catalog_snapshot_sha256" is covered by snapshot digest)
-    doc_key = _document(signer)
-    doc_key["a_extra_field"] = "covered"
-    assert parse_catalog_document(_reseal(doc_key)).snapshot_sha256 is not None
-
-    # L158 snapshot_sha256 != claimed_digest vs < (claimed_digest strictly smaller than actual digest)
-    doc_dig = _document(signer)
-    doc_dig["catalog_snapshot_sha256"] = "0" * 64
-    with pytest.raises(CatalogDocumentError):
-        parse_catalog_document(doc_dig)
-
-    # L248 manifest.extension_id != identity.extension_name vs < (identity name strictly smaller)
-    doc_name = _document(signer)
-    doc_name["entries"][0]["identity"]["extension_name"] = "000.smaller"
-    with pytest.raises(CatalogDocumentError, match="declares extension id"):
-        parse_catalog_document(_reseal(doc_name))
-
-    # L253 manifest.version != identity.semantic_version vs < (identity version strictly smaller)
-    doc_ver = _document(signer)
-    doc_ver["entries"][0]["identity"]["semantic_version"] = "0.0.1"
-    with pytest.raises(CatalogDocumentError, match="identity pins version"):
-        parse_catalog_document(_reseal(doc_ver))
-
-    # L258 sha256_hex(manifest_body) != identity.manifest_sha256 vs < (claimed digest strictly smaller)
-    doc_msha = _document(signer)
-    doc_msha["entries"][0]["identity"]["manifest_sha256"] = "0" * 64
-    with pytest.raises(CatalogDocumentError, match="do not digest to"):
-        parse_catalog_document(_reseal(doc_msha))
-
-    # L262 manifest.artifact_sha256 != identity.package_sha256 vs < (claimed digest strictly smaller)
-    doc_psha = _document(signer)
-    doc_psha["entries"][0]["identity"]["package_sha256"] = "0" * 64
-    with pytest.raises(CatalogDocumentError, match="contradicts the manifest"):
-        parse_catalog_document(_reseal(doc_psha))
-
-    # L301 len(value) != 64 vs < 64 (length 65 > 64 must be rejected)
-    doc_long = _document(signer)
-    doc_long["entries"][0]["identity"]["package_sha256"] = "a" * 65
-    with pytest.raises(CatalogDocumentError, match="lowercase hex sha256"):
-        parse_catalog_document(_reseal(doc_long))

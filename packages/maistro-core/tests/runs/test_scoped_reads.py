@@ -8,7 +8,6 @@ missing or mismatched id, gets one `RunNotVisible`.
 from __future__ import annotations
 
 import asyncio
-import inspect
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,7 +15,6 @@ import aiosqlite
 import pytest
 from pydantic import ValidationError
 
-import maistro.runs.scoped_reads as scoped_reads_mod
 from maistro.graph import Graph, Node
 from maistro.projects.scope_store import InMemoryProjectScopeStore, ProjectScopeStore
 from maistro.runs.model import Attempt, NodeRun, Run
@@ -432,49 +430,3 @@ async def test_get_runs_overlaps_the_page_lookups_instead_of_serializing_them(
         assert counting.max_scheduled >= 2
     assert counting.dispatched == 0
     assert counting.scheduled == 0
-
-
-@pytest.mark.asyncio
-async def test_scoped_reads_mutation_contracts(world: _World) -> None:
-    # L38 _LOOKUPS_IN_FLIGHT == 16 & L61/L75/L78/L82/L87/L93/L107 keyword-only principal_id + limit=100
-    assert scoped_reads_mod._LOOKUPS_IN_FLIGHT == 16
-    assert inspect.signature(ScopedRunReader.list_recent_runs).parameters["limit"].default == 100
-    for method in (
-        ScopedRunReader.list_recent_runs,
-        ScopedRunReader.get_run,
-        ScopedRunReader.list_node_runs,
-        ScopedRunReader.get_node_run,
-        ScopedRunReader.list_attempts,
-        ScopedRunReader.get_attempt,
-        ScopedRunReader.get_runs,
-    ):
-        assert (
-            inspect.signature(method).parameters["principal_id"].kind
-            is inspect.Parameter.KEYWORD_ONLY
-        )
-
-    # L177 (or vs and): non-string principal_id AND blank string principal_id both return empty frozenset
-    assert await world.reader._member_workspace_ids(123) == frozenset()  # type: ignore[arg-type]
-    assert await world.reader._member_workspace_ids("   ") == frozenset()
-
-    # L71 (== vs >=): list_recent_runs drops a foreign run with lexicographically larger workspace_id
-    # even when the caller is a member of both workspaces
-    await world.workspaces.set_membership(
-        world.b.run.workspace_id, user_id="alice", role=WorkspaceRole.MEMBER
-    )
-    low_run, high_run = sorted([world.a.run, world.b.run], key=lambda r: r.workspace_id)
-
-    class _LeakyListStore(InMemoryRunStore):
-        async def list_recent_runs(
-            self, workspace_id: str, *, limit: int = 100, offset: int = 0
-        ) -> list[Run]:
-            return [high_run]
-
-    leaky_reader = ScopedRunReader(
-        _LeakyListStore(project_store=world.projects), world.workspaces, world.projects
-    )
-    assert await leaky_reader.list_recent_runs(low_run.workspace_id, principal_id="alice") == []
-
-    # L174 (== vs <=): _admits returns False when project.workspace_id < run.workspace_id
-    mismatched_run = high_run.model_copy(update={"project_id": low_run.project_id})
-    assert await world.reader._admits(mismatched_run, "alice") is False

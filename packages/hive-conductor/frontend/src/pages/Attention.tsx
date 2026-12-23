@@ -7,35 +7,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, apiGet } from "../lib/api";
-import type {
-  AttentionItem,
-  AttentionPayload,
-  StackedRunDecisionAction,
-  StackedRunEvidence,
-} from "../lib/attention";
+import type { AttentionItem, AttentionPayload } from "../lib/attention";
 import {
   attentionClassLabel,
   attentionPath,
-  canApprovePrefixTo,
   decideOptimizerProposal,
-  decideStackedRuns,
   dismissAttentionItem,
   hitlAnswerBody,
   inspectionHref,
   interruptionLabel,
   parseHitlAnswerHref,
-  stackedRunEvidenceOf,
   submitHitlAnswer,
 } from "../lib/attention";
 import { useWorkspaces } from "../context/WorkspaceContext";
-import { useAuthorizedAction } from "../components/Elevation";
 import { Card, EmptyState, Hex, LoadingSpinner, PageHeader } from "../components/shared";
-import {
-  remindInteraction,
-  reassignInteraction,
-  splitInteractionId,
-} from "../lib/interactions";
-import type { InteractionRecipient } from "../lib/interactions";
 
 function classVariant(name: string): "ok" | "danger" | "warn" | "muted" | "accent" | "" {
   if (name === "time_sensitive" || name === "severity") return "danger";
@@ -50,198 +35,6 @@ function topologyProposalOf(item: AttentionItem): Record<string, unknown> | null
   return raw as Record<string, unknown>;
 }
 
-function recipientBindingOf(evidence: Record<string, unknown>): InteractionRecipient | null {
-  const raw = evidence.recipient;
-  if (!raw || typeof raw !== "object") return null;
-  const binding = raw as Record<string, unknown>;
-  const reviewer = typeof binding.reviewer_id === "string" ? binding.reviewer_id : "";
-  if (!reviewer) return null;
-  return binding as unknown as InteractionRecipient;
-}
-
-
-function stackedStatusVariant(
-  status: string,
-): "ok" | "danger" | "warn" | "muted" | "accent" | "" {
-  if (status === "approved") return "ok";
-  if (status === "denied") return "danger";
-  return "accent";
-}
-
-/** Render one dependent-Run stack as ONE Attention decision (#2885). */
-function StackedRunDecisionPanel({
-  stack,
-  canMutate,
-  busy,
-  reason,
-  onReasonChange,
-  onDecide,
-}: {
-  stack: StackedRunEvidence;
-  canMutate: boolean;
-  busy: boolean;
-  reason: string;
-  onReasonChange: (value: string) => void;
-  onDecide: (action: StackedRunDecisionAction, targetRunId?: string) => void;
-}) {
-  return (
-    <div
-      style={{
-        display: "grid",
-        gap: 8,
-        border: "1px solid var(--line)",
-        padding: "8px 10px",
-      }}
-      data-testid={`attention-stack-${stack.root_run_id}`}
-    >
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-        <strong style={{ fontSize: 13 }}>
-          Dependent Run Stack ({stack.nodes.length} generations)
-        </strong>
-        <Hex variant={stackedStatusVariant(stack.overall_status)}>{stack.overall_status}</Hex>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--pencil)" }}>
-          {stack.approved_count} approved · {stack.pending_count} pending · {stack.denied_count} denied
-        </span>
-      </div>
-
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-        <button
-          type="button"
-          disabled={!canMutate || !stack.can_approve_all}
-          data-testid="attention-stack-approve-all"
-          onClick={() => onDecide("approve_all")}
-        >
-          {busy ? "Working…" : "Approve all"}
-        </button>
-        <label
-          htmlFor={`attention-stack-reason-${stack.root_run_id}`}
-          style={{ fontSize: 12, color: "var(--pencil)", flex: "1 1 220px" }}
-        >
-          Decision reason / correction for Agent
-          <input
-            type="text"
-            id={`attention-stack-reason-${stack.root_run_id}`}
-            value={reason}
-            onChange={(e) => onReasonChange(e.target.value)}
-            disabled={!canMutate}
-            placeholder="Reason (sent to Agent as correction on deny)"
-            aria-label={`Decision reason for stack ${stack.root_run_id}`}
-            data-testid="attention-stack-reason"
-            style={{ display: "block", width: "100%", marginTop: 4 }}
-          />
-        </label>
-      </div>
-
-      <ol
-        style={{
-          margin: 0,
-          paddingLeft: 18,
-          display: "grid",
-          gap: 6,
-        }}
-        data-testid="attention-stack-nodes"
-      >
-        {stack.nodes.map((node) => {
-          const prefixEligible = node.depth > 0 && canApprovePrefixTo(stack, node.run_id);
-          return (
-            <li
-              key={node.run_id}
-              style={{
-                border: "1px solid var(--line)",
-                padding: "6px 8px",
-                marginLeft: Math.min(node.depth * 14, 56),
-                display: "grid",
-                gap: 4,
-              }}
-              data-testid={`attention-stack-node-${node.run_id}`}
-              data-decision-status={node.decision_status}
-            >
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-                <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>
-                  #{node.order} {node.run_id}
-                </span>
-                <Hex variant={stackedStatusVariant(node.decision_status)}>
-                  {node.cascade_from_run_id ? "auto-denied" : node.decision_status}
-                </Hex>
-                <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--pencil)" }}>
-                  {node.parent_run_id ? `depends on ${node.parent_run_id}` : "root run"}
-                </span>
-              </div>
-              {node.blocked_by_run_id ? (
-                <div
-                  style={{ fontSize: 11, color: "var(--pencil)" }}
-                  data-testid={`attention-stack-blocked-${node.run_id}`}
-                >
-                  Approve disabled until parent {node.blocked_by_run_id} is approved
-                </div>
-              ) : null}
-              {node.reason ? (
-                <div style={{ fontSize: 12, color: "var(--pencil)", fontFamily: "var(--mono)" }}>
-                  {node.reason}
-                  {node.decided_by ? ` — by ${node.decided_by}` : ""}
-                </div>
-              ) : null}
-              {node.decision_status === "pending" ? (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  <button
-                    type="button"
-                    disabled={!canMutate || !node.can_approve}
-                    title={
-                      node.blocked_by_run_id
-                        ? `Parent ${node.blocked_by_run_id} must be approved first`
-                        : `Approve ${node.run_id}`
-                    }
-                    data-testid={`attention-stack-approve-${node.run_id}`}
-                    onClick={() => onDecide("approve_node", node.run_id)}
-                  >
-                    Approve
-                  </button>
-                  {prefixEligible ? (
-                    <button
-                      type="button"
-                      disabled={!canMutate}
-                      data-testid={`attention-stack-approve-prefix-${node.run_id}`}
-                      onClick={() => onDecide("approve_prefix", node.run_id)}
-                    >
-                      Approve prefix (1..{node.order})
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    disabled={!canMutate || !node.can_deny}
-                    data-testid={`attention-stack-deny-${node.run_id}`}
-                    onClick={() => onDecide("deny", node.run_id)}
-                  >
-                    Deny (cascades down)
-                  </button>
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ol>
-
-      {stack.corrections.length > 0 ? (
-        <div
-          style={{
-            border: "1px solid var(--line)",
-            padding: "6px 8px",
-            fontSize: 12,
-            fontFamily: "var(--mono)",
-          }}
-          data-testid="attention-stack-corrections"
-        >
-          <strong>Agent correction (#2828):</strong>
-          {stack.corrections.map((entry) => (
-            <div key={`${entry.run_id}:${entry.revision}`} style={{ marginTop: 4 }}>
-              {entry.corrective_result}
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 /** Render the pause subject (question / draft / document) before HITL controls. */
 function PausePayload({ evidence }: { evidence: Record<string, unknown> }) {
@@ -334,14 +127,6 @@ function AttentionRow({
   const [error, setError] = useState<string | null>(null);
   const [applyOutcome, setApplyOutcome] = useState<string | null>(null);
   const [applyDetail, setApplyDetail] = useState<string | null>(null);
-  // Interaction management (#2722): idempotent reminder + reviewer reassign.
-  const [reassignTo, setReassignTo] = useState("");
-  const [reminderNote, setReminderNote] = useState<string | null>(null);
-  const [stackReason, setStackReason] = useState("");
-  // Both the HITL answer door and the optimizer proposal doors are dags.write
-  // protected ops (#336): a 403 must route through the canonical elevation
-  // affordance instead of dying as an unreachable denial.
-  const authorizedAction = useAuthorizedAction();
   const canMutate = mutationsEnabled && !busy;
 
   const pausedReason = item.evidence?.paused_reason;
@@ -351,8 +136,6 @@ function AttentionRow({
     pausedReason === "awaiting_role_delegate";
   const isOptimizer = item.source_kind === "optimizer_proposal";
   const isMessage = item.source_kind === "agent_message";
-  const stackedRun = stackedRunEvidenceOf(item);
-  const recipient = recipientBindingOf(item.evidence ?? {});
   const topology = isOptimizer ? topologyProposalOf(item) : null;
   const topologyImprovement =
     typeof topology?.expected_improvement === "string" ? topology.expected_improvement : "";
@@ -364,20 +147,15 @@ function AttentionRow({
     setBusy(true);
     setError(null);
     try {
-      await authorizedAction("dags.write", () =>
-        submitHitlAnswer(
-          door.runId,
-          door.nodeId,
-          hitlAnswerBody(pausedReason, text, item.evidence),
-        ),
+      await submitHitlAnswer(
+        door.runId,
+        door.nodeId,
+        hitlAnswerBody(pausedReason, text, item.evidence),
       );
       setAnswer("");
       onAnswered();
     } catch (e) {
-      // ApiError carries the backend 403 detail; Elevation rejection carries
-      // "Elevation cancelled for <permission>". Surface the cause verbatim
-      // instead of a generic dead-end message (#336), like WorkspaceTabs.
-      setError(e instanceof Error ? e.message : "Couldn't submit answer.");
+      setError(e instanceof ApiError ? e.message : "Couldn't submit answer.");
     } finally {
       setBusy(false);
     }
@@ -397,66 +175,6 @@ function AttentionRow({
     }
   };
 
-  // Interaction management (#2722): the reminder door is idempotent server-
-  // side, so a double-click collapses into one logical reminder; reassignment
-  // rides the canonical HITL reassign door and the store revokes the stale
-  // binding in the same write.
-  const interactionIds = item.source_kind === "hitl_node_run" ? splitInteractionId(item.source_id) : null;
-
-  const remind = async () => {
-    if (!mutationsEnabled || !interactionIds || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await authorizedAction("dags.write", () =>
-        remindInteraction(workspaceId, interactionIds.runId, interactionIds.nodeId),
-      );
-      setReminderNote("Reminder requested (repeated requests stay one reminder)");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't request reminder.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const reassign = async () => {
-    if (!mutationsEnabled || !interactionIds || !reassignTo.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await authorizedAction("dags.write", () =>
-        reassignInteraction(interactionIds.runId, interactionIds.nodeId, reassignTo.trim()),
-      );
-      setReassignTo("");
-      onAnswered();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't reassign interaction.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const decideStack = async (action: StackedRunDecisionAction, targetRunId?: string) => {
-    if (!mutationsEnabled || !stackedRun || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await authorizedAction("dags.write", () =>
-        decideStackedRuns(workspaceId, stackedRun.root_run_id, {
-          action,
-          ...(targetRunId ? { targetRunId } : {}),
-          ...(stackReason.trim() ? { reason: stackReason.trim() } : {}),
-        }),
-      );
-      setStackReason("");
-      onAnswered();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't record stacked Run decision.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const decideProposal = async (decision: "accept" | "reject") => {
     if (!mutationsEnabled || !isOptimizer || busy) return;
     setBusy(true);
@@ -464,9 +182,7 @@ function AttentionRow({
     setApplyOutcome(null);
     setApplyDetail(null);
     try {
-      const result = await authorizedAction("dags.write", () =>
-        decideOptimizerProposal(item.source_id, decision),
-      );
+      const result = await decideOptimizerProposal(item.source_id, decision);
       const body =
         result && typeof result === "object" ? (result as Record<string, unknown>) : {};
       const outcome =
@@ -480,8 +196,7 @@ function AttentionRow({
         onAnswered();
       }
     } catch (e) {
-      // Same cause-explicit posture as the HITL answer door above.
-      setError(e instanceof Error ? e.message : `Couldn't ${decision} proposal.`);
+      setError(e instanceof ApiError ? e.message : `Couldn't ${decision} proposal.`);
     } finally {
       setBusy(false);
     }
@@ -567,16 +282,6 @@ function AttentionRow({
           Dismiss
         </button>
       </div>
-      {stackedRun ? (
-        <StackedRunDecisionPanel
-          stack={stackedRun}
-          canMutate={canMutate}
-          busy={busy}
-          reason={stackReason}
-          onReasonChange={setStackReason}
-          onDecide={(action, targetRunId) => void decideStack(action, targetRunId)}
-        />
-      ) : null}
       {isOptimizer ? (
         <div style={{ display: "grid", gap: 6 }} data-testid="attention-optimizer-decide">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -624,58 +329,6 @@ function AttentionRow({
           style={{ display: "grid", gap: 6, marginTop: 4 }}
           data-testid={`attention-answer-${item.rank}`}
         >
-          {interactionIds ? (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 8,
-                alignItems: "center",
-                fontSize: 12,
-                color: "var(--pencil)",
-                fontFamily: "var(--mono)",
-              }}
-              data-testid={`attention-interaction-${item.rank}`}
-            >
-              {recipient ? (
-                <span>
-                  Reviewer: {recipient.reviewer_id}
-                  {recipient.reviewer_reassigned_from
-                    ? ` (reassigned from ${recipient.reviewer_reassigned_from})`
-                    : ""}
-                </span>
-              ) : null}
-              {typeof item.evidence?.delivery_status === "string" ? (
-                <span>Delivery: {item.evidence.delivery_status}</span>
-              ) : null}
-              <button
-                type="button"
-                disabled={!canMutate}
-                data-testid="attention-interaction-remind"
-                onClick={() => void remind()}
-              >
-                {busy ? "Working…" : "Remind"}
-              </button>
-              <input
-                type="text"
-                value={reassignTo}
-                onChange={(e) => setReassignTo(e.target.value)}
-                disabled={!canMutate}
-                placeholder="Reassign to principal id"
-                aria-label={`Reassign ${item.source_id} to`}
-                style={{ maxWidth: 220 }}
-              />
-              <button
-                type="button"
-                disabled={!canMutate || !reassignTo.trim()}
-                data-testid="attention-interaction-reassign"
-                onClick={() => void reassign()}
-              >
-                Reassign
-              </button>
-              {reminderNote ? <span>{reminderNote}</span> : null}
-            </div>
-          ) : null}
           {!mutationsEnabled ? (
             <span style={{ fontSize: 12, color: "var(--pencil)" }} data-testid="attention-stale-workspace">
               Workspace changed — answer controls disabled until Attention reloads.
@@ -734,11 +387,9 @@ function AttentionRow({
         <span style={{ fontSize: 12, color: "var(--pencil)" }}>
           {isOptimizer
             ? "Settle via Accept/Reject (canonical optimizer doors)"
-            : stackedRun
-              ? "Decide through the shared #2828 decision stream above"
-              : isMessage
-                ? "Defer/Dismiss hides this message preference for the Workspace"
-                : "No answer door (deadline passed or non-HITL)"}
+            : isMessage
+              ? "Defer/Dismiss hides this message preference for the Workspace"
+              : "No answer door (deadline passed or non-HITL)"}
         </span>
       )}
       {error ? (
@@ -828,6 +479,7 @@ export default function Attention() {
       <PageHeader
         title="Attention"
         subtitle="What needs you in this Workspace — ranked from HITL pauses, failed Runs, agent messages, and optimizer suggestions. Answers stay on each source's canonical door."
+        helpHref="/docs#workspaces"
       />
 
       {!workspacesReady || loading ? (

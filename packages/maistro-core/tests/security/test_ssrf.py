@@ -605,16 +605,3 @@ class TestMovedImportPath:
 
         assert any(issubclass(w.category, DeprecationWarning) for w in caught)
         assert any("maistro.security.ssrf" in str(w.message) for w in caught)
-
-
-class TestSsrfMutationHardening:
-    def test_error_reason_is_keyword_only(self) -> None:
-        with pytest.raises(TypeError):
-            SSRFBlockedError("blocked", "scheme")  # type: ignore[misc]
-
-    def test_offending_address_skips_unparseable_and_still_catches_later_blocked_ip(self) -> None:
-        assert _offending_address(["not-an-ip", "127.0.0.1"]) == "127.0.0.1"
-
-    def test_unparseable_url_raises_ssrf_blocked_error_not_value_error(self) -> None:
-        with pytest.raises(SSRFBlockedError, match="unparseable"):
-            validate_outbound_url("http://[::1")

@@ -55,10 +55,9 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 
-from maistro.identity import Principal
 from maistro.runs.store import RunIntegrityError
 from maistro.tasks.idempotency import InvalidIdempotencyKey, normalize_idempotency_key
-from maistro_canvas.auth import get_current_user, scope_org_id
+from maistro_canvas.auth import CurrentUser, get_current_user
 from maistro_canvas.canvas.limits import load_image_limits, validate_scale
 from maistro_canvas.types import (
     _MAX_GENERATE_COUNT,
@@ -443,8 +442,8 @@ def _register_canvas_routes(
         canvas_id: str,
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        canvas = await _require_canvas(store, canvas_id, scope_org_id(auth))
-        layers = await store.list_layers(canvas_id, org_id=scope_org_id(auth))
+        canvas = await _require_canvas(store, canvas_id, auth.org_id)
+        layers = await store.list_layers(canvas_id, org_id=auth.org_id)
         data = canvas.to_dict()
         data["layers"] = [lyr.to_dict() for lyr in layers]
         return JSONResponse(content=data)
@@ -463,7 +462,7 @@ def _register_canvas_routes(
 
         _apply_canvas_updates(canvas, body)
 
-        updated = await store.update_canvas(canvas, org_id=scope_org_id(auth))
+        updated = await store.update_canvas(canvas, org_id=auth.org_id)
         return JSONResponse(content=updated.to_dict())
 
     @router.delete("/{canvas_id}")
@@ -471,15 +470,15 @@ def _register_canvas_routes(
         canvas_id: str,
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        canvas = await store.get_canvas(canvas_id, org_id=scope_org_id(auth))
-        if canvas is None or canvas.org_id != scope_org_id(auth):
+        canvas = await store.get_canvas(canvas_id, org_id=auth.org_id)
+        if canvas is None or canvas.org_id != auth.org_id:
             raise HTTPException(status_code=404)
 
         # Cancel any active jobs on this canvas before archiving
-        await _cancel_active_jobs(store, executor, canvas_id, scope_org_id(auth))
+        await _cancel_active_jobs(store, executor, canvas_id, auth.org_id)
 
         canvas.archived_at = datetime.now(UTC)
-        await store.update_canvas(canvas, org_id=scope_org_id(auth))
+        await store.update_canvas(canvas, org_id=auth.org_id)
         return JSONResponse(content={"archived": True, "id": canvas_id})
 
 
@@ -501,7 +500,7 @@ def _register_layer_routes(
         try:
             layer = await store.add_layer(
                 canvas_id,
-                org_id=scope_org_id(auth),
+                org_id=auth.org_id,
                 name=str(body.get("name", "Layer")).strip(),
                 layer_type=str(body.get("layer_type", "background")),
                 z_index=body.get("z_index"),
@@ -523,8 +522,8 @@ def _register_layer_routes(
         canvas_id: str,
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        await _require_canvas(store, canvas_id, scope_org_id(auth))
-        layers = await store.list_layers(canvas_id, org_id=scope_org_id(auth))
+        await _require_canvas(store, canvas_id, auth.org_id)
+        layers = await store.list_layers(canvas_id, org_id=auth.org_id)
         return JSONResponse(content=[lyr.to_dict() for lyr in layers])
 
     @router.patch("/{canvas_id}/layers/{layer_id}")
@@ -534,8 +533,8 @@ def _register_layer_routes(
         body: dict[str, Any],
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        await _require_canvas(store, canvas_id, scope_org_id(auth))
-        layer = await _require_layer(store, canvas_id, layer_id, scope_org_id(auth))
+        await _require_canvas(store, canvas_id, auth.org_id)
+        layer = await _require_layer(store, canvas_id, layer_id, auth.org_id)
 
         # Lock guard: positional fields forbidden on locked layers
         positional_changes = _POSITIONAL_FIELDS.intersection(body)
@@ -552,7 +551,7 @@ def _register_layer_routes(
         # ``scale > 0``-only check; nothing is persisted on rejection.
         _apply_layer_updates(layer, body)
 
-        updated = await store.update_layer(layer, org_id=scope_org_id(auth))
+        updated = await store.update_layer(layer, org_id=auth.org_id)
         return JSONResponse(content=updated.to_dict())
 
     # Named after the store operation it delegates to, like the sibling
@@ -566,9 +565,9 @@ def _register_layer_routes(
         layer_id: str,
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        await _require_canvas(store, canvas_id, scope_org_id(auth))
-        await _require_layer(store, canvas_id, layer_id, scope_org_id(auth))
-        await store.remove_layer(layer_id, org_id=scope_org_id(auth))
+        await _require_canvas(store, canvas_id, auth.org_id)
+        await _require_layer(store, canvas_id, layer_id, auth.org_id)
+        await store.remove_layer(layer_id, org_id=auth.org_id)
         return JSONResponse(content={"deleted": True, "id": layer_id})
 
     @router.post("/{canvas_id}/layers/reorder")
@@ -579,7 +578,7 @@ def _register_layer_routes(
     ) -> JSONResponse:
         await _require_canvas(store, canvas_id, scope_org_id(auth))
         try:
-            layers = await store.reorder_layers(canvas_id, assignments, org_id=scope_org_id(auth))
+            layers = await store.reorder_layers(canvas_id, assignments, org_id=auth.org_id)
         except (DuplicateZIndexError, IncompleteReorderError) as exc:
             return _error(exc)
         return JSONResponse(content=[lyr.to_dict() for lyr in layers])
@@ -598,11 +597,11 @@ def _register_job_routes(  # noqa: C901  route-registration closure: independent
         canvas_id: str,
         layer_id: str,
         body: dict[str, Any],
-        auth: Principal = Depends(get_current_user),
+        auth: CurrentUser = Depends(get_current_user),
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> JSONResponse:
-        await _require_canvas(store, canvas_id, scope_org_id(auth))
-        await _require_layer(store, canvas_id, layer_id, scope_org_id(auth))
+        await _require_canvas(store, canvas_id, auth.org_id)
+        await _require_layer(store, canvas_id, layer_id, auth.org_id)
 
         count = int(body.get("count", 1))
         if not (1 <= count <= _MAX_GENERATE_COUNT):
@@ -631,7 +630,7 @@ def _register_job_routes(  # noqa: C901  route-registration closure: independent
             job = await executor.start_job(
                 canvas_id=canvas_id,
                 layer_id=layer_id,
-                org_id=scope_org_id(auth),
+                org_id=auth.org_id,
                 action=str(body.get("action", "generate")),
                 model_id=body.get("model_id"),
                 prompt=str(body.get("prompt", "")),
@@ -686,13 +685,13 @@ def _register_job_routes(  # noqa: C901  route-registration closure: independent
         layer_id: str,
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        await _require_canvas(store, canvas_id, scope_org_id(auth))
-        await _require_layer(store, canvas_id, layer_id, scope_org_id(auth))
-        jobs = await store.list_jobs_for_layer(layer_id, org_id=scope_org_id(auth))
+        await _require_canvas(store, canvas_id, auth.org_id)
+        await _require_layer(store, canvas_id, layer_id, auth.org_id)
+        jobs = await store.list_jobs_for_layer(layer_id, org_id=auth.org_id)
         return JSONResponse(content=[j.to_dict() for j in jobs])
 
     async def job_queue_health(
-        auth: Principal = Depends(get_current_user),
+        auth: CurrentUser = Depends(get_current_user),
     ) -> JSONResponse:
         """Queue health for the caller's org (#398): stuck / retrying / exhausted.
 
@@ -703,7 +702,7 @@ def _register_job_routes(  # noqa: C901  route-registration closure: independent
         order in one visible place and the handler name reachable by static
         analysis rather than only through decorator dispatch.
         """
-        stats = await store.job_queue_stats(org_id=scope_org_id(auth))
+        stats = await store.job_queue_stats(org_id=auth.org_id)
         return JSONResponse(content=stats.to_dict())
 
     router.add_api_route("/jobs/health", job_queue_health, methods=["GET"])
@@ -723,7 +722,7 @@ def _register_job_routes(  # noqa: C901  route-registration closure: independent
     ) -> JSONResponse:
         await _require_job(store, job_id, scope_org_id(auth))
         try:
-            updated = await executor.cancel_job(job_id, org_id=scope_org_id(auth))
+            updated = await executor.cancel_job(job_id, org_id=auth.org_id)
         except JobAlreadyTerminalError as exc:
             return _error(exc)
         return JSONResponse(content=updated.to_dict())
@@ -737,7 +736,7 @@ def _register_job_routes(  # noqa: C901  route-registration closure: independent
         await _require_job(store, job_id, scope_org_id(auth))
         try:
             updated_job, updated_layer = await executor.accept_variant(
-                job_id, variant_index, org_id=scope_org_id(auth)
+                job_id, variant_index, org_id=auth.org_id
             )
         except (JobNotDoneError, JobAlreadyTerminalError) as exc:
             return _error(exc)
@@ -761,15 +760,15 @@ def _register_composite_routes(
         canvas_id: str,
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        canvas = await _require_canvas(store, canvas_id, scope_org_id(auth))
-        layers = await store.list_layers(canvas_id, org_id=scope_org_id(auth))
+        canvas = await _require_canvas(store, canvas_id, auth.org_id)
+        layers = await store.list_layers(canvas_id, org_id=auth.org_id)
         try:
             result = await compositor.composite(canvas, layers)
         except (LayerScaleLimitError, LayerPixelBudgetError, CompositeTimeoutError) as exc:
             # #393: explicit typed rejection — nothing is persisted when a
             # layer's scale violates the server image limits.
             return _error(exc)
-        saved = await store.save_composite(result, org_id=scope_org_id(auth))
+        saved = await store.save_composite(result, org_id=auth.org_id)
         return JSONResponse(
             content={
                 "canvas_id": saved.canvas_id,
@@ -784,10 +783,10 @@ def _register_composite_routes(
         canvas_id: str,
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        canvas = await store.get_canvas(canvas_id, org_id=scope_org_id(auth))
-        if canvas is None or canvas.org_id != scope_org_id(auth):
+        canvas = await store.get_canvas(canvas_id, org_id=auth.org_id)
+        if canvas is None or canvas.org_id != auth.org_id:
             raise HTTPException(status_code=404)
-        comp = await store.latest_composite(canvas_id, org_id=scope_org_id(auth))
+        comp = await store.latest_composite(canvas_id, org_id=auth.org_id)
         if comp is None:
             raise HTTPException(status_code=404, detail="no composite exists yet")
         return JSONResponse(
@@ -815,8 +814,8 @@ def _register_export_routes(
         format: str = Query(default="png"),
         quality: int = Query(default=90),
     ) -> Response:
-        canvas = await store.get_canvas(canvas_id, org_id=scope_org_id(auth))
-        if canvas is None or canvas.org_id != scope_org_id(auth):
+        canvas = await store.get_canvas(canvas_id, org_id=auth.org_id)
+        if canvas is None or canvas.org_id != auth.org_id:
             raise HTTPException(status_code=404)
         if canvas.is_archived():
             raise HTTPException(status_code=404)
@@ -827,9 +826,7 @@ def _register_export_routes(
         if not (1 <= quality <= 100):
             raise HTTPException(status_code=422, detail="quality must be between 1 and 100")
 
-        return await _export_image(
-            store, compositor, canvas, canvas_id, fmt, quality, scope_org_id(auth)
-        )
+        return await _export_image(store, compositor, canvas, canvas_id, fmt, quality, auth.org_id)
 
     # ── Models ─────────────────────────────────────────────────────────
 

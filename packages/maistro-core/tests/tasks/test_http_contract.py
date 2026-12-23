@@ -9,18 +9,13 @@ envelopes directly rather than going through `sign_delegation_context`.
 import base64
 import hashlib
 import hmac
-import inspect
 import json
-from dataclasses import FrozenInstanceError
 
 import pytest
 
 from maistro.tasks.http_contract import (
-    _DELEGATION_CLOCK_SKEW_SECONDS,
     _DELEGATION_DOMAIN,
     DELEGATION_HEADER,
-    DelegationContext,
-    _decode_delegation_payload,
     _encode_delegation_payload,
     sign_delegation_context,
     sign_workspace_scope,
@@ -280,123 +275,3 @@ def test_workspace_scope_signature_is_bound_to_workspace_and_key() -> None:
     assert verify_workspace_scope_signature("workspace-a", signature, "key-a")
     assert not verify_workspace_scope_signature("workspace-b", signature, "key-a")
     assert not verify_workspace_scope_signature("workspace-a", signature, "key-b")
-
-
-def test_http_contract_mutation_contracts() -> None:
-    # L35/L38/L154 constant == 30, DelegationContext frozen=True, keyword-only now
-    assert _DELEGATION_CLOCK_SKEW_SECONDS == 30
-    assert (
-        inspect.signature(verify_delegation_context).parameters["now"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    ctx = DelegationContext(
-        service_principal="svc",
-        originating_principal="alice",
-        principal_kind="user",
-        delegation_id="d1",
-        issued_at=100,
-        expires_at=200,
-    )
-    with pytest.raises(FrozenInstanceError):
-        ctx.service_principal = "other"  # type: ignore[misc]
-
-    # L57/L62 canonical sort_keys=True encoding & exact base64 padding for len%4 == 3 (-3%4 == 1 vs +3%4 == 3)
-    enc = _encode_delegation_payload({"z": 1, "a": 2})
-    raw_dec = base64.urlsafe_b64decode(enc + "=" * (-len(enc) % 4))
-    assert raw_dec == b'{"a":2,"z":1}'
-    # 2 bytes -> 3 base64url chars (len%4 == 3): -3%4 == 1 '='; +3%4 == 3 '===' would fail decoding
-    short_enc = base64.urlsafe_b64encode(b"{}").decode("ascii").rstrip("=")
-    assert len(short_enc) % 4 == 3
-    assert _decode_delegation_payload(short_enc) == {}
-
-    # L88/L90 sign_delegation_context: non-interned "system", principal_kind="aaa_user" (< "system"),
-    # originating_principal="zzz_other" (> "system"), ttl_seconds boundary 1 and 3600 accepted
-    sys_dyn1 = "".join(["sys", "tem"])
-    sys_dyn2 = "".join(["sys", "tem"])
-    tok_sys = sign_delegation_context(
-        service_principal="conductor",
-        originating_principal=sys_dyn2,
-        principal_kind=sys_dyn1,  # type: ignore[arg-type]
-        key="bridge-key",
-        ttl_seconds=1,
-        now=1000,
-    )
-    assert verify_delegation_context(tok_sys, "bridge-key", now=1000).principal_kind == "system"
-
-    tok_max_ttl = sign_delegation_context(
-        service_principal="conductor",
-        originating_principal="alice",
-        principal_kind="aaa_user",  # type: ignore[arg-type]
-        key="bridge-key",
-        ttl_seconds=3600,
-        now=1000,
-    )
-    assert (
-        tok_max_ttl
-    )  # signing succeeded with ttl=3600 and principal_kind < "system" (kills <= "system")
-
-    with pytest.raises(ValueError, match="system principal"):
-        sign_delegation_context(
-            service_principal="conductor",
-            originating_principal="zzz_other",
-            principal_kind=sys_dyn1,  # type: ignore[arg-type]
-            key="bridge-key",
-            now=1000,
-        )
-
-    # L127/L133/L135/L139 _delegation_claims: v=0 (< 1), aud="aaa_wrong" (< audience), kind="zzz" (> "user"/"system"),
-    # kind="system" with sub="zzz_other" (> "system"), kind="user" with sub="alice"
-    def _base_claims(**over: object) -> dict[str, object]:
-        d: dict[str, object] = {
-            "aud": "maistro-server",
-            "exp": 1100,
-            "iat": 1000,
-            "jti": "j1",
-            "kind": "user",
-            "service": "conductor",
-            "sub": "alice",
-            "v": 1,
-        }
-        d.update(over)
-        return d
-
-    with pytest.raises(ValueError, match="audience or version"):
-        verify_delegation_context(_forged_token(_base_claims(v=0)), "bridge-key", now=1000)
-    with pytest.raises(ValueError, match="audience or version"):
-        verify_delegation_context(
-            _forged_token(_base_claims(aud="aaa_wrong")), "bridge-key", now=1000
-        )
-    with pytest.raises(ValueError, match="principal kind"):
-        verify_delegation_context(_forged_token(_base_claims(kind="zzz")), "bridge-key", now=1000)
-    with pytest.raises(ValueError, match="principal kind"):
-        verify_delegation_context(_forged_token(_base_claims(kind="tat")), "bridge-key", now=1000)
-    with pytest.raises(ValueError, match="system delegation principal"):
-        verify_delegation_context(
-            _forged_token(_base_claims(kind="system", sub="zzz_other")), "bridge-key", now=1000
-        )
-
-    # L173/L175 verify_delegation_context clock skew & lifetime boundaries at current=1000:
-    # 1000 + 30 == 1030 (while 1000 | 30 == 1022 and 1000 ^ 30 == 1014!)
-    ok_skew = verify_delegation_context(
-        _forged_token(_base_claims(iat=1030, exp=1100)), "bridge-key", now=1000
-    )
-    assert ok_skew.issued_at == 1030
-    with pytest.raises(ValueError, match="expired or not yet valid"):
-        verify_delegation_context(
-            _forged_token(_base_claims(iat=1031, exp=1100)), "bridge-key", now=1000
-        )
-
-    # exp - iat == 3600 accepted at iat=1000, exp=4600 (4600+1000=5600, 4600|1000=4600, 4600^1000=3608 all > 3600!)
-    ok_life = verify_delegation_context(
-        _forged_token(_base_claims(iat=1000, exp=4600)), "bridge-key", now=1000
-    )
-    assert ok_life.expires_at == 4600
-    with pytest.raises(ValueError, match="lifetime"):
-        verify_delegation_context(
-            _forged_token(_base_claims(iat=1000, exp=4601)), "bridge-key", now=1000
-        )
-    # exp < iat (999 < 1000) rejected as invalid lifetime (kills <= -> == and is)
-    with pytest.raises(ValueError, match="lifetime"):
-        verify_delegation_context(
-            _forged_token(_base_claims(iat=1000, exp=999)), "bridge-key", now=990
-        )

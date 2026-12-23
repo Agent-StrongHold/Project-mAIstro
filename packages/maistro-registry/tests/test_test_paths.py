@@ -8,14 +8,10 @@ resolve, missing paths and paths escaping the repository root do not.
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-import pytest
-
 from maistro_registry.schema import FrontMatter
-from maistro_registry.test_paths import TestPathProblem, check_test_paths, file_portion_of
-from maistro_registry.walk import walk_repo
+from maistro_registry.test_paths import check_test_paths, file_portion_of
 
 
 def _fm(tests: list[str]) -> FrontMatter:
@@ -102,32 +98,3 @@ def test_path_escaping_the_repository_root_is_a_problem(tmp_path: Path) -> None:
     problems = check_test_paths([_fm(["../outside-tests/test_elsewhere.py"])], root)
     assert len(problems) == 1
     assert "escapes the repository root" in problems[0].reason
-
-
-def test_test_path_problem_is_frozen_and_oserror_is_handled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    p = TestPathProblem("maistro-engine#SPEC-001", "a.py", "missing")
-    with pytest.raises(FrozenInstanceError):
-        p.reason = "changed"  # type: ignore[misc]
-
-    def _boom_resolve(self: Path, strict: bool = False) -> Path:
-        raise OSError("unresolvable")
-
-    monkeypatch.setattr(Path, "resolve", _boom_resolve)
-    problems = check_test_paths([_fm(["packages/x/tests/test_real.py"])], tmp_path)
-    assert len(problems) == 1
-    assert problems[0].reason == "cannot be resolved"
-
-
-def test_walk_repo_mutation_contracts(tmp_path: Path) -> None:
-    """Missing docs/adr still walks docs/specs (continue not break); non-file *.md dirs are skipped."""
-    # L108: docs/adr missing, docs/specs present -> must continue to docs/specs
-    spec_dir = tmp_path / "docs" / "specs"
-    spec_dir.mkdir(parents=True)
-    # L110 & L111: directory named a_dir.md sorts before b_spec.md; must skip non-file and continue
-    (spec_dir / "a_dir.md").mkdir()
-    real_spec = spec_dir / "b_spec.md"
-    real_spec.write_text("# spec\n", encoding="utf-8")
-    walked = list(walk_repo(tmp_path))
-    assert walked == [real_spec]

@@ -250,12 +250,7 @@ async def score_run(
         )
 
     run_id = str(getattr(run_record, "run_id", "") or "")
-    # Join only the same canonical scope and actor: joining an unrelated
-    # request would otherwise bypass its Binding and scope checks entirely.
-    inflight_key: str | tuple[str, str, str, str] = (
-        (run_id, canonical_run_id, workspace_id, actor_id) if llm_call is None else run_id
-    )
-    leader = _score_inflight.get(inflight_key) if run_id else None
+    leader = _score_inflight.get(run_id) if run_id else None
     if leader is not None and leader.get_loop() is asyncio.get_running_loop():
         # One logical scoring effect per run: joiners await the leader's
         # invocation instead of issuing a second paid model call. The await
@@ -277,7 +272,85 @@ async def score_run(
                 canonical_run_id=canonical_run_id,
             )
         )
-        _score_inflight[inflight_key] = task
+        _score_inflight[run_id] = task
+
+        def _release(t: asyncio.Task[dict[str, Any]] = task, rid: str = run_id) -> None:
+            # Retain the registry entry until the scoring task itself
+            # finishes: this caller may be cancelled mid-await while the
+            # shared task keeps running, and later callers must still join
+            # it rather than start a second paid invocation.
+            if _score_inflight.get(rid) is t:
+                _score_inflight.pop(rid, None)
+
+        task.add_done_callback(_release)
+        # Shielded as above: cancelling this caller must not cancel the
+        # shared scoring task other callers have joined.
+        return await asyncio.shield(task)
+    return await _score_run_once(
+        run_record,
+        feedback_outcomes=feedback_outcomes,
+        llm_call=llm_call,
+        persist=True,
+        now=now,
+        actor_id=actor_id,
+        workspace_id=workspace_id,
+        canonical_run_id=canonical_run_id,
+    )
+
+
+#: One in-flight scoring invocation per run id (#2470). Process memory: a
+#: restart drops it, which is exactly the chosen semantics — after a restart
+#: the persisted-verdict guard (not the registry) dedupes.
+_score_inflight: dict[str, asyncio.Task[dict[str, Any]]] = {}
+
+
+def reset_score_dedupe_for_tests() -> None:
+    """Clear the single-flight registry (test seam for restart simulation)."""
+    _score_inflight.clear()
+
+
+def is_valid_verdict(verdict: Any) -> bool:
+    """A scored verdict that may serve as improvement evidence.
+
+    Only `status == "ok"` rows count: error rows are a scoring attempt's
+    receipt, not evidence about the run.
+    """
+    return isinstance(verdict, dict) and verdict.get("status") == "ok"
+
+
+async def _score_run_once(
+    run_record: Any,
+    *,
+    feedback_outcomes: list[Any] | None,
+    llm_call: Callable[..., Awaitable[str]] | None,
+    persist: bool,
+    now: datetime | None,
+    actor_id: str,
+    workspace_id: str,
+    canonical_run_id: str,
+) -> dict[str, Any]:
+    if llm_call is None:
+        # Import lazily so tests can override without the heavy settings hop.
+        try:
+            from services.graph_runner import _build_llm_call
+
+            llm_call = _build_llm_call()
+        except Exception as exc:
+            logger.warning("eval_judge_llm_unavailable: %s", exc)
+            verdict = {
+                "status": "error",
+                "detail": f"LLM client unavailable: {type(exc).__name__}",
+            }
+            if persist:
+                _persist(
+                    run_record,
+                    verdict,
+                    now=now,
+                    actor_id=actor_id,
+                    workspace_id=workspace_id,
+                    canonical_run_id=canonical_run_id,
+                )
+            return verdict
 
         def _release(
             t: asyncio.Task[dict[str, Any]] = task,

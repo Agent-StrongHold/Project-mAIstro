@@ -95,8 +95,6 @@ __all__ = [
     "GraphOptimizer",
     "GraphTask",
     "GraphTemplate",
-    "GraphVersion",
-    "GraphVersionStore",
     "HarnessComponentTarget",
     "HarnessEvolutionProposal",
     "HarnessExecutionError",

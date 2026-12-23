@@ -10,8 +10,6 @@ import logging
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.learnings.approval import LearningApprovalGate
 from maistro.memory.learnings.promoter import LearningPromoter

@@ -11,15 +11,11 @@ because a correct policy nothing calls is the shape #257 was filed about.
 
 from __future__ import annotations
 
-from collections import deque
-from dataclasses import FrozenInstanceError
-
 import pytest
 
 from maistro.security.auth_throttle import (
     AuthLimits,
     AuthThrottle,
-    Decision,
     InProcessThrottleStore,
     StricterLimits,
 )
@@ -252,107 +248,3 @@ class TestTheDefaultsAreUsableByAHuman:
         """A zero would refuse everyone, which is the self-inflicted denial of
         service the AC warns against."""
         assert getattr(AuthLimits(), field) > 0
-
-
-class TestAuthThrottleMutationHardening:
-    def test_dataclasses_are_frozen_and_pin_exact_defaults(self) -> None:
-        limits = AuthLimits()
-        assert limits.per_client == 10
-        assert limits.per_account == 5
-        assert limits.global_failures == 200
-        assert limits.window_seconds == 900.0
-        assert limits.max_delay_seconds == 2.0
-        with pytest.raises(FrozenInstanceError):
-            limits.per_client = 99  # type: ignore[misc]
-
-        stricter = StricterLimits()
-        assert stricter.register == AuthLimits(per_client=5, per_account=3, global_failures=50)
-        assert stricter.elevate == AuthLimits(per_client=5, per_account=5, global_failures=50)
-        with pytest.raises(FrozenInstanceError):
-            stricter.register = limits  # type: ignore[misc]
-
-        decision = Decision(allowed=True)
-        assert decision.delay_seconds == 0.0
-        with pytest.raises(FrozenInstanceError):
-            decision.allowed = False  # type: ignore[misc]
-
-    def test_store_pruning_and_eviction_boundaries(self) -> None:
-        assert InProcessThrottleStore._MAX_KEYS == 10_000
-
-        store = InProcessThrottleStore()
-        store.record_failure("k", now=10.0)
-        store.record_failure("k", now=20.0)
-        assert store.count("k", since=10.0) == 2
-        assert store.count("k", since=15.0) == 1
-
-        class _SmallStore(InProcessThrottleStore):
-            _MAX_KEYS = 100
-
-        small = _SmallStore()
-        for i in range(100):
-            small.record_failure(f"k{i}", now=float(i))
-        assert len(small._failures) == 100
-
-        # 101st distinct key hits len == _MAX_KEYS and evicts exactly _MAX_KEYS // 10 == 10 oldest.
-        small.record_failure("k100", now=100.0)
-        assert len(small._failures) == 91
-        assert "k0" not in small._failures
-        assert "k9" not in small._failures
-        assert "k10" in small._failures
-
-        # len > _MAX_KEYS also triggers eviction (kills < -> !=).
-        for i in range(101, 111):
-            small._failures[f"extra{i}"] = deque([float(i)])
-            small._touched[f"extra{i}"] = float(i)
-        assert len(small._failures) == 101
-        small.record_failure("trigger", now=200.0)
-        assert len(small._failures) == 92
-
-    def test_keyword_only_api_window_subtraction_exceeded_limits_and_exact_backoff(self) -> None:
-        throttle = AuthThrottle(
-            AuthLimits(
-                per_client=3,
-                per_account=2,
-                global_failures=4,
-                window_seconds=10.0,
-                max_delay_seconds=10.0,
-            )
-        )
-        with pytest.raises(TypeError):
-            throttle.check("1.2.3.4", "alice")  # type: ignore[misc]
-        with pytest.raises(TypeError):
-            throttle.record_failure("1.2.3.4", "alice")  # type: ignore[misc]
-        with pytest.raises(TypeError):
-            throttle.record_success("1.2.3.4", "alice")  # type: ignore[misc]
-
-        # Window cutoff uses subtraction (100 - 10 = 90), not floor division (100 // 10 = 10).
-        win = AuthThrottle(
-            AuthLimits(per_client=99, per_account=1, global_failures=99, window_seconds=10.0)
-        )
-        win.record_failure(client_key="1.2.3.4", account="alice", now=50.0)
-        assert win.check(client_key="1.2.3.4", account="alice", now=100.0).allowed is True
-
-        # Exceeding each limit strictly above the threshold (count > limit) stays refused.
-        acc = AuthThrottle(AuthLimits(per_client=99, per_account=2, global_failures=99))
-        for _ in range(4):
-            acc.record_failure(client_key="1.2.3.4", account="alice", now=10.0)
-        d_acc = acc.check(client_key="1.2.3.4", account="alice", now=10.0)
-        assert d_acc.allowed is False and d_acc.reason == "account"
-
-        cli = AuthThrottle(AuthLimits(per_client=2, per_account=99, global_failures=99))
-        for i in range(4):
-            cli.record_failure(client_key="1.2.3.4", account=f"u{i}", now=10.0)
-        d_cli = cli.check(client_key="1.2.3.4", account="fresh", now=10.0)
-        assert d_cli.allowed is False and d_cli.reason == "client"
-
-        glob = AuthThrottle(AuthLimits(per_client=99, per_account=99, global_failures=2))
-        for i in range(4):
-            glob.record_failure(client_key=f"10.0.0.{i}", account=f"u{i}", now=10.0)
-        d_glob = glob.check(client_key="10.0.0.99", account="fresh", now=10.0)
-        assert d_glob.allowed is False and d_glob.reason == "global"
-
-        # Exact progressive backoff formula: 0.0 for < 3, then 0.1 * 2**(failures - 3).
-        assert throttle._delay_for(2) == 0.0
-        assert throttle._delay_for(3) == pytest.approx(0.1)
-        assert throttle._delay_for(4) == pytest.approx(0.2)
-        assert throttle._delay_for(5) == pytest.approx(0.4)

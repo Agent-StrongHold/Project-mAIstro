@@ -1,34 +1,23 @@
 // Canonical Run inspection and control surface (#1036).
 //
-// Reads the shared Workspace-scoped inspection seam (`/v1/dag-runs` and
-// `/v1/dag-runs/{id}`), renders truthful canonical status + provenance chips
-// (never collapsing canonical truth with noncanonical projection receipts),
-// displays the Run → NodeRun → Attempt execution ladder with timestamps, and
-// delegates cancellation strictly through `POST /v1/dag-runs/{id}/cancel`.
+// Subscribes to /v1/dag-runs/{id}/events (SSE) and renders the 6-node PM
+// DAG as plain SVG (no react-flow / @xyflow dep — keeps the OSS-approval
+// surface and bundle size small). The PM_GRAPH_CONFIG topology is fixed,
+// so node positions are hard-laid into a tidy grid.
+//
+// State per node: idle (gray) → running (amber, pulsing) → completed
+// (green if source=llm; blue if source=no_data) | failed (red).
+//
+// Click a node → expand panel showing the event payload (LLM summary,
+// duration_ms, tool result preview). Day 9 ships this read-only view;
+// Day 13 will overlay eval-judge scores on each node.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import {
-  cancelDagRun,
-  describeCancelReceipt,
-  describeRunStatus,
-  describeStatusAuthority,
-  formatDurationSeconds,
-  getDagRunDetail,
-  listDagRuns,
-  matchesStatusFilter,
-  runIsCancellable,
-} from "../lib/dagRuns";
-import type {
-  CancelReceiptPresentation,
-  DagEvent,
-  ProvenancePresentation,
-  RunDetail,
-  RunSummary,
-  StatusFilter,
-} from "../lib/dagRuns";
+import { apiGet } from "../lib/api";
+import { cancelDagRun, runIsCancellable } from "../lib/dagRuns";
+import type { DagEvent, RunDetail, RunSummary } from "../lib/dagRuns";
 
-// Hard-laid topology — matches graph/pm_domain.PM_GRAPH_CONFIG for legacy
-// projection event replay when legacy pm_node_* events are present.
+// Hard-laid topology — matches graph/pm_domain.PM_GRAPH_CONFIG.
 const NODES: { role: string; label: string; col: number; row: number }[] = [
   { role: "intake",           label: "Intake",            col: 1, row: 0 },
   { role: "program_manager",  label: "Program Manager",   col: 1, row: 1 },
@@ -139,8 +128,6 @@ function fmtEpochTime(seconds: number | null | undefined): string {
 
 export default function DagRuns() {
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [runsLoading, setRunsLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchParams] = useSearchParams();
   const [selectedRunId, setSelectedRunId] = useState<string | null>(() => searchParams.get("run"));
   const selectedRunIdRef = useRef(selectedRunId);
@@ -151,8 +138,6 @@ export default function DagRuns() {
   const [error, setError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
-  const [cancelReceipt, setCancelReceipt] = useState<CancelReceiptPresentation | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const navigate = useNavigate();
 
   // Keep the cancel-in-flight guard in sync without writing a ref during render
@@ -189,13 +174,7 @@ export default function DagRuns() {
   useEffect(() => {
     setDetail(null);
     setDetailError(null);
-    setCancelReceipt(null);
-    setLastGoodReadAt(null);
-    if (!selectedRunId) {
-      setDetailLoading(false);
-      return;
-    }
-    setDetailLoading(true);
+    if (!selectedRunId) return;
     let active = true;
     let inFlight = false;
     let es: EventSource | null = null;
@@ -219,11 +198,10 @@ export default function DagRuns() {
       if (!active || inFlight) return;
       inFlight = true;
       try {
-        const d = await getDagRunDetail(selectedRunId);
+        const d = await apiGet<RunDetail>(`/v1/dag-runs/${selectedRunId}`);
         if (!active) return;
         setDetail(d);
         setDetailError(null);
-        setLastGoodReadAt(Date.now());
         if (!es) {
           es = new EventSource(`/v1/dag-runs/${selectedRunId}/events`);
           es.addEventListener("pm_node_started", handler as EventListener);
@@ -238,7 +216,6 @@ export default function DagRuns() {
           setDetailError(`Run evidence may be stale. ${(e as Error).message}`);
         }
       } finally {
-        if (active) setDetailLoading(false);
         inFlight = false;
       }
     };
@@ -300,388 +277,150 @@ export default function DagRuns() {
     <div style={{ padding: 16 }}>
       <h2 style={{ marginTop: 0 }}>Runs</h2>
       <p style={{ color: "#6b7280", marginTop: -6 }}>
-        {/* #2549: default copy carries no PM-demo heritage; the activity
-            sketch is described neutrally. */}
-        Inspect the canonical execution evidence for a run. The execution evidence panel lists the
-        actual Run, NodeRun, Attempt, and recorded artifact truth from the canonical inspection seam;
-        noncanonical projection receipts are labelled read-only.
+        Inspect the canonical execution evidence for a run. The activity sketch below preserves legacy PM event
+        playback; the execution evidence panel lists the actual NodeRuns, Attempts, and recorded artifacts for
+        every canonical run the inspection seam can read.
       </p>
 
       {(detailError || error) && (
         <div role="alert" style={{ background: "#fee2e2", border: "1px solid #fca5a5", padding: 10, margin: "8px 0", borderRadius: 6 }}>
           {detailError || error}
-          {detailError && lastGoodReadAt !== null && (
-            <span style={{ marginLeft: 8, fontSize: 12 }}>
-              (last good read {new Date(lastGoodReadAt).toLocaleTimeString()})
-            </span>
-          )}
         </div>
       )}
 
-      {cancelReceipt && (
-        <div
-          role="status"
-          data-testid="dag-run-cancel-receipt"
-          style={{
-            background: cancelReceipt.isPending ? "#fffbeb" : "#ecfdf5",
-            border: cancelReceipt.isPending ? "1px solid #fcd34d" : "1px solid #a7f3d0",
-            padding: 10,
-            margin: "8px 0",
-            borderRadius: 6,
-            fontSize: 13,
-          }}
-        >
-          {cancelReceipt.message}
-        </div>
-      )}
-
-      <div style={{ display: "flex", gap: 16, marginTop: 12, flexWrap: "wrap" }}>
-        <aside style={{ width: 280, flexShrink: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 14 }}>Recent runs</h3>
-            <label htmlFor="dag-run-status-filter" style={{ fontSize: 12, color: "#4b5563" }}>
-              Status
-              <select
-                id="dag-run-status-filter"
-                aria-label="Filter runs by status"
-                value={statusFilter}
-                onChange={(ev) => setStatusFilter(ev.target.value as StatusFilter)}
-                style={{ marginLeft: 6, fontSize: 12, padding: "2px 6px", borderRadius: 4, border: "1px solid #d1d5db" }}
-              >
-                {STATUS_FILTERS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {runsLoading && runs.length === 0 && (
-            <div style={{ color: "#6b7280", fontSize: 13 }}>Loading recent runs…</div>
-          )}
-          {!runsLoading && filteredRuns.length === 0 && (
-            <div style={{ color: "#6b7280", fontSize: 13 }}>No recent runs in this view.</div>
-          )}
+      <div style={{ display: "flex", gap: 16, marginTop: 12 }}>
+        <aside style={{ width: 220, flexShrink: 0 }}>
+          <h3 style={{ marginTop: 0, fontSize: 14 }}>Recent runs</h3>
+          {runs.length === 0 && <div style={{ color: "#9ca3af" }}>No recent runs in this view.</div>}
           <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
-            {filteredRuns.map((r) => {
-              const rowStatus = describeRunStatus(r.status);
-              const rowBadge = runStatusBadgeStyle(rowStatus);
-              const rowProvenance = r.status_authority || r.noncanonical || r.canonical_run_id
-                ? describeStatusAuthority(
-                  r.status_authority,
-                  r.noncanonical,
-                  Boolean(r.canonical_run_id),
-                )
-                : null;
-              return (
-                <li key={r.id}>
-                  <button
-                    type="button"
-                    onClick={() => { setSelectedRunId(r.id); setSelectedNode(null); }}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      padding: 10,
-                      border: selectedRunId === r.id ? "2px solid #2563eb" : "1px solid #e5e7eb",
-                      borderRadius: 6,
-                      marginBottom: 6,
-                      background: "white",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                      <span style={{ fontFamily: "monospace", fontSize: 12 }}>{r.id.slice(0, 8)}…</span>
-                      <span
-                        style={{
-                          ...rowBadge,
-                          fontSize: 12,
-                          padding: "1px 6px",
-                          borderRadius: 999,
-                          fontWeight: 500,
-                        }}
-                      >
-                        {rowStatus}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: "#6b7280", marginTop: 4 }}>
-                      {fmtEpochTime(r.started_at)} · {r.event_count} events
-                    </div>
-                    {rowProvenance && (
-                      <div style={{ fontSize: 12, color: "#4b5563", marginTop: 2 }}>
-                        {rowProvenance.label}
-                      </div>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </aside>
-
-        <section style={{ flex: 1, minWidth: 280 }}>
-          {!selectedRunId && !detailLoading && (
-            <div style={{ color: "#6b7280", fontSize: 13 }}>
-              Select a run to inspect canonical execution evidence.
-            </div>
-          )}
-          {detailLoading && !detail && (
-            <div style={{ color: "#6b7280", fontSize: 13 }}>Loading run evidence…</div>
-          )}
-          {detail && detailStatus && detailProvenance && (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-                marginBottom: 12,
-                padding: 12,
-                border: "1px solid #e5e7eb",
-                borderRadius: 8,
-                background: "white",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  flexWrap: "wrap",
-                }}
-              >
-                <span style={{ fontFamily: "monospace", fontSize: 13 }}>{detail.id}</span>
+            {runs.map((r) => (
+              <li key={r.id}>
                 <button
-                  type="button"
-                  onClick={() => handleCopyId(detail.id)}
-                  aria-label="Copy run ID"
+                  onClick={() => { setSelectedRunId(r.id); setSelectedNode(null); }}
                   style={{
-                    fontSize: 12,
-                    padding: "2px 8px",
+                    width: "100%",
+                    textAlign: "left",
+                    padding: 8,
+                    border: selectedRunId === r.id ? "2px solid #2563eb" : "1px solid #e5e7eb",
                     borderRadius: 4,
-                    border: "1px solid #d1d5db",
-                    background: "#f9fafb",
+                    marginBottom: 4,
+                    background: "white",
                     cursor: "pointer",
                   }}
                 >
-                  {copiedId === detail.id ? "Copied" : "Copy ID"}
+                  <div style={{ fontFamily: "monospace", fontSize: 12 }}>{r.id.slice(0, 8)}…</div>
+                  <div style={{ fontSize: 12, color: "#6b7280" }}>
+                    {new Date(r.started_at * 1000).toLocaleTimeString()} · {r.event_count} events
+                  </div>
                 </button>
-                <span
-                  aria-label="Run status"
-                  style={{
-                    ...runStatusBadgeStyle(detailStatus),
-                    fontSize: 12,
-                    padding: "2px 8px",
-                    borderRadius: 999,
-                    fontWeight: 600,
-                  }}
-                >
-                  {detailStatus}
-                </span>
-                <span
-                  data-testid="run-provenance-chip"
-                  style={{
-                    ...provenanceChipStyle(detailProvenance.tone),
-                    fontSize: 12,
-                    padding: "2px 8px",
-                    borderRadius: 999,
-                  }}
-                >
-                  {detailProvenance.label}
-                </span>
-                {lastGoodReadAt !== null && (
-                  <span style={{ fontSize: 12, color: "#6b7280" }}>
-                    Evidence as of {new Date(lastGoodReadAt).toLocaleTimeString()}
-                  </span>
-                )}
-                {detail.canonical_run_id && detail.canonical_run_id !== detail.id && (
-                  <span style={{ fontFamily: "monospace", fontSize: 12, color: "#4b5563" }}>
-                    Canonical Run: {detail.canonical_run_id}
-                  </span>
-                )}
-                {/* #1036: cancel control uses the same inspection door's cancel
-                    route — never a product-private lifecycle writer, and never
-                    offered on noncanonical read-only rows. */}
-                {canCancelDetail && (
-                  <button
-                    type="button"
-                    data-testid="dag-run-cancel"
-                    disabled={cancelBusy}
-                    style={{
-                      fontSize: 12,
-                      padding: "4px 10px",
-                      borderRadius: 6,
-                      border: "1px solid #dc2626",
-                      background: cancelBusy ? "#f3f4f6" : "#fef2f2",
-                      color: "#991b1b",
-                      cursor: cancelBusy ? "not-allowed" : "pointer",
-                      fontWeight: 600,
-                    }}
-                    onClick={() => {
-                      const runId = detail.id;
-                      void (async () => {
-                        setCancelBusy(true);
-                        setDetailError(null);
-                        setCancelReceipt(null);
-                        try {
-                          const receipt = await cancelDagRun(runId);
-                          const d = await getDagRunDetail(runId);
-                          // Selection may have moved while cancel/GET was in flight
-                          // (#2326 review): only install evidence for the still-selected Run.
-                          if (selectedRunIdRef.current === runId) {
-                            setCancelReceipt(describeCancelReceipt(receipt));
-                            setDetail(d);
-                            setLastGoodReadAt(Date.now());
-                          }
-                          void loadRuns();
-                        } catch (e) {
-                          if (selectedRunIdRef.current === runId) {
-                            setDetailError(
-                              e instanceof Error ? e.message : "Couldn't cancel this run.",
-                            );
-                          }
-                        } finally {
-                          setCancelBusy(false);
-                        }
-                      })();
-                    }}
-                  >
-                    {cancelBusy ? "Cancelling…" : "Cancel run"}
-                  </button>
-                )}
-                {/* Round trip (#65): this run arrived from the Goal view's
-                    history; the recorded Goal context links straight back, and
-                    the run's own Workspace rides along as ?ws= so the Goal page
-                    opens where that goal's history lives. The strings are the
-                    seam's own — no id translation. */}
-                {detail.goal_context && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const params = new URLSearchParams({
-                        goal: detail.goal_context!.goal_id,
-                      });
-                      if (detail.workspace_id) params.set("ws", detail.workspace_id);
-                      navigate(`/goals?${params.toString()}`);
-                    }}
-                    style={{
-                      cursor: "pointer",
-                      border: "1px solid #e5e7eb",
-                      borderRadius: 6,
-                      background: "white",
-                      padding: "3px 10px",
-                      fontSize: 12,
-                    }}
-                    title="Open the Goal this run executes toward"
-                  >
-                    Goal: {detail.goal_context.goal_id} · revision {detail.goal_context.goal_revision}
-                  </button>
-                )}
-              </div>
+              </li>
+            ))}
+          </ul>
+        </aside>
 
-              <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 12, color: "#4b5563" }}>
-                <span>Started: {fmtEpochTime(detail.started_at)}</span>
-                <span>Finished: {fmtEpochTime(detail.finished_at)}</span>
-                <span>Duration: {formatDurationSeconds(detail.started_at, detail.finished_at)}</span>
-                {detail.workspace_id && (
-                  <span style={{ fontFamily: "monospace" }}>Workspace: {detail.workspace_id}</span>
-                )}
-                {detail.project_id && (
-                  <span style={{ fontFamily: "monospace" }}>Project: {detail.project_id}</span>
-                )}
-              </div>
-
-              {noncanonicalActiveRow && (
-                <div
-                  data-testid="dag-run-readonly-notice"
-                  style={{
-                    fontSize: 12,
-                    color: "#92400e",
-                    background: "#fffbeb",
-                    border: "1px solid #fde68a",
-                    borderRadius: 6,
-                    padding: "6px 10px",
-                  }}
-                >
-                  Read-only noncanonical record — cancellation requires live canonical authority.
-                </div>
+        <section style={{ flex: 1 }}>
+          {detail && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "baseline",
+                gap: 12,
+                marginBottom: 8,
+                flexWrap: "wrap",
+              }}
+            >
+              <span style={{ fontFamily: "monospace", fontSize: 13 }}>{detail.id}</span>
+              <span aria-label="Run status">{detail.status ?? "Status not recorded"}</span>
+              {detail.canonical_run_id && detail.canonical_run_id !== detail.id && (
+                <span>Canonical Run: {detail.canonical_run_id}</span>
               )}
-
-              {detail.error && (
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: "#991b1b",
-                    background: "#fef2f2",
-                    border: "1px solid #fecaca",
-                    borderRadius: 6,
-                    padding: "6px 10px",
+              {/* #1036: cancel control uses the same inspection door's cancel
+                  route — never a product-private lifecycle writer. */}
+              {runIsCancellable(detail.status) && (
+                <button
+                  type="button"
+                  data-testid="dag-run-cancel"
+                  disabled={cancelBusy}
+                  onClick={() => {
+                    const runId = detail.id;
+                    void (async () => {
+                      setCancelBusy(true);
+                      setDetailError(null);
+                      try {
+                        await cancelDagRun(runId);
+                        const d = await apiGet<RunDetail>(`/v1/dag-runs/${runId}`);
+                        // Selection may have moved while cancel/GET was in flight
+                        // (#2326 review): only install evidence for the still-selected Run.
+                        if (selectedRunIdRef.current === runId) setDetail(d);
+                      } catch (e) {
+                        if (selectedRunIdRef.current === runId) {
+                          setDetailError(
+                            e instanceof Error ? e.message : "Couldn't cancel this run.",
+                          );
+                        }
+                      } finally {
+                        setCancelBusy(false);
+                      }
+                    })();
                   }}
                 >
-                  Run error: {detail.error}
-                </div>
+                  {cancelBusy ? "Cancelling…" : "Cancel run"}
+                </button>
+              )}
+              {/* Round trip (#65): this run arrived from the Goal view's
+                  history; the recorded Goal context links straight back, and
+                  the run's own Workspace rides along as ?ws= so the Goal page
+                  opens where that goal's history lives. The strings are the
+                  seam's own — no id translation. */}
+              {detail.goal_context && (
+                <button
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      goal: detail.goal_context!.goal_id,
+                    });
+                    if (detail.workspace_id) params.set("ws", detail.workspace_id);
+                    navigate(`/goals?${params.toString()}`);
+                  }}
+                  style={{
+                    cursor: "pointer",
+                    border: "1px solid #e5e7eb",
+                    borderRadius: 6,
+                    background: "white",
+                    padding: "3px 10px",
+                    fontSize: 12,
+                  }}
+                  title="Open the Goal this run executes toward"
+                >
+                  Goal: {detail.goal_context.goal_id} · revision {detail.goal_context.goal_revision}
+                </button>
               )}
             </div>
           )}
-
           {detail?.node_runs && (
             <section
               aria-label="Canonical execution evidence"
-              style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, marginBottom: 12, background: "white" }}
+              style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, marginBottom: 12 }}
             >
               <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Execution evidence</h3>
               {detail.node_runs.length === 0 ? (
                 <p style={{ color: "#6b7280", margin: 0, fontSize: 13 }}>No NodeRuns recorded yet.</p>
               ) : (
-                <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 10 }}>
-                  {detail.node_runs.map((nodeRun) => {
-                    const nodeDuration = formatDurationSeconds(nodeRun.started_at, nodeRun.finished_at);
-                    return (
-                      <li
-                        key={nodeRun.node_run_id}
-                        style={{
-                          fontSize: 12,
-                          padding: 8,
-                          border: "1px solid #f3f4f6",
-                          borderRadius: 6,
-                          background: "#fafafa",
-                        }}
-                      >
-                        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                          <strong>{nodeRun.node_id}</strong>
-                          <span>#{nodeRun.ordinal}</span>
-                          <span>· {nodeRun.status}</span>
-                          <span style={{ fontFamily: "monospace", color: "#4b5563" }}>
-                            node run {nodeRun.node_run_id}
-                          </span>
-                          {nodeDuration !== "—" && (
-                            <span style={{ color: "#6b7280" }}>· {nodeDuration}</span>
-                          )}
-                          {nodeRun.error && (
-                            <span style={{ color: "#991b1b" }}>— {nodeRun.error}</span>
-                          )}
-                        </div>
-                        {nodeRun.attempts.length === 0 ? (
-                          <div style={{ marginTop: 4, color: "#6b7280" }}>No Attempts recorded yet.</div>
-                        ) : (
-                          <ul style={{ margin: "6px 0 0", paddingLeft: 18, display: "grid", gap: 4 }}>
-                            {nodeRun.attempts.map((attempt) => {
-                              const attemptDuration = formatDurationSeconds(
-                                attempt.started_at,
-                                attempt.finished_at,
-                              );
-                              return (
-                                <li key={attempt.attempt_id}>
-                                  Attempt {attempt.ordinal}: {attempt.status} · {attempt.runtime_id}
-                                  {attempt.executor_id ? ` (${attempt.executor_id})` : ""} ·{" "}
-                                  <span style={{ fontFamily: "monospace" }}>{attempt.attempt_id}</span>
-                                  {attemptDuration !== "—" ? ` · ${attemptDuration}` : ""}
-                                  {attempt.cancellation_cause ? ` (${attempt.cancellation_cause})` : ""}
-                                  {attempt.error ? ` — ${attempt.error}` : ""}
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
-                      </li>
-                    );
-                  })}
+                <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
+                  {detail.node_runs.map((nodeRun) => (
+                    <li key={nodeRun.node_run_id} style={{ fontSize: 12 }}>
+                      <strong>{nodeRun.node_id}</strong> · {nodeRun.status} · node run {nodeRun.node_run_id}
+                      {nodeRun.error ? ` — ${nodeRun.error}` : ""}
+                      <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                        {nodeRun.attempts.map((attempt) => (
+                          <li key={attempt.attempt_id}>
+                            Attempt {attempt.ordinal}: {attempt.status} · {attempt.runtime_id} · {attempt.attempt_id}
+                            {attempt.cancellation_cause ? ` (${attempt.cancellation_cause})` : ""}
+                            {attempt.error ? ` — ${attempt.error}` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
                 </ul>
               )}
               {detail.artifacts && detail.artifacts.length > 0 && (
@@ -698,7 +437,6 @@ export default function DagRuns() {
               )}
             </section>
           )}
-
           {detail && detail.events.length > 0 && <svg
             role="img"
             aria-label="Legacy activity sketch"

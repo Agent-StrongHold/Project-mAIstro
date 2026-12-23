@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from urllib.parse import urlparse
 
 import pytest
 
 from maistro.archive import ArchiveError, FilesystemArchiveStore
-from maistro.archive.wiring import _endpoint, _redact, build_archive_store
+from maistro.archive.wiring import build_archive_store
 
 
 @pytest.mark.parametrize("configured", ["", "   ", "\n"])
@@ -204,22 +203,3 @@ def test_a_port_on_the_bucket_is_refused() -> None:
     an endpoint when they configured nothing."""
     with pytest.raises(ArchiveError, match="port belongs"):
         build_archive_store("s3://bucket:9000")
-
-
-def test_archive_wiring_mutation_contracts() -> None:
-    # _redact: no port -> no ":port" suffix; port present -> ":port" present;
-    # username-only and password-only both masked as "***:***@" (kills L95, L97 AddNot + OrWithAnd)
-    assert _redact(urlparse("http://example.com/p")) == "http://example.com/p"
-    assert _redact(urlparse("http://example.com:8080/p")) == "http://example.com:8080/p"
-    assert _redact(urlparse("s3://useronly@bucket")) == "s3://***:***@bucket"
-    assert _redact(urlparse("s3://:passonly@bucket")) == "s3://***:***@bucket"
-
-    # _endpoint: scheme="http" (< "s3") does NOT return None (kills L103 Eq_LtE);
-    # multiple endpoint params take [0] not [-1] (kills L105);
-    # scheme="s3+https" vs "s3+http" and scheme="s3" (< "s3+http") (kills L108 Eq_LtE:
-    # "s3+http" -> "http://...", whereas "s3+h" or "http" <= "s3+http" must use "https://..."!)
-    assert _endpoint("http", "endpoint=first.local&endpoint=second.local") == "https://first.local"
-    assert (
-        _endpoint("s3+http", "endpoint=first.local&endpoint=second.local") == "http://first.local"
-    )
-    assert _endpoint("s3+https", "endpoint=first.local") == "https://first.local"

@@ -31,74 +31,6 @@ _HTTP_423_LOCKED = 423
 logger = structlog.get_logger()
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 _SYSTEM_PRINCIPAL = "system"
-_MAX_SEEN_DELIVERIES = 2048
-_seen_github_deliveries: set[str] = set()
-_seen_github_delivery_order: deque[str] = deque()
-_in_flight_github_deliveries: set[str] = set()
-
-
-def _resolve_github_event(event_header: str | None) -> str:
-    return event_header or "unknown"
-
-
-def _reserve_github_delivery(delivery_id: str | None) -> tuple[bool, str | None]:
-    """Reserve a delivery ID while processing; return ``(allowed, cleaned_id)``."""
-    if not delivery_id or not delivery_id.strip():
-        return True, None
-    cleaned = delivery_id.strip()[:128]
-    if cleaned in _seen_github_deliveries or cleaned in _in_flight_github_deliveries:
-        return False, None
-    _in_flight_github_deliveries.add(cleaned)
-    return True, cleaned
-
-
-def _complete_github_delivery(cleaned: str | None) -> None:
-    """Promote an in-flight delivery ID to permanently completed (bounded LRU)."""
-    if not cleaned:
-        return
-    _in_flight_github_deliveries.discard(cleaned)
-    if cleaned in _seen_github_deliveries:
-        return
-    _seen_github_deliveries.add(cleaned)
-    _seen_github_delivery_order.append(cleaned)
-    while len(_seen_github_delivery_order) > _MAX_SEEN_DELIVERIES:
-        evicted = _seen_github_delivery_order.popleft()
-        _seen_github_deliveries.discard(evicted)
-
-
-def _release_github_delivery(cleaned: str | None) -> None:
-    """Release an in-flight delivery reservation so a failed delivery can be retried."""
-    if cleaned:
-        _in_flight_github_deliveries.discard(cleaned)
-
-
-async def _submit_or_403(
-    queue: TaskQueue,
-    task: TaskCreate,
-    *,
-    service_principal_id: str,
-) -> TaskResponse:
-    """Submit on the system principal, mapping a policy refusal to 403.
-
-    The acceptance policy (#2315) consults the same (user, agent) gate the
-    REST task route does; a webhook refusal must answer 403 — who was
-    refused and by what — rather than surfacing as a 500 from the generic
-    handler. The queue raised before any claim, receipt or Run existed, so
-    there is no task id to return.
-    """
-    try:
-        return await queue.submit(
-            task,
-            user_id=_SYSTEM_PRINCIPAL,
-            service_principal_id=service_principal_id,
-            actor_kind="system",
-        )
-    except TaskPolicyDenied as exc:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=str(exc),
-        ) from exc
-
 
 _REPO_FULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -241,21 +173,57 @@ async def github_webhook(
                     ),
                 )
 
-            task = TaskCreate(
-                description=wrapped,
-                workspace=_repo_workspace(repo),
+        task = TaskCreate(
+            description=wrapped,
+            workspace=_repo_workspace(repo),
+        )
+        result = await queue.submit(
+            task,
+            user_id=_SYSTEM_PRINCIPAL,
+            service_principal_id="github-webhook",
+            actor_kind="system",
+        )
+        return WebhookAccepted(task_id=result.task_id, action="pr_review_queued")
+
+    # Handle issue events
+    if event == "issues" and action == "opened":
+        issue = payload.get("issue", {})
+        title = _sanitize(issue.get("title", ""))
+        number = issue.get("number", "")
+        body_text = _sanitize(issue.get("body", "")[:WEBHOOK_BODY_PREVIEW_LEN])
+        repo = payload.get("repository", {}).get("full_name", "")
+
+        raw_description = f"Investigate issue #{number}: {title}\n\n{body_text[:500]}"
+        wrapped = wrap_external_content(
+            raw_description,
+            ContentSource.WEBHOOK,
+            sender=f"github/{repo}",
+        )
+        injections = detect_injection(title) + detect_injection(body_text[:500])
+        if injections:
+            await logger.awarn("injection_detected_in_issue", issue=number, patterns=injections)
+            raise HTTPException(
+                status_code=_HTTP_423_LOCKED,
+                detail=(
+                    f"Issue #{number} quarantined: potential prompt injection detected "
+                    f"in title/body ({', '.join(injections)})"
+                ),
             )
             result = await _submit_or_403(queue, task, service_principal_id="github-webhook")
             _complete_github_delivery(reserved_delivery)
             return WebhookAccepted(task_id=result.task_id, action="pr_review_queued")
 
-        # Handle issue events
-        if event == "issues" and action == "opened":
-            issue = payload.get("issue", {})
-            title = _sanitize(issue.get("title", ""))
-            number = issue.get("number", "")
-            body_text = _sanitize(issue.get("body", "")[:WEBHOOK_BODY_PREVIEW_LEN])
-            repo = payload.get("repository", {}).get("full_name", "")
+        task = TaskCreate(
+            description=wrapped,
+            workspace=_repo_workspace(repo),
+        )
+        result = await queue.submit(
+            task,
+            user_id=_SYSTEM_PRINCIPAL,
+            service_principal_id="github-webhook",
+            actor_kind="system",
+        )
+        return WebhookAccepted(task_id=result.task_id, action="issue_task_queued")
 
             raw_description = f"Investigate issue #{number}: {title}\n\n{body_text[:500]}"
             wrapped = wrap_external_content(
@@ -338,7 +306,12 @@ async def ci_webhook(
             workspace=_repo_workspace(payload.repository),
             branch=payload.branch,
         )
-        result = await _submit_or_403(queue, task, service_principal_id="ci-webhook")
+        result = await queue.submit(
+            task,
+            user_id=_SYSTEM_PRINCIPAL,
+            service_principal_id="ci-webhook",
+            actor_kind="system",
+        )
         return WebhookAccepted(task_id=result.task_id, action="ci_fix_queued")
 
     return CIWebhookIgnored(status="ignored", ci_status=payload.status)

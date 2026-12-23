@@ -812,8 +812,8 @@ def make_builders_apply_patch(
     async def _run_turns(
         session: object, cycle_model: str | None = None, *, workspace: str
     ) -> None:
-        from maistro.builders.agent_loop import AgentLoopConfig, TurnRunner
-        from maistro.builders.responses_callable import ResponsesAPICallable
+        from maistro_bootstrap.builders.agent_loop import AgentLoopConfig, TurnRunner
+        from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
 
         # Factory `model` is an explicit operator choice and wins; otherwise the
         # per-cycle model (the quota-burn scheduler's pick, threaded through
@@ -1053,21 +1053,6 @@ class LocalRsiConfig:
     # disable (e.g. a test exercising unrelated checkpoint mechanics that
     # never anticipated a revert).
     promotion_review: bool = True
-    # Promotion containment gate (#302): every promotion crosses ONE canonical
-    # quarantine boundary (Warden + the sensitive-path classifier) before the
-    # baseline fast-forward, and a diff on the agent's own containment surface
-    # additionally requires a pre-existing, cryptographically signed approval
-    # (promotion_gate.SignedPromotionApproval) bound to candidate/diff sha,
-    # scope, approver, policy version and expiry. Fail-closed throughout: with
-    # no adversarial_review and no approval_provider (the defaults) a
-    # sensitive-surface candidate can NEVER promote — baseline unchanged.
-    # Whether approval is required is decided by matches_sensitive_pattern
-    # over the diff's real paths; no candidate- or model-populated boolean is
-    # ever consulted.
-    warden: Any = None  # the quarantine scanner; None builds a stock Warden
-    adversarial_review: Any = None  # AdversarialReview | None (None = park)
-    approval_provider: Any = None  # (candidate_sha, diff_sha, scope) -> approval | None
-    approval_signing_secret: str | None = None  # None -> promotion_gate default
     # Governance override for the protected_test_inventory gate (#306): when
     # True, a candidate that deletes/renames/disables tests still PASSES that
     # gate — but never silently: the gate logs a warning and the promotion
@@ -1326,12 +1311,6 @@ class LocalRsiLoop:
     ) -> None:
         self._config = config
         self._injected_apply = apply_patch
-        # The promotion gate's quarantine scanner (#302): constructed once, at
-        # the same trust boundary as the loop itself, so a candidate can never
-        # influence which Warden instance scans its diff.
-        from maistro.security.warden.detector import Warden as _PromotionWarden
-
-        self._promotion_warden = config.warden or _PromotionWarden()
         # Canonical convergence (#50): when a provenance adapter is wired,
         # every executed cycle is recorded as one canonical
         # Run/NodeRun/Attempt in the authorized Workspace/Project, and the
@@ -1443,7 +1422,7 @@ class LocalRsiLoop:
             yield (None, None)
             return
         try:
-            from maistro.builders.container_sandbox import (
+            from maistro_bootstrap.builders.container_sandbox import (
                 ContainerBuilderSandbox,
             )
         except ImportError as exc:  # pragma: no cover - exercised by the import test
@@ -2282,7 +2261,59 @@ class LocalRsiLoop:
             promote_branch, composite, files, kept_n, judge_score, promoted_trace = (
                 self._select_and_merge(index, target, accepted, created)
             )
-            return self._promote(
+            pre_promotion_sha = _git(self._baseline, "rev-parse", "HEAD").stdout.strip()
+            _git(self._baseline, "merge", "--ff-only", promote_branch)
+            promoted_sha = _git(self._baseline, "rev-parse", "HEAD").stdout.strip()
+            note = (
+                f"tournament: {len(competitors)} competitor(s), {len(accepted)} passed, "
+                f"kept {kept_n} (composite={composite})"
+            )
+            if not self._annotate_promotion(
+                promoted_sha,
+                index,
+                target,
+                accepted[0],
+                composite,
+                files,
+                note,
+                trace=promoted_trace,
+            ):
+                # The git-notes trace is the promotion's durable audit record
+                # (#342): a promotion that landed without it would be exactly
+                # the unaudited state change the formal conformance model
+                # forbids. Roll the fast-forward back and report the cycle as
+                # not promoted — the ratchet only advances with its evidence.
+                _git(self._baseline, "reset", "--hard", pre_promotion_sha)
+                logger.error(
+                    "rsi_local_promotion_audit_write_failed",
+                    index=index,
+                    sha=promoted_sha,
+                    target=target,
+                )
+                return CycleOutcome(
+                    index,
+                    changed=True,
+                    tests_passed=True,
+                    promoted=False,
+                    files_touched=files,
+                    target=target,
+                    composite=composite,
+                    note="promotion audit record failed to write — promotion rolled back",
+                    kind=accepted[0].kind,
+                    regression_judge_score=judge_score,
+                )
+            self._record_scout_success(self._last_scout_model)
+            # Baseline advanced — recompute coverage/uncovered/spec-gaps next
+            # cycle (a promotion may have covered lines or claimed AC gaps).
+            self._baseline_cov = None
+            self._baseline_missing = {}
+            self._spec_gaps = None
+            # ...and the protected test inventory (#306): the next cycle must
+            # diff against the suite as it NOW stands, not the one this cycle
+            # started from.
+            self._baseline_test_inventory_cache = None
+            logger.info(
+                "rsi_local_cycle_promoted",
                 index=index,
                 target=target,
                 competitor_count=len(competitors),
@@ -3026,7 +3057,7 @@ class LocalRsiLoop:
         logged at warning level; the diff text never reaches the logs.
         """
         try:
-            from maistro.builders.responses_callable import ResponsesAPICallable
+            from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
 
             llm = ResponsesAPICallable(model=self._config.scout_model or self._config.model)
             verdict = judge_regression_verdict(
@@ -3233,7 +3264,6 @@ class LocalRsiLoop:
             ),
             note=summary,
             inventory=source.get("inventory"),
-            gate=source.get("gate"),
             fail_first=source.get("fail_first"),
             evaluator=source.get("evaluator"),
         )

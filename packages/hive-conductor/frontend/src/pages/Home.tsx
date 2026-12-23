@@ -1,86 +1,125 @@
-// Workspace Home (#1048, composed through the shared runtime #2554) —
-// Calm Chrome-New-Tab style landing surface over canonical services.
+// Workspace Home (#1048) — Mission-Control composition over canonical services.
 //
-// Zero hardcoded PM-Fleet connectors or setup checklists: connectors live in
-// the opt-in Addons & Connectors Library. Empty adaptive placeholder regions
-// stay hidden unless pinned, populated, or explicitly expanded by the user.
+// This page is a projection layer only: layout and pin state come from
+// `/v1/workspaces/{id}/home/layout` (+ pin), compact sections from
+// `/…/home/projections`. It does not own Goals, chat, backlog, runs, or
+// adaptive authority. Selecting a compact item navigates to that resource's
+// full surface via the projection's own `href` — the same resource id the
+// backend returned.
+//
+// Adaptive Agent composition UI and quick-chat (#1822) are later slices;
+// this shell proves default landing, durable layout read, pin round-trip,
+// and honest empty/unavailable section states.
 
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Blocks, Play, Plus, Sparkles } from "lucide-react";
-import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
-import { dispatchAgentPrompt, openAddonLibrary } from "../lib/addonLibrary";
-import type { HomeLayout, HomeProjectionSection, HomeProjections, HomeRegion } from "../lib/home";
-import { adaptiveDismissPath, layoutPath, pinPath, projectionsPath } from "../lib/home";
-import type { CompositionScope, WidgetRepresentation } from "../lib/composition";
-import {
-  ADDABLE_MODULES,
-  addRegionPath,
-  moduleForRegion,
-  regionControlPath,
-  removeRegionPath,
-} from "../lib/composition";
+import { ApiError, apiGet, apiPost } from "../lib/api";
+import type {
+  HomeLayout,
+  HomeProjectionSection,
+  HomeProjections,
+  HomeRegion,
+} from "../lib/home";
+import { homeKindLabel, layoutPath, pinPath, projectionsPath } from "../lib/home";
 import { useWorkspaces } from "../context/WorkspaceContext";
-import { Card, EmptyState, LoadingSpinner, useToast } from "../components/shared";
-import { CompositionRenderer } from "../components/CompositionRenderer";
-import { HomeEisenhowerMatrix } from "../components/HomeEisenhowerMatrix";
+import { Card, EmptyState, Hex, LoadingSpinner, PageHeader, useToast } from "../components/shared";
+import { SetupChecklist } from "../components/SetupChecklist";
 
-function homeScope(workspaceId: string): CompositionScope {
-  return { host: "home", workspaceId };
+function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjectionSection | null {
+  return sections.find((s) => s.kind === kind) ?? null;
 }
 
-function applyRegionUpdate(prev: HomeLayout, result: HomeLayout & { ok?: boolean }): HomeLayout {
-  void prev;
-  return { revision: result.revision, updatedAt: result.updatedAt, regions: result.regions };
-}
+function RegionCard({
+  region,
+  section,
+  pinBusy,
+  onTogglePin,
+  onOpen,
+}: {
+  region: HomeRegion;
+  section: HomeProjectionSection | null;
+  pinBusy: boolean;
+  onTogglePin: (region: HomeRegion) => void;
+  onOpen: (href: string) => void;
+}) {
+  const status = section?.status ?? "empty";
+  const reason = section?.reason ?? null;
+  const items = section?.items ?? [];
 
-function regionHasVisibleContent(
-  region: HomeRegion,
-  sections: HomeProjectionSection[],
-  configuringId: string | null,
-): boolean {
-  if (region.pinned) return true;
-  if (configuringId === region.id) return true;
-  if (region.resource_type !== "none" && region.resource_id != null) return true;
-  if (moduleForRegion(region) === "note") {
-    return typeof region.config?.text === "string" && region.config.text.trim().length > 0;
-  }
-  const section = sections.find((s) => s.kind === region.kind);
-  return Boolean(section && section.status === "ok" && section.items.length > 0);
+  return (
+    <Card>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          marginBottom: 8,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>{homeKindLabel(region.kind)}</h2>
+          {region.pinned ? <Hex variant="accent">Pinned</Hex> : <Hex variant="muted">Adaptive</Hex>}
+        </div>
+        <button
+          type="button"
+          disabled={pinBusy}
+          aria-pressed={region.pinned}
+          aria-label={region.pinned ? `Unpin ${homeKindLabel(region.kind)}` : `Pin ${homeKindLabel(region.kind)}`}
+          onClick={() => onTogglePin(region)}
+          style={{ fontFamily: "var(--mono)", fontSize: 12 }}
+        >
+          {region.pinned ? "Unpin" : "Pin"}
+        </button>
+      </div>
+
+      {status === "unavailable" && (
+        <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid={`home-section-${region.kind}-unavailable`}>
+          {reason || "This projection is not available."}
+        </p>
+      )}
+      {status === "empty" && (
+        <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid={`home-section-${region.kind}-empty`}>
+          Nothing here yet.
+        </p>
+      )}
+      {status === "ok" && items.length > 0 && (
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+          {items.map((item) => (
+            <li key={`${item.resource_type}:${item.resource_id}`}>
+              <button
+                type="button"
+                onClick={() => onOpen(item.href)}
+                style={{
+                  display: "block",
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "6px 8px",
+                  border: "1px solid var(--line)",
+                  background: "transparent",
+                  cursor: "pointer",
+                  fontSize: 13,
+                }}
+              >
+                {item.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
 }
 
 export default function Home() {
-  const { activeWorkspace, activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
+  const { activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
   const toast = useToast();
   const navigate = useNavigate();
   const [layout, setLayout] = useState<HomeLayout | null>(null);
   const [projections, setProjections] = useState<HomeProjections | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [configuringId, setConfiguringId] = useState<string | null>(null);
-  const [prompt, setPrompt] = useState("");
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [showEmptyAdaptive, setShowEmptyAdaptive] = useState(true);
-  const addMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!addMenuOpen) return;
-    const onDocClick = (event: MouseEvent) => {
-      if (addMenuRef.current && !addMenuRef.current.contains(event.target as Node)) {
-        setAddMenuOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setAddMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [addMenuOpen]);
+  const [pinBusyId, setPinBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!activeWorkspaceId) {
@@ -108,171 +147,43 @@ export default function Home() {
   }, [activeWorkspaceId]);
 
   useEffect(() => {
+    // Defer the first fetch to a timer tick (same pattern as Goals.tsx): a
+    // synchronous load in the effect body cascades a render on mount.
     if (!workspacesReady) return;
     const first = setTimeout(() => void load(), 0);
     return () => clearTimeout(first);
   }, [load, workspacesReady]);
 
-  const allRegions = useMemo(() => {
+  const regions = useMemo(() => {
     const list = layout?.regions ?? [];
     return [...list].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
   }, [layout]);
 
-  const sections = useMemo(() => projections?.sections ?? [], [projections]);
-
-  const emptyAdaptiveCount = useMemo(
-    () => allRegions.filter((region) => !regionHasVisibleContent(region, sections, configuringId)).length,
-    [allRegions, sections, configuringId],
-  );
-
-  const visibleRegions = useMemo(() => {
-    if (showEmptyAdaptive) return allRegions;
-    return allRegions.filter((region) => regionHasVisibleContent(region, sections, configuringId));
-  }, [allRegions, sections, configuringId, showEmptyAdaptive]);
-
-  const hiddenEmptyCount = allRegions.length - visibleRegions.length;
-
-  const control = useCallback(
-    async (label: string, regionId: string, send: () => Promise<HomeLayout & { ok?: boolean }>) => {
-      if (!activeWorkspaceId || layout == null) return;
-      setBusyId(regionId);
-      try {
-        const result = await send();
-        setLayout(applyRegionUpdate(layout, result));
-      } catch (e) {
-        toast(e instanceof ApiError ? e.message : `Couldn't ${label}.`, "error");
-        await load();
-      } finally {
-        setBusyId(null);
-      }
-    },
-    [activeWorkspaceId, layout, toast, load],
-  );
-
-  const onTogglePin = (region: HomeRegion) => {
+  const onTogglePin = async (region: HomeRegion) => {
     if (!activeWorkspaceId || layout == null) return;
-    setBusyId(region.id);
-    apiPost<{ ok: boolean; revision: number; region: HomeRegion | null }>(
-      pinPath(activeWorkspaceId, region.id),
-      { pinned: !region.pinned, expectedRevision: layout.revision },
-    )
-      .then((result) => {
-        setLayout((prev) => {
-          if (!prev) return prev;
-          const nextRegions = prev.regions.map((r) =>
-            r.id === region.id && result.region
-              ? { ...r, ...result.region }
-              : r.id === region.id
-                ? { ...r, pinned: !region.pinned }
-                : r,
-          );
-          return { ...prev, revision: result.revision, regions: nextRegions };
-        });
-      })
-      .catch(async (e) => {
-        toast(e instanceof ApiError ? e.message : "Couldn't update pin.", "error");
-        await load();
-      })
-      .finally(() => setBusyId(null));
-  };
-
-  const onConfigure = (region: HomeRegion) => setConfiguringId(region.id);
-  const onConfigureCancel = () => setConfiguringId(null);
-  const onConfigureSave = (region: HomeRegion, config: Record<string, unknown>) => {
-    setConfiguringId(null);
-    void control("save the configuration", region.id, () =>
-      apiPost<HomeLayout & { ok: boolean }>(
-        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "configure"),
-        { config, expectedRevision: layout?.revision },
-      ),
-    );
-  };
-
-  const onPersistRepresentation = (
-    region: HomeRegion,
-    representation: WidgetRepresentation,
-  ) => {
-    void control("save the widget mode", region.id, () =>
-      apiPost<HomeLayout & { ok: boolean }>(
-        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "configure"),
-        {
-          config: region.config ?? {},
-          representation,
-          expectedRevision: layout?.revision,
-        },
-      ),
-    );
-  };
-
-  const onMove = (region: HomeRegion, visibleTargetPosition: number) => {
-    const targetRegion = visibleRegions[visibleTargetPosition];
-    const fullPosition = targetRegion
-      ? allRegions.findIndex((candidate) => candidate.id === targetRegion.id)
-      : visibleTargetPosition;
-    const position = fullPosition >= 0 ? fullPosition : visibleTargetPosition;
-    void control("move the widget", region.id, () =>
-      apiPost<HomeLayout & { ok: boolean }>(
-        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "move"),
-        { position, expectedRevision: layout?.revision },
-      ),
-    );
-  };
-
-  const onResize = (region: HomeRegion, size: string) => {
-    void control("resize the widget", region.id, () =>
-      apiPost<HomeLayout & { ok: boolean }>(
-        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "resize"),
-        { size, expectedRevision: layout?.revision },
-      ),
-    );
-  };
-
-  const onRemove = (region: HomeRegion) => {
-    void control("remove the widget", region.id, () =>
-      apiDelete<HomeLayout & { ok: boolean }>(
-        `${removeRegionPath(homeScope(activeWorkspaceId ?? ""), region.id)}?expectedRevision=${layout?.revision ?? 0}`,
-      ),
-    );
-  };
-
-  const onDismiss = (region: HomeRegion) => {
-    if (!activeWorkspaceId || layout == null || region.pinned) return;
-    void control("dismiss the adaptive widget", region.id, async () => {
-      try {
-        await apiPost(adaptiveDismissPath(activeWorkspaceId), {
-          itemType: region.resource_type !== "none" ? region.resource_type : region.kind,
-          itemId: region.resource_id ?? region.id,
-        });
-      } catch {
-        // Best-effort preference recording; still remove the unpinned slot below.
-      }
-      return apiDelete<HomeLayout & { ok: boolean }>(
-        `${removeRegionPath(homeScope(activeWorkspaceId), region.id)}?expectedRevision=${layout.revision}`,
+    setPinBusyId(region.id);
+    try {
+      const result = await apiPost<{ ok: boolean; revision: number; region: HomeRegion | null }>(
+        pinPath(activeWorkspaceId, region.id),
+        { pinned: !region.pinned, expectedRevision: layout.revision },
       );
-    });
-  };
-
-  const onAddModule = (moduleId: string) => {
-    if (!activeWorkspaceId || layout == null) return;
-    setAddMenuOpen(false);
-    void control("add the widget", "new", async () => {
-      const result = await apiPost<HomeLayout & { ok: boolean }>(
-        addRegionPath(homeScope(activeWorkspaceId)),
-        {
-          module: moduleId,
-          expectedRevision: layout.revision,
-        },
-      );
-      if (moduleId === "note") {
-        const added = result.regions.find(
-          (r) => !layout.regions.some((prev) => prev.id === r.id),
+      setLayout((prev) => {
+        if (!prev) return prev;
+        const nextRegions = prev.regions.map((r) =>
+          r.id === region.id && result.region
+            ? { ...r, ...result.region }
+            : r.id === region.id
+              ? { ...r, pinned: !region.pinned }
+              : r,
         );
-        if (added) setConfiguringId(added.id);
-      } else {
-        setShowEmptyAdaptive(true);
-      }
-      return result;
-    });
+        return { ...prev, revision: result.revision, regions: nextRegions };
+      });
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Couldn't update pin.", "error");
+      await load();
+    } finally {
+      setPinBusyId(null);
+    }
   };
 
   const onOpen = (href: string) => {
@@ -280,138 +191,30 @@ export default function Home() {
     else window.location.assign(href);
   };
 
-  function handleCommandSubmit(event: FormEvent) {
-    event.preventDefault();
-    const trimmed = prompt.trim();
-    dispatchAgentPrompt(trimmed);
-    setPrompt("");
-  }
-
-  const onRevoked = useCallback(() => {
-    setLayout(null);
-    setProjections(null);
-    setError("Access to this Workspace was revoked.");
-  }, []);
-
-  const onLayoutChanged = useCallback((result: HomeLayout & { ok?: boolean }) => {
-    setLayout((prev) => applyRegionUpdate(prev ?? { revision: 0, updatedAt: "", regions: [] }, result));
-  }, []);
-
-  const scope = activeWorkspaceId ? homeScope(activeWorkspaceId) : null;
-
   return (
-    <div className="home-canvas" data-testid="workspace-home">
-      <section className="home-hero" aria-label="Workspace Home">
-        <div className="home-hero-heading">
-          <h1 className="home-eyebrow">Home</h1>
-          <p className="home-greeting">
-            {activeWorkspace ? activeWorkspace.name : "mAIstro's Workshop"}
-          </p>
-          <p className="home-subtitle">
-            Start with a question, open a Project tab above, or add surfaces as you need them.
-          </p>
-        </div>
+    <div style={{ padding: 16 }} data-testid="workspace-home">
+      <PageHeader
+        title="Home"
+        subtitle="Mission Control for this Workspace — compact projections over the same services the Agent and API use."
+        helpHref="/docs#workspaces"
+      />
 
-        <form className="home-command-bar" onSubmit={handleCommandSubmit} role="search" aria-label="Ask Workshop Agent">
-          <Sparkles size={18} strokeWidth={1.7} className="home-command-icon" aria-hidden="true" />
-          <input
-            type="text"
-            className="home-command-input"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Ask your Workshop Agent anything — plan a goal, inspect a run, or start a surface…"
-            aria-label="Ask your Workshop Agent"
-            data-testid="home-agent-command-input"
-          />
-          <button
-            type="submit"
-            className="home-command-submit"
-            data-testid="home-agent-command-submit"
-          >
-            <span>Ask</span>
-            <ArrowRight size={15} strokeWidth={2} aria-hidden="true" />
-          </button>
-        </form>
-
-        <div className="home-quick-chips">
-          <button
-            type="button"
-            className="home-chip"
-            onClick={() => openAddonLibrary()}
-          >
-            <Blocks size={14} strokeWidth={1.7} aria-hidden="true" />
-            <span>Browse Addon Library</span>
-          </button>
-          <button
-            type="button"
-            className="home-chip"
-            onClick={() => navigate("/dag-runs")}
-          >
-            <Play size={14} strokeWidth={1.7} aria-hidden="true" />
-            <span>View Runs</span>
-          </button>
-          <div className="home-add-widget-wrap" ref={addMenuRef}>
-            <button
-              type="button"
-              className="home-chip"
-              aria-haspopup="menu"
-              aria-expanded={addMenuOpen}
-              disabled={busyId !== null || !activeWorkspaceId || layout == null}
-              data-testid="home-add-widget"
-              onClick={() => setAddMenuOpen((open) => !open)}
-            >
-              <Plus size={14} strokeWidth={1.9} aria-hidden="true" />
-              <span>Add surface widget</span>
-            </button>
-            {addMenuOpen && (
-              <div className="home-add-widget-menu" role="menu" aria-label="Add surface widget">
-                {ADDABLE_MODULES.map((m) => (
-                  <button
-                    key={m.module_id}
-                    type="button"
-                    role="menuitem"
-                    className="chrome-menu-item"
-                    onClick={() => onAddModule(m.module_id)}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {hiddenEmptyCount > 0 && (
-            <button
-              type="button"
-              className="home-chip home-chip-subtle"
-              onClick={() => setShowEmptyAdaptive(true)}
-            >
-              Show {hiddenEmptyCount} empty adaptive {hiddenEmptyCount === 1 ? "slot" : "slots"}
-            </button>
-          )}
-          {showEmptyAdaptive && emptyAdaptiveCount > 0 && (
-            <button
-              type="button"
-              className="home-chip home-chip-subtle"
-              onClick={() => setShowEmptyAdaptive(false)}
-            >
-              Hide empty slots
-            </button>
-          )}
-        </div>
-      </section>
+      {/* Setup checklist moved here from the retired Dashboard page (#2274):
+          renders null while loading or when every step is done/dismissed. */}
+      <SetupChecklist />
 
       {!workspacesReady || loading ? (
         <div data-testid="home-loading" aria-busy="true" aria-label="Loading Workspace Home">
           <LoadingSpinner />
         </div>
-      ) : !activeWorkspaceId || !scope ? (
+      ) : !activeWorkspaceId ? (
         <EmptyState
           title="No Workspace selected"
-          action="Choose or create a Workspace from the top bar"
+          action="Open a Workspace tab to load Home"
         />
       ) : error ? (
         <Card>
-          <p style={{ margin: 0, color: "var(--danger)" }} data-testid="home-error">
+          <p style={{ margin: 0, color: "#c4452a" }} data-testid="home-error">
             {error}
           </p>
           <button type="button" onClick={() => void load()} style={{ marginTop: 8 }}>
@@ -420,40 +223,29 @@ export default function Home() {
         </Card>
       ) : (
         <>
-          <HomeEisenhowerMatrix
-            workspaceId={activeWorkspaceId}
-            layoutRevision={layout?.revision ?? null}
-            onLayoutChanged={onLayoutChanged}
-            onRevoked={onRevoked}
-            onNavigate={onOpen}
-          />
-          {visibleRegions.length > 0 && (
-            <section className="home-surfaces-section" aria-label="Active Home surfaces">
-              <div className="home-surfaces-header">
-                <h2 className="home-surfaces-title">Active surfaces</h2>
-                <span className="home-surfaces-hint">
-                  Showing pinned and active projections
-                </span>
-              </div>
-              <CompositionRenderer
-                scope={scope}
-                regions={visibleRegions}
-                sections={sections}
-                busyId={busyId}
-                configuringId={configuringId}
-                onTogglePin={onTogglePin}
-                onConfigure={onConfigure}
-                onConfigureSave={onConfigureSave}
-                onConfigureCancel={onConfigureCancel}
-                onMove={onMove}
-                onResize={onResize}
-                onRemove={onRemove}
-                onDismiss={onDismiss}
+          <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--pencil)" }}>
+            Pinning changes presentation only — live domain state still comes
+            from the surfaces each region links to.
+          </p>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+              gap: 12,
+            }}
+            data-testid="home-regions"
+          >
+            {regions.map((region) => (
+              <RegionCard
+                key={region.id}
+                region={region}
+                section={sectionFor(projections?.sections ?? [], region.kind)}
+                pinBusy={pinBusyId === region.id}
+                onTogglePin={(r) => void onTogglePin(r)}
                 onOpen={onOpen}
-                onPersistRepresentation={onPersistRepresentation}
               />
-            </section>
-          )}
+            ))}
+          </div>
         </>
       )}
     </div>

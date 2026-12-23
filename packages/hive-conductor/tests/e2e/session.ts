@@ -28,15 +28,13 @@ export async function setupIfNeeded(page: Page) {
   await page.goto("/");
 
   // Setup.tsx's non-PM-POC wizard is five steps:
-  //   ["Workspace", "Hardware", "Accounts", "Modules", "Confirm"]
-  // (#2671 renamed the first step with the rest of the retired branding;
-  // the selectors below are label- and type-based, so nothing else moved.)
+  //   ["Hive", "Hardware", "Accounts", "Modules", "Confirm"]
   // Wait for the first wizard control so a slow cold render cannot race the
   // setup flow after the backend has already told us setup is required.
-  const conductorName = page.getByLabel("Workshop name", { exact: true });
+  const conductorName = page.getByLabel("Conductor name", { exact: true });
   await conductorName.waitFor({ state: "visible", timeout: 15000 });
 
-  // 1/5 — Workspace
+  // 1/5 — Hive
   await conductorName.fill("PM Test Hive");
   // #287: a failed gateway model discovery no longer lets Next through
   // silently — the wizard disables it until "availability is UNVERIFIED" is
@@ -147,7 +145,7 @@ export async function loginAsPM(page: Page) {
 
   // Submit by type, NOT by text. Login.tsx renders two mode-TOGGLE buttons
   // labelled "Sign in" / "Sign up" above the form, and the real submit button
-  // reads "enter your workspace" (only "sign in" in PM-POC mode). The previous
+  // reads "enter the hive" (only "sign in" in PM-POC mode). The previous
   // selector, hasText: /log.?in|sign.?in/i, therefore matched the *toggle*:
   // it clicked it, switched to the mode it was already in, submitted nothing,
   // and reported no error.

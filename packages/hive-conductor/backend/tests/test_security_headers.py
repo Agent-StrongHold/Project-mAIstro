@@ -10,7 +10,6 @@ Written from scratch, following this test dir's convention of driving the real
 
 from __future__ import annotations
 
-import middleware.security_headers as security_headers_mod
 import pytest
 from fastapi.testclient import TestClient
 from main import app
@@ -125,7 +124,3 @@ class TestSecurityHeadersPresence:
         c = _client(peer="203.0.113.9")
         r = c.get("/health", headers={"X-Forwarded-Proto": "https"})
         assert "Strict-Transport-Security" not in r.headers
-
-    def test_type_checking_imports_stay_deferred(self) -> None:
-        assert "Request" not in vars(security_headers_mod)
-        assert "Response" not in vars(security_headers_mod)

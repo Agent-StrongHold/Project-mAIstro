@@ -213,38 +213,3 @@ REJECT would require the suite to have found only artifacts of its own
 harness; WATCH would fit if the findings were all service-masked and
 uninteresting. Neither matches the evidence: F1 and F4 are ledger-level
 guarantee gaps that every future caller of the durable stores inherits.
-
-## Extension: the Workshop composition stack (#2861, M3-E)
-
-The first protocol family adopted *through* this split rather than alongside
-it: the Workshop contracts (`maistro.protocols.workshop`, issue #2861) land
-with their conformance suite from day one, in the shape the INCUBATE record
-prescribes.
-
-- `_workshop_contract.py` — 29 behavior checks over the six Workshop
-  protocols (`WorkspaceTemplateStore`, `WidgetRegistry`,
-  `WorkspaceLayoutStore`, `CompositionRuntime`, `WorkspaceImporter`,
-  `WorkspaceExporter`), written against the protocols and run unchanged
-  through the wiring the host uses: the composition runtime, the importer
-  and the exporter are real consumers over the three stores, never mocks.
-  The contract encodes what #2861 + the composition contract (#2554)
-  document: versioned templates with semver "latest" semantics, honest
-  widget resolution (`unknown_widget` / `host_mismatch`, closed vocabulary),
-  duplicate-declaration refusal beside idempotent remount, the revision
-  contract with read-back durability, scope isolation, the pinned-space
-  authority split (the Agent's compose never adds or rewrites pinned
-  instances), import validation naming ungoverned widget ids, and
-  byte-stable import/export round trips.
-- `_legs.py` gains the Workshop bundle legs: `memory` (the in-memory
-  references, restart is the same substrate), `sqlite` (real aiosqlite file,
-  three stores over one connection, reopened on restart), `postgres` (real
-  asyncpg pool over `MAISTRO_TEST_DATABASE_URL`, honest skip without one).
-- `test_workshop_conformance.py` — the matrix (60 run + 29 PostgreSQL
-  skips without a server here) plus the structure guards (one leg per wired
-  stack, check registry keys pinned to their functions).
-
-Divergences found so far: none — the durable twins were written against the
-reference contract in the same change, which is the point of landing the
-suite with the protocols. The PostgreSQL legs ran green against a real
-server in the implementing change; CI without a service container continues
-to record them as honest skips.

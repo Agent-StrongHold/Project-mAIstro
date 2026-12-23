@@ -17,7 +17,6 @@ function myRole(workspace: Workspace, userId: string | undefined): WorkspaceRole
  * policy exactly, including refusing to remove the last owner). */
 export function WorkspaceShare() {
   const user = useUser();
-  const authorizedAction = useAuthorizedAction();
   const toast = useToast();
   const { activeWorkspace, refresh, archiveWorkspace, deleteWorkspace } = useWorkspaces();
   const [open, setOpen] = useState(false);
@@ -74,7 +73,7 @@ export function WorkspaceShare() {
     setError(null);
     try {
       const wsName = activeWorkspace.name;
-      await authorizedAction("workspaces.write", () => archiveWorkspace(activeWorkspace.id, false));
+      await archiveWorkspace(activeWorkspace.id, false);
       setOpen(false);
       setConfirmingArchive(false);
       toast(`Archived "${wsName}". Restore it from Archived in the tab bar.`, "ok");
@@ -91,7 +90,7 @@ export function WorkspaceShare() {
     setError(null);
     try {
       const wsName = activeWorkspace.name;
-      await authorizedAction("workspaces.write", () => deleteWorkspace(activeWorkspace.id));
+      await deleteWorkspace(activeWorkspace.id);
       setOpen(false);
       setConfirmingDelete(false);
       toast(`Deleted "${wsName}"`, "ok");

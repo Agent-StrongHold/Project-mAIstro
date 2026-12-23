@@ -330,6 +330,7 @@ export default function AuditLog() {
       <PageHeader
         title="Audit Log"
         subtitle={`${totalCount} retained locally, newest first — ${scopeNote}`}
+        helpHref="/docs#audit"
         actions={[
           <a
             key="export"

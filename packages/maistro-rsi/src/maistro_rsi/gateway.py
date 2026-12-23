@@ -22,12 +22,7 @@ from collections.abc import Awaitable, Callable
 import httpx
 import structlog
 
-from maistro.capabilities.providers.llm_gateway import (
-    GatewayEndpoint,
-    LlmGatewayProvider,
-    ModelChatRequest,
-    execute_model_chat,
-)
+from maistro.http import shared_client
 from maistro.security.warden.detector import Warden
 from maistro_rsi.harvest_boundary import AuditSink, HarvestCorrelation, WardenHarvestBoundary
 

@@ -35,11 +35,8 @@ DEFAULT_DAILY_DRIVER_USERNAME: str = "maistro-user"
 #: The SPA offers the choice but defaults to the same value, so the default is
 #: one declaration rather than two silent restatements (#443 AC-2/DOD-2).
 DEFAULT_HARDWARE_PRESET: str = "auto"
-#: Human-readable conductor display name. #2671 retired the bee theme and
-#: #2862 retired the Conductor name, so the default carries the owner-ratified
-#: product name (mAIstro's Workshop). The Python identifier keeps the
-#: conductor_name setting key — an API contract, not a branding surface.
-DEFAULT_CONDUCTOR_NAME: str = "mAIstro's Workshop"
+#: Human-readable conductor display name.
+DEFAULT_CONDUCTOR_NAME: str = "Hive Conductor"
 #: Default crypto profile — the terminal wizard's default and the SPA's mapping
 #: seed both come from here (#443 AC-6: crypto-profile mapping).
 DEFAULT_CRYPTO_PROFILE: CryptoProfile = "distributed_identity_root"

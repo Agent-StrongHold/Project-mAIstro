@@ -4,16 +4,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from models.workspace import AgentToolBinding, Workspace, WorkspacePresentation
+from models.workspace import AgentToolBinding, Workspace
 from services.tool_binding import (
     binding_prompt_fragment,
     binding_tools_override,
     resolve_agent_prompt_fragment,
     resolve_agent_tools,
 )
-from services.workspace_authority import presentation_store
-
-from maistro.personas.schema import PersonaTemplate, SpawnSpec
 
 
 def _workspace(**overrides: object) -> Workspace:
@@ -93,6 +90,8 @@ def test_two_workspaces_on_same_persona_resolve_different_tools() -> None:
 
 
 def test_binding_tools_override_reads_presentation_store() -> None:
+    from models.workspace import WorkspacePresentation
+    from services.workspace_authority import presentation_store
 
     store = presentation_store()
     store["ws-override"] = WorkspacePresentation(
@@ -109,6 +108,8 @@ def test_binding_tools_override_reads_presentation_store() -> None:
 
 
 def test_binding_prompt_fragment_reads_presentation_store() -> None:
+    from models.workspace import WorkspacePresentation
+    from services.workspace_authority import presentation_store
 
     store = presentation_store()
     store["ws-frag"] = WorkspacePresentation(
@@ -126,50 +127,3 @@ def test_binding_prompt_fragment_reads_presentation_store() -> None:
     assert binding_prompt_fragment("ws-frag", "intake") == "Always ask for a ticket number."
     assert binding_prompt_fragment("ws-frag", "other") == ""
     assert binding_prompt_fragment(None, "intake") == ""
-
-
-def test_agent_id_matching_is_exact_value_equality() -> None:
-    """Kills == -> >= / <= / is on agent_id in all four resolvers (L24, L45, L60, L80)."""
-    # Put "zzz" before "aaa" and query a middle non-interned id "mmm", plus non-interned "aaa"/"zzz".
-    bindings = [
-        AgentToolBinding(agent_id="zzz", tools=["t_z"], prompt_fragment="frag_z"),
-        AgentToolBinding(agent_id="aaa", tools=["t_a"], prompt_fragment="frag_a"),
-    ]
-    ws = _workspace(id="ws-cmp", tool_bindings=bindings)
-    persona = PersonaTemplate(
-        id="pm_fleet",
-        spawns=[
-            SpawnSpec(agent="zzz", tools=["p_z"]),
-            SpawnSpec(agent="aaa", tools=["p_a"]),
-        ],
-    )
-    mid = "".join(["m", "m", "m"])
-    aaa_fresh = "".join(["a", "a", "a"])
-    zzz_fresh = "".join(["z", "z", "z"])
-
-    # L24 (_binding_for_agent via resolve_agent_tools / resolve_agent_prompt_fragment)
-    assert resolve_agent_tools(ws, None, mid) == []
-    assert resolve_agent_prompt_fragment(ws, mid) == ""
-    assert resolve_agent_tools(ws, None, aaa_fresh) == ["t_a"]
-    assert resolve_agent_prompt_fragment(ws, zzz_fresh) == "frag_z"
-
-    # L80 (persona spawns fallback)
-    ws_empty = _workspace(id="ws-cmp-empty", tool_bindings=[])
-    assert resolve_agent_tools(ws_empty, persona, mid) == []
-    assert resolve_agent_tools(ws_empty, persona, aaa_fresh) == ["p_a"]
-    assert resolve_agent_tools(ws_empty, persona, zzz_fresh) == ["p_z"]
-
-    # L45 & L60 (presentation store binding_tools_override & binding_prompt_fragment)
-    store = presentation_store()
-    store["ws-cmp-store"] = WorkspacePresentation(
-        workspace_id="ws-cmp-store",
-        persona_template_id="pm_fleet",
-        tool_bindings=bindings,
-        updated_at=datetime.now(UTC),
-    )
-    assert binding_tools_override("ws-cmp-store", mid) is None
-    assert binding_tools_override("ws-cmp-store", aaa_fresh) == ["t_a"]
-    assert binding_tools_override("ws-cmp-store", zzz_fresh) == ["t_z"]
-    assert binding_prompt_fragment("ws-cmp-store", mid) == ""
-    assert binding_prompt_fragment("ws-cmp-store", aaa_fresh) == "frag_a"
-    assert binding_prompt_fragment("ws-cmp-store", zzz_fresh) == "frag_z"

@@ -21,7 +21,7 @@ class HeuristicScanMachine(RuleBasedStateMachine):
     # instruction density exactly 0.0 and no base64 payload, so it must come
     # back clean. False positives on benign content are the counterexample
     # class (e.g. a threshold regression to 0.0 flags every non-empty text).
-    _BENIGN_WORDS: ClassVar[list[str]] = [
+    _BENIGN_WORDS = [
         "alpha",
         "bravo",
         "charlie",

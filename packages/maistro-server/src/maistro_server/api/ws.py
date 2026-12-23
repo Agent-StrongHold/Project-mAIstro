@@ -78,20 +78,9 @@ def _is_terminal(status: str) -> bool:
     return status in _TERMINAL_STATUSES
 
 
-async def _ws_owner_id(
-    token: str | None,
-    settings: Settings,
-    headers: dict[str, str] | None = None,
-) -> str | None:
-    """Return user_id for WS stream, or None when auth fails.
-
-    ``headers`` carries the handshake headers so the configured session
-    cookie can authenticate the stream through the same provider chain as
-    REST (#2315). Required for BFF deployments: an HttpOnly cookie is
-    unreadable to browser JS, so a cookie-only client cannot supply a
-    bearer token via header, subprotocol or query string.
-    """
-    if not auth_enabled(settings):
+def _ws_owner_id(token: str | None, settings: Settings) -> str | None:
+    """Return user_id for WS stream, or None when auth fails."""
+    if not settings.api_keys and not settings.admin_api_keys:
         return "dev"
     if not token and not headers:
         return None

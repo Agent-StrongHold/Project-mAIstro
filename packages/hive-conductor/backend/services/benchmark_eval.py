@@ -163,7 +163,6 @@ async def evaluate_code_output(
         score["invocation_id"] = result.invocation_id
         score["usage"] = result.usage.model_dump(mode="json") if result.usage else None
         score["evaluation_run_id"] = identity.run_id
-        score["evaluator_version"] = BENCHMARK_EVAL_VERSION
         await settle_operation_identity(
             runtime,
             identity,

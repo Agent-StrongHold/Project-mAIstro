@@ -52,13 +52,6 @@ from maistro_turing.protocols import (
     WorkingMemoryStore,
 )
 from maistro_turing.runtime import TuringContentBlocked
-from maistro_turing.self_edit import (
-    TURING_MAX_GRAPH_OPS,
-    TuringCapability,
-    TuringSelfEditInstall,
-    capability_notes,
-    install_turing_self_edit,
-)
 from maistro_turing.self_model import (
     ALL_FACETS,
     CANONICAL_FACETS,
@@ -146,7 +139,6 @@ __all__ = [
     "SourceKind",
     "SyncLoopClosedError",
     "SyncLoopRunner",
-    "TemporalSelfContext",
     "TodoStatus",
     "Trait",
     "TuringCapability",

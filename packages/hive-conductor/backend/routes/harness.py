@@ -27,6 +27,7 @@ from maistro.capabilities.binding_store import register_boot_binding
 from maistro.capabilities.effect_context import new_effect_context
 from maistro.capabilities.slots.harness_runner import HarnessInputBlocked
 from maistro.policy import BudgetRule, SequencePolicyEngine
+from maistro.security.warden.detector import Warden
 
 router = APIRouter(tags=["harness"])
 
@@ -50,13 +51,7 @@ def _configured_harness_policy() -> SequencePolicyEngine:
 
 
 async def _get_manager() -> HarnessSessionManager:
-    """Lazily build a process-wide manager over the engine registry + Warden.
-
-    The Warden comes from `process_warden()`, the same canonical resolution
-    chat, voice and definition writes use (#66/#1171). A `Warden()` built here
-    would be a second detector judging the same inbound turns, and would stay
-    pattern-only even if canonical composition gained the LLM-judge tier.
-    """
+    """Lazily build a process-wide manager over the engine registry + Warden."""
     global _manager
     if _manager is not None:
         return _manager
@@ -97,7 +92,7 @@ async def _get_manager() -> HarnessSessionManager:
                 binding = await register_boot_binding(effects.bindings, binding)
             _manager = HarnessSessionManager(
                 engine.capabilities,
-                warden=process_warden(),
+                warden=Warden(),
                 policy=_configured_harness_policy(),
                 invocation_service=effects.invocations,
                 invocation_binding=binding,

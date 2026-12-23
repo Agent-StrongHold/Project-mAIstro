@@ -117,17 +117,10 @@ class _PgSpine:
 
 @pytest.fixture
 def compressed_leases(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Advance recovery's wall-clock read past the killed walker's Attempt TTL."""
+    """The killed walker's Attempt lease is born expired, as a real restart meets."""
     from maistro.graph.durable_runs import attempt_executor
 
-    class _PostTtlDatetime(datetime):
-        @classmethod
-        def now(cls, tz: Any = None) -> datetime:
-            return (
-                datetime.now(tz) + attempt_executor.GRAPH_ATTEMPT_LEASE_TTL + timedelta(seconds=1)
-            )
-
-    monkeypatch.setattr(attempt_executor, "datetime", _PostTtlDatetime)
+    monkeypatch.setattr(attempt_executor, "GRAPH_ATTEMPT_LEASE_TTL", timedelta(milliseconds=1))
 
 
 @pytest.fixture
@@ -155,24 +148,8 @@ def cycle_double(monkeypatch: pytest.MonkeyPatch) -> _ReplayCycle:
 async def _start_leg(dsn: str, workspace: str) -> _PgSpine:
     """One fresh-pool process; the workspace root is idempotent across legs."""
     from maistro.projects.scope import ProjectNotFound
-    from maistro.workspaces.pg_store import PgWorkspaceStore
 
     spine = await _PgSpine(dsn, workspace).start()
-    # Migration 071 (#37): the Root fence verifies the Workspace durably
-    # before minting, and the new foreign key backs it for every Project
-    # write. Provision the identity through the shipped atomic create the
-    # first time a leg sees the id (one uuid workspace per test; legs are
-    # strictly sequential).
-    workspaces = PgWorkspaceStore(spine.pool, project_store=spine.project_store)
-    exists = await spine.pool.fetchval(
-        "SELECT 1 FROM canonical_workspaces WHERE workspace_id = $1", workspace
-    )
-    if exists is None:
-        await workspaces.create(
-            creator_user_id=_ACTOR,
-            name="Evolve restart replay pg",
-            workspace_id=workspace,
-        )
     try:
         await spine.project_store.root_for_workspace(workspace)
     except ProjectNotFound:
@@ -434,14 +411,7 @@ workspace, run_id = sys.argv[1], sys.argv[2]
 
 import maistro.graph.durable_runs.attempt_executor as attempt_executor
 
-
-class _PostTtlDatetime(datetime):
-    @classmethod
-    def now(cls, tz=None):
-        return datetime.now(tz) + attempt_executor.GRAPH_ATTEMPT_LEASE_TTL + timedelta(seconds=1)
-
-
-attempt_executor.datetime = _PostTtlDatetime
+attempt_executor.GRAPH_ATTEMPT_LEASE_TTL = timedelta(milliseconds=1)
 
 import test_evolution_restart_replay_pg as pg  # noqa: E402  (inserts the tests dir)
 

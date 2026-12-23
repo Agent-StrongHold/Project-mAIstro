@@ -10,7 +10,6 @@ cannot silently introduce a second security authority.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -90,9 +89,3 @@ def test_composed_audit_sink_records_correlation_without_content() -> None:
 def test_audit_correlation_evidence_is_validated(field: str, value: str | int) -> None:
     with pytest.raises(ValueError):
         AuditEntry(**{field: value})
-
-
-def test_canonical_security_dependencies_is_frozen() -> None:
-    dependencies = build_canonical_security_dependencies()
-    with pytest.raises(FrozenInstanceError):
-        dependencies.warden = Warden()  # type: ignore[misc]

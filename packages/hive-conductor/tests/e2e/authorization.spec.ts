@@ -17,13 +17,8 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { ADMIN_PASS, ADMIN_USER, loginAsAdmin, loginAsPM, PM_PASS, setupIfNeeded } from "./session";
 
 const RSI_HEADING = "RSI — Recursive Self-Improvement";
-// #2862 / ADR-120326-b51e decision 1: RSI holds no permanent rail entry for
-// ANY principal — it is a staged, permission-gated surface reached at its
-// deep link, where the PermissionBoundary (not the nav) carries the grant
-// state. These selectors now pin the URL-only disposition: the rail must
-// never advertise RSI, and no entry anywhere carries the locked marker.
-const RSI_SIDEBAR_LINK = '.chrome-tab-bar a:has-text("RSI")';
-const LOCKED_LINK = '.chrome-tab-bar a:has-text("locked")';
+const RSI_SIDEBAR_LINK = 'a.nav-icon:has-text("RSI")';
+const LOCKED_LINK = 'a.nav-icon:has-text("locked")';
 
 /**
  * Log the break-glass admin into an APIRequestContext's own cookie jar. The
@@ -88,9 +83,8 @@ test.describe("authorization reflects effective capability policy", () => {
       expect(body.surfaces[surface].effective, surface).toBe(true);
     }
 
-    // #2862: RSI is URL-only — the rail carries no RSI entry even for the
-    // admin who holds every grant, and nothing is marked locked.
-    await expect(page.locator(RSI_SIDEBAR_LINK)).toHaveCount(0);
+    // Nav shows RSI, and nothing is marked locked.
+    await expect(page.locator(RSI_SIDEBAR_LINK)).toHaveCount(1);
     await expect(page.locator(LOCKED_LINK)).toHaveCount(0);
 
     // A protected deep link, loaded cold from the server, renders the surface.
@@ -226,23 +220,15 @@ test.describe("authorization reflects effective capability policy", () => {
     await loginAdminJar(request);
     await setPmPermissions(request, page, []);
     await page.reload();
-    // #2862: no rail entry for RSI for any principal; pre-grant, the surface
-    // itself refuses without rsi.execute.
     await expect(page.locator(RSI_SIDEBAR_LINK)).toHaveCount(0);
-    await page.goto("/rsi");
-    await expect(page.getByText(/Your account does not have rsi\.execute/)).toBeVisible();
 
     await grantRsiToPm(request, page);
 
     // The capabilities contract is no-store, so a fresh load must reflect the
-    // assignment immediately — the boundary at the deep link moves from the
-    // refusal to the self-elevation entry, which is exactly the
-    // reachable-but-locked state the rail marker used to carry.
+    // assignment immediately — the nav shows RSI as reachable-but-locked.
     await page.reload();
-    await expect(page.locator(RSI_SIDEBAR_LINK)).toHaveCount(0);
-    await expect(page.locator(LOCKED_LINK)).toHaveCount(0);
-    await page.goto("/rsi");
-    await expect(page.getByText(/This action requires rsi\.execute/)).toBeVisible();
+    await expect(page.locator(RSI_SIDEBAR_LINK)).toHaveCount(1);
+    await expect(page.locator(LOCKED_LINK)).toHaveCount(1);
 
     const body = await (await page.request.get("/v1/auth/capabilities")).json();
     expect(body.capabilities["rsi.execute"].assigned).toBe(true);
@@ -268,10 +254,9 @@ test.describe("authorization reflects effective capability policy", () => {
     expect((await elevateResponse).status()).toBe(200);
 
     // The context refreshes its snapshot after elevating, so the boundary
-    // lets the real surface through without a manual reload. #2862: the rail
-    // still carries no RSI entry — the grant lives at the surface, not the nav.
+    // lets the real surface through without a manual reload.
     await expect(page.getByRole("heading", { name: RSI_HEADING })).toBeVisible();
-    await expect(page.locator(RSI_SIDEBAR_LINK)).toHaveCount(0);
+    await expect(page.locator(RSI_SIDEBAR_LINK)).toHaveCount(1);
     await expect(page.locator(LOCKED_LINK)).toHaveCount(0);
 
     // The API agrees — the same call that 403'd pre-elevation now succeeds.

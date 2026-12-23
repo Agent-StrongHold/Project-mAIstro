@@ -38,12 +38,6 @@ services:
       - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
       - LITELLM_API_KEY=${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}}
       - LITELLM_PROXY_KEY=${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}}
-      # The deployment's own model key (#2247): the engine resolves the
-      # effective gateway credential through the same precedence matrix Hive
-      # does, so an operator key stated here outranks the gateway aliases on
-      # BOTH compositions. Unset/empty falls through to LITELLM_API_KEY
-      # above -- never a second, silently different credential.
-      - MAISTRO_LLM_API_KEY=${MAISTRO_LLM_API_KEY:-}
       # Documented YAML configuration (#1824): the uvicorn worker loads and
       # validates this file before the Container is built, so operator-stated
       # `model_bindings:` / `security:` declarations reach the runtime. The
@@ -52,13 +46,6 @@ services:
       # compose.override.yml volume `- ./maistro.yaml:/app/maistro.yaml:ro`)
       # and set MAISTRO_CONFIG=/app/maistro.yaml in .env.
       - MAISTRO_CONFIG=${MAISTRO_CONFIG:-config/maistro.yaml}
-      # Per-pool gateway credentials (#2614): JSON, credential reference id ->
-      # pool key. The engine's config loader registers one credential per
-      # entry so operator-armed fleet Bindings (config/maistro.yaml ships
-      # them dormant) authenticate to their own pool. Optional-and-empty
-      # (#367: a secret-shaped name never carries a non-empty fallback); the
-      # loader treats empty as "no pools configured".
-      - MAISTRO_PROVIDER_GATEWAY_KEYS=${MAISTRO_PROVIDER_GATEWAY_KEYS:-}
       # Langfuse coordinates for the Langfuse service's own UI/API. Trace
       # export from this stack is not driven by these: spans leave only over
       # OTLP, and nothing here sets OTEL_EXPORTER_OTLP_ENDPOINT (see the
@@ -218,12 +205,6 @@ services:
       - "127.0.0.1:5433:5432"  # DevSkim: ignore DS162092 until 2027-12-31
     volumes:
       - pgdata:/var/lib/postgresql
-      # #2546: bind-mounted init scripts keep their host file modes. A repo
-      # checkout under a restrictive umask (e.g. 077) makes init-db.sql mode
-      # 600; the postgres container's entrypoint then cannot read it and
-      # first-boot init fails with "Permission denied", leaving a
-      # half-initialized volume that skips initialization on every restart.
-      # Keep the file readable on the host: `chmod a+r init-db.sql`.
       - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
     depends_on:
       postgres-layout-check:
@@ -361,6 +342,9 @@ services:
     volumes:
       - ./litellm_config.yaml:/app/config.yaml:ro
     command: ["--config", "/app/config.yaml"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     mem_limit: 1g
     memswap_limit: 1g
     pids_limit: 256
@@ -380,10 +364,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      # #339: wait for the langfuse database to exist (initialization
-      # completed), not just for the server to answer.
-      postgres-init:
-        condition: service_completed_successfully
     mem_limit: 1g
     memswap_limit: 1g
     pids_limit: 256
@@ -431,18 +411,6 @@ services:
       # authorization into Hive's embedded Container the same way .env states
       # it.
       - MAISTRO_MODEL_BINDINGS=${MAISTRO_MODEL_BINDINGS:-[]}
-      # Provider catalog + per-pool gateway credentials (#2614). The catalog
-      # file is bind-mounted (the Conductor image carries no config/ tree),
-      # and MAISTRO_PROVIDER_GATEWAY_KEYS names one credential per fleet pool
-      # so family-provisioned Bindings authenticate to their own pool. Empty
-      # stays fail-closed: no catalog entries for the cost-aware router, no
-      # per-pool credentials registered.
-      - MAISTRO_PROVIDER_CONFIG_PATH=${MAISTRO_PROVIDER_CONFIG_PATH:-}
-      # Optional-and-empty (#367): a secret-shaped name (…_KEYS) never ships
-      # a non-empty fallback. The value is JSON parsed by the consumer
-      # (hive config.parse_provider_gateway_keys / the engine's config
-      # loader), which treats empty as "no pools configured".
-      - MAISTRO_PROVIDER_GATEWAY_KEYS=${MAISTRO_PROVIDER_GATEWAY_KEYS:-}
       - CHAT_DEFAULT_MODEL=${CHAT_DEFAULT_MODEL:-${DEFAULT_MODEL:-gemini/gemini-2.5-flash}}
       # Engine router for DAG execution. Settings.maistro_base_url /
       # maistro_router_api_key (config.py) read these MAISTRO_* names directly;
@@ -502,10 +470,6 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
-      # #339: initialization completed before the Conductor's embedded
-      # runtime opens the canonical Workspace store.
-      postgres-init:
-        condition: service_completed_successfully
       litellm:
         condition: service_started
       # The engine's entrypoint migrates under an advisory lock before it

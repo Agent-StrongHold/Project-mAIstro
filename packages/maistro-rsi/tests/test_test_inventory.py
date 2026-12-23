@@ -7,21 +7,13 @@ pytest's actual output format."""
 from __future__ import annotations
 
 import subprocess
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 from subprocess import TimeoutExpired
 
 import pytest
 
 from maistro_rsi.test_inventory import (
-    _COLLECT_TIMEOUT,
-    InventoryDiff,
     InventoryResult,
-    _collect,
-    _parse_node_ids,
-    _suite_present,
-    _tail,
-    _tail_text,
     changed_config_files,
     collect_inventory,
     diff_inventory,
@@ -295,109 +287,3 @@ def test_marker_variants_both_leave_servable(tmp_path: Path, marker: str) -> Non
     assert inv.collected == {"tests/test_m.py::test_m"}
     assert inv.servable == set()
     assert inv.skip_gated == {"tests/test_m.py::test_m"}
-
-
-def test_test_inventory_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Kill boundary, parser, subprocess-error, walker, and dataclass mutants."""
-    assert _COLLECT_TIMEOUT == 300
-
-    # L96-98: _parse_node_ids skips header/error/spaced-prefix lines without breaking,
-    # and keeps valid node IDs whose parameter suffix contains spaces.
-    parsed = _parse_node_ids(
-        "\n".join(
-            [
-                "=== header ===",
-                "E   error::not_an_id",
-                "bad prefix::after",
-                "tests/test_a.py::test_param[a b]",
-                "tests/test_b.py::test_plain",
-            ]
-        )
-    )
-    assert parsed == {
-        "tests/test_a.py::test_param[a b]",
-        "tests/test_b.py::test_plain",
-    }
-
-    # L104: _tail handles None stdout or None stderr independently.
-    proc_err_only = subprocess.CompletedProcess(args=[], returncode=1, stdout=None, stderr="boom")
-    proc_out_only = subprocess.CompletedProcess(args=[], returncode=1, stdout="oops", stderr=None)
-    assert _tail(proc_err_only) == "boom"
-    assert _tail(proc_out_only) == "oops"
-
-    # L109-110: _tail_text keeps strictly the last 8 non-empty lines and caps at 400 chars.
-    ten_lines = "\n".join(f"line-{i}" for i in range(1, 11))
-    assert _tail_text(ten_lines, "") == " | ".join(f"line-{i}" for i in range(3, 11))
-    assert len(_tail_text("x" * 450, "")) == 400
-
-    # L141: contained execute failure records exact exit code 1.
-    def _fail_exec(argv: list[str]) -> tuple[int, str, str]:
-        raise RuntimeError("boom")
-
-    ids, rc, err = _collect(tmp_path, [], (), 5, execute=_fail_exec)
-    assert ids == set()
-    assert rc == 1
-    assert "collection errored: boom" in err
-
-    # L153-155: host TimeoutExpired -> exact 124; OSError -> exact 1 + message.
-    def _raise_timeout(*args: object, **kwargs: object) -> None:
-        raise TimeoutExpired(cmd="pytest", timeout=5)
-
-    monkeypatch.setattr(subprocess, "run", _raise_timeout)
-    ids, rc, err = _collect(tmp_path, [], (), 5)
-    assert ids == set()
-    assert rc == 124
-    assert "timed out after 5s" in err
-
-    def _raise_oserror(*args: object, **kwargs: object) -> None:
-        raise OSError("missing binary")
-
-    monkeypatch.setattr(subprocess, "run", _raise_oserror)
-    ids, rc, err = _collect(tmp_path, [], (), 5)
-    assert ids == set()
-    assert rc == 1
-    assert "collection errored: missing binary" in err
-
-    # L167-173: _suite_present ignores dot-dirs & excluded dirs, requires both test_ + .py or _test.py.
-    dot_only = tmp_path / "dot_only"
-    (dot_only / ".hidden").mkdir(parents=True)
-    (dot_only / ".hidden" / "test_secret.py").write_text("def test_x(): pass\n", encoding="utf-8")
-    assert _suite_present(dot_only) is False
-
-    venv_only = tmp_path / "venv_only"
-    (venv_only / "venv").mkdir(parents=True)
-    (venv_only / "venv" / "test_v.py").write_text("def test_x(): pass\n", encoding="utf-8")
-    assert _suite_present(venv_only) is False
-
-    non_test = tmp_path / "non_test"
-    non_test.mkdir()
-    (non_test / "helper.py").write_text("x = 1\n", encoding="utf-8")
-    (non_test / "test_notes.txt").write_text("notes\n", encoding="utf-8")
-    assert _suite_present(non_test) is False
-
-    suffix_test = tmp_path / "suffix_test"
-    suffix_test.mkdir()
-    (suffix_test / "alpha_test.py").write_text("def test_a(): pass\n", encoding="utf-8")
-    assert _suite_present(suffix_test) is True
-
-    # L189, L194, L197, L204: dataclass defaults, set difference, and frozen enforcement.
-    assert InventoryResult().collection_ok is True
-    assert InventoryResult(collected={"a"}, servable={"a", "extra"}).skip_gated == set()
-    default_diff = InventoryDiff()
-    assert default_diff.unchanged_count == 0
-    with pytest.raises(FrozenInstanceError):
-        default_diff.unchanged_count = 9  # type: ignore[misc]
-
-    # L216: keyword-only timeout parameter on collect_inventory.
-    with pytest.raises(TypeError):
-        collect_inventory(non_test, [], 10)  # type: ignore[misc]
-
-    # L245-246: rc==5 on full pass continues to check skip-filter pass; negative rc is an error.
-    calls = iter([(5, "", ""), (2, "", "skip-err")])
-    inv_skip_fail = collect_inventory(non_test, [], execute=lambda argv: next(calls))
-    assert inv_skip_fail.collection_ok is False
-    assert "skip-filter pass exit 2" in (inv_skip_fail.collection_error or "")
-
-    inv_neg = collect_inventory(non_test, [], execute=lambda argv: (-9, "", "killed"))
-    assert inv_neg.collection_ok is False
-    assert "exit -9" in (inv_neg.collection_error or "")

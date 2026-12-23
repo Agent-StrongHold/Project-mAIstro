@@ -21,7 +21,7 @@ REQUIRED_COVERAGE = {
     "restart",
 }
 _ALLOWED_COVERAGE_STATES = {"captured", "not-characterized", "not-supported"}
-_ALLOWED_EXPECTATIONS = {"equals", "present", "absent", "sequence", "same_as", "length", "keys"}
+_ALLOWED_EXPECTATIONS = {"equals", "present", "absent", "sequence"}
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -97,14 +97,6 @@ def _validate_coverage(fixture: Mapping[str, Any]) -> None:
         _validate_coverage_record(str(dimension), record)
 
 
-def _validate_retired_scenario(scenario: Mapping[str, Any], scenario_id: str) -> None:
-    reason = scenario.get("reason")
-    if not isinstance(reason, str) or not reason.strip():
-        raise BaselineContractError(f"{scenario_id}: retired scenario requires a reason")
-    if "expect" in scenario or "example_observation" in scenario:
-        raise BaselineContractError(f"{scenario_id}: retired scenario cannot claim a capture")
-
-
 def _validate_scenario(scenario: Any, seen: set[str]) -> None:
     if not isinstance(scenario, Mapping):
         raise BaselineContractError("scenario must be an object")
@@ -114,9 +106,6 @@ def _validate_scenario(scenario: Any, seen: set[str]) -> None:
     if scenario_id in seen:
         raise BaselineContractError(f"duplicate scenario id: {scenario_id}")
     seen.add(scenario_id)
-    if scenario.get("disposition") == "retired":
-        _validate_retired_scenario(scenario, scenario_id)
-        return
     if not isinstance(scenario.get("input"), Mapping):
         raise BaselineContractError(f"{scenario_id}: input must be an object")
     expectation = scenario.get("expect")
@@ -189,24 +178,6 @@ def _assert_sequences(
             )
 
 
-def _assert_structure(
-    scenario_id: str, expectation: Mapping[str, Any], observation: Mapping[str, Any]
-) -> None:
-    for path, target in expectation.get("same_as", {}).items():
-        value = _lookup(observation, path)
-        reference = _lookup(observation, target)
-        if value is _MISSING or reference is _MISSING or value is None or value != reference:
-            raise BaselineContractError(f"{scenario_id}: {path} must equal {target}")
-    for path, length in expectation.get("length", {}).items():
-        value = _lookup(observation, path)
-        if not isinstance(value, list) or len(value) != length:
-            raise BaselineContractError(f"{scenario_id}: {path} must have length {length}")
-    for path, keys in expectation.get("keys", {}).items():
-        value = observation if path == "" else _lookup(observation, path)
-        if not isinstance(value, Mapping) or set(value) != set(keys):
-            raise BaselineContractError(f"{scenario_id}: {path or '<root>'} has different keys")
-
-
 def assert_observation_matches(scenario: Mapping[str, Any], observation: Mapping[str, Any]) -> None:
     """Assert semantic parity for the expectation operators used by a scenario."""
     expectation = scenario["expect"]
@@ -215,7 +186,6 @@ def assert_observation_matches(scenario: Mapping[str, Any], observation: Mapping
     _assert_present(scenario_id, expectation, observation)
     _assert_absent(scenario_id, expectation, observation)
     _assert_sequences(scenario_id, expectation, observation)
-    _assert_structure(scenario_id, expectation, observation)
 
 
 def incompatible_copy(

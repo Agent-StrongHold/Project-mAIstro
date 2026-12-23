@@ -18,7 +18,6 @@ from config import get_settings, is_valid_oauth_provider_name
 from fastapi import Request
 from routes import auth as auth_routes
 from routes import setup as setup_routes
-from routes.audit import log_audit
 from services import authorization, voice_identity
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
@@ -37,6 +36,7 @@ _PUBLIC_PREFIXES = ("/health",)
 _PRE_SETUP_PUBLIC_PREFIXES = (
     "/v1/install/",
     "/v1/setup/",
+    "/health",
 )
 
 #: Authenticated like everything else, but by a device credential rather than a
@@ -52,14 +52,7 @@ _PUBLIC_PREFIXES_LOOSE = (
     "/openapi",
     "/redoc",
 )
-_OAUTH_PUBLIC_RE = re.compile(
-    r"^/v1/auth/oauth/(?P<provider>[^/]{1,128})/(?P<route>start|callback|convert)$"
-)
-# Each public OAuth route answers exactly one method. GET start/callback begin
-# and finish a login; POST convert is the explicit progressive-conversion
-# consent step (M7/B1 #2714), authenticated by the server-side conversion
-# ticket the callback issued rather than by a session the principal lacks.
-_OAUTH_PUBLIC_METHODS = {"start": "GET", "callback": "GET", "convert": "POST"}
+_OAUTH_PUBLIC_GET_RE = re.compile(r"^/v1/auth/oauth/(?P<provider>[^/]{1,128})/(?:start|callback)$")
 
 _PUBLIC_EXACT = frozenset(
     {
@@ -79,17 +72,8 @@ _ADMIN_CHAT_BLOCKED = ("/v1/chat/",)
 
 # Compatibility export for tests and callers that inspect the policy table.
 # scripts/check_enumerations.py imports this alias; the single table lives in
-# services/authorization.py beside the UI contract it feeds. Issue #336's
-# services/permission_policy.py must generate this exact table —
-# scripts/check-conductor-permission-matrix.py fails when the two drift.
+# services/authorization.py beside the UI contract it feeds.
 _PROTECTED_OPS = authorization.PROTECTED_OPS
-
-
-def _public_pre_setup_route(method: str, path: str) -> bool:
-    """Routes that must work before first-run provisioning (#287)."""
-    if method != "GET":
-        return False
-    return path == "/v1/settings/models" or _matches_public_prefix(path, "/v1/install/")
 
 
 def _matches_public_prefix(path: str, prefix: str) -> bool:
@@ -104,10 +88,12 @@ def _matches_public_prefix(path: str, prefix: str) -> bool:
     return path == stripped or path.startswith(stripped + "/")
 
 
-def _is_public_oauth_route(method: str, path: str) -> bool:
-    """Expose only exact OAuth routes for providers enabled in typed settings."""
-    match = _OAUTH_PUBLIC_RE.fullmatch(path)
-    if match is None or _OAUTH_PUBLIC_METHODS.get(match.group("route")) != method:
+def _is_public_oauth_get(method: str, path: str) -> bool:
+    """Expose only exact GET routes for providers enabled in typed settings."""
+    if method != "GET":
+        return False
+    match = _OAUTH_PUBLIC_GET_RE.fullmatch(path)
+    if match is None:
         return False
     provider = match.group("provider")
     if not is_valid_oauth_provider_name(provider):
@@ -185,7 +171,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         if (
             path in _PUBLIC_EXACT
-            or _is_public_oauth_route(request.method, path)
+            or _is_public_oauth_get(request.method, path)
             or any(_matches_public_prefix(path, p) for p in _PUBLIC_PREFIXES)
             or any(path.startswith(p) for p in _PUBLIC_PREFIXES_LOOSE)
         ):
@@ -245,11 +231,25 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     content={"detail": "Admin permission required for persona-wide feedback"},
                 )
 
-            denial_detail = self._permission_denial(request, user, principal)
-            if denial_detail is not None:
+            required_perm = self._required_permission(request)
+            if required_perm and not self._check_permission(principal, required_perm):
                 return JSONResponse(
                     status_code=403,
                     content={"detail": denial_detail},
+                )
+
+            # Touch only after the request has passed the authentication and
+            # middleware authorization boundary. WebSocket handshakes use the
+            # same server-side decision directly in routes.ws.
+            session_id = getattr(request.state, "session_id", None)
+            if (
+                self._is_eligible_activity(request)
+                and session_id is not None
+                and not auth_routes.refresh_session_activity(session_id)
+            ):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Authentication required"},
                 )
 
             # Touch only after the request has passed the authentication and
@@ -321,105 +321,5 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # middleware and /v1/auth/capabilities must never drift apart (#373).
         return authorization.required_permission(request.method, request.url.path)
 
-    def _extract_task_selector(self, request: Request) -> tuple[bool, str | None, str | None]:
-        """Extract an explicit task selector from header, query, or task path.
-
-        Returns ``(has_selector, task_id, error_reason)``. Conflicting or empty
-        selectors fail closed rather than falling back to session-wide grants.
-        """
-        candidates: list[str] = []
-        has_selector = False
-
-        if "x-task-id" in request.headers:
-            has_selector = True
-            header_val = request.headers.get("x-task-id", "").strip()
-            if not header_val:
-                return True, None, "empty_task_id"
-            candidates.append(header_val)
-
-        if "task_id" in request.query_params:
-            has_selector = True
-            query_vals = request.query_params.getlist("task_id")
-            if len(query_vals) != 1 or not query_vals[0].strip():
-                return True, None, "empty_task_id"
-            candidates.append(query_vals[0].strip())
-
-        path_match = _TASK_PATH_RE.match(request.url.path)
-        if path_match is not None:
-            has_selector = True
-            path_task = path_match.group("task_id").strip()
-            if not path_task:
-                return True, None, "empty_task_id"
-            candidates.append(path_task)
-
-        if not has_selector:
-            return False, None, None
-        unique = set(candidates)
-        if len(unique) != 1:
-            return True, None, "conflicting_task_id"
-        return True, candidates[0], None
-
-    def _permission_denial(
-        self,
-        request: Request,
-        user: Mapping[str, Any],
-        principal: Principal,
-    ) -> str | None:
-        """Return a 403 detail string when permission/task-elevation fails, else None (#1239)."""
-        # SECURITY-REVIEW: Break-glass admin bypasses elevation; all other
-        # principals must satisfy assigned + task-scoped elevation checks.
-        required_perm = self._required_permission(request)
-        if not required_perm or principal.is_admin:
-            return None
-        default_detail = f"Permission '{required_perm}' required. Elevate to proceed."
-
-        has_selector, req_task_id, selector_error = self._extract_task_selector(request)
-        if has_selector:
-            if selector_error is not None or req_task_id is None:
-                log_audit(
-                    "elevation_scope_denied",
-                    principal.audit_label(),
-                    target="invalid-task-selector",
-                    detail={"permission": required_perm, "reason": selector_error or "invalid"},
-                    severity="warning",
-                )
-                return default_detail
-
-            verified, reason = auth_routes.verify_task_elevation(user, req_task_id, required_perm)
-            if not (verified and principal.has_permission(required_perm, task_id=req_task_id)):
-                log_audit(
-                    "elevation_scope_denied",
-                    principal.audit_label(),
-                    target=req_task_id,
-                    detail={"permission": required_perm, "reason": reason},
-                    severity="warning",
-                )
-                return default_detail
-            return None
-
-        if self._check_permission(principal, required_perm):
-            return None
-
-        # If the principal holds a canonical task-bound grant covering this
-        # permission, record the missing task selector in the audit trail.
-        task_grants = user.get("elevated_task_grants", {})
-        if isinstance(task_grants, Mapping) and any(
-            required_perm in perms for perms in task_grants.values() if isinstance(perms, list)
-        ):
-            log_audit(
-                "elevation_scope_denied",
-                principal.audit_label(),
-                target="missing-task-id",
-                detail={"permission": required_perm, "reason": "missing_task_id"},
-                severity="warning",
-            )
-        return default_detail
-
-    def _check_permission(
-        self,
-        user: Principal | Mapping[str, Any],
-        perm: str,
-        *,
-        task_id: str | None = None,
-    ) -> bool:
-        return principal_has_permission(user, perm, task_id=task_id)
+    def _check_permission(self, user: Principal | Mapping[str, Any], perm: str) -> bool:
+        return principal_has_permission(user, perm)

@@ -87,14 +87,6 @@ def test_invalid_landing_path_is_refused_on_write() -> None:
     assert LANDING_KEY not in profile_store.preferences("admin")
 
 
-def test_retired_work_items_landing_path_is_refused() -> None:
-    """#2274: /work-items was merged into /backlog and retired from landing options."""
-    with pytest.raises(PreferenceValueError, match="workspace_default_landing"):
-        profile_store.set_field("admin", LANDING_KEY, "/work-items")
-    assert LANDING_KEY not in profile_store.preferences("admin")
-    assert normalize_landing_path("/work-items") == "/home"
-
-
 def test_invalid_restore_band_is_refused_on_write() -> None:
     with pytest.raises(PreferenceValueError, match="workspace_restore_aggressiveness"):
         profile_store.set_field("admin", RESTORE_KEY, "always")

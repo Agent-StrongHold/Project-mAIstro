@@ -8,9 +8,7 @@ evidence that does not exist.
 
 from __future__ import annotations
 
-import builtins
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +44,7 @@ class _Sandbox:
 
 @pytest.fixture
 def sandbox(monkeypatch: pytest.MonkeyPatch) -> type[_Sandbox]:
-    module = pytest.importorskip("maistro.builders.container_sandbox")
+    module = pytest.importorskip("maistro_bootstrap.builders.container_sandbox")
     monkeypatch.setattr(module, "ContainerBuilderSandbox", _Sandbox)
     return _Sandbox
 
@@ -129,18 +127,17 @@ class TestItFailsClosed:
     def test_a_missing_container_backend_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The import is deferred, so an environment without the builders
-        container sandbox would otherwise raise ImportError from inside a
-        validation call."""
+        """The import is deferred, so an environment without maistro-bootstrap
+        would otherwise raise ImportError from inside a validation call."""
+        import builtins
 
         real_import = builtins.__import__
 
         def _fail(name: str, *args: Any, **kwargs: Any) -> Any:
-            if name == "maistro.builders.container_sandbox" or name.startswith("maistro_bootstrap"):
-                raise ImportError("no container sandbox here")
+            if name.startswith("maistro_bootstrap"):
+                raise ImportError("no maistro_bootstrap here")
             return real_import(name, *args, **kwargs)
 
-        monkeypatch.delitem(sys.modules, "maistro.builders.container_sandbox", raising=False)
         monkeypatch.setattr(builtins, "__import__", _fail)
 
         with pytest.raises(ContainmentUnavailable, match="container sandbox"):

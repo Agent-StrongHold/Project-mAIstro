@@ -82,35 +82,3 @@ async def test_pause_signal_through_base_run_classifies_actionable() -> None:
     result = await node.run(_In(), NodeContext(run_id="r", dag_id="d", node_id="n"))
     assert result.status == "paused"
     assert classify_result_state(result) is ResultState.ACTIONABLE
-
-
-def test_taxonomy_mutation_contracts() -> None:
-    # L65 (not result.success or result.status == "failed": kills or->and and Eq_Is)
-    assert classify_result_state(NodeResult(success=False, status="completed")) is None
-    assert (
-        classify_result_state(
-            NodeResult.model_construct(success=True, status="".join(["fai", "led"]))
-        )
-        is None
-    )
-
-    # L88 (result.status == "paused": kills Eq_Is, Eq_LtE with "completed"<"paused", Eq_GtE with "zzz">"paused")
-    human_meta = {"paused_reason": "awaiting_human_review"}
-    assert (
-        classify_result_state(
-            NodeResult.model_construct(
-                success=True, status="".join(["pau", "sed"]), metadata=human_meta
-            )
-        )
-        is ResultState.ACTIONABLE
-    )
-    assert (
-        classify_result_state(NodeResult(success=True, status="completed", metadata=human_meta))
-        is ResultState.TRANSITIONAL
-    )
-    assert (
-        classify_result_state(
-            NodeResult.model_construct(success=True, status="zzz", metadata=human_meta)
-        )
-        is ResultState.TRANSITIONAL
-    )

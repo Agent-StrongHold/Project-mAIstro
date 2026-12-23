@@ -64,15 +64,7 @@ _REPO_RELATIVE_SENTINELS = ("packages", "extensions")
 
 #: The families the scaffold ships templates for — the manifest's closed
 #: vocabulary. One scaffold-and-certify round trip each.
-FAMILIES = (
-    "tool",
-    "skill",
-    "mcp-gateway",
-    "capability-provider",
-    "renderer-plugin",
-    "provider-adapter",
-    "connector-source",
-)
+FAMILIES = ("tool", "skill", "mcp-gateway", "capability-provider", "renderer-plugin")
 
 _SUBPROCESS_TIMEOUT_S = 900
 

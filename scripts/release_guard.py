@@ -52,8 +52,6 @@ needs:
     rc=1                  rc number, empty for a final tag
     minor=1.0             the `X.Y` moving image tag (final releases only)
     target_branch=develop   branch the tag commit must descend from
-    rc_tag=v1.0.0-rc1     latest same-version candidate (finals only, with
-                          --verify-rc-tree): the soak source the final must adopt
 
 Usage
 -----

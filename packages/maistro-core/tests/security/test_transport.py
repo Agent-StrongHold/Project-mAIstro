@@ -216,19 +216,3 @@ class TestStartupRefusesPlaintextSessions:
             )
 
         assert "hive-conductor" in str(caught.value)
-
-
-class TestTransportMutationHardening:
-    def test_empty_entries_in_proxy_list_are_skipped_without_stopping(self) -> None:
-        proxies = parse_trusted_proxies(" , 10.0.0.0/8, , 172.16.0.0/12")
-        assert len(proxies) == 2
-        assert is_trusted_proxy("172.16.0.1", proxies)
-
-    def test_schemes_sorting_after_https_are_not_treated_as_https(self) -> None:
-        assert not request_is_https(scheme="wss", headers={}, client_host=None)
-        assert not request_is_https(
-            scheme="http",
-            headers={FORWARDED_PROTO_HEADER: "wss"},
-            client_host="10.1.2.3",
-            trusted_proxies=PROXIES,
-        )

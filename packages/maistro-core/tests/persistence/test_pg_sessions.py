@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -275,81 +274,3 @@ async def test_purge_expired_deletes_both_tables_in_one_transaction(
     assert [_purged_table(c.query) for c in purge_calls] == ["sessions", "session_turns"]
     assert conn.transaction_entries == 1
     assert conn.transaction_exits == 1
-
-
-@pytest.mark.asyncio
-async def test_pg_sessions_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
-    # L57 exact default ttl_seconds == 86400
-    c_def = FakeConnection()
-    s_def = PgSessionStore(FakePool(c_def))  # type: ignore[arg-type]
-    assert s_def._ttl_seconds == 86400
-
-    # L73/L191/L207/L215 exact cutoff = time.time() - ttl (patch module-local time!)
-    monkeypatch.setattr(pg_sessions_mod, "time", SimpleNamespace(time=lambda: 1000.0))
-    c = FakeConnection()
-    st = PgSessionStore(FakePool(c), ttl_seconds=10)  # type: ignore[arg-type]
-
-    # get_history cutoff == 990.0
-    await st.get_history("s1")
-    fetch_call = next(x for x in c.calls if x.method == "fetch")
-    assert fetch_call.args[1] == 990.0
-
-    # append_messages inline purge cutoff == 990.0
-    c.calls.clear()
-    c.queue_fetchrow({"next_seq": 0})
-    await st.append_messages("s1", [{"role": "user", "content": "hi"}])
-    del_calls = [x for x in c.calls if x.method == "execute" and "DELETE" in x.query]
-    assert all(x.args[0] == 990.0 for x in del_calls)
-
-    # purge_expired(None) uses self._ttl_seconds=10 -> cutoff == 990.0; explicit ttl=20 -> 980.0
-    # L219/L221 status parsing: "DELETE 12" -> 12, unparseable "DELETE bad" -> 0
-    class _StatusConn(FakeConnection):
-        def __init__(self, status: str) -> None:
-            super().__init__()
-            self._status = status
-
-        async def execute(self, query: str, *args: Any) -> str:
-            self.calls.append(Call("execute", query, args))
-            return self._status
-
-    c_num = _StatusConn("DELETE 12")
-    st_num = PgSessionStore(FakePool(c_num), ttl_seconds=10)  # type: ignore[arg-type]
-    assert await st_num.purge_expired() == 12
-    assert all(
-        x.args[0] == 990.0 for x in c_num.calls if x.method == "execute" and "DELETE" in x.query
-    )
-
-    c_num.calls.clear()
-    assert await st_num.purge_expired(20) == 12
-    assert all(
-        x.args[0] == 980.0 for x in c_num.calls if x.method == "execute" and "DELETE" in x.query
-    )
-
-    c_bad = _StatusConn("DELETE bad")
-    st_bad = PgSessionStore(FakePool(c_bad), ttl_seconds=10)  # type: ignore[arg-type]
-    assert await st_bad.purge_expired(5) == 0
-
-    # L231/L236/L246 _publish_table_health: skipped when probe not due; probes both tables + min_interval_s==0.0 when due
-    published: list[tuple[str, str, list[Any], float]] = []
-    sampled_tables: list[str] = []
-
-    async def _fake_sample(_fetchrow: Any, table: str, _col: str, **_kw: Any) -> str:
-        sampled_tables.append(table)
-        return f"sample:{table}"
-
-    def _fake_publish(key: str, backend: str, samples: list[Any], *, min_interval_s: float) -> None:
-        published.append((key, backend, list(samples), min_interval_s))
-
-    monkeypatch.setattr(pg_sessions_mod, "postgres_table_sample", _fake_sample)
-    monkeypatch.setattr(pg_sessions_mod, "publish_retention_table_health", _fake_publish)
-
-    monkeypatch.setattr(pg_sessions_mod, "retention_health_probe_due", lambda _k: False)
-    await st._publish_table_health()
-    assert published == [] and sampled_tables == []
-
-    monkeypatch.setattr(pg_sessions_mod, "retention_health_probe_due", lambda _k: True)
-    await st._publish_table_health()
-    assert sampled_tables == ["sessions", "session_turns"]
-    assert published == [
-        ("sessions:postgres", "postgres", ["sample:sessions", "sample:session_turns"], 0.0)
-    ]

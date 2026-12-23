@@ -30,6 +30,7 @@ history:
 
 # ADR-088: maistro-evolve — experimental genome optimiser
 
+**Status:** Accepted
 **Date:** 2026-05-30
 **Records the intended shape** of the maistro-evolve package while stating plainly that it is
 EXPERIMENTAL — no stability contract yet, and this ADR will be revised once it settles.
@@ -105,48 +106,6 @@ service's cycle lock to prevent overlapping publication. A fresh cycle has a
 new canonical identity and therefore does not inherit an earlier cycle's
 publication keys. These rules describe the Conductor integration; they do not
 turn the experimental package API into a general stability guarantee.
-
-## Evidence-gated pack search; the tournament retirement (#2829)
-
-The canonical cycle plumbing above is kept unchanged; the *search* it runs is
-replaced. Elo crossover/mutation tournaments over `PipelineGenome` populations
-are retired as the search and replaced by an **evidence-gated search over
-packs**, run by the same canonical spine under the same charter and governed
-model call:
-
-- **A trial is a pack variant.** Proposals come from workspace telemetry and
-  recorded eval failures — never from a random mutation roll. Each cycle is
-  still one canonical Run whose NodeRuns are propose, evaluate, promote;
-  publication stays replay-safe under the same
-  `(workspace_id, effect_kind, node_run_id, benchmark)` exactly-once key, now
-  under the `pack.*` effect kinds (`services.pack_search` in Hive Conductor).
-- **Evaluation runs on the eval gates** — the proxy benchmark harness (free or
-  local inference by default) — and every measurement is stamped with a
-  content `eval_hash` over the exact inputs that produced it.
-- **Nothing is promoted without a matching eval hash.** A promotion request
-  carries the hash it claims under; the promotion gate refuses any claim the
-  recorded evidence does not corroborate, with a truthful refusal reason.
-  Promotion is by tier: `candidate` is the evidence-gated default, and a
-  `preferred` promotion additionally requires a recorded human approval
-  surfaced in Attention (`/v1/evolution/pack-promotions/{id}/approve|reject`).
-- **Spend is bounded by the budget ledger.** Evaluation charges the ledger
-  before work starts; an exhausted ledger stops the search with a truthful
-  reason recorded on the NodeRun output instead of an obscure failure.
-- **The old populations are archived read-only.** The retired tournament
-  domain is carried as an immutable export
-  (`maistro_evolve.durable_snapshot.export_domain_state` payloads) — the seed
-  material for variants and the historical record. No mutator changes it.
-- **Retirement path.** The tournament search is quarantined, not deleted:
-  `EVOLVE_SEARCH_MODE` selects `pack` or `tournament` (the default while the
-  pack-contract closeout is pending; unknown values fail closed). The
-  retirement date is `2027-03-31` (`services.pack_search.TOURNAMENT_RETIREMENT_DATE`);
-  after it the tournament code path is deleted, not merely flag-gated. When
-  the pack contract issue lands its closed id enum, this domain migrates into
-  the `maistro-evolve` package beside the eval harness it drives.
-
-Restart + replay yield the identical pack-search domain state: the newest
-pack snapshot plus journal replay reconstructs it through the same
-publication payloads the live nodes applied.
 
 ## Consequences
 

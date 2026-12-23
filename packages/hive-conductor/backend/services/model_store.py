@@ -81,9 +81,7 @@ class ModelStore(Generic[T]):
                     put_unique = getattr(self._persisted, "put_model_unique", None)
                     if not callable(put_unique):
                         raise RuntimeError("configured persistence cannot enforce unique fields")
-                    with writing(FAMILY_MODEL_JSON_STORES):
-                        took = bool(put_unique(self._store_name, key, value, self._unique_fields))
-                    if not took:
+                    if not bool(put_unique(self._store_name, key, value, self._unique_fields)):
                         raise ValueError(f"duplicate unique field in {self._store_name}")
                 else:
                     self._reject_duplicate_unique_fields(key, value)
@@ -95,10 +93,8 @@ class ModelStore(Generic[T]):
             # failure. A caller that receives the error must not find memory
             # already showing a mutation the durable store refused — that
             # mismatch is what made acknowledged writes vanish (or deleted
-            # records resurrect) after a restart. The witness records the
-            # failure for /health without altering it (#333).
-            with writing(FAMILY_MODEL_JSON_STORES):
-                self._persisted.put(self._store_name, key, value)
+            # records resurrect) after a restart.
+            self._persisted.put(self._store_name, key, value)
         self._data[key] = value
 
     def _reject_duplicate_unique_fields(self, key: str, value: T) -> None:
@@ -122,9 +118,7 @@ class ModelStore(Generic[T]):
                 put_once = getattr(self._persisted, "put_model_if_unique", None)
                 if not callable(put_once):
                     raise RuntimeError("configured persistence cannot enforce unique fields")
-                with writing(FAMILY_MODEL_JSON_STORES):
-                    took = bool(put_once(self._store_name, key, value, field_name))
-                if not took:
+                if not bool(put_once(self._store_name, key, value, field_name)):
                     return False
             elif any(
                 str(getattr(other, field_name)).casefold()
@@ -155,9 +149,7 @@ class ModelStore(Generic[T]):
                     raise RuntimeError(
                         "configured persistence cannot perform conflict-safe inserts"
                     )
-                with writing(FAMILY_MODEL_JSON_STORES):
-                    took = bool(put_once(self._store_name, key, value.model_dump_json()))
-                if not took:
+                if not bool(put_once(self._store_name, key, value.model_dump_json())):
                     winner = self._persisted.get(self._store_name, key, self._model_class)
                     if winner is None:
                         raise RuntimeError("conflicting durable record could not be read")
@@ -175,8 +167,7 @@ class ModelStore(Generic[T]):
         if key in self._data:
             self.pop(key)
         elif self._persisted is not None:
-            with writing(FAMILY_MODEL_JSON_STORES):
-                self._persisted.delete(self._store_name, key)
+            self._persisted.delete(self._store_name, key)
 
     def __contains__(self, key: str) -> bool:
         return key in self._data
@@ -215,6 +206,23 @@ class ModelStore(Generic[T]):
             if self._persisted is not None:
                 with writing(FAMILY_MODEL_JSON_STORES):
                     self._persisted.delete(self._store_name, key)
+            return self._data.pop(key)
+        if default:
+            return default[0]
+        raise KeyError(key)
+
+    def retire_record(self, key: str, *default: Any) -> T | Any:
+        """Remove an obsolete storage representation without lifecycle hooks.
+
+        This is deliberately narrower than ``pop``. It is for representation
+        migrations where the logical entity remains live under another
+        canonical authority, so running deletion hooks would destroy children
+        of an entity that was not actually deleted. Ordinary entity deletion
+        must continue to use ``pop``.
+        """
+        if key in self._data:
+            if self._persisted is not None:
+                self._persisted.delete(self._store_name, key)
             return self._data.pop(key)
         if default:
             return default[0]
@@ -264,8 +272,7 @@ class JsonStore:
     def __setitem__(self, key: str, value: Any) -> None:
         if self._persisted is not None:
             # Persist before mutating memory (#1238) — see ModelStore.__setitem__.
-            with writing(FAMILY_MODEL_JSON_STORES):
-                self._persisted.put_raw(self._store_name, key, json.dumps(value, default=str))
+            self._persisted.put_raw(self._store_name, key, json.dumps(value, default=str))
         self._data[key] = value
 
     def put_if_absent(self, key: str, value: Any) -> bool:
@@ -286,9 +293,7 @@ class JsonStore:
                     raise RuntimeError(
                         "configured persistence cannot perform conflict-safe inserts"
                     )
-                with writing(FAMILY_MODEL_JSON_STORES):
-                    took = bool(put_once(self._store_name, key, document))
-                if not took:
+                if not bool(put_once(self._store_name, key, document)):
                     existing = self._persisted.get_raw(self._store_name, key)
                     if existing is None:
                         raise RuntimeError("conflicting durable record could not be read")

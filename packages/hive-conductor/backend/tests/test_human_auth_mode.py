@@ -1,6 +1,3 @@
-from dataclasses import FrozenInstanceError
-
-import pytest
 from services.human_auth_mode import HumanAuthModePolicy
 
 
@@ -66,26 +63,3 @@ def test_hybrid_mode_preserves_configured_oauth_provider_support() -> None:
 
     assert policy.oauth_provider_enabled("entra") is True
     assert policy.oauth_provider_enabled("oidc") is True
-
-
-def test_policy_is_frozen_defaults_break_glass_false_and_enforces_exact_matching() -> None:
-    default_policy = HumanAuthModePolicy()
-    assert default_policy.allow_break_glass_password is False
-    with pytest.raises(FrozenInstanceError):
-        default_policy.mode = "entra"  # type: ignore[misc]
-
-    entra_default = HumanAuthModePolicy(mode="entra")
-    assert entra_default.password_login_enabled(break_glass=True) is False
-    with pytest.raises(TypeError):
-        entra_default.password_login_enabled(True)  # type: ignore[misc]
-
-    # Lexicographic bounds and non-interned string equality on mode and provider.
-    assert HumanAuthModePolicy(mode="zz_mode").oauth_provider_enabled("oidc") is True  # type: ignore[arg-type]
-    assert HumanAuthModePolicy(mode="alpha").oauth_provider_enabled("oidc") is True  # type: ignore[arg-type]
-    assert HumanAuthModePolicy(mode="entra").oauth_provider_enabled("apple") is False
-
-    local_str = "".join(list("local"))
-    entra_str = "".join(list("entra"))
-    assert HumanAuthModePolicy(mode=local_str).oauth_provider_enabled("entra") is False  # type: ignore[arg-type]
-    assert HumanAuthModePolicy(mode=entra_str).oauth_provider_enabled("oidc") is False  # type: ignore[arg-type]
-    assert HumanAuthModePolicy(mode=entra_str).oauth_provider_enabled(entra_str) is True  # type: ignore[arg-type]

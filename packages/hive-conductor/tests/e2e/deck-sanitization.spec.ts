@@ -58,11 +58,11 @@ async function startHarness(browser: Browser): Promise<void> {
     entry,
     `import React from "react";
 import { createRoot } from "react-dom/client";
-import DeckBuilder from "${SRC_ROOT}/frontend/src/packages/canvas/DeckBuilder.tsx";
-import FixedPageArtifactEditor from "${SRC_ROOT}/frontend/src/packages/canvas/FixedPageArtifactEditor.tsx";
-import FixedPageEditor from "${SRC_ROOT}/frontend/src/packages/canvas/FixedPageEditor.tsx";
-import { sanitizeDeckMarkup } from "${SRC_ROOT}/frontend/src/packages/canvas/lib/deckSanitizer.ts";
-import { recommendVisualArtifactTrust, sanitizeVisualArtifactMarkup, scanVisualArtifactMarkup } from "${SRC_ROOT}/frontend/src/packages/canvas/lib/visualArtifactRenderer.tsx";
+import DeckBuilder from "${SRC_ROOT}/frontend/src/pages/DeckBuilder.tsx";
+import FixedPageArtifactEditor from "${SRC_ROOT}/frontend/src/pages/FixedPageArtifactEditor.tsx";
+import FixedPageEditor from "${SRC_ROOT}/frontend/src/pages/FixedPageEditor.tsx";
+import { sanitizeDeckMarkup } from "${SRC_ROOT}/frontend/src/lib/deckSanitizer.ts";
+import { recommendVisualArtifactTrust, sanitizeVisualArtifactMarkup, scanVisualArtifactMarkup } from "${SRC_ROOT}/frontend/src/lib/visualArtifactRenderer.tsx";
 
 declare global {
   interface Window { __sanitizeDeckMarkup: (markup: string) => string; __sanitizeVisualArtifactMarkup: (markup: string) => string; __scanVisualArtifactMarkup: (markup: string) => { blocked: boolean; reasons: string[]; sanitizedMarkup: string }; __recommendVisualArtifactTrust: (markup: string) => "upgrade" | "review"; __deckPwned?: number; }

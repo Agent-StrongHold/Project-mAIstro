@@ -13,7 +13,7 @@ honesty after the commit, and joint rollback on a refused insert.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -27,7 +27,6 @@ from maistro.runs.sources import ADMISSION_SOURCE
 from maistro.tasks.admission import TASK_ID_KEY, TASK_QUEUE_SOURCE, TaskRunAdmitter
 from maistro.tasks.idempotency import (
     DERIVED_KEY_PREFIX,
-    PENDING_LEASE,
     TASK_SUBMIT_ACTION,
     AdmissionRecord,
     Claimed,
@@ -37,11 +36,7 @@ from maistro.tasks.idempotency import (
     request_fingerprint,
 )
 from maistro.tasks.models import TaskCreate, TaskResponse, TaskStatus
-from maistro.tasks.pg_admission import (
-    AdmissionBound,
-    AdmissionRowReplaced,
-    PgRootAdmissionCoordinator,
-)
+from maistro.tasks.pg_admission import AdmissionBound, PgRootAdmissionCoordinator
 
 
 async def _wired(
@@ -55,11 +50,6 @@ async def _wired(
     the Workspace, a real Project id under it, and the four wired halves."""
     workspace = f"issue-1845-{uuid4().hex}"
     projects = PgProjectScopeStore(pg_pool)
-    # Provisioned through the canonical authority (#37): the scope store
-    # verifies Workspace existence before minting a Root.
-    from maistro.testing.postgres import provision_workspace
-
-    await provision_workspace(pg_pool, workspace)
     root = await projects.create_root(workspace)
     project = await projects.create(
         workspace_id=workspace, parent_project_id=root.project_id, name="Atomic admission"
@@ -245,62 +235,3 @@ async def test_a_refused_insert_rolls_the_binding_back_with_it(pg_pool: Any) -> 
     )
     assert isinstance(retry, AdmissionBound)
     assert await _canonical_run_count(pg_pool, workspace) == 2
-
-
-@pytest.mark.asyncio
-async def test_a_late_owner_of_a_superseded_bound_row_loses_cleanly(pg_pool: Any) -> None:
-    """Defect A of #41, on the live server: after a claim-lease takeover
-    between claim and bind binds the successor's Run, the superseded owner
-    walking up with its ORIGINAL ticket is refused — ``AdmissionRowReplaced``,
-    the queue's re-claim path — never a replay of the successor's binding,
-    and still exactly one canonical Run."""
-    if pg_pool is None:
-        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
-    workspace, _project_id, claims, _runs, admitter, coordinator = await _wired(pg_pool)
-    request = _request()
-    now_a = datetime.now(UTC)
-    scope_key = _scope_key(workspace, request)
-    request_json = json.dumps(request.model_dump(mode="json"))
-
-    # Worker A wins the claim and pauses; the lease lapses on the store's own
-    # clock (no sleeps), and B — a retry of the same submission — takes the
-    # row over through the real claim flow's takeover SQL, then binds B's Run.
-    outcome_a = await claims.claim(
-        scope_key, fingerprint=request_fingerprint(request), request=request_json, now=now_a
-    )
-    assert isinstance(outcome_a, Claimed)
-    claim_a = _claim([await claims.get(scope_key)])
-
-    now_b = now_a + PENDING_LEASE + timedelta(seconds=1)
-    outcome_b = await claims.claim(
-        scope_key, fingerprint=request_fingerprint(request), request=request_json, now=now_b
-    )
-    assert isinstance(outcome_b, Claimed)
-    claim_b = _claim([await claims.get(scope_key)])
-    assert claim_b.claim_token != claim_a.claim_token
-
-    task_b = _task(now_b, workspace)
-    bound_b = await coordinator.bind_admission(
-        scope_key=scope_key,
-        claim=claim_b,
-        task_id=task_b.task_id,
-        prepare_run=lambda: admitter.prepare_run(task_b),
-    )
-    assert isinstance(bound_b, AdmissionBound)
-
-    # A returns with its original claim record: the row is bound, but by the
-    # successor's generation, not A's. The bind answers the re-claim path —
-    # the row read verified that A no longer owns the claim, and refused to
-    # hand A a receipt for work it did not commit.
-    task_a = _task(now_a, workspace)
-    superseded = await coordinator.bind_admission(
-        scope_key=scope_key,
-        claim=claim_a,
-        task_id=task_a.task_id,
-        prepare_run=lambda: admitter.prepare_run(task_a),
-    )
-    assert isinstance(superseded, AdmissionRowReplaced)
-    assert superseded.record.claim_token == claim_b.claim_token
-    assert superseded.record.task_id == task_b.task_id
-    assert superseded.record.run_id == bound_b.run_id
-    assert await _canonical_run_count(pg_pool, workspace) == 1

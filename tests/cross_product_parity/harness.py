@@ -276,7 +276,6 @@ REAL_GOLDEN_PRODUCT_OBSERVATION = Dependency(
     probes=(
         SourceProbe(
             _TEST_SUITE_PATH,
-            required_tokens=("REAL_SCENARIO_EVIDENCE: golden-v2",),
             forbidden_tokens=(
                 'assert_matches_golden("builders", "retry_keeps_logical_run", '
                 'scenario["example_observation"])',
@@ -737,15 +736,13 @@ def assert_ontology_identity_projection(
 def load_golden_scenario(product: str, scenario_id: str) -> tuple[dict[str, Any], Any]:
     """Return one immutable #463 scenario plus its independent matcher."""
     require_dependencies(GOLDEN_BASELINES)
-    baseline_dir = REPO_ROOT / "tests" / "golden_baselines"
-    manifest = json.loads((baseline_dir / "manifest.json").read_text(encoding="utf-8"))
-    version = manifest.get("schema_version")
-    if version not in (1, 2):
-        raise ParityContractError(f"unsupported golden manifest schema version: {version!r}")
-    entries = [entry for entry in manifest["fixtures"] if entry["product"] == product]
-    if product not in manifest["required_products"] or len(entries) != 1:
-        raise ParityContractError(f"golden manifest must declare required product {product!r} once")
-    fixture_path = baseline_dir / entries[0]["path"]
+    fixture_path = REPO_ROOT.joinpath(
+        "tests",
+        "golden_baselines",
+        "fixtures",
+        "v1",
+        f"{product}.json",
+    )
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
     try:
         scenario = next(item for item in fixture["scenarios"] if item["id"] == scenario_id)

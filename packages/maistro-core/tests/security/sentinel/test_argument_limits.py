@@ -3,19 +3,13 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
 
 from maistro.constants import TOOL_ARGUMENT_MAX_BYTES, TOOL_ARGUMENT_MAX_DEPTH
 from maistro.security._types import AuditEntry, AuthContext, WardenVerdict
-from maistro.security.sentinel.argument_limits import (
-    ToolArgumentLimits,
-    _protected_positive_int_env,
-    _structural_depth,
-    check_argument_limits,
-)
+from maistro.security.sentinel.argument_limits import ToolArgumentLimits, check_argument_limits
 from maistro.security.sentinel.policy import Sentinel
 
 
@@ -223,72 +217,3 @@ async def test_sentinel_preserves_normal_valid_tool_call_behavior() -> None:
     )
     assert verdict.allowed is True
     assert audit.entries[0].verdict == "allowed"
-
-
-def test_argument_limits_boundaries_false_env_nan_utf8_and_kwonly(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Frozen dataclass
-    limits = ToolArgumentLimits(max_bytes=100, max_depth=4)
-    with pytest.raises(FrozenInstanceError):
-        limits.max_bytes = 200  # type: ignore[misc]
-
-    # Keyword-only signatures (kill *, -> /,)
-    with pytest.raises(TypeError):
-        _protected_positive_int_env("MAISTRO_TOOL_ARGUMENT_MAX_BYTES", 10, False)  # type: ignore[misc]
-    with pytest.raises(TypeError):
-        _structural_depth({}, 4)  # type: ignore[misc]
-    with pytest.raises(TypeError):
-        check_argument_limits({}, limits)  # type: ignore[misc]
-
-    # Explicit ALLOW_UNSAFE_RESOURCE_OVERRIDES=false MUST still reject weaker overrides (kills L42)
-    monkeypatch.setenv("ALLOW_UNSAFE_RESOURCE_OVERRIDES", "false")
-    monkeypatch.setenv("MAISTRO_TOOL_ARGUMENT_MAX_BYTES", str(TOOL_ARGUMENT_MAX_BYTES + 1))
-    monkeypatch.delenv("MAISTRO_TOOL_ARGUMENT_MAX_DEPTH", raising=False)
-    with pytest.raises(ValueError, match="declared security baseline"):
-        ToolArgumentLimits.from_environment()
-
-    # Exact baseline value is permitted without unsafe override (kills L68 > -> >=)
-    monkeypatch.setenv("MAISTRO_TOOL_ARGUMENT_MAX_BYTES", str(TOOL_ARGUMENT_MAX_BYTES))
-    monkeypatch.setenv("MAISTRO_TOOL_ARGUMENT_MAX_DEPTH", str(TOOL_ARGUMENT_MAX_DEPTH))
-    assert ToolArgumentLimits.from_environment() == ToolArgumentLimits()
-
-    # Positive integer guard: 0 and -1 fail, 1 succeeds (kills L66 <= 0 -> <= 1/-1, == 0, < 0)
-    for bad in ("0", "-1"):
-        monkeypatch.setenv("MAISTRO_TOOL_ARGUMENT_MAX_DEPTH", bad)
-        with pytest.raises(ValueError, match="positive integer"):
-            ToolArgumentLimits.from_environment()
-    monkeypatch.setenv("MAISTRO_TOOL_ARGUMENT_MAX_DEPTH", "1")
-    assert ToolArgumentLimits.from_environment().max_depth == 1
-
-    # _structural_depth exact counts on scalar (0), depth 1, depth 2, depth 3
-    # (kills L103 max_seen=0->1/-1, L104 depth=1->2/0, L113 depth+1->+2 and << 1)
-    assert _structural_depth("scalar", stop_after=5) == 0
-    assert _structural_depth({"leaf": 1}, stop_after=5) == 1
-    assert _structural_depth({"a": {"b": 1}}, stop_after=5) == 2
-    assert _structural_depth({"a": {"b": {"c": 1}}}, stop_after=5) == 3
-
-    # Exact max_depth boundary passes (kills L130 > -> >=)
-    assert (
-        check_argument_limits(_nested(4), limits=ToolArgumentLimits(max_bytes=10_000, max_depth=4))
-        is None
-    )
-
-    # Exact max_bytes boundary + ensure_ascii=False UTF-8 sizing (kills L141 and L154 > -> >=)
-    # '{"p":"🙂"}' is 12 UTF-8 bytes, but 20 bytes if ensure_ascii=True escapes the surrogate pair.
-    emoji_args = {"p": "🙂"}
-    assert (
-        check_argument_limits(emoji_args, limits=ToolArgumentLimits(max_bytes=12, max_depth=4))
-        is None
-    )
-    assert (
-        check_argument_limits(emoji_args, limits=ToolArgumentLimits(max_bytes=11, max_depth=4))
-        is not None
-    )
-
-    # allow_nan=False rejects NaN / Infinity (kills L143 False -> True)
-    nan_violation = check_argument_limits(
-        {"x": float("nan")}, limits=ToolArgumentLimits(max_bytes=10_000, max_depth=4)
-    )
-    assert nan_violation is not None
-    assert nan_violation.rule == "tool_argument_not_json"

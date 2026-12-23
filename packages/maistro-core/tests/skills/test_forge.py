@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from maistro.skills.forge import SkillForge, _MutationInputs
+from maistro.skills.forge import SkillForge
 from maistro.skills.import_pipeline import InMemoryPolicyAttachmentStore
 from maistro.skills.registry import InMemorySkillRegistry
 from maistro.types.memory import Learning
@@ -436,55 +436,3 @@ async def test_mutate_reports_an_empty_body_after_the_fences_are_stripped(skills
     result = await forge.mutate("my_skill", Learning(learning="be careful"))
     assert result["status"] == "error"
     assert result["error"] == "LLM returned empty response"
-
-
-async def test_forge_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # _MutationInputs is frozen
-    inp = _MutationInputs(
-        filepath=tmp_path / "a.md", current_content="c", learning_text="l", old_hash="h"
-    )
-    with pytest.raises(FrozenInstanceError):
-        inp.old_hash = "x"  # type: ignore[misc]
-
-    # mutate skill_tier is keyword-only
-    assert inspect.signature(SkillForge.mutate).parameters["skill_tier"].kind is (
-        inspect.Parameter.KEYWORD_ONLY
-    )
-
-    # _resolve_write_path creates multi-level nested skills_dir (parents=True)
-    nested_dir = tmp_path / "lvl1" / "lvl2" / "skills"
-    llm = _StubLLMClient(
-        response={
-            "choices": [
-                {"message": {"content": "first_choice"}},
-                {"message": {"content": "second_choice"}},
-            ]
-        }
-    )
-    forge = SkillForge(llm=llm, skills_dir=nested_dir)
-    resolved = forge._resolve_write_path("alpha")
-    assert resolved == nested_dir.resolve() / "alpha.md"
-    assert nested_dir.is_dir()
-
-    # _scan_current_skill formats exact blocked reason with findings
-    blocked = forge._scan_current_skill(DANGEROUS_SKILL_CONTENT)
-    assert blocked is not None
-    assert blocked["status"] == "blocked"
-    assert blocked["reason"].startswith("Existing skill failed the security scan: ")
-
-    # _validate_learning_text allows exact 0.08 density boundary (density > 0.08, not >=)
-    monkeypatch.setattr(
-        "maistro.security.warden.heuristics.score_instruction_density", lambda _t: 0.08
-    )
-    assert forge._validate_learning_text("factual note", "my_skill") is None
-
-    # _validate_mutation_output rejects name mismatch when new_skill.name < skill_name
-    renamed_content = VALID_SKILL_CONTENT.replace("name: my_skill", "name: aaa_skill")
-    mismatch = forge._validate_mutation_output(renamed_content, "zzz_skill")
-    assert mismatch is not None and "aaa_skill" in mismatch["error"]
-
-    # _call_llm passes max_tokens=2000, temperature=0.3 and selects choices[0] (not choices[-1])
-    out = await forge._call_llm("prompt")
-    assert out == "first_choice"
-    assert llm.calls[-1]["max_tokens"] == 2000
-    assert llm.calls[-1]["temperature"] == 0.3

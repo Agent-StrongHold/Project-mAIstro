@@ -21,9 +21,9 @@ let context: BrowserContext;
 let page: Page;
 const requests: string[] = [];
 
-// #2273 / #2274: /agents, /work-items, and /missions were deleted; keep
-// active surfaces that issue workspace_id-scoped requests.
-const SCOPED_PAGES = ["/chat"];
+// #2273: /agents redirects to Capabilities (not workspace-scoped); keep
+// pages that still issue workspace_id-scoped requests.
+const SCOPED_PAGES = ["/work-items", "/missions"];
 
 /** Every recorded request that names a workspace, split into blank and named. */
 function scoped(): { blank: string[]; named: string[] } {
@@ -81,10 +81,10 @@ test("with no workspace, scoped pages issue no request with an empty id", async 
   const { blank } = scoped();
   expect(blank, "requests that named a workspace and left it blank").toEqual([]);
 
-  // And the page stays clean without issuing a blank workspace_id request.
+  // And the page says why there is nothing to show, rather than an error.
   if (live.length === 0) {
-    await page.goto("/home", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText(/No Workspace selected/i)).toBeVisible();
+    await page.goto("/work-items", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("status")).toContainText("No workspace selected");
   }
 });
 
@@ -108,9 +108,11 @@ test("once a workspace exists, every scoped request carries its id", async () =>
 
   const { blank, named } = scoped();
   expect(blank).toEqual([]);
-  const chatSessions = named.filter((u) => u.includes("/v1/chat/sessions?"));
-  expect(chatSessions.length).toBeGreaterThan(0);
-  for (const u of chatSessions) {
+  // The work-items list is the request the audit caught blank; it is now the
+  // one that must carry a real id.
+  const workItems = named.filter((u) => u.includes("/v1/work-items?"));
+  expect(workItems.length).toBeGreaterThan(0);
+  for (const u of workItems) {
     expect(ids).toContain(new URL(u).searchParams.get("workspace_id"));
   }
 });

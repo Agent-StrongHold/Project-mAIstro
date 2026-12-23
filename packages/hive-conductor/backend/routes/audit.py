@@ -15,7 +15,6 @@ from services.audit_bridge import (
     core_audit_log,
     hive_entry_to_core,
     page_core_audit_entries,
-    write_core_audit,
     write_core_audit_sync,
 )
 from services.audit_query import (
@@ -77,21 +76,28 @@ def log_audit(
     detail: dict | None = None,
     severity: Literal["info", "warning", "critical"] = "info",
 ) -> None:
-    write_core_audit_sync(
-        _record_local_audit(action, actor, target=target, detail=detail, severity=severity)
+    entry_id = str(uuid4())
+    created_at = _now()
+    entry = AuditEntry(
+        id=entry_id,
+        action=action,
+        actor=actor,
+        target=target,
+        detail=detail or {},
+        severity=severity,
+        created_at=created_at,
     )
-
-
-async def log_audit_async(
-    action: str,
-    actor: str,
-    target: str | None = None,
-    detail: dict | None = None,
-    severity: Literal["info", "warning", "critical"] = "info",
-) -> None:
-    """Async twin of ``log_audit`` for ``async def`` routes and services."""
-    await write_core_audit(
-        _record_local_audit(action, actor, target=target, detail=detail, severity=severity)
+    stores.audit_log[entry_id] = entry.model_dump(mode="json")
+    write_core_audit_sync(
+        hive_entry_to_core(
+            entry_id=entry_id,
+            action=action,
+            actor=actor,
+            target=target,
+            detail=detail,
+            severity=severity,
+            created_at=created_at,
+        )
     )
 
 

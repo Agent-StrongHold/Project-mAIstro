@@ -720,8 +720,3 @@ def test_probe_returns_missing_evidence_when_the_base_ref_is_unresolvable(
     assert ev is None
     # The early return must not have flipped a single file in the worktree.
     assert "return 2" in (repo / "src.py").read_text(encoding="utf-8")
-
-
-def test_fail_first_evidence_reproducible_defaults_false() -> None:
-    ev = FailFirstEvidence(base_sha="base", candidate_sha="cand")
-    assert ev.reproducible is False

@@ -20,12 +20,6 @@ from typing import Literal, Protocol, runtime_checkable
 
 from maistro.config.settings import SandboxSettings
 from maistro.security.dangerous_tools import is_dangerous_command
-from maistro.security.trust_boundary import (
-    Action,
-    PermissionGrant,
-    check_permission,
-    create_grant_for_task,
-)
 from maistro.tools.sandbox._capture import (
     DEFAULT_MAX_OUTPUT_BYTES,
     clamped_output_limit,
@@ -179,11 +173,6 @@ class MicroVMSandbox:
         output limit the string is cut at the byte boundary and a truncation
         notice is appended, so an unbounded emitter cannot flood the harness
         caller even when the injected launcher captured more.
-
-        Trust boundary (#2315): the grant minted at construction time is
-        checked before the launcher is reached — an expired or workspace-
-        mismatched grant refuses the command (fail-closed) without a VMM
-        call, the same contract the MCP sandbox server applies.
         """
         dangers = is_dangerous_command(command)
         if dangers:

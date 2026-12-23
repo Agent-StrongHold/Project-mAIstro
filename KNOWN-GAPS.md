@@ -384,10 +384,8 @@ is the seam) before advertising group removal as revocation.
 
 The following text is intended to be copied verbatim into the release notes.
 
-> Task admission is durable when a database is configured: startup recovers
-> queued canonical Runs, while dispatch remains per-process. Without a database,
-> admitted tasks are lost on restart. Memory write-authority enforcement
-> (ADR-057) is active at every
+> v1.0.0 ships with an in-memory task queue, so a restart loses queued and
+> active tasks. Memory write-authority enforcement (ADR-057) is active at every
 > memory store boundary — deployments run agent-managed by default and can set
 > `system_managed` to strip agent write authority — but read-path gating,
 > hybrid per-block tags and denial events are not wired, and no product-level
@@ -399,12 +397,4 @@ The following text is intended to be copied verbatim into the release notes.
 > routes are unconfigured in the default shipped service and return `503`.
 > Design Studio can discover resources and select artifact modes, but visual
 > generation and editing/preview still need wired providers. Conductor can run
-> in degraded mode when optional services are unavailable. The generic Workspace
-> backlog control plane (#82) ships as durable state — BacklogItems with
-> fenced claim/lease semantics and campaign operator policy over SQLite —
-> but has no PostgreSQL BacklogItem backend yet (Projects-PostgreSQL
-> deployments keep items in-process), and no shipped service converts campaign
-> selections or claims into canonical Runs autonomously; work still starts
-> through tasks, schedules, and agent/operator action. Entra group-gated JIT
-> provisioning (#492) gates account creation only; removing a user from an
-> eligible group does not revoke an already-provisioned account's permissions.
+> in degraded mode when optional services are unavailable.

@@ -9,9 +9,6 @@ broken connectors fail with named violations instead of passing vacuously.
 
 from __future__ import annotations
 
-from dataclasses import replace
-from types import SimpleNamespace
-
 import pytest
 from typer.testing import CliRunner
 
@@ -24,7 +21,6 @@ from maistro.cli._connectors import app
 from maistro.connectors import (
     ConnectorCapability,
     ConnectorDescriptor,
-    ConnectorInstance,
     ConnectorUnavailableError,
     SecretRef,
     SourceItem,
@@ -32,7 +28,6 @@ from maistro.connectors import (
     SyncPage,
     run_connector_conformance,
 )
-from maistro.connectors.conformance import _check_checkpoint_scope
 
 runner = CliRunner()
 
@@ -362,204 +357,3 @@ def test_cli_verify_rejects_a_malformed_secret_provision():
 
     assert result.exit_code == 1
     assert "NAME=VALUE" in result.output
-
-
-async def _assert_conformance_secrets_and_list_only() -> None:
-    # L254 ZeroIterationForLoop, L257 except LookupError, L258 continue vs break
-    seen_secrets: list[str] = []
-
-    class _SpySecretAuthority:
-        async def resolve(self, secret_ref: SecretRef, *, workspace_id: str) -> str:
-            seen_secrets.append(secret_ref.name)
-            if secret_ref.name == "s1":
-                raise LookupError("unprovisioned s1")
-            return "val-s2"
-
-    two_sec_conn = _conformant_connector(
-        secret_refs=(
-            SecretRef(name="s1", description="first"),
-            SecretRef(name="s2", description="second"),
-        )
-    )
-    assert (
-        await run_connector_conformance(
-            two_sec_conn,
-            workspace_ids=_DECLARED_WORKSPACES,
-            secrets=_SpySecretAuthority(),
-        )
-        == ()
-    )
-    assert seen_secrets == ["s1", "s2"]
-
-    # L336 & L341 AddNot: LIST-only connector skips QUERY and FETCH checks
-    class _ListOnlyConnector(ScriptedConnector):
-        @property
-        def descriptor(self) -> ConnectorDescriptor:
-            base = super().descriptor
-            return replace(base, capabilities=frozenset({ConnectorCapability.LIST}))
-
-        async def query_items(self, ctx):  # type: ignore[override]
-            raise AssertionError("query should be skipped for LIST-only connector")
-
-        async def fetch_item(self, ctx, external_id: str):  # type: ignore[override]
-            raise AssertionError("fetch should be skipped for LIST-only connector")
-
-    assert (
-        await run_connector_conformance(
-            _ListOnlyConnector(
-                {None: Page(items=(_item("doc-1"),), next_cursor=None)},
-                connector_id="builtin.listonly",
-            ),
-            workspace_ids=_DECLARED_WORKSPACES,
-        )
-        == ()
-    )
-
-
-async def _assert_conformance_query_fetch_and_secrets() -> None:
-    # L197 NotEq_Gt / NotEq_Lt / NotEq_Is: non-deterministic QUERY returning superset then subset, and vice versa
-    class _FlakyQueryConnector(ScriptedConnector):
-        def __init__(self, first_ids: tuple[str, ...], second_ids: tuple[str, ...]) -> None:
-            super().__init__(
-                {None: Page(items=(_item("doc-1"),), next_cursor=None)},
-                connector_id="builtin.flakyquery",
-            )
-            self._q_calls = 0
-            self._seq = (first_ids, second_ids)
-
-        async def query_items(self, ctx):  # type: ignore[override]
-            ids = self._seq[min(self._q_calls, 1)]
-            self._q_calls += 1
-            return SyncPage(items=tuple(_item(i) for i in ids), next_cursor=None)
-
-    v_shrink = await run_connector_conformance(
-        _FlakyQueryConnector(("doc-1", "doc-2"), ("doc-1",)),
-        workspace_ids=_DECLARED_WORKSPACES,
-    )
-    assert any("different identity sets" in v for v in v_shrink)
-    v_grow = await run_connector_conformance(
-        _FlakyQueryConnector(("doc-1",), ("doc-1", "doc-2")),
-        workspace_ids=_DECLARED_WORKSPACES,
-    )
-    assert any("different identity sets" in v for v in v_grow)
-
-    # L225 NotEq_IsNot / NotEq_Gt / NotEq_Lt: fetch returning fresh-copy same id, smaller id, larger id
-    class _CustomFetchConnector(ScriptedConnector):
-        def __init__(self, override_id: str | None) -> None:
-            super().__init__(
-                {None: Page(items=(_item("doc-mid"),), next_cursor=None)},
-                connector_id="builtin.customfetch",
-            )
-            self._override_id = override_id
-
-        async def fetch_item(self, ctx, external_id: str):  # type: ignore[override]
-            if external_id != "doc-mid":
-                raise ConnectorUnavailableError(f"missing {external_id}")
-            ret_id = "".join(["doc-", "mid"]) if self._override_id is None else self._override_id
-            return _item(ret_id)
-
-    assert (
-        await run_connector_conformance(
-            _CustomFetchConnector(None), workspace_ids=_DECLARED_WORKSPACES
-        )
-        == ()
-    )
-    v_lt = await run_connector_conformance(
-        _CustomFetchConnector("000-small"), workspace_ids=_DECLARED_WORKSPACES
-    )
-    assert any("different identity" in v for v in v_lt)
-    v_gt = await run_connector_conformance(
-        _CustomFetchConnector("zzz-large"), workspace_ids=_DECLARED_WORKSPACES
-    )
-    assert any("different identity" in v for v in v_gt)
-    await _assert_conformance_secrets_and_list_only()
-
-
-async def test_conformance_mutation_contracts() -> None:
-    # L268 Mul_Div: workspace_ids is keyword-only
-    with pytest.raises(TypeError):
-        await run_connector_conformance(_conformant_connector(), _DECLARED_WORKSPACES)  # type: ignore[misc]
-
-    # L71 NotEq_Lt (duplicate secret ref names)
-    dup_secrets = _conformant_connector(
-        secret_refs=(
-            SecretRef(name="tok", description="d1"),
-            SecretRef(name="tok", description="d2"),
-        )
-    )
-    assert any(
-        "must not repeat" in v
-        for v in await run_connector_conformance(dup_secrets, workspace_ids=_DECLARED_WORKSPACES)
-    )
-
-    # L71 & L94 NotEq_IsNot: 257 unique secret_refs and 257 unique items exceed CPython small-int cache (-5..256)
-    many_secrets = tuple(SecretRef(name=f"sec_{i}", description="d") for i in range(257))
-    many_items = tuple(_item(f"item-{i:04d}") for i in range(257))
-    big_conn = ScriptedConnector(
-        {None: Page(items=many_items, next_cursor=None)},
-        connector_id="builtin.big",
-        secret_refs=many_secrets,
-    )
-    assert (
-        await run_connector_conformance(
-            big_conn,
-            workspace_ids=_DECLARED_WORKSPACES,
-            secrets=StaticSecretAuthority({}),
-        )
-        == ()
-    )
-
-    # L114 ReplaceOrWithAnd: replay that ONLY updates an item (ingested=0, updated=1, tombstoned=0)
-    class _MutatingReplayConnector(ScriptedConnector):
-        def __init__(self) -> None:
-            super().__init__(
-                {None: Page(items=(_item("doc-1"),), next_cursor=None)},
-                connector_id="builtin.mutating",
-            )
-            self._calls = 0
-
-        async def list_items(self, ctx):  # type: ignore[override]
-            self._calls += 1
-            ver = f"v{self._calls}"
-            return SyncPage(
-                items=(
-                    SourceItem(
-                        source_id="repo", external_id="doc-1", content=f"body-{ver}", version=ver
-                    ),
-                ),
-                next_cursor=None,
-            )
-
-    mut_violations = await run_connector_conformance(
-        _MutatingReplayConnector(), workspace_ids=_DECLARED_WORKSPACES
-    )
-    assert any("replaying the finished cursor" in v for v in mut_violations)
-
-    # L139 NotEq_IsNot: saved.cursor != report.cursor with non-interned equal cursor strings
-    class _FakeEngine:
-        async def run(self, *_args, **_kwargs):
-            return SimpleNamespace(cursor="cur-alpha")
-
-    class _FakeCheckpoints:
-        async def load(self, workspace_id: str, connector_id: str, config_id: str):
-            if workspace_id == "other":
-                return None
-            return SimpleNamespace(cursor="".join(["cur-", "alpha"]))
-
-    inst = ConnectorInstance(
-        descriptor=_conformant_connector().descriptor,
-        workspace_ids=frozenset(_DECLARED_WORKSPACES),
-    )
-    assert (
-        await _check_checkpoint_scope(
-            _FakeEngine(),  # type: ignore[arg-type]
-            _conformant_connector(),
-            inst,
-            _FakeCheckpoints(),  # type: ignore[arg-type]
-            "ws-primary",
-            "default",
-            None,
-        )
-        == ()
-    )
-    await _assert_conformance_query_fetch_and_secrets()

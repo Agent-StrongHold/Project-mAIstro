@@ -23,7 +23,7 @@
       "exempt_reason": "authenticated-only",
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
-      "reason": "Identity bootstrap (session login, logout, OAuth link); unauthenticated entry points are public in public-routes.json; authenticated account-link and profile routes need no task-scoped elevation. Also the invited external human's one-time interaction door (#2713) at /v1/auth/interaction-access: preview/redeem are bound to the caller's verified federated identity and grant no platform permission, so no permission classification can express them without inventing a capability every invitee silently holds."
+      "reason": "Identity bootstrap (session login, logout, OAuth link); unauthenticated entry points are public in public-routes.json; authenticated account-link and profile routes need no task-scoped elevation."
     },
     "/v1/backlog": {
       "exempt_reason": "authenticated-only",
@@ -180,12 +180,6 @@
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
       "reason": "Read-only quota telemetry for the caller's billing cycle; no mutating or cross-principal usage surface."
-    },
-    "/v1/referrals": {
-      "permission": "billing.write",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "POST /settle appends one exactly-once referral credit settlement to the engine-side commercial ledger adapter (#2723): qualification is re-derived from the posted authoritative billing events (B6), the charge_key is server-generated from the attribution identity, a replay returns the original receipt, and the amount is resolved by the configured reward policy; requires billing.write. Balance and settlement-history GETs are owner-or-operator reads enforced in-route."
     },
     "/v1/rsi": {
       "permission": "rsi.execute",

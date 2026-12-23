@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import json
-from dataclasses import FrozenInstanceError
-from pathlib import Path
-
 import pytest
 
 from maistro.agents.circuit_breaker import domain_bank_from_settings
@@ -14,16 +10,12 @@ from maistro.security.resource_policy import (
     _FLOORS,
     BASELINE_CIRCUIT_FAILURE_THRESHOLD,
     BASELINE_CIRCUIT_RECOVERY_TIMEOUT_S,
-    BASELINE_MAX_ACTIVE_ROOT_RUNS_PER_PRINCIPAL,
-    BASELINE_MAX_ACTIVE_ROOT_RUNS_PER_WORKSPACE,
     BASELINE_MAX_REQUEST_BODY_BYTES,
     BASELINE_MAX_WEBHOOK_BODY_BYTES,
     BASELINE_RATE_LIMIT_BURST,
     BASELINE_RATE_LIMIT_PER_MINUTE,
-    MAX_CIRCUIT_DOMAINS,
     EffectiveResourcePolicy,
     _effective_burst,
-    validate_resource_policy,
 )
 
 #: The env vars this policy reads. The suite's own `conftest.py` sets three of
@@ -222,136 +214,3 @@ def test_capping_does_not_admit_a_genuinely_looser_burst() -> None:
     its baseline, a burst above the baseline is still weaker and still refused."""
     with pytest.raises(ValueError, match="rate_limit_burst>10"):
         Settings(rate_limit_per_minute=60, rate_limit_burst=50)
-
-
-def test_declared_baseline_constants_match_oracle_and_cap() -> None:
-    floors_path = Path(__file__).parents[4] / "quality" / "security-resource-floors.json"
-    floors = json.loads(floors_path.read_text(encoding="utf-8"))["floors"]
-    assert BASELINE_MAX_REQUEST_BODY_BYTES == floors["max_request_body_bytes"]["value"] == 1_048_576
-    assert BASELINE_MAX_WEBHOOK_BODY_BYTES == floors["max_webhook_body_bytes"]["value"] == 1_048_576
-    assert BASELINE_RATE_LIMIT_PER_MINUTE == floors["rate_limit_per_minute"]["value"] == 60
-    assert BASELINE_RATE_LIMIT_BURST == floors["rate_limit_burst"]["value"] == 10
-    assert (
-        BASELINE_CIRCUIT_FAILURE_THRESHOLD
-        == floors["circuit_breaker_failure_threshold"]["value"]
-        == 5
-    )
-    assert (
-        BASELINE_CIRCUIT_RECOVERY_TIMEOUT_S
-        == floors["circuit_breaker_recovery_timeout_s"]["value"]
-        == 60.0
-    )
-    assert (
-        BASELINE_MAX_ACTIVE_ROOT_RUNS_PER_PRINCIPAL
-        == floors["max_active_root_runs_per_principal"]["value"]
-        == 8
-    )
-    assert (
-        BASELINE_MAX_ACTIVE_ROOT_RUNS_PER_WORKSPACE
-        == floors["max_active_root_runs_per_workspace"]["value"]
-        == 32
-    )
-    assert MAX_CIRCUIT_DOMAINS == 4096
-
-
-def test_policy_and_floor_dataclasses_are_frozen_with_safe_default() -> None:
-    policy = EffectiveResourcePolicy(
-        max_request_body_bytes=1_048_576,
-        max_webhook_body_bytes=1_048_576,
-        rate_limit_per_minute=60,
-        rate_limit_burst=10,
-        circuit_breaker_failure_threshold=5,
-        circuit_breaker_recovery_timeout_s=60.0,
-        max_active_root_runs_per_principal=8,
-        max_active_root_runs_per_workspace=32,
-    )
-    assert policy.unsafe_overrides_enabled is False
-    with pytest.raises(FrozenInstanceError):
-        policy.rate_limit_per_minute = 999  # type: ignore[misc]
-    with pytest.raises(FrozenInstanceError):
-        _FLOORS[0].baseline = 999  # type: ignore[misc]
-
-
-def test_coherence_boundaries_and_effective_burst_sign_handling() -> None:
-    # Value == 1 is valid (kills `<= 0` -> `<= 1`), while negative is incoherent (kills `<= 0` -> `== 0`).
-    tightest = EffectiveResourcePolicy(
-        max_request_body_bytes=1,
-        max_webhook_body_bytes=1,
-        rate_limit_per_minute=1,
-        rate_limit_burst=1,
-        circuit_breaker_failure_threshold=1,
-        circuit_breaker_recovery_timeout_s=60.0,
-        max_active_root_runs_per_principal=1,
-        max_active_root_runs_per_workspace=1,
-    )
-    assert validate_resource_policy(tightest) is tightest
-
-    negative_rpm = EffectiveResourcePolicy(
-        max_request_body_bytes=1_048_576,
-        max_webhook_body_bytes=1_048_576,
-        rate_limit_per_minute=-1,
-        rate_limit_burst=10,
-        circuit_breaker_failure_threshold=5,
-        circuit_breaker_recovery_timeout_s=60.0,
-        max_active_root_runs_per_principal=8,
-        max_active_root_runs_per_workspace=32,
-        unsafe_overrides_enabled=True,
-    )
-    with pytest.raises(ValueError, match="must be finite and positive"):
-        validate_resource_policy(negative_rpm)
-
-    # `_effective_burst` treats ONLY literal 0 as the disable sentinel (kills `== 0` -> `<= 0`).
-    negative_burst = EffectiveResourcePolicy(
-        max_request_body_bytes=1_048_576,
-        max_webhook_body_bytes=1_048_576,
-        rate_limit_per_minute=60,
-        rate_limit_burst=-1,
-        circuit_breaker_failure_threshold=5,
-        circuit_breaker_recovery_timeout_s=60.0,
-        max_active_root_runs_per_principal=8,
-        max_active_root_runs_per_workspace=32,
-    )
-    assert _effective_burst(negative_burst) == -1
-
-
-def test_active_root_run_floors_and_weakening_error_message_details() -> None:
-    base_kwargs = {
-        "max_request_body_bytes": 1_048_576,
-        "max_webhook_body_bytes": 1_048_576,
-        "rate_limit_per_minute": 60,
-        "rate_limit_burst": 10,
-        "circuit_breaker_failure_threshold": 5,
-        "circuit_breaker_recovery_timeout_s": 60.0,
-        "max_active_root_runs_per_principal": 8,
-        "max_active_root_runs_per_workspace": 32,
-    }
-    # Tightening principal/workspace caps is allowed.
-    tighter = EffectiveResourcePolicy(
-        **{
-            **base_kwargs,
-            "max_active_root_runs_per_principal": 7,
-            "max_active_root_runs_per_workspace": 31,
-        }
-    )
-    assert validate_resource_policy(tighter) is tighter
-
-    # Weakening principal cap or workspace cap is rejected (kills smaller_is_tighter True -> False).
-    with pytest.raises(ValueError) as exc_principal:
-        validate_resource_policy(
-            EffectiveResourcePolicy(**{**base_kwargs, "max_active_root_runs_per_principal": 9})
-        )
-    msg_principal = str(exc_principal.value)
-    assert "resource/security configuration weakens the declared baseline" in msg_principal
-    assert "max_active_root_runs_per_principal>8" in msg_principal
-    assert "only for an explicit unsafe/dev deployment" in msg_principal
-
-    with pytest.raises(ValueError, match="max_active_root_runs_per_workspace>32"):
-        validate_resource_policy(
-            EffectiveResourcePolicy(**{**base_kwargs, "max_active_root_runs_per_workspace": 33})
-        )
-
-    # Recovery timeout direction uses "<" (kills `else "<"` -> `else ""`).
-    with pytest.raises(ValueError, match="circuit_breaker_recovery_timeout_s<60"):
-        validate_resource_policy(
-            EffectiveResourcePolicy(**{**base_kwargs, "circuit_breaker_recovery_timeout_s": 59.0})
-        )

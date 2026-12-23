@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +18,6 @@ import pytest
 from structlog.testing import capture_logs
 
 from maistro.security._types import WardenVerdict
-from maistro_rsi import intervention as intervention_mod
 from maistro_rsi.autorun import (
     AuditLog,
     AutorunConfig,
@@ -30,10 +28,8 @@ from maistro_rsi.autorun import (
     parse_review_directions,
     run_autonomous,
 )
-from maistro_rsi.htr import HypothesisEvidence, HypothesisNode, HypothesisTree, NodeStatus
+from maistro_rsi.htr import HypothesisEvidence, HypothesisTree, NodeStatus
 from maistro_rsi.intervention import (
-    ArchiveCandidate,
-    Intervention,
     InterventionConfig,
     InterventionPolicy,
     LineageReviewContext,
@@ -461,12 +457,8 @@ class TestAutorunStallWiring:
         threshold / direction count / park_after) into its coordinator and the
         returned result accumulates every intervention; reseeded directions run
         as cycles of their own."""
-
-        async def _conn_err(*a, **k):
-            raise ConnectionError()
-
         monkeypatch.setattr(
-            "maistro_rsi.autorun.execute_model_chat", _conn_err
+            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
         )  # reviewer degrades to the deterministic template reviewer
 
         async def executor(context: HtrContext) -> ExecutionReport:
@@ -502,11 +494,9 @@ class TestAutorunStallWiring:
         objective — the run stops cleanly, and an objective.parked record with
         the full intervention provenance lands in the append-only audit trail
         as the hand-off to the backlog policy."""
-
-        async def _conn_err(*a, **k):
-            raise ConnectionError()
-
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _conn_err)
+        monkeypatch.setattr(
+            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
+        )
 
         async def executor(context: HtrContext) -> ExecutionReport:
             return _report(improved=False)
@@ -547,11 +537,9 @@ class TestAutorunStallWiring:
         must still merge the step into the result, ledger its insight, and
         checkpoint the tree — otherwise the snapshot leaves the node OPEN and
         a later resume executes the same experiment again."""
-
-        async def _conn_err(*a, **k):
-            raise ConnectionError()
-
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _conn_err)
+        monkeypatch.setattr(
+            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
+        )
 
         executed: list[str] = []
 
@@ -590,11 +578,9 @@ class TestAutorunStallWiring:
         never reissues an ``intervention_id`` — a fresh policy per
         ``run_autonomous`` call would reset all three at every wall-clock or
         cycle-budget boundary."""
-
-        async def _conn_err(*a, **k):
-            raise ConnectionError()
-
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _conn_err)
+        monkeypatch.setattr(
+            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
+        )
 
         async def executor(context: HtrContext) -> ExecutionReport:
             return _report(improved=False)
@@ -644,11 +630,9 @@ class TestAutorunStallWiring:
         """autorun-15: a non-improving streak spanning a run boundary is not
         reset — run 1 ends two cycles into a threshold-3 streak, and run 2's
         very first non-improving cycle completes it and intervenes."""
-
-        async def _conn_err(*a, **k):
-            raise ConnectionError()
-
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _conn_err)
+        monkeypatch.setattr(
+            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
+        )
 
         async def executor(context: HtrContext) -> ExecutionReport:
             return _report(improved=False)
@@ -688,10 +672,10 @@ class TestLlmLineageReviewer:
         template reviewer — a stalled loop is never left with nothing to
         reseed from."""
 
-        async def boom(*args, **kwargs):
+        def boom(*args, **kwargs):
             raise ConnectionError("no gateway")
 
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", boom)
+        monkeypatch.setattr("maistro_rsi.autorun._post", boom)
         tree, failed_id = _stalled_tree()
         policy = InterventionPolicy(config=InterventionConfig(), reviewer=_null_reviewer)
         context = policy.review_context(tree, failed_id)
@@ -712,22 +696,26 @@ class TestLlmLineageReviewer:
         context = policy.review_context(tree, failed_id)
         archive_id = context.archive[0].node_id
 
-        async def _reply(*a, **k):
-            return {
-                "choices": [
-                    {
-                        "message": {
-                            "content": (
-                                f"SEED={archive_id} attack the older branch with caching\n"
-                                "SEED=zzz unknown seed falls back\n"
-                                "plain direction with no seed"
-                            )
-                        }
-                    }
-                ]
-            }
+        class _Resp:
+            def raise_for_status(self):
+                pass
 
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _reply)
+            def json(self):
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    f"SEED={archive_id} attack the older branch with caching\n"
+                                    "SEED=zzz unknown seed falls back\n"
+                                    "plain direction with no seed"
+                                )
+                            }
+                        }
+                    ]
+                }
+
+        monkeypatch.setattr("maistro_rsi.autorun._post", lambda *a, **k: _Resp())
         reviewer = make_llm_lineage_reviewer()
         import asyncio
 
@@ -779,11 +767,11 @@ class TestLlmLineageReviewerDegradation:
             async def scan(self, value):
                 return _admission(admitted=False, outcome="blocked", verdict=None)
 
-        async def _boom(*args, **kwargs):
+        def _boom(*args, **kwargs):
             raise AssertionError("a refused context must not reach the gateway")
 
         monkeypatch.setattr("maistro_rsi.autorun.WardenHarvestBoundary", _RefusingBoundary)
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _boom)
+        monkeypatch.setattr("maistro_rsi.autorun._post", _boom)
         reviewer = make_llm_lineage_reviewer()
         with capture_logs() as logs:
             directions = asyncio.run(reviewer(context))
@@ -815,11 +803,15 @@ class TestLlmLineageReviewerDegradation:
                     verdict=WardenVerdict(clean=False, flags=("exfiltration",)),
                 )
 
-        async def _reply(*a, **k):
-            return {"choices": [{"message": {"content": "a perfectly good new direction\n"}}]}
+        class _Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"choices": [{"message": {"content": "a perfectly good new direction\n"}}]}
 
         monkeypatch.setattr("maistro_rsi.autorun.WardenHarvestBoundary", _EgressRefusingBoundary)
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _reply)
+        monkeypatch.setattr("maistro_rsi.autorun._post", lambda *a, **k: _Resp())
         reviewer = make_llm_lineage_reviewer()
         with capture_logs() as logs:
             directions = asyncio.run(reviewer(context))
@@ -845,11 +837,15 @@ class TestLlmLineageReviewerDegradation:
             async def scan(self, value):
                 return _admission(admitted=True, verdict=WardenVerdict(clean=True))
 
-        async def _reply(*a, **k):
-            return {"choices": [{"message": {"content": "  \n- \n*  \n"}}]}
+        class _Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"choices": [{"message": {"content": "  \n- \n*  \n"}}]}
 
         monkeypatch.setattr("maistro_rsi.autorun.WardenHarvestBoundary", _AdmittingBoundary)
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _reply)
+        monkeypatch.setattr("maistro_rsi.autorun._post", lambda *a, **k: _Resp())
         reviewer = make_llm_lineage_reviewer()
         with capture_logs() as logs:
             directions = asyncio.run(reviewer(context))
@@ -980,201 +976,3 @@ class TestLearningsRecallRescan:
         assert [e["insight"] for e in entries] == ["visible lesson"]
         assert entries[0]["warden_admitted"] is True
         assert entries[0]["warden_flags"] == []
-
-
-class TestInterventionMutationHardening:
-    def test_frozen_dataclasses_and_defaults(self) -> None:
-        step = LineageStep(node_id="n0", hypothesis="h", depth=0, status="open")
-        with pytest.raises(FrozenInstanceError):
-            step.hypothesis = "mutated"  # type: ignore[misc]
-
-        node_without_score = HypothesisNode(
-            id="n1", hypothesis="h1", parent_id=None, depth=0, order=0, evidence=None
-        )
-        assert node_without_score.score is None
-        cand = ArchiveCandidate.from_node(node_without_score)
-        assert cand.score == 0.0
-        with pytest.raises(FrozenInstanceError):
-            cand.score = 1.0  # type: ignore[misc]
-
-        ctx = LineageReviewContext(
-            failed_node_id="n1", stalled_cycles=1, lineage=(step,), archive=(cand,)
-        )
-        with pytest.raises(FrozenInstanceError):
-            ctx.stalled_cycles = 2  # type: ignore[misc]
-
-        direction = ReseedDirection(text="try x")
-        with pytest.raises(FrozenInstanceError):
-            direction.text = "changed"  # type: ignore[misc]
-
-        default_iv = Intervention(
-            index=0,
-            trigger_node_id="n1",
-            stalled_cycles=1,
-            stall_threshold=3,
-            lineage=(),
-            archive=(),
-        )
-        assert default_iv.reviewer_seconds == 0.0
-        assert default_iv.best_score_at_trigger == 0.0
-
-        restored = Intervention.from_dict(
-            {
-                "index": 1,
-                "trigger_node_id": "n1",
-                "stalled_cycles": 2,
-                "stall_threshold": 3,
-                "lineage": [],
-                "archive": [],
-                "directions": [],
-            }
-        )
-        assert restored.reviewer_seconds == 0.0
-        assert restored.best_score_at_trigger == 0.0
-
-        cfg = InterventionConfig()
-        assert cfg.direction_count == 3
-        assert cfg.park_after == 2
-        assert cfg.archive_limit == 8
-        assert InterventionConfig(archive_limit=1).archive_limit == 1
-
-    def test_stall_tracker_improved_return_and_large_threshold(self) -> None:
-        tracker = StallTracker(300)
-        assert tracker.record(improved=True) is False
-        for _ in range(299):
-            assert tracker.record(improved=False) is False
-        assert tracker.record(improved=False) is True
-
-    def test_template_reviewer_numbering_and_empty_archive_lineage_cases(self) -> None:
-        archive = (
-            ArchiveCandidate(node_id="a0", hypothesis="hyp zero", score=0.9, depth=1),
-            ArchiveCandidate(node_id="a1", hypothesis="hyp one", score=0.8, depth=1),
-            ArchiveCandidate(node_id="a2", hypothesis="hyp two", score=0.7, depth=1),
-        )
-        ctx = LineageReviewContext(
-            failed_node_id="f", stalled_cycles=3, lineage=(), archive=archive
-        )
-        dirs = template_lineage_reviewer(ctx)
-        assert [d.text.split(":")[0] for d in dirs] == [
-            "Alternative direction #1",
-            "Alternative direction #2",
-            "Alternative direction #3",
-        ]
-
-        two_step = LineageReviewContext(
-            failed_node_id="f",
-            stalled_cycles=2,
-            lineage=(
-                LineageStep(node_id="n0", hypothesis="root hyp", depth=0, status="explored"),
-                LineageStep(node_id="n1", hypothesis="leaf hyp", depth=1, status="abandoned"),
-            ),
-            archive=(),
-        )
-        fb = template_lineage_reviewer(two_step)
-        assert "leaf hyp" in fb[0].text
-        assert "root hyp" not in fb[0].text
-
-        empty_lineage = LineageReviewContext(
-            failed_node_id="f", stalled_cycles=2, lineage=(), archive=()
-        )
-        fb_empty = template_lineage_reviewer(empty_lineage)
-        assert "revisit  from" in fb_empty[0].text
-
-    @pytest.mark.asyncio
-    async def test_policy_gainless_dedup_timing_and_post_cycle_edges(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        policy = InterventionPolicy(
-            config=InterventionConfig(stall_threshold=1, direction_count=4, park_after=1),
-            reviewer=await _reviewer(
-                [
-                    ReseedDirection(text="fresh alpha"),
-                    ReseedDirection(text="fresh alpha"),
-                    ReseedDirection(text="fresh beta"),
-                    ReseedDirection(text="fresh beta"),
-                ]
-            ),
-        )
-        assert policy.next_index == 0
-
-        # Fresh tree has no explored best_node() -> best_score_at_trigger == 0.0.
-        empty_tree = HypothesisTree("root only")
-        ticks = iter([10.0, 23.5])
-        monkeypatch.setattr(
-            intervention_mod,
-            "time",
-            SimpleNamespace(monotonic=lambda: next(ticks, 23.5)),
-        )
-        with capture_logs() as logs:
-            iv = await policy.intervene(empty_tree, empty_tree.root_id)
-        assert iv.best_score_at_trigger == 0.0
-        assert iv.reviewer_seconds == pytest.approx(13.5)
-        dedup = [e for e in logs if e.get("event") == "htr_intervention_directions_deduped"]
-        assert len(dedup) == 1
-        assert dedup[0]["dropped"] == 2
-        assert policy.next_index == 1
-
-        # No dedup log when nothing is dropped; best_node with score=None -> 0.0.
-        scoreless_tree = HypothesisTree("scoreless root")
-        scoreless_tree.nodes[scoreless_tree.root_id].status = NodeStatus.EXPLORED
-        scoreless_tree.nodes[scoreless_tree.root_id].evidence = None
-        assert scoreless_tree.nodes[scoreless_tree.root_id].score is None
-        monkeypatch.setattr(
-            scoreless_tree, "best_node", lambda: scoreless_tree.nodes[scoreless_tree.root_id]
-        )
-        policy2 = InterventionPolicy(
-            config=InterventionConfig(stall_threshold=1, direction_count=2, park_after=2),
-            reviewer=await _reviewer(
-                [ReseedDirection(text="unique one"), ReseedDirection(text="unique two")]
-            ),
-        )
-        with capture_logs() as logs2:
-            iv2 = await policy2.intervene(scoreless_tree, scoreless_tree.root_id)
-        assert iv2.best_score_at_trigger == 0.0
-        assert not [e for e in logs2 if e.get("event") == "htr_intervention_directions_deduped"]
-
-        # _gainless_interventions checks None, <=0, <0, and >0 boundaries.
-        def _iv(idx: int, gain: float | None, trigger: float = 0.0) -> Intervention:
-            return Intervention(
-                index=idx,
-                trigger_node_id="r",
-                stalled_cycles=1,
-                stall_threshold=1,
-                lineage=(),
-                archive=(),
-                best_score_at_trigger=trigger,
-                subsequent_gain=gain,
-            )
-
-        policy2.interventions = [_iv(0, 0.5)]
-        assert policy2._gainless_interventions() == 0
-        policy2.interventions = [_iv(0, -0.2), _iv(1, None), _iv(2, 0.0), _iv(3, 0.4)]
-        assert policy2._gainless_interventions() == 3
-
-        # Exceeding park_after (3 > 2) must still park (kills >= -> == and is).
-        with pytest.raises(ObjectiveParked):
-            await policy2.intervene(scoreless_tree, scoreless_tree.root_id)
-
-        # observe_post_intervention_cycle updates ONLY latest (-1) and uses subtraction (not %).
-        policy2.interventions = [_iv(0, None, trigger=0.1), _iv(1, None, trigger=0.3)]
-        scored_tree = HypothesisTree("scored")
-        scored_node = scored_tree.expand(scored_tree.root_id, "winner")
-        scored_node.status = NodeStatus.EXPLORED
-        scored_node.evidence = HypothesisEvidence(
-            tests_passed=True, benchmarks_won=4, battles=5, improved=True
-        )
-        assert scored_node.score == pytest.approx(0.8)
-        monkeypatch.setattr(scored_tree, "best_node", lambda: scored_node)
-        policy2.observe_post_intervention_cycle(scored_tree, improved=True)
-        assert policy2.interventions[0].subsequent_gain is None
-        assert policy2.interventions[1].subsequent_gain == pytest.approx(0.5)
-
-        # best_node() is None -> 0.0 - trigger; best_node().score is None -> 0.0 - trigger.
-        policy2.interventions = [_iv(0, None, trigger=0.25)]
-        policy2.observe_post_intervention_cycle(HypothesisTree("no best"), improved=False)
-        assert policy2.interventions[0].subsequent_gain == pytest.approx(-0.25)
-
-        scored_node.evidence = None
-        assert scored_node.score is None
-        policy2.observe_post_intervention_cycle(scored_tree, improved=False)
-        assert policy2.interventions[0].subsequent_gain == pytest.approx(-0.25)

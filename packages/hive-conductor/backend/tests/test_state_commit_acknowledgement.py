@@ -360,13 +360,7 @@ class TestHealthNamesTheDurabilityMode:
 
         persistence = client.get("/health").json()["persistence"]
 
-        assert persistence == {
-            "ack": "unknown",
-            "backend": None,
-            "families": {},
-            "errors": {},
-            "recovery": {},
-        }
+        assert persistence == {"ack": "unknown", "families": {}}
 
     def test_the_memory_mode_is_labelled_not_durable(self) -> None:
         """Without a configured backend every family says so — an in-memory

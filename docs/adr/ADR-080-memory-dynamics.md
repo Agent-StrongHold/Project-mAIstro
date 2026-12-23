@@ -34,6 +34,7 @@ history:
 
 # ADR-080: Memory Dynamics
 
+**Status:** Accepted
 **Date:** 2026-05-30
 **Specifies the behavioral dynamics** of the ADR-013/016 memory tiers — how weight decays and is
 reinforced, how memories consolidate, and how they cross scope boundaries — that the tier model
@@ -129,10 +130,8 @@ def is_own_memory(reader: Principal, m: Memory) -> bool:
         return m.user_id == reader.user_id
     return True
 
-
 def can_read(reader: Principal, m: Memory) -> bool:
     return is_own_memory(reader, m) or (m.shared and m.scope >= reader.scope)
-
 
 def propose_widen(m: Memory, target: Scope) -> ConsentTask:
     return ConsentTask(prompt=f"You learned {m.summary}; share with {target}?", approver=m.owner)

@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 from maistro.types.model import normalized_daily_budget
 
+from maistro.types.model import normalized_daily_budget
+
 if TYPE_CHECKING:
     from maistro.types.model import ProviderConfig
 

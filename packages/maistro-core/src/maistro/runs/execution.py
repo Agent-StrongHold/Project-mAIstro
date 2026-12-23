@@ -14,11 +14,9 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from math import ceil
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 from maistro.observability.correlation import bind_execution_context
-from maistro.observability.metrics import heartbeat_lease_lapses_total
 from maistro.runs.lifecycle import InvalidLifecycleTransition, StaleLeaseRenewal
 from maistro.runs.model import (
     PAUSE_AWAITS_HUMAN,
@@ -80,298 +78,6 @@ class ExecutionYielded(ExecutionPaused):
         elif self.evidence is not None:
             record["evidence"] = self.evidence
         return record
-
-
-class ExecutionLeaseLapsed(RuntimeError):
-    """The heartbeat stopped this execution: lease authority was lost.
-
-    The Attempt's lease has lapsed or renewal was definitively refused
-    (ADR-082526-b36a), so this process no longer holds the execution authority;
-    it cancelled the runtime task rather than keep running unleased -- the
-    double-execution window #2678 closes. The durable record is deliberately
-    left untouched for the reclaimer, which owns the RECOVERED leaf (#232 P3c).
-    Callers must not terminalize the Attempt themselves.
-
-    Deliberately not `asyncio.CancelledError`: callers read that as a requested
-    cancellation, and the durable Graph walk answers it by persisting a
-    cancelled Run -- a disposition recovery must own for a lapsed lease.
-    """
-
-    def __init__(
-        self,
-        attempt_id: str,
-        consecutive_failures: int,
-        *,
-        reason: str | None = None,
-    ) -> None:
-        self.attempt_id = attempt_id
-        self.consecutive_failures = consecutive_failures
-        self.reason = reason
-        detail = (
-            reason
-            if reason is not None
-            else f"{consecutive_failures} consecutive lease renewals failed for a full TTL"
-        )
-        super().__init__(
-            f"Attempt {attempt_id!r} lease lapsed: {detail}; "
-            "the executor stopped rather than run unleased"
-        )
-
-
-class _LeaseLapse:
-    """One-shot flag the heartbeat sets when it stops the work at the bound.
-
-    `Task.cancel` carries no payload, so the executor cannot read the reason a
-    cancelled runtime task was cancelled off the exception. The heartbeat
-    writes this cell instead, and `execute_claimed` reads it once the cancelled
-    task unwinds.
-    """
-
-    __slots__ = ("consecutive_failures", "reason", "triggered")
-
-    def __init__(self) -> None:
-        self.triggered = False
-        self.consecutive_failures = 0
-        self.reason: str | None = None
-
-
-_DEFINITIVE_RENEWAL_REFUSALS = (
-    AttemptNotFound,
-    InvalidLifecycleTransition,
-    StaleLeaseRenewal,
-)
-
-
-def _initial_lease_deadline(
-    *,
-    now_monotonic: float,
-    now_utc: datetime,
-    ttl_s: float,
-    expires_at: datetime | None,
-) -> float:
-    """Conservative monotonic lease expiry deadline from initial lease evidence."""
-    if expires_at is None:
-        return now_monotonic + ttl_s
-    wall_remaining = max(0.0, (expires_at - now_utc).total_seconds())
-    return now_monotonic + min(ttl_s, wall_remaining)
-
-
-def _confirmed_lease_deadline(
-    *,
-    renew_started_monotonic: float,
-    now_monotonic: float,
-    now_utc: datetime,
-    ttl_s: float,
-    expires_at: datetime | None,
-) -> float:
-    """Conservative monotonic lease deadline after a confirmed renewal.
-
-    Anchored to ``renew_started_monotonic`` (before ``renew_lease`` began) so
-    RPC latency can never push the local stop deadline past the store's true
-    expiry. Also clamped by the returned ``expires_at`` if the store granted a
-    shorter remaining window.
-    """
-    conservative = renew_started_monotonic + ttl_s
-    if expires_at is None:
-        return conservative
-    wall_remaining = max(0.0, (expires_at - now_utc).total_seconds())
-    return min(conservative, now_monotonic + wall_remaining)
-
-
-class _LeaseHeartbeat:
-    """Bounded lease-renewal loop plus independent monotonic deadline watchdog.
-
-    Guarantees two properties (#2678):
-    1. A conservative monotonic deadline anchored to the last confirmed lease
-       and renewal-start time ensures the runtime task is cancelled by lease
-       expiry even when ``renew_lease`` hangs, fails slowly, or is
-       cancellation-resistant.
-    2. A definitive refusal (``AttemptNotFound``, ``InvalidLifecycleTransition``,
-       ``StaleLeaseRenewal``) immediately cancels the runtime task via the
-       existing lapse path rather than letting unleased work keep initiating
-       external effects.
-    """
-
-    def __init__(
-        self,
-        *,
-        store: AttemptExecutionStore,
-        attempt_id: str,
-        token: str,
-        ttl: timedelta,
-        expires_at: datetime | None,
-        runtime_task: asyncio.Task[Any],
-        lapse: _LeaseLapse,
-    ) -> None:
-        self._store = store
-        self._attempt_id = attempt_id
-        self._token = token
-        self._ttl = ttl
-        self._ttl_s = ttl.total_seconds()
-        self._interval = self._ttl_s / 3
-        self._lapse_bound = max(1, ceil(self._ttl_s / self._interval))
-        self._runtime_task = runtime_task
-        self._lapse = lapse
-        self._loop = asyncio.get_running_loop()
-        self._deadline = _initial_lease_deadline(
-            now_monotonic=self._loop.time(),
-            now_utc=datetime.now(UTC),
-            ttl_s=self._ttl_s,
-            expires_at=expires_at,
-        )
-        self._consecutive_failures = 0
-        self._detached_renewals: set[asyncio.Task[Any]] = set()
-        self._beat_task: asyncio.Task[None] | None = None
-        self._watchdog_task: asyncio.Task[None] | None = None
-
-    def start(self) -> None:
-        """Start the renewal loop and the independent expiry watchdog."""
-        self._watchdog_task = asyncio.create_task(self._watchdog())
-        self._beat_task = asyncio.create_task(self._beat())
-
-    def _trigger_lapse(self, *, reason: str, failures: int) -> None:
-        if self._lapse.triggered or self._runtime_task.done():
-            return
-        heartbeat_lease_lapses_total.inc()
-        self._lapse.consecutive_failures = failures
-        self._lapse.reason = reason
-        self._lapse.triggered = True
-        self._runtime_task.cancel()
-
-    def _detach_renewal(self, task: asyncio.Task[Any]) -> None:
-        """Cancel an in-flight renewal without blocking on cancellation resistance."""
-        self._detached_renewals.add(task)
-
-        def _cleanup(done: asyncio.Task[Any]) -> None:
-            self._detached_renewals.discard(done)
-            if not done.cancelled():
-                with contextlib.suppress(BaseException):
-                    done.exception()
-
-        task.add_done_callback(_cleanup)
-        if not task.done():
-            task.cancel()
-
-    async def _watchdog(self) -> None:
-        while not self._lapse.triggered and not self._runtime_task.done():
-            remaining = self._deadline - self._loop.time()
-            if remaining <= 0:
-                self._trigger_lapse(
-                    reason="monotonic lease deadline expired",
-                    failures=max(1, self._consecutive_failures),
-                )
-                return
-            await asyncio.sleep(remaining)
-
-    async def _await_bounded_renewal(
-        self,
-        renew_started: float,
-    ) -> tuple[bool, Attempt | None]:
-        remaining = self._deadline - renew_started
-        if remaining <= 0:
-            self._trigger_lapse(
-                reason="monotonic lease deadline expired",
-                failures=max(1, self._consecutive_failures),
-            )
-            return False, None
-        renew_task: asyncio.Task[Attempt] = asyncio.create_task(
-            self._store.renew_lease(
-                self._attempt_id,
-                fencing_token=self._token,
-                ttl=self._ttl,
-            )
-        )
-        try:
-            done, _ = await asyncio.wait({renew_task}, timeout=remaining)
-        except asyncio.CancelledError:
-            self._detach_renewal(renew_task)
-            raise
-        if renew_task not in done:
-            self._trigger_lapse(
-                reason="lease renewal exceeded monotonic lease deadline",
-                failures=max(1, self._consecutive_failures + 1),
-            )
-            self._detach_renewal(renew_task)
-            return False, None
-        return True, renew_task.result()
-
-    def _record_confirmed_renewal(self, renew_started: float, renewed: Attempt | None) -> bool:
-        now_mono = self._loop.time()
-        expires_at = (
-            renewed.execution_lease.expires_at
-            if renewed is not None and renewed.execution_lease is not None
-            else None
-        )
-        new_deadline = _confirmed_lease_deadline(
-            renew_started_monotonic=renew_started,
-            now_monotonic=now_mono,
-            now_utc=datetime.now(UTC),
-            ttl_s=self._ttl_s,
-            expires_at=expires_at,
-        )
-        if new_deadline <= now_mono:
-            self._consecutive_failures += 1
-            self._trigger_lapse(
-                reason="confirmed lease expiry already passed",
-                failures=self._consecutive_failures,
-            )
-            return False
-        self._deadline = new_deadline
-        self._consecutive_failures = 0
-        return True
-
-    async def _run_single_tick(self) -> bool:
-        """Attempt one bounded renewal; return True to keep ticking."""
-        renew_started = self._loop.time()
-        try:
-            completed, renewed = await self._await_bounded_renewal(renew_started)
-        except _DEFINITIVE_RENEWAL_REFUSALS as exc:
-            self._consecutive_failures += 1
-            self._trigger_lapse(
-                reason=f"definitive lease renewal refusal ({type(exc).__name__})",
-                failures=self._consecutive_failures,
-            )
-            return False
-        except Exception:
-            self._consecutive_failures += 1
-            if (
-                self._consecutive_failures >= self._lapse_bound
-                or self._loop.time() >= self._deadline
-            ):
-                self._trigger_lapse(
-                    reason="lease renewals failed through lease TTL",
-                    failures=self._consecutive_failures,
-                )
-                return False
-            return True
-        if not completed:
-            return False
-        return self._record_confirmed_renewal(renew_started, renewed)
-
-    async def _beat(self) -> None:
-        while not self._lapse.triggered and not self._runtime_task.done():
-            remaining = self._deadline - self._loop.time()
-            if remaining <= 0:
-                self._trigger_lapse(
-                    reason="monotonic lease deadline expired",
-                    failures=max(1, self._consecutive_failures),
-                )
-                return
-            await asyncio.sleep(min(self._interval, remaining))
-            if self._lapse.triggered or self._runtime_task.done():
-                return
-            if not await self._run_single_tick():
-                return
-
-    async def stop(self) -> None:
-        """Stop renewing and stop the watchdog without blocking on stuck renewals."""
-        tasks = [task for task in (self._watchdog_task, self._beat_task) if task is not None]
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
 
 
 @runtime_checkable
@@ -561,53 +267,63 @@ class AttemptExecutionService:
         # never blocks cancellation while provider work is running.
         self._launch_lock = asyncio.Lock()
 
-    def _start_heartbeat(
-        self,
-        attempt_id: str,
-        token: str,
-        runtime_task: asyncio.Task[Any],
-        lapse: _LeaseLapse,
-        *,
-        expires_at: datetime | None = None,
-    ) -> _LeaseHeartbeat | None:
+    def _start_heartbeat(self, attempt_id: str, token: str) -> asyncio.Task[None] | None:
         """Renew this Attempt's lease from this process while the executor runs.
 
         Returns None when no TTL was configured, which is the default and means
         no heartbeat and no reclamation.
 
-        The cadence is a third of the TTL, so one lost tick under load does not
+        The cadence is a third of the TTL, so two consecutive missed renewals
+        are needed before the lease lapses — one lost tick under load must not
         look like a dead worker (ADR-082526-b36a).
 
-        The transient tolerance is bounded by a conservative monotonic lease
-        deadline anchored to the last confirmed lease and renewal-start time
-        (#2678): an independent watchdog and bounded renewal await initiate
-        runtime cancellation by expiry even when ``renew_lease`` hangs, fails
-        slowly, or resists cancellation. Definitive refusals
-        (``AttemptNotFound``, ``InvalidLifecycleTransition``,
-        ``StaleLeaseRenewal``) immediately cancel ``runtime_task`` via the same
-        lapse path instead of leaving unleased work running.
+        Liveness is exactly what this proves: the task runs *in* this process,
+        so if the process dies the heartbeat dies with it and the lease lapses
+        on its own. Nothing has to notice the death.
         """
         ttl = self._lease_ttl
         if ttl is None:
             return None
-        heartbeat = _LeaseHeartbeat(
-            store=self._store,
-            attempt_id=attempt_id,
-            token=token,
-            ttl=ttl,
-            expires_at=expires_at,
-            runtime_task=runtime_task,
-            lapse=lapse,
-        )
-        heartbeat.start()
-        return heartbeat
+
+        async def _beat() -> None:
+            interval = ttl.total_seconds() / 3
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    await self._store.renew_lease(attempt_id, fencing_token=token, ttl=ttl)
+                except (AttemptNotFound, InvalidLifecycleTransition, StaleLeaseRenewal):
+                    # Permanent: this Attempt can never be renewed again with
+                    # this token -- it is gone, terminalized, its lease already
+                    # lapsed, or recovery superseded the holder. The executor's
+                    # own terminalization runs into the same refusal through
+                    # its fencing token, so there is nothing left to prove.
+                    return
+                except Exception:
+                    # Transient: the store may be briefly unreachable, but the
+                    # executor is alive *in this process* and keeps running.
+                    # Quitting here would fake death -- the lease would lapse
+                    # and a live Attempt would become reclaimable while its
+                    # work continues, which is the double-execution window.
+                    # One failed tick does not lapse the lease (the cadence is
+                    # a third of the TTL), so keep proving liveness on the next
+                    # tick. A store that stays unreachable past the TTL lapses
+                    # the lease on its own -- that is the genuine-death outcome
+                    # reclamation exists for (ADR-082526-b36a), and it falls
+                    # out of renewal failing, not from this loop quitting.
+                    continue
+
+        return asyncio.create_task(_beat())
 
     @staticmethod
-    async def _stop_heartbeat(heartbeat: _LeaseHeartbeat | None) -> None:
+    async def _stop_heartbeat(heartbeat: asyncio.Task[None] | None) -> None:
         """Stop renewing. Idempotent, and never raises into the caller's path."""
         if heartbeat is None:
             return
-        await heartbeat.stop()
+        heartbeat.cancel()
+        try:
+            await heartbeat
+        except (asyncio.CancelledError, Exception):
+            return
 
     async def execute(
         self,
@@ -750,9 +466,8 @@ class AttemptExecutionService:
         with contextlib.ExitStack() as correlation:
             correlation.enter_context(bind_execution_context(node_run_id=attempt.node_run_id))
             correlation.enter_context(bind_execution_context(attempt_id=attempt.attempt_id))
-            heartbeat: _LeaseHeartbeat | None = None
+            heartbeat: asyncio.Task[None] | None = None
             runtime_task: asyncio.Task[Any] | None = None
-            lapse = _LeaseLapse()
             self._active_services[attempt.attempt_id] = self
             try:
                 attempt, runtime_task, heartbeat = await self._launch_claimed(
@@ -763,15 +478,9 @@ class AttemptExecutionService:
                     timeout_s=timeout_s,
                     context_factory=context_factory,
                     token=token,
-                    lapse=lapse,
                 )
-                try:
-                    result = await runtime_task
-                finally:
-                    await self._stop_heartbeat(heartbeat)
-                    heartbeat = None
+                result = await runtime_task
             except ExecutionYielded as exc:
-                self._raise_if_lapsed(attempt.attempt_id, lapse, cause=exc)
                 terminal, settled = await self._terminalize_if_open(
                     attempt.attempt_id,
                     AttemptStatus.YIELDED,
@@ -782,16 +491,22 @@ class AttemptExecutionService:
                     await self._reconcile(terminal)
                 return terminal
             except (asyncio.CancelledError, RuntimeDeadlineExceeded, Exception) as exc:
-                await self._cancel_unfinished_runtime(runtime_task)
-                await self._settle_failed_runtime(
-                    attempt,
+                if runtime_task is not None and not runtime_task.done():
+                    runtime_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await runtime_task
+                status, cause, error = _failure_disposition(exc)
+                terminal, settled = await self._terminalize_if_open(
+                    attempt.attempt_id,
+                    status,
                     fencing_token=token,
-                    exc=exc,
-                    lapse=lapse,
+                    result=attempt_evidence_of(exc),
+                    error=error,
                 )
+                if settled:
+                    await self._reconcile(terminal, cancellation=cause)
                 raise
             else:
-                self._raise_if_lapsed(attempt.attempt_id, lapse)
                 return await self._settle_provider_success(
                     attempt,
                     fencing_token=token,
@@ -801,65 +516,6 @@ class AttemptExecutionService:
             finally:
                 await self._stop_heartbeat(heartbeat)
                 self._active_services.pop(attempt.attempt_id, None)
-
-    @staticmethod
-    def _raise_if_lapsed(
-        attempt_id: str,
-        lapse: _LeaseLapse,
-        *,
-        cause: BaseException | None = None,
-    ) -> None:
-        if lapse.triggered:
-            raise ExecutionLeaseLapsed(
-                attempt_id,
-                lapse.consecutive_failures,
-                reason=lapse.reason,
-            ) from cause
-
-    @staticmethod
-    async def _cancel_unfinished_runtime(runtime_task: asyncio.Task[Any] | None) -> None:
-        if runtime_task is not None and not runtime_task.done():
-            runtime_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await runtime_task
-
-    async def _settle_failed_runtime(
-        self,
-        attempt: Attempt,
-        *,
-        fencing_token: str,
-        exc: BaseException,
-        lapse: _LeaseLapse,
-    ) -> None:
-        """Settle one failed or cancelled runtime task; never returns a stop.
-
-        Either records the failure disposition (and reconciles it when this
-        call settled the Attempt), or — when the heartbeat stopped the work at
-        the lapse bound or on definitive refusal — raises `ExecutionLeaseLapsed`
-        for the caller to propagate. A normal return means the caller's own
-        `raise` re-raises the original exception.
-        """
-        if lapse.triggered:
-            # The heartbeat stopped this work: lease authority was lost via
-            # deadline expiry or definitive renewal refusal (#2678). Never
-            # terminalize or stamp RECOVERED from the executor — leave the
-            # durable record to canonical recovery (#232 P3c) and propagate the
-            # typed ExecutionLeaseLapsed stop instead of CancelledError.
-            raise ExecutionLeaseLapsed(
-                attempt.attempt_id,
-                lapse.consecutive_failures,
-                reason=lapse.reason,
-            ) from exc
-        status, cause, error = _failure_disposition(exc)
-        terminal, settled = await self._terminalize_if_open(
-            attempt.attempt_id,
-            status,
-            fencing_token=fencing_token,
-            result=attempt_evidence_of(exc),
-            error=error,
-        )
-        if settled:
-            await self._reconcile(terminal, cancellation=cause)
 
     async def _settle_provider_success(
         self,
@@ -944,10 +600,9 @@ class AttemptExecutionService:
         timeout_s: float | None,
         context_factory: AttemptContextFactory | None,
         token: str,
-        lapse: _LeaseLapse,
-    ) -> tuple[Attempt, asyncio.Task[Any], _LeaseHeartbeat | None]:
+    ) -> tuple[Attempt, asyncio.Task[Any], asyncio.Task[None] | None]:
         """Claim and start Runtime without crossing a cancellation fence."""
-        heartbeat: _LeaseHeartbeat | None = None
+        heartbeat: asyncio.Task[None] | None = None
         runtime_task: asyncio.Task[Any] | None = None
         try:
             async with self._launch_lock:
@@ -958,6 +613,7 @@ class AttemptExecutionService:
                     execution_context,
                     context_factory,
                 )
+                heartbeat = self._start_heartbeat(attempt.attempt_id, token)
                 runtime_task = asyncio.create_task(
                     self._runtime.execute(
                         work_item,
@@ -966,21 +622,6 @@ class AttemptExecutionService:
                         executor=executor,
                         timeout_s=timeout_s,
                     )
-                )
-                # Neither task runs until the yield below, so the heartbeat
-                # can take the runtime task it must be able to stop at the
-                # lapse bound (#2678) without changing the launch ordering.
-                lease_expires_at = (
-                    attempt.execution_lease.expires_at
-                    if attempt.execution_lease is not None
-                    else None
-                )
-                heartbeat = self._start_heartbeat(
-                    attempt.attempt_id,
-                    token,
-                    runtime_task,
-                    lapse,
-                    expires_at=lease_expires_at,
                 )
                 # Runtime registers its execution before its first await.
                 # Yield once while holding the launch lock so cancellation
@@ -1211,7 +852,6 @@ __all__ = [
     "AttemptExecutionStore",
     "AttemptReconciler",
     "CarriesAttemptEvidence",
-    "ExecutionLeaseLapsed",
     "ExecutionYielded",
     "attempt_evidence_of",
 ]

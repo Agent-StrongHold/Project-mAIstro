@@ -596,26 +596,6 @@ class _PgRestartSpine:
         self.graph_run_store = CanonicalDurableRunStore(self.run_store, continuations)
         self.domain_store = PgEvolveDomainStore(self.pool)
         await self.domain_store.ensure_schema()
-        # Migration 071 (#37): `create_root` verifies the Workspace on the
-        # same connection (`SELECT ... FOR UPDATE`), and the new
-        # `canonical_projects` -> `canonical_workspaces` foreign key backs
-        # the same fence. A restart leg's Workspace must therefore exist
-        # durably before its Root is minted. Provision it through the
-        # shipped atomic create (identity + roster + Root in one
-        # transaction) the first time any leg sees the id; later legs' legs
-        # share the fixed `_WS` id and find it already there.
-        from maistro.workspaces.pg_store import PgWorkspaceStore
-
-        workspaces = PgWorkspaceStore(self.pool, project_store=self.project_store)
-        exists = await self.pool.fetchval(
-            "SELECT 1 FROM canonical_workspaces WHERE workspace_id = $1", self.workspace
-        )
-        if exists is None:
-            await workspaces.create(
-                creator_user_id=_ACTOR,
-                name="Evolve restart replay",
-                workspace_id=self.workspace,
-            )
         try:
             await self.project_store.root_for_workspace(self.workspace)
         except ProjectNotFound:
@@ -696,25 +676,17 @@ async def restart_spine_factory(request: pytest.FixtureRequest, tmp_path: Path):
 
 @pytest.fixture
 def compressed_leases(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Advance recovery's wall-clock read past the killed walker's Attempt TTL.
+    """Compress the execution-lease clock instead of sleeping out the TTL.
 
     The attempt lease check deliberately reads the real wall clock (a live
-    lease is live regardless of a simulated tick), while live walkers enforce
-    their monotonic lease deadline (#2678). Advancing only
-    ``attempt_executor.datetime`` past ``GRAPH_ATTEMPT_LEASE_TTL`` models a
-    restart after the 30-second TTL has elapsed without starving live walkers
-    or sleeping out the TTL.
+    lease is live regardless of a simulated tick), so the test compresses
+    ``GRAPH_ATTEMPT_LEASE_TTL`` to zero: the killed walker's Attempt lease is
+    born expired, which is exactly the state a real restart meets after the
+    30-second TTL has elapsed.
     """
     from maistro.graph.durable_runs import attempt_executor
 
-    class _PostTtlDatetime(datetime):
-        @classmethod
-        def now(cls, tz: Any = None) -> datetime:
-            return (
-                datetime.now(tz) + attempt_executor.GRAPH_ATTEMPT_LEASE_TTL + timedelta(seconds=1)
-            )
-
-    monkeypatch.setattr(attempt_executor, "datetime", _PostTtlDatetime)
+    monkeypatch.setattr(attempt_executor, "GRAPH_ATTEMPT_LEASE_TTL", timedelta(milliseconds=1))
 
 
 @pytest.fixture

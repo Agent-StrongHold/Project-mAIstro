@@ -159,17 +159,16 @@ def _scope_checked(
     binding_id: str,
     workspace_id: str,
     project_id: str,
-    node_id: str | None,
+    node_id: str,
     capability: str,
 ) -> Binding:
     required = {
         "binding_id": binding_id,
         "workspace_id": workspace_id,
         "project_id": project_id,
+        "node_id": node_id,
         "capability": capability,
     }
-    if node_id is not None:
-        required["node_id"] = node_id
     for field, value in required.items():
         if not value.strip():
             raise BindingScopeDenied(f"{field} is required to resolve a Binding")
@@ -200,20 +199,14 @@ async def _resolve(
     *,
     workspace_id: str,
     project_id: str,
-    node_id: str | None,
+    node_id: str,
     capability: str,
 ) -> Binding:
-    required = {
-        "binding_id": binding_id,
-        "workspace_id": workspace_id,
-        "project_id": project_id,
-        "capability": capability,
-    }
-    if node_id is not None:
-        required["node_id"] = node_id
-    for name, value in required.items():
-        if not value.strip():
-            raise BindingScopeDenied(f"{name} is required to resolve a Binding")
+    required = (binding_id, workspace_id, project_id, node_id, capability)
+    if any(not value.strip() for value in required):
+        names = ("binding_id", "workspace_id", "project_id", "node_id", "capability")
+        missing = names[next(i for i, value in enumerate(required) if not value.strip())]
+        raise BindingScopeDenied(f"{missing} is required to resolve a Binding")
     binding = await store.get(binding_id)
     if binding is None:
         raise BindingNotFound(f"Binding {binding_id!r} is not registered")
@@ -225,20 +218,6 @@ async def _resolve(
         workspace_id=workspace_id,
         project_id=project_id,
         node_id=node_id,
-        capability=capability,
-    )
-
-
-async def resolve_run_scoped_binding(
-    store: BindingStore, binding_id: str, *, workspace_id: str, project_id: str, capability: str
-) -> Binding:
-    """Resolve an unrestricted Binding without inventing a graph Node."""
-    return await _resolve(
-        store,
-        binding_id,
-        workspace_id=workspace_id,
-        project_id=project_id,
-        node_id=None,
         capability=capability,
     )
 
@@ -562,5 +541,4 @@ __all__ = [
     "RevocableBindingStore",
     "SqliteBindingStore",
     "register_boot_binding",
-    "resolve_run_scoped_binding",
 ]

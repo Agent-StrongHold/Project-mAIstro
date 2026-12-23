@@ -84,10 +84,10 @@ def run_validation_in_container(
             "command on the host instead is the failure this exists to prevent"
         )
     try:
-        from maistro.builders.container_sandbox import ContainerBuilderSandbox
+        from maistro_bootstrap.builders.container_sandbox import ContainerBuilderSandbox
     except ImportError as exc:  # pragma: no cover - exercised by the import test
         raise ContainmentUnavailable(
-            f"container isolation needs maistro-core's container sandbox: {exc}"
+            f"container isolation needs maistro-bootstrap's container sandbox: {exc}"
         ) from exc
 
     try:
@@ -156,7 +156,7 @@ class ContainedEvaluation:
 
             def factory() -> Any:
                 try:
-                    from maistro.builders.container_sandbox import (
+                    from maistro_bootstrap.builders.container_sandbox import (
                         ContainerBuilderSandbox,
                     )
                 except ImportError as exc:  # pragma: no cover - exercised by the import test

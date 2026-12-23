@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import pytest
-
-from maistro.memory.exposure import Actor, MemoryExposureMode
+from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.mutations import InMemorySkillMutationStore
 from maistro.types.memory import SkillMutation
 

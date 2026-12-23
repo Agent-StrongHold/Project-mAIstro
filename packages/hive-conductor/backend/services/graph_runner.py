@@ -31,7 +31,6 @@ StubLLMNotAllowedError = _legacy_dag_node.StubLLMNotAllowedError
 _NODE_SCRIPT = _legacy_dag_node._NODE_SCRIPT
 _build_dependency_graph = _legacy_dag_node._build_dependency_graph
 _build_llm_call = _legacy_dag_node._build_llm_call
-_RAW_LLM_BUILDER = _build_llm_call
 _classify_node_execution = _legacy_dag_node._classify_node_execution
 _invoke_subprocess_usage_hooks = _legacy_dag_node._invoke_subprocess_usage_hooks
 _parse_node_script_output = _legacy_dag_node._parse_node_script_output
@@ -75,17 +74,17 @@ async def execute_dag(dag_data: dict, **kwargs: Any) -> dict[str, Any]:
     ``completed`` instead of letting old wrappers stamp a failed Run as
     completed.
 
-    Without governed authority the production fallback refuses, preserving the
-    historical gateway-unset error. A substituted builder remains a test seam;
-    the original raw builder is never passed to the executor.
+    The raw ``_build_llm_call`` handed to the canonical executor is a
+    compatibility fallback only (#718): when the bridge Container and gateway
+    are configured, a node's model call crosses the governed Binding ->
+    Invocation egress and this builder is never used for it; the canonical
+    Invocation authority records the quota evidence. The injection stays so
+    tests that patch this module's attribute keep working. New Graph work
+    always requires the canonical Run and continuation owners (#1113).
     """
     result = await _canonical_execute_dag(
         dag_data,
-        llm_builder=(
-            _legacy_dag_node.refuse_ungoverned_llm
-            if _build_llm_call is _RAW_LLM_BUILDER
-            else _build_llm_call
-        ),
+        llm_builder=_build_llm_call,
         **kwargs,
     )
     if result.get("status") != "completed":
@@ -244,10 +243,9 @@ async def _pump_live_frames(
         getter: asyncio.Future[dict[str, Any]] = asyncio.ensure_future(channel.queue.get())
         done: set[asyncio.Future[Any]] = set()
         try:
-            completed, _ = await asyncio.wait(
+            done, _ = await asyncio.wait(
                 {exec_task, getter}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
             )
-            done.update(completed)
         finally:
             # `asyncio.wait` can be interrupted (cancellation) before it
             # assigns `done`; the preset empty set keeps this guard truthful.

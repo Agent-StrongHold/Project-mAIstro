@@ -26,11 +26,10 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from maistro.graph.durable_runs.protocol import DurableRunStore
-    from maistro.projects.source_bindings import ResolvedRepoLinks
     from maistro.runs.store import RunStore
 
 from maistro.builders.contracts import RunRequest, RunStatus, WorkerName
@@ -45,7 +44,6 @@ from maistro.builders.runtime import BuildersRuntime
 from maistro.builders.spec_coverage import check_spec_coverage
 from maistro.builders.spec_templates import SpecTemplateStore
 from maistro.builders.verifier import InvariantVerifier
-from maistro.projects.source_bindings import RepoLinkGapReason, RepoLinkUnresolved
 
 logger = logging.getLogger("maistro.builders.pipeline")
 _BUILDERS_LOGGER = BuildersLogger()
@@ -581,7 +579,6 @@ class BuilderPipeline:
         workspace_id: str | None = None,
         project_id: str | None = None,
         actor_principal_id: str | None = None,
-        repo_link_source: RepoLinkSource | None = None,
     ) -> None:
         self._dispatcher = dispatcher
         self._spec_store = spec_store
@@ -677,10 +674,6 @@ class BuilderPipeline:
                 "_builders_logger": self._builders_logger,
             }
         )
-        # Preserve M1 golden-baseline metadata & prompt parity on legacy
-        # BuilderPipeline runs unless the caller explicitly enables retros.
-        run.context.setdefault("_disable_retro_capture", True)
-        run.context.setdefault("inject_prior_attempts", False)
         self._builders_logger.log_builder_action(
             "pipeline",
             "execute_start",

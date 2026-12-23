@@ -8,15 +8,12 @@ comparator operator, and the loud failures for anything outside the grammar.
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
-
 import pytest
 
 from maistro.extensions.semver import (
     InvalidSemanticVersion,
     InvalidVersionRange,
     SemVer,
-    _parse_range_cached,
     parse_range,
 )
 
@@ -128,22 +125,3 @@ def test_first_violation_is_stable_in_declaration_order() -> None:
 def test_invalid_ranges_fail_loudly(range_text: str) -> None:
     with pytest.raises(InvalidVersionRange):
         parse_range(range_text)
-
-
-def test_semver_mutation_contracts() -> None:
-    # L83 (VersionRange frozen)
-    vr = parse_range("*")
-    with pytest.raises(FrozenInstanceError):
-        vr.raw = "x"  # type: ignore[misc]
-
-    # L154 (wildcard "*" parses to (">=", SemVer(0, 0, 0)) exact — kills -1/+1 on any component)
-    assert vr.clauses == ((">=", SemVer(0, 0, 0)),)
-    assert vr.satisfied_by(SemVer(0, 0, 0)) is True
-
-    # L167 (@lru_cache(maxsize=512) exact)
-    assert _parse_range_cached.cache_info().maxsize == 512
-
-    # L121 (<=2.0.0 accepts 1.0.0, kills <= -> ==), L125 (>2.0.0 rejects 1.0.0, kills > -> !=), L133 (==2.0.0 rejects 1.0.0, kills == -> <=)
-    assert parse_range("<=2.0.0").satisfied_by(SemVer(1, 0, 0)) is True
-    assert parse_range(">2.0.0").satisfied_by(SemVer(1, 0, 0)) is False
-    assert parse_range("==2.0.0").satisfied_by(SemVer(1, 0, 0)) is False

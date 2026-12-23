@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -37,7 +36,7 @@ from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.providers.registry import InMemoryProviderRegistry
 from maistro.providers.router import CostAwareRouter
 from maistro.providers.types import ModelMetadata
-from maistro.runs.model import AttemptStatus, GraphSnapshot, Run
+from maistro.runs.model import GraphSnapshot, Run
 from maistro.runs.store import InMemoryRunStore
 
 
@@ -1332,91 +1331,4 @@ def test_build_canvas_model_egress_materializes_secret_and_plain_keys(
         **base,  # type: ignore[arg-type]
     )
     assert plain._egress._endpoint.api_key == "sk"
-    assert plain._egress._endpoint.base_url == "http://gateway.test/v1"
     assert plain.run_store is components.run_store
-
-
-def test_canvas_egress_mutation_hardening_chain_validation_and_error_bounds(
-    canvas_egress: tuple[CanvasModelEgress, Any, dict[str, str], Any],
-) -> None:
-    egress, effects, context, components = canvas_egress
-
-    # Keyword-only enforcement on __init__ and complete.
-    with pytest.raises(TypeError):
-        CanvasModelEgress(
-            effects,
-            components.provider_registry,
-            components.llm_router,
-            GatewayEndpoint(base_url="http://x"),
-            components.run_store,
-        )  # type: ignore[misc]
-    with pytest.raises(TypeError):
-        asyncio.run(egress.complete(dict(context), _stub_request()))  # type: ignore[misc]
-
-    # Missing attempt when run & node_run exist still raises BindingResolutionError.
-    bad_attempt_ctx = dict(context, attempt_id="missing-attempt")
-    with pytest.raises(BindingResolutionError, match="requires existing canonical"):
-        asyncio.run(egress._load_execution(bad_attempt_ctx))
-
-    # _validate_execution: non-interned equal IDs pass; mismatches in BOTH lexicographic directions fail.
-    run_id_a = "".join(list("run-bbb"))
-    run_id_b = "".join(list("run-bbb"))
-    nr_id_a = "".join(list("nr-bbb"))
-    nr_id_b = "".join(list("nr-bbb"))
-    ws_id = "".join(list("ws-bbb"))
-    proj_id = "".join(list("proj-bbb"))
-    node_id = "".join(list("node-bbb"))
-
-    run_obj = SimpleNamespace(run_id=run_id_a, workspace_id=ws_id, project_id=proj_id)
-    nr_obj = SimpleNamespace(run_id=run_id_b, node_run_id=nr_id_a, node_id=node_id)
-    att_obj = SimpleNamespace(node_run_id=nr_id_b)
-    valid_ctx = {
-        "workspace_id": "".join(list("ws-bbb")),
-        "project_id": "".join(list("proj-bbb")),
-        "node_id": "".join(list("node-bbb")),
-    }
-    assert egress._validate_execution(valid_ctx, run_obj, nr_obj, att_obj) == "node-bbb"
-
-    # Mismatch node_run.run_id only (smaller AND larger than run.run_id).
-    for bad_run_id in ("run-aaa", "run-zzz"):
-        bad_nr = SimpleNamespace(run_id=bad_run_id, node_run_id=nr_id_a, node_id=node_id)
-        with pytest.raises(BindingResolutionError, match="canonical chain"):
-            egress._validate_execution(valid_ctx, run_obj, bad_nr, att_obj)
-
-    # Mismatch attempt.node_run_id only (smaller AND larger than node_run.node_run_id).
-    for bad_nr_id in ("nr-aaa", "nr-zzz"):
-        bad_att = SimpleNamespace(node_run_id=bad_nr_id)
-        with pytest.raises(BindingResolutionError, match="canonical chain"):
-            egress._validate_execution(valid_ctx, run_obj, nr_obj, bad_att)
-
-    # Lexicographically smaller workspace_id, project_id, and node_id must fail (kills != -> >).
-    with pytest.raises(BindingResolutionError, match="Workspace"):
-        egress._validate_execution(dict(valid_ctx, workspace_id="ws-aaa"), run_obj, nr_obj, att_obj)
-    with pytest.raises(BindingResolutionError, match="Project"):
-        egress._validate_execution(dict(valid_ctx, project_id="proj-aaa"), run_obj, nr_obj, att_obj)
-    with pytest.raises(BindingResolutionError, match="node"):
-        egress._validate_execution(dict(valid_ctx, node_id="node-aaa"), run_obj, nr_obj, att_obj)
-
-    # _fail_attempt on nonexistent attempt is a safe no-op (kills and -> or on current is not None).
-    asyncio.run(egress._fail_attempt("no-such-attempt", RuntimeError("ignored")))
-
-    # _fail_attempt truncates exception message at exactly 500 chars (kills [:499] and [:501]).
-    asyncio.run(
-        components.run_store.transition_attempt(context["attempt_id"], AttemptStatus.RUNNING)
-    )
-    long_msg = "x" * 499 + "Y" + "Z" + "w" * 50
-    asyncio.run(egress._fail_attempt(context["attempt_id"], RuntimeError(long_msg)))
-    failed_att = asyncio.run(components.run_store.get_attempt(context["attempt_id"]))
-    assert failed_att is not None
-    assert failed_att.error == f"RuntimeError: {'x' * 499}Y"
-
-    # Already-RUNNING attempt completes without illegally re-transitioning CREATED -> RUNNING.
-    running_att = asyncio.run(components.run_store.create_attempt(context["node_run_id"]))
-    asyncio.run(
-        components.run_store.transition_attempt(running_att.attempt_id, AttemptStatus.RUNNING)
-    )
-    running_ctx = dict(context, attempt_id=running_att.attempt_id)
-    result = asyncio.run(egress.complete(context=running_ctx, request=_stub_request()))
-    assert result.body["model"] == "claude-opus-4-6"
-    settled = asyncio.run(components.run_store.get_attempt(running_att.attempt_id))
-    assert settled is not None and settled.status is AttemptStatus.COMPLETED

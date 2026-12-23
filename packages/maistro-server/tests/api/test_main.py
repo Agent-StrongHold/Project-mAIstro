@@ -210,48 +210,47 @@ class TestLifespan:
         assert get_startup_phase(test_app) is StartupPhase.NOT_STARTED
 
     @pytest.mark.contract("behavioral")
-    async def test_lifespan_starts_and_stops_abandoned_attempt_recovery(self) -> None:
-        """The process that creates leased task Attempts also runs their sweep."""
-        from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL
+    async def test_shutdown_survives_a_missing_sandbox_extra(self) -> None:
+        """A deployment without maistro-core's `[llm]` extra still shuts down.
 
+        `cleanup_all_containers` lives behind the optional fastmcp stack, so
+        the shutdown path imports it lazily and treats an ImportError as
+        "no sandbox containers exist, nothing to tear down" (#1057). A `None`
+        entry in `sys.modules` makes the `from ... import` raise ImportError
+        deterministically — reproducing the lean interpreter's shape in this
+        full-extras environment — and the stop must still run to completion.
+        """
         test_app = MagicMock()
         test_app.state = MagicMock()
-        mock_runner = MagicMock(start=AsyncMock(), stop=AsyncMock())
+        mock_runner = _stopped_runner()
 
         with (
             patch("maistro.agents.conductor.run_task"),
             patch("maistro.memory.store.get_engine", return_value=None),
             patch("maistro.memory.store.reset_engine_cache"),
-            patch("maistro.tools.sandbox.server.cleanup_all_containers", AsyncMock()),
-            patch("maistro_server.main.logger", MagicMock(ainfo=AsyncMock(), awarning=AsyncMock())),
-            patch("maistro_server.main.TaskRunner", return_value=mock_runner) as task_runner,
-            patch("maistro_server.main.start_abandoned_attempt_recovery") as start_recovery,
+            patch.dict(sys.modules, {"maistro.tools.sandbox.server": None}),
             patch(
-                "maistro_server.main.stop_abandoned_attempt_recovery",
-                new_callable=AsyncMock,
-            ) as stop_recovery,
+                "maistro_server.main.logger",
+                MagicMock(ainfo=AsyncMock(), awarning=AsyncMock()),
+            ) as server_logger,
+            patch("maistro_server.main.TaskRunner", return_value=mock_runner),
             patch("asyncio.get_running_loop") as mock_loop,
         ):
             mock_loop.return_value = _FakeLoop()
             async with lifespan(test_app):
-                container = test_app.state.container
-                start_recovery.assert_called_once_with(container)
-                executor = task_runner.call_args.kwargs["attempts"]
-                assert executor._lease_ttl == DEFAULT_TASK_LEASE_TTL
+                assert main_module._runner is mock_runner
 
-        stop_recovery.assert_awaited_once()
+        mock_runner.stop.assert_awaited_once()
+        # The final stop log fired, so the blocked import was absorbed and
+        # shutdown ran past it rather than aborting at the sandbox step.
+        stopped = [
+            call
+            for call in server_logger.ainfo.await_args_list
+            if call.args and call.args[0] == "maistro_engine_stopped"
+        ]
+        assert stopped, "shutdown must complete despite the missing extra"
 
-    @pytest.mark.contract("behavioral")
-    async def test_lifespan_fails_startup_when_recovery_cadence_cannot_start(self) -> None:
-        """#2677's fail-fast: a startup that cannot start the sweep must stop.
-
-        This process writes leased task Attempts; a cadence that silently
-        failed to register would leave every lapsed lease orphaned in RUNNING
-        forever — the 2026-12-04 outage. The composition root asserts on the
-        cadence's own liveness report (``start`` returns False here) instead
-        of trusting it, and the outer wrapper must publish the death as
-        StartupPhase.FAILED rather than coming up COMPLETE.
-        """
+    async def test_runtime_failure_with_missing_runner_is_not_a_startup_failure(self) -> None:
         test_app = MagicMock()
         test_app.state = MagicMock()
         mock_runner = MagicMock(start=AsyncMock(), stop=AsyncMock())
@@ -403,6 +402,82 @@ class TestLifespan:
             ),
             patch("maistro_server.main.TaskRunner", return_value=_stopped_runner()),
             patch("asyncio.get_running_loop") as mock_loop,
+            pytest.raises(RuntimeError, match="runtime failed"),
+        ):
+            mock_loop.return_value = _FakeLoop()
+            async with lifespan(test_app):
+                assert get_startup_phase(test_app) is StartupPhase.COMPLETE
+                main_module._runner = None
+                raise RuntimeError("runtime failed")
+
+        mock_runner.stop.assert_not_awaited()
+        assert get_startup_phase(test_app) is StartupPhase.NOT_STARTED
+
+    async def test_lifespan_failure_is_sanitized_and_never_complete(self) -> None:
+        test_app = FastAPI()
+        test_app.include_router(health_router)
+        internal_failure = RuntimeError("bootstrap failed at /private/config/settings.yaml")
+
+        with (
+            patch("maistro_server.main.get_settings", return_value=Settings(require_auth=False)),
+            patch("maistro_server.main.configure_logging"),
+            patch("maistro_server.main._validate_startup", side_effect=internal_failure),
+            pytest.raises(RuntimeError, match="bootstrap failed"),
+        ):
+            async with lifespan(test_app):
+                pytest.fail("failed startup must not yield")
+
+        assert get_startup_phase(test_app) is StartupPhase.FAILED
+        response = TestClient(test_app).get("/health/startup")
+        assert response.status_code == 503
+        assert response.json() == {"status": "failed", "startup_complete": False}
+        assert "/private/config" not in response.text
+
+    @pytest.mark.parametrize(
+        ("pool", "expects_warning"),
+        [
+            pytest.param(None, True, id="no-database"),
+            pytest.param(object(), False, id="postgres-pool"),
+        ],
+    )
+    async def test_the_lifespan_says_which_run_store_is_live(
+        self, pool: object, expects_warning: bool
+    ) -> None:
+        """Both halves of the spine branch, and the log line is the point.
+
+        `None` is an ordinary answer rather than a degraded one, so it warns:
+        a Run admitted by `/tasks` is lost on restart, and an operator who
+        configured no database should be told that rather than left to assume
+        otherwise. With a pool there is nothing to warn about, and a warning
+        left behind would say the opposite of what is true.
+        """
+        test_app = MagicMock()
+        test_app.state = MagicMock()
+        server_logger = MagicMock(ainfo=AsyncMock(), awarning=AsyncMock(), aerror=AsyncMock())
+        # Shutdown owns the usage-log flush (#72, #1204): the lifespan awaits
+        # `flush_usage_log()` then `aclose()` on whatever container it built.
+        mock_container = MagicMock()
+        mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
+        mock_container.flush_usage_log = AsyncMock()
+        mock_container.aclose = AsyncMock()
+
+        with (
+            patch("maistro.agents.conductor.run_task"),
+            patch("maistro.memory.store.get_engine", return_value=None),
+            patch("maistro.memory.store.reset_engine_cache"),
+            patch("maistro.tools.sandbox.server.cleanup_all_containers", AsyncMock()),
+            patch("maistro_server.main.logger", server_logger),
+            patch("maistro_server.main._run_store_pool", AsyncMock(return_value=pool)),
+            # The spine now comes from the Container (#142), so this stands in
+            # for the Container rather than for `wire_execution_spine`. Still
+            # stubbed for the same reason: this test is about which log line
+            # the branch emits, not about wiring a real one.
+            patch(
+                "maistro_server.main._build_container",
+                AsyncMock(return_value=(mock_container, MagicMock())),
+            ),
+            patch("maistro_server.main.TaskRunner", return_value=_stopped_runner()),
+            patch("asyncio.get_running_loop") as mock_loop,
         ):
             mock_loop.return_value = _FakeLoop()
             async with lifespan(test_app):
@@ -456,12 +531,9 @@ class TestLifespan:
         logged = [
             call
             for call in server_logger.aerror.await_args_list
-            if call.args and call.args[0] == "lifespan_teardown_phase_failed"
+            if call.args and call.args[0] == "usage_log_flush_failed"
         ]
         assert len(logged) == 1
-        # The failure is attributed to the phase that raised it (#2249's
-        # bounded teardown phases share one best-effort contract).
-        assert logged[0].kwargs.get("phase") == "usage_log_flush"
         mock_container.aclose.assert_awaited_once()
 
     async def test_shutdown_treats_a_cleared_container_as_nothing_to_close(self) -> None:

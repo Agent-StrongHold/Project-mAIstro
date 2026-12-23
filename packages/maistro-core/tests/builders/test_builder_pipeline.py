@@ -17,16 +17,6 @@ from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
     InMemoryGraphContinuationStore,
 )
-from maistro.projects import (
-    CheckoutBinding,
-    Project,
-    ProjectRepoLinkSource,
-    ProviderInstanceBinding,
-    RepoResourceBinding,
-    TrackerBinding,
-    TrackerKind,
-    VcsKind,
-)
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.model import RunStatus as CanonicalRunStatus
 from maistro.runs.store import InMemoryRunStore

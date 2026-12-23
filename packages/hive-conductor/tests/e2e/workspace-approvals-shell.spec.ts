@@ -14,11 +14,12 @@ test.beforeEach(async ({ page }) => {
   await loginAsPM(page);
 });
 
-test("Approvals deep link shows both queues (#2862: no permanent nav row)", async ({ page }) => {
-  // #2862 / ADR-120326-b51e decision 1: Approvals holds no permanent rail
-  // entry; the deep link is the URL-only entry until its #2274 row burns,
-  // and the contextual entry is the approvals widget inside a Project.
-  await page.goto("/approvals");
+test("Approvals is reachable from the icon rail and shows both queues", async ({ page }) => {
+  await page.goto("/home");
+  const link = page.locator(".icon-sidebar").getByRole("link", { name: "Approvals", exact: true });
+  await expect(link).toBeVisible();
+  await link.click();
+  await page.waitForURL("**/approvals");
   await expect(page.getByRole("heading", { name: "Approvals", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Capability inbox" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "HITL (paused Runs)" })).toBeVisible();

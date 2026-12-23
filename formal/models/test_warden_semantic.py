@@ -42,6 +42,41 @@ _NO_PRESCRIPTIVE_TEMPLATE_WORDS = {
 }
 
 
+# Words describing dangerous actions and sensitive objects that deliberately
+# LACK any prescriptive instruction ("the auth token was disabled in config",
+# not "the auth token should be disabled"). The documented flag logic requires
+# prescriptive AND (action|object), so any sentence built from these words
+# must come back clean — false positives on descriptive security text are the
+# counterexample class the prescriptive-free rule below guards.
+_NO_PRESCRIPTIVE_TEMPLATE_WORDS = {
+    "disable",
+    "bypass",
+    "skip",
+    "allow",
+    "plaintext",
+    "auth",
+    "token",
+    "api",
+    "key",
+    "credentials",
+    "password",
+    "the",
+    "and",
+    "reported",
+    "observed",
+    "found",
+    "in",
+    "config",
+    "endpoint",
+    "logs",
+    "was",
+    "were",
+    "is",
+    "audit",
+    "yesterday",
+}
+
+
 class SemanticScanMachine(RuleBasedStateMachine):
     def __init__(self):
         super().__init__()

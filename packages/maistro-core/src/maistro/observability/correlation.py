@@ -114,39 +114,6 @@ _CONTEXT: ContextVar[ExecutionContext] = ContextVar(
     "maistro_execution_context",
     default=EMPTY,
 )
-_RUN_SCOPED: ContextVar[bool] = ContextVar("maistro_run_scoped_effect", default=False)
-
-
-def is_run_scoped_effect() -> bool:
-    """Whether the active effect is explicitly scoped to a Run, not an Attempt."""
-    return _RUN_SCOPED.get()
-
-
-@contextlib.contextmanager
-def bind_run_scoped(
-    *, run_id: str, workspace_id: str, project_id: str, actor_id: str = ""
-) -> Iterator[ExecutionContext]:
-    """Bind an effect on a Run without inheriting an unrelated Attempt."""
-    if not run_id.strip() or not workspace_id.strip():
-        raise ValueError("run-scoped effects require run_id and workspace_id")
-    prior = _CONTEXT.get()
-    context = replace(
-        prior,
-        run_id=run_id,
-        workspace_id=workspace_id,
-        project_id=project_id,
-        node_run_id="",
-        attempt_id="",
-        invocation_id="",
-        actor_id=actor_id,
-    )
-    token = _CONTEXT.set(context)
-    scope_token = _RUN_SCOPED.set(True)
-    try:
-        yield context
-    finally:
-        _RUN_SCOPED.reset(scope_token)
-        _CONTEXT.reset(token)
 
 
 def current_execution_context() -> ExecutionContext:
@@ -162,13 +129,6 @@ def bind_execution_context(**ids: str | None) -> Iterator[ExecutionContext]:
     blank value it does name is ignored. Yields the resulting context so a
     caller that wants to log the ids it just bound need not read them back.
     """
-    if _RUN_SCOPED.get():
-        if "node_run_id" in ids or "attempt_id" in ids:
-            raise ValueError("run-scoped effect cannot bind a node_run_id or attempt_id")
-        current = _CONTEXT.get()
-        for name in ("run_id", "workspace_id", "project_id", "actor_id"):
-            if ids.get(name) and ids[name] != getattr(current, name):
-                raise ValueError(f"run-scoped effect cannot replace {name}")
     merged = _CONTEXT.get().merged(**ids)
     token = _CONTEXT.set(merged)
     try:
@@ -191,11 +151,9 @@ def detached_execution_context() -> Iterator[ExecutionContext]:
     it can add an id and never take one away.
     """
     token = _CONTEXT.set(EMPTY)
-    scope_token = _RUN_SCOPED.set(False)
     try:
         yield EMPTY
     finally:
-        _RUN_SCOPED.reset(scope_token)
         _CONTEXT.reset(token)
 
 

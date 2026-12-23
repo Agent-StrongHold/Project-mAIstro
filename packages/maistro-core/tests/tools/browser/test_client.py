@@ -18,7 +18,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import maistro.tools.browser.client as client_mod
 from maistro.security.outbound import reset_outbound_policy
 from maistro.tools.browser.client import (
     BrowserClient,

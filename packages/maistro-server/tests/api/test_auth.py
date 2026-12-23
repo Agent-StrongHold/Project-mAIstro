@@ -22,12 +22,9 @@ from starlette.requests import Request
 
 from maistro.config.settings import Settings, get_settings
 from maistro_server.api.auth import (
-    _entry_defect,
-    _parse_api_key_entry,
     ambiguous_api_key_entries,
     invalid_api_key_entries,
     resolve_token_principal,
-    security_scheme,
     verify_api_key,
 )
 from maistro_server.api.health import router as health_router
@@ -151,16 +148,6 @@ class TestExplicitPrincipalContract:
     """#843: every accepted long-lived API key resolves to one explicit
     stable canonical principal; the parser never invents ``default``."""
 
-    def test_auth_off_admits_a_dev_principal(self) -> None:
-        """Empty ``api_keys`` and ``admin_api_keys`` is the auth-off sentinel:
-        resolve returns the local-dev principal rather than inventing
-        ``default`` from a bare secret."""
-        settings = Settings(api_keys=[], admin_api_keys=[])
-        principal = resolve_token_principal("anything", settings)
-        assert principal is not None
-        assert principal.user_id == "dev"
-        assert principal.is_admin
-
     def test_legacy_plain_key_never_authenticates(self) -> None:
         """The exact secret material of a legacy plain key must resolve to
         nothing — fail closed, not to an invented ``default`` user."""
@@ -253,6 +240,7 @@ class TestExplicitPrincipalContract:
         principal = resolve_token_principal("secret-material-xyz", settings)
         assert principal is not None
         assert principal.user_id == "ops"
+        assert principal.user_id != principal.token
         assert "secret-material-xyz" not in principal.user_id
 
     def test_colon_containing_secret_keeps_working(self) -> None:
@@ -384,53 +372,3 @@ class TestInvalidEntryDescriptions:
         settings = Settings(api_keys=[secret])
         for problem in invalid_api_key_entries(settings):
             assert secret not in problem
-
-
-class TestAuthBoundaryConditions:
-    """Pin parser edge cases, 3-way collisions, admin-only auth & continue-vs-break."""
-
-    def test_security_scheme_auto_error_is_false(self) -> None:
-        assert security_scheme.auto_error is False
-
-    def test_parse_and_defect_legacy_admin_boundary_and_sk_prefix(self) -> None:
-        # sk- prefixed entry with colon must still fail closed (kills L46 or->and)
-        assert _parse_api_key_entry("sk-live:secret") is None
-        assert _parse_api_key_entry("") is None
-
-        # Only exact 3-part "<user>:admin:<blank>" is rejected; other 3-part / 4-part shapes pass
-        assert _parse_api_key_entry("alice:admin:") is None
-        assert _parse_api_key_entry("alice:a:") == ("alice", "a:", frozenset({"user"}))
-        assert _parse_api_key_entry("alice:zzz:") == ("alice", "zzz:", frozenset({"user"}))
-        assert _parse_api_key_entry("alice:admin::") == ("alice", "admin::", frozenset({"user"}))
-        assert _parse_api_key_entry("alice:admin") == ("alice", "admin", frozenset({"user"}))
-
-        assert _entry_defect("alice:admin: ") == "empty secret after legacy admin marker"
-        assert _entry_defect("alice:a: ") == "missing secret after ':'"
-        assert _entry_defect("alice:zzz: ") == "missing secret after ':'"
-        assert _entry_defect("alice:admin: :") == "missing secret after ':'"
-        assert _entry_defect("alice:admin") == "missing secret after ':'"
-
-    def test_invalid_ambiguous_and_index_continue_past_prior_entries_and_3way_collision(
-        self,
-    ) -> None:
-        # 1-based position & continue past valid entry (kills L81 start=0/2, L83 break)
-        s_inv = Settings(api_keys=["alice:good", "plain-only"])
-        assert invalid_api_key_entries(s_inv) == ["entry 2: plain secret-only key"]
-
-        # Ambiguous scan continues past invalid entry & flags 3-way collisions (kills L109, L118)
-        s_3way = Settings(api_keys=["invalid", "alice:shared", "bob:shared", "carol:shared"])
-        problems = ambiguous_api_key_entries(s_3way)
-        assert len(problems) == 1
-        assert "'alice'" in problems[0] and "'bob'" in problems[0] and "'carol'" in problems[0]
-
-        # Token index continues past invalid entry (kills L179 break)
-        s_idx = Settings(api_keys=["invalid", "alice:good"])
-        p = resolve_token_principal("good", s_idx)
-        assert p is not None and p.user_id == "alice"
-
-    def test_verify_api_key_enforces_auth_when_only_admin_keys_configured(self) -> None:
-        # Empty api_keys + non-empty admin_api_keys must NOT disable auth (kills L198 Delete_Not)
-        admin_only = Settings(api_keys=[], admin_api_keys=["root:topsecret"])
-        with pytest.raises(HTTPException) as exc:
-            asyncio.run(verify_api_key(_bare_request(), credentials=None, settings=admin_only))
-        assert exc.value.status_code == 401

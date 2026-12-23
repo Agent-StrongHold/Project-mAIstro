@@ -102,10 +102,8 @@ async function startHarness(browser: Browser): Promise<void> {
     entry,
     `import React from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
 import { WorkspaceProvider, useWorkspaces } from ${JSON.stringify(`${SRC_ROOT}/frontend/src/context/WorkspaceContext.tsx`)};
 import { WorkspaceTabs } from ${JSON.stringify(`${SRC_ROOT}/frontend/src/components/WorkspaceTabs.tsx`)};
-import { ElevationProvider } from ${JSON.stringify(`${SRC_ROOT}/frontend/src/components/Elevation.tsx`)};
 
 // The refresh buttons drive the provider's refresh() directly, so the
 // stale-response ordering can be scripted from the test.
@@ -120,21 +118,10 @@ function RefreshControls() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  // ElevationProvider first, matching the shipped App composition: #336 made
-  // WorkspaceTabs resolve protected writes through useAuthorizedAction, which
-  // throws outside the provider. MemoryRouter for the same reason: the
-  // shipped app mounts WorkspaceTabs under main.tsx's BrowserRouter, and
-  // WorkspaceTabs reads useNavigate/useLocation to leave a Project deep link
-  // on an explicit Workspace switch (#2553) — outside any Router it throws
-  // during render and blanks the strip under test.
-  <ElevationProvider>
-    <MemoryRouter>
-      <WorkspaceProvider>
-        <WorkspaceTabs />
-        <RefreshControls />
-      </WorkspaceProvider>
-    </MemoryRouter>
-  </ElevationProvider>,
+  <WorkspaceProvider>
+    <WorkspaceTabs />
+    <RefreshControls />
+  </WorkspaceProvider>,
 );
 `,
     "utf8",
@@ -264,25 +251,16 @@ test("the pending workspace list renders a sized tab-strip skeleton", async () =
   }
   // Not the empty state, and no tab names the request has not delivered.
   await expect(page.locator(".workspace-empty")).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Alpha" })).toHaveCount(0);
+  await expect(page.locator(".workspace-tab", { hasText: "Alpha" })).toHaveCount(0);
 
   await mkdir(EVIDENCE_DIR, { recursive: true });
   await page.screenshot({ path: join(EVIDENCE_DIR, "tabs-loading.png"), fullPage: true });
 });
 
-async function ensureSwitcherOpen() {
-  const switcher = page.getByTestId("workspace-switcher-btn");
-  await expect(switcher).toBeVisible();
-  if ((await switcher.getAttribute("aria-expanded")) !== "true") {
-    await switcher.click();
-  }
-}
-
 test("releasing the list swaps the skeleton for the real tabs", async () => {
   releaseWorkspaces();
-  await ensureSwitcherOpen();
-  await expect(page.getByRole("tab", { name: "Alpha" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Beta" })).toBeVisible();
+  await expect(page.locator(".workspace-tab", { hasText: "Alpha" })).toBeVisible();
+  await expect(page.locator(".workspace-tab", { hasText: "Beta" })).toBeVisible();
   await expect(page.getByTestId("workspace-tabs-skeleton")).toHaveCount(0);
   await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
   await page.screenshot({ path: join(EVIDENCE_DIR, "tabs-resolved.png"), fullPage: true });
@@ -291,7 +269,6 @@ test("releasing the list swaps the skeleton for the real tabs", async () => {
 test("an empty list shows the genuine empty state, not a skeleton", async () => {
   scriptWorkspaces({ status: 200, payload: [] });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await ensureSwitcherOpen();
   await expect(page.locator(".workspace-empty")).toBeVisible();
   await expect(page.getByTestId("workspace-tabs-skeleton")).toHaveCount(0);
 });
@@ -308,8 +285,7 @@ test("a failed read terminates into an error state with retry, not the empty sta
   // Retry re-runs the same read and recovers into the tabs.
   scriptWorkspaces({ status: 200, payload: [workspace("ws-a", "Alpha")] });
   await alert.getByRole("button", { name: "Retry" }).click();
-  await ensureSwitcherOpen();
-  await expect(page.getByRole("tab", { name: "Alpha" })).toBeVisible();
+  await expect(page.locator(".workspace-tab", { hasText: "Alpha" })).toBeVisible();
   await expect(page.locator(".workspace-tab-error")).toHaveCount(0);
 });
 
@@ -326,7 +302,6 @@ test("a stale superseded refresh cannot replace the newer list", async () => {
   // refresh can complete first; the quick one carries the NEWER list.
   scriptWorkspaces({ status: 200, payload: [workspace("ws-a", "Alpha")] });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await ensureSwitcherOpen();
   await expect(page.getByRole("tab", { name: "Alpha" })).toBeVisible();
 
   scriptWorkspaces(
@@ -334,13 +309,8 @@ test("a stale superseded refresh cannot replace the newer list", async () => {
     { status: 200, payload: [workspace("ws-a", "Alpha"), workspace("ws-b", "Beta"), workspace("ws-c", "Gamma")] },
   );
   armWorkspacesHold();
-  // Close the switcher before clicking the external harness refresh buttons so
-  // the popover's mousedown dismissal cannot shift #refresh-held between
-  // mousedown and mouseup in the unstyled harness.
-  await page.keyboard.press("Escape");
   await page.locator("#refresh-held").click();
   await page.locator("#refresh-quick").click();
-  await ensureSwitcherOpen();
   await expect(page.getByRole("tab", { name: "Gamma" })).toBeVisible();
   // The held (older, sequenced-first) answer carries the two-tab list; if it
   // were applied after the newer answer, Gamma would disappear.
@@ -353,7 +323,6 @@ test("a stale superseded refresh cannot replace the newer list", async () => {
 test("the persona picker shows sized placeholders while its options load", async () => {
   scriptTemplates({ status: 200, payload: PERSONAS, hold: true });
   armTemplatesHold();
-  await ensureSwitcherOpen();
   await page.getByRole("button", { name: "New workspace" }).click();
 
   const skeleton = page.getByTestId("persona-skeleton");
@@ -385,7 +354,7 @@ test("the persona picker shows sized placeholders while its options load", async
 test("a failed persona read settles into the degraded picker, not a permanent skeleton", async () => {
   // Close the form the previous test left open, then reopen against a
   // scripted failing read.
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "New workspace" }).click();
   await expect(page.getByTestId("persona-skeleton")).toHaveCount(0);
   scriptTemplates({ status: 500, payload: [] });
   await page.getByRole("button", { name: "New workspace" }).click();
@@ -402,7 +371,6 @@ test("opening the form from the empty state shows the persona skeleton, not the 
   // answered (#1421).
   scriptWorkspaces({ status: 200, payload: [] });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await ensureSwitcherOpen();
   await expect(page.locator(".workspace-empty")).toBeVisible();
 
   scriptTemplates({ status: 200, payload: PERSONAS, hold: true });

@@ -60,9 +60,6 @@ from .protocol import DurableRunStore
 from .spine import mirror_lifecycle
 from .types import RECOVERY_CLAIM_UNTIL_KEY, DurableRunRecord
 
-if TYPE_CHECKING:
-    from maistro.runs.store_boundary import RunStoreBoundary
-
 NodeResolver = Callable[[str, Graph], BaseNode[Any, Any]]
 
 #: Ceiling on a node's declared retry budget (#548). See `_visit_budget`.
@@ -267,7 +264,6 @@ async def run_durable_graph(
     provenance: Mapping[str, Any] | None = None,
     blackboard_metadata: Mapping[str, Any] | None = None,
     run_store: RunStore | None = None,
-    run_boundary: RunStoreBoundary | None = None,
     max_steps: int = 256,
 ) -> DurableRunRecord:
     """Compatibility entry point delegating physical work to canonical Attempts.
@@ -290,7 +286,6 @@ async def run_durable_graph(
         provenance=provenance,
         blackboard_metadata=blackboard_metadata,
         run_store=run_store,
-        run_boundary=run_boundary,
         max_steps=max_steps,
     )
 
@@ -301,7 +296,6 @@ async def resume_durable_graph(
     store: DurableRunStore,
     node_resolver: NodeResolver,
     run_store: RunStore | None = None,
-    run_boundary: RunStoreBoundary | None = None,
     max_steps: int = 256,
     now: datetime | None = None,
 ) -> DurableRunRecord:
@@ -313,7 +307,6 @@ async def resume_durable_graph(
         store=store,
         node_resolver=node_resolver,
         run_store=run_store,
-        run_boundary=run_boundary,
         max_steps=max_steps,
         now=now,
     )
@@ -509,7 +502,7 @@ def _timer_resume_at(result: NodeResult) -> datetime | None:
     return result.resume_at
 
 
-def _paused_frontier_state(
+async def _checkpoint_paused_frontier(
     record: DurableRunRecord,
     paused: tuple[_FrontierItem, ...],
     next_ids: tuple[str, ...],
@@ -550,19 +543,6 @@ def _paused_frontier_state(
         RunStatus.PAUSED if human else RunStatus.WAITING,
     )
     resume_at = _earliest_resume(_timer_resume_at(item.result) for item in paused)
-    return state, run, resume_at
-
-
-async def _checkpoint_paused_frontier(
-    record: DurableRunRecord,
-    paused: tuple[_FrontierItem, ...],
-    next_ids: tuple[str, ...],
-    decisions: tuple[GraphEdgeDecision, ...],
-    *,
-    store: DurableRunStore,
-) -> DurableRunRecord:
-    """Persist paused siblings together with successors deferred until resume."""
-    state, run, resume_at = _paused_frontier_state(record, paused, next_ids, decisions)
     return await _checkpoint(
         record,
         store=store,

@@ -95,10 +95,10 @@ Every child research epic/leaf defines:
 | [905 — inference systems, open-model fleets, caching, batching, specialization](905-inference-systems-open-model-fleets-caching-batching-specialization.md) | M8-F | [#905](https://github.com/Agent-StrongHold/Project-mAIstro/issues/905) | WATCH (epic) |
 | [906 — information-flow, provenance, agent security](906-information-flow-provenance-agent-security.md) | M8-G | [#906](https://github.com/Agent-StrongHold/Project-mAIstro/issues/906) | WATCH (per candidate) |
 | [907 — autonomous SWE orchestration, multi-agent repo execution](907-autonomous-swe-orchestration-multi-agent-repo-execution.md) | M8-H | [#907](https://github.com/Agent-StrongHold/Project-mAIstro/issues/907) | WATCH (per direction) |
-| [908 — persistent Agent self-models, capability awareness](908-persistent-agent-self-models-and-learned-capability-awareness.md) | M8-I | [#908](https://github.com/Agent-StrongHold/Project-mAIstro/issues/908) | WATCH (per direction) |
-| [909 — human-agent interaction, generative UI, mixed initiative](909-human-agent-interaction-generative-ui-mixed-initiative.md) | M8-J | [#909](https://github.com/Agent-StrongHold/Project-mAIstro/issues/909) | WATCH (per direction) |
-| [910 — autonomous knowledge acquisition, evidence graphs](910-autonomous-knowledge-acquisition.md) | M8-K | [#910](https://github.com/Agent-StrongHold/Project-mAIstro/issues/910) | WATCH (per leaf) |
-| [911 — optimization, search, synthesis, learned improvement](911-optimization-search-synthesis-learned-improvement.md) | M8-L | [#911](https://github.com/Agent-StrongHold/Project-mAIstro/issues/911) | WATCH (per family) |
+| [908 — persistent Agent self-models, capability awareness](908-persistent-agent-self-models-and-learned-capability-awareness.md) | M8-I | [#908](https://github.com/Agent-StrongHold/Project-mAIstro/issues/908) | WATCH (epic) |
+| [909 — human-agent interaction, generative UI, mixed initiative](909-human-agent-interaction-generative-ui-mixed-initiative.md) | M8-J | [#909](https://github.com/Agent-StrongHold/Project-mAIstro/issues/909) | WATCH (epic) |
+| [910 — autonomous knowledge acquisition, evidence graphs](910-autonomous-knowledge-acquisition.md) | M8-K | [#910](https://github.com/Agent-StrongHold/Project-mAIstro/issues/910) | WATCH |
+| [911 — optimization, search, synthesis, learned improvement](911-optimization-search-synthesis-learned-improvement.md) | M8-L | [#911](https://github.com/Agent-StrongHold/Project-mAIstro/issues/911) | WATCH (epic) |
 | [912 — multi-agent organization, delegation topology](912-multi-agent-organization-delegation-topology.md) | M8-M | [#912](https://github.com/Agent-StrongHold/Project-mAIstro/issues/912) | WATCH (per direction) |
 | [914 — task-conditioned model routing](914-task-conditioned-model-routing.md) | M8-B1 | leaf [#914](https://github.com/Agent-StrongHold/Project-mAIstro/issues/914), epic #900 | INCUBATE |
 | [915 — cheap-model-first cascades](915-cheap-model-first-cascades.md) | M8-B2 | leaf [#915](https://github.com/Agent-StrongHold/Project-mAIstro/issues/915), epic #900 | WATCH |
@@ -118,16 +118,12 @@ Every child research epic/leaf defines:
 | [930 — self-consistency, semantic entropy, answer-variation signals](930-answer-variation-uncertainty-signals.md) | M8-E1 | leaf [#930](https://github.com/Agent-StrongHold/Project-mAIstro/issues/930), epic #904 | WATCH |
 | [934 — heterogeneous local + cloud fleet benchmark](934-heterogeneous-fleet-benchmark.md) | M8-F1 | leaf [#934](https://github.com/Agent-StrongHold/Project-mAIstro/issues/934), epic #905 | WATCH |
 | [935 — cross-Agent batching, prefix/KV reuse, semantic caching](935-cross-agent-batching-kv-reuse.md) | M8-F2 | leaf [#935](https://github.com/Agent-StrongHold/Project-mAIstro/issues/935), epic #905 | WATCH |
-| [2121 — opportunistic GPU-rental arbitrage, capability-aware fleet routing](2121-gpu-rental-arbitrage.md) | M8-F3 | leaf [#2121](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2121), epic #905 | WATCH (no-go this round) |
 | [897 — Lean/Leanstral + Rust/Aeneas correctness kernel](897-lean-leanstral-rust-aeneas-correctness-kernel.md) | M8-A | leaf [#897](https://github.com/Agent-StrongHold/Project-mAIstro/issues/897), epic #880 | WATCH |
-| [893 — stateful generated API workflows](893-stateful-api-workflows.md) | M8-A | leaf [#893](https://github.com/Agent-StrongHold/Project-mAIstro/issues/893), epic #880 | GRADUATE (this seam, this scope) |
 
-Two leaves hold a GRADUATE disposition (invocation effect/idempotency stateful testing
-#882 and stateful generated API workflows #893, each scoped to its seam); seven are INCUBATE
-(execution-lifecycle state machines #881, critical-zone mutation #894, fuzzing leaf #896,
-model-routing leaves #914 and #916, plan-search leaf #928, and graph-pattern reuse leaf
-#929) and the rest are WATCH. No leaf
-currently holds a REJECT disposition. Dispositions are owned by
+One leaf holds a GRADUATE disposition (invocation effect/idempotency stateful testing
+#882, scoped to its seam); seven are INCUBATE (execution-lifecycle state machines #881,
+critical-zone mutation #894, fuzzing leaf #896, model-routing leaves #914 and #916,
+plan-search leaf #928, and graph-pattern reuse leaf #929) and the rest are WATCH. Dispositions are owned by
 the individual notes —
 update the note first, then this table.
 
@@ -140,11 +136,10 @@ have produced research notes keep them in this folder ([#881](881-execution-life
 [#884](884-tla-plus-model-checking-execution-concurrency.md), [#885](885-differential-reference-model-testing.md),
 [#887](887-postgresql-concurrency-race-harness.md), [#888](888-replay-checkpoint-equivalence.md),
 [#889](889-metamorphic-testing.md), [#890](890-crosshair-symbolic-execution-pure-invariants.md),
-[#891](891-z3-smt-fire-decision.md), [#893](893-stateful-api-workflows.md),
-[#894](894-critical-zone-mutation-strategy.md), [#896](896-coverage-guided-fuzzing-parser-surfaces.md),
+[#891](891-z3-smt-fire-decision.md), [#894](894-critical-zone-mutation-strategy.md),
+[#896](896-coverage-guided-fuzzing-parser-surfaces.md),
 [#897](897-lean-leanstral-rust-aeneas-correctness-kernel.md), [#918](918-concurrency-model-checking-tla-apalache.md));
-#881, #882, #891, #893, #894, #896, #918, and #897 are registered in the index above. #893's suite ships
-in the server test job rather than in `formal/`.
+#881, #882, #891, #894, #896, #918, and #897 are registered in the index above.
 
 ## Milestone object note
 

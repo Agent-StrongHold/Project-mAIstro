@@ -308,10 +308,10 @@ into whatever `vm`-tier backend the selector evidences, and the Docker-gated
 escape suite was superseded by the canonical suites above. The rootless lane's
 earlier live runs and its seed-path regression record remain real evidence for
 the provisioning machinery the lane still uses:
-[current execution evidence](../testing/inventory-notes/README.md) (folded slug `l80-securityfs-lane-repair`),
-[seed-path regression record](../testing/inventory-notes/README.md) (folded slug `l80-seed-path-replacement`),
+[current execution evidence](../testing/inventory-notes/l80-securityfs-lane-repair.md),
+[seed-path regression record](../testing/inventory-notes/l80-seed-path-replacement.md),
 and the M2-B1 reconciliation round
-([cr1450-develop-sync-m2b1-reconciliation](../testing/inventory-notes/README.md), folded slug `cr1450-develop-sync-m2b1-reconciliation`).
+([cr1450-develop-sync-m2b1-reconciliation](../testing/inventory-notes/cr1450-develop-sync-m2b1-reconciliation.md)).
 Hosted CI execution of the lane remains unverified remotely.
 
 ## Verification

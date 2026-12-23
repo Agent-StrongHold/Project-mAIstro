@@ -22,6 +22,12 @@ from maistro.capabilities.authority import (
     verify_approval_authority,
     verify_approval_evidence,
 )
+from maistro.capabilities.authority import (
+    ApprovalAuthority,
+    approval_signing_secret,
+    sign_approval_authority,
+    verify_approval_authority,
+)
 from maistro.capabilities.binding import Binding, ResolvedBinding
 from maistro.capabilities.binding_store import BindingDisabled, PgBindingStore, SqliteBindingStore
 from maistro.capabilities.bootstrap import default_capability_registry
@@ -120,8 +126,6 @@ __all__ = [
     "PREFERRED_CODEX_PROVIDER",
     "ActionGate",
     "ApprovalAuthority",
-    "ApprovalEvidence",
-    "ApprovalPolicyViolation",
     "ApprovalStatus",
     "Assurance",
     "AsyncHttp",
@@ -181,10 +185,7 @@ __all__ = [
     "SubprocessHarnessRunner",
     "Unavailable",
     "UnsafeEffectRetry",
-    "approval_evidence_authority",
-    "approval_policy_violation",
     "approval_signing_secret",
-    "assurance_satisfies",
     "codex_app_server_microvm_factory",
     "codex_app_server_microvm_runner",
     "default_capability_registry",
@@ -193,11 +194,9 @@ __all__ = [
     "openclaw_microvm_runner",
     "opencode_microvm_factory",
     "opencode_microvm_runner",
-    "parse_assurance",
     "pi_microvm_factory",
     "pi_microvm_runner",
     "resolve_harness_runner",
     "sign_approval_authority",
     "verify_approval_authority",
-    "verify_approval_evidence",
 ]

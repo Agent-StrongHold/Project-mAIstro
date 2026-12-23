@@ -17,13 +17,10 @@ candidate as `quality^(quality_weight·priority_mult)·(1+speed bonus) /
 (1+normalized_cost)^cost_weight`, with scarcity from provider quota
 (`router.scarcity`) and paygo ordering. It is stateless across requests and
 consumes only operator catalog metadata (`ModelConfig.quality`, strengths,
-speed) plus live usage counters in this benchmark's neutral-preference baseline.
-That historical baseline has no outcome feedback loop; the prototype does not
-add one to production. At the #2964 closeout, the scorer also accepts a bounded
-preference multiplier and the Decision Engine logs propensities under Accepted
-[ADR-121626-ebe5](../adr/ADR-121626-ebe5-discriminative-decision-engine-and-preference-learning.md).
-Those later mechanisms do not turn this synthetic replay into observed evidence;
-see the [family reconciliation](900-adaptive-model-routing-escalation-economics.md#contract-closeout-and-cross-family-reconciliation-2964).
+speed) plus live usage counters. **No outcome label ever returns to the
+router**: adaptation today happens only when an operator edits catalog
+metadata. That absent feedback loop is exactly the gap this issue asks about;
+the prototype does not add one to production.
 
 ## Prototype
 
@@ -147,9 +144,8 @@ world's traffic would have one eligible arm in production — while the bench's
 context. Regret, frontier, and cost conclusions therefore describe an
 unattainable-in-production action space; replaying with the production
 eligibility filter applied is step zero of any incubation. All numbers
-are in-world; none transfer without replay on real logged outcomes joined to
-routing decisions. This artifact supplies no such corpus; the later Decision
-Engine's propensity records alone do not supply independently scored outcomes.
+are in-world; none transfer without replay on real logged outcomes, which do
+not exist today because outcomes are not logged against routing decisions.
 No online exploratory routing was run or proposed (per the issue's
 constraint).
 
@@ -167,9 +163,7 @@ learner from 300 labels on; the bandits' only wins are average spend and the
 first 100 labels. Its ~18 unsafe picks from greedy exploitation of wrong
 estimates are the honest price of that dominance — visible now that the
 accounting separates them from exploration. The concrete
-incubation path, in order: (0) apply the production eligibility filter before
-comparing policies, retaining the resulting eligible action sets; (1) log
-per-decision routing context, chosen model,
+incubation path, in order: (1) log per-decision routing context, chosen model,
 recorded propensity, and eventual task outcome behind the existing request
 path — the OPE machinery here is already written against exactly that schema;
 (2) replay offline with doubly-robust estimates plus conservative bounds,

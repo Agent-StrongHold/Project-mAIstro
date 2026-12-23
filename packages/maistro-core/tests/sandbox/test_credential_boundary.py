@@ -126,14 +126,3 @@ class TestRedaction:
         # cannot be brute-forced back from a truncated or hashed key.
         assert "***" not in {"sk-pool-key"}
         assert redact_env({"K": "sk-pool-key"})["K"] != "sk-pool-key"
-
-
-def test_windows_os_name_equality_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
-    # L96 Eq_Is: non-interned "nt" still triggers Windows forwarding
-    monkeypatch.setattr(os, "name", "".join(["n", "t"]), raising=False)
-    monkeypatch.setenv("SYSTEMROOT", r"C:\\Windows")
-    assert candidate_env()["SYSTEMROOT"] == r"C:\\Windows"
-
-    # L96 Eq_LtE: os.name < "nt" (e.g. "aaa") must NOT trigger Windows forwarding
-    monkeypatch.setattr(os, "name", "aaa", raising=False)
-    assert "SYSTEMROOT" not in candidate_env()

@@ -522,48 +522,45 @@ class TestThePanelReportsASaveItCouldNotMake:
     Narrow on purpose: the criterion is that the failure reaches the user, so
     what is asserted is that the swallow is gone and that something renders
     from the failure — not the wording or the styling.
-
-    #2274: KnowledgeBase.tsx ("Inner Temple") was retired; Profile.tsx is now
-    the canonical user profile panel, speaking through the shared typed client
-    (`lib/api.ts`, `lib/profile.ts`) rather than bare `fetch`.
     """
 
-    SOURCE = _BACKEND.parents[0] / "frontend" / "src" / "pages" / "Profile.tsx"
-    API_CLIENT = _BACKEND.parents[0] / "frontend" / "src" / "lib" / "api.ts"
-    PROFILE_CLIENT = _BACKEND.parents[0] / "frontend" / "src" / "lib" / "profile.ts"
+    SOURCE = _BACKEND.parents[0] / "frontend" / "src" / "pages" / "KnowledgeBase.tsx"
 
     @pytest.mark.ac("SPEC-083026-ef62/AC-6")
     def test_the_profile_save_no_longer_ends_in_an_empty_catch(self) -> None:
         source = self.SOURCE.read_text()
-        saves = source[source.index('apiPatch("/v1/profile"') :]
-        assert ".catch(() => {})" not in saves
-        assert "setSaveError" in saves
+        save = source[source.index("const savePrompt") : source.index("const addEntry")]
+        assert ".catch(() => {})" not in save
+        assert "setSaveError" in save
 
     @pytest.mark.ac("SPEC-083026-ef62/AC-6")
     def test_a_non_ok_response_is_treated_as_a_failure(self) -> None:
-        profile_src = self.SOURCE.read_text()
-        api_src = self.API_CLIENT.read_text()
-        assert 'apiPatch("/v1/profile"' in profile_src
-        assert "if (!r.ok)" in api_src
-        assert "throw new ApiError(" in api_src
+        source = self.SOURCE.read_text()
+        save = source[source.index("const savePrompt") : source.index("const addEntry")]
+        assert "res.ok" in save
 
     @pytest.mark.ac("SPEC-083026-ef62/AC-6")
     def test_the_panel_saves_one_field_rather_than_the_whole_document(self) -> None:
         """A `PUT` of the page's own snapshot deletes whatever changed since it
         loaded — a fact set in chat, or a second tab (Codex, #699)."""
         source = self.SOURCE.read_text()
-        assert 'apiPatch("/v1/profile", { field: LANDING_PREF_KEY, value: next })' in source
-        assert 'apiPatch("/v1/profile", { field: RESTORE_PREF_KEY, value: next })' in source
-        assert 'apiPut("/v1/profile"' not in source
+        save = source[source.index("const savePrompt") : source.index("const addEntry")]
+        assert '"PATCH"' in save
+        assert "preferences" not in save, "a whole-document body is the lost update"
 
     @pytest.mark.ac("SPEC-083026-ef62/AC-6")
     def test_a_failed_load_is_not_read_as_an_empty_profile(self) -> None:
-        """Asserted on the branch, not on a comment substring."""
+        """Asserted on the branch, not on the words `r.ok`.
+
+        The first version of this test looked for that substring, and the
+        comment above the check contains it — so deleting the check itself left
+        the test passing. Mutation-checking caught that; reading did not.
+        """
         source = self.SOURCE.read_text()
-        client = self.PROFILE_CLIENT.read_text()
-        assert 'apiGet<ProfilePayload>("/v1/profile")' in client
-        load_block = source[source.index("loadProfile()") : source.index("loadMemoryEntries()")]
-        assert "setLoadError(" in load_block
+        load = source[source.index("const load = useCallback") : source.index("const savePrompt")]
+        profile = load[load.index('fetch("/v1/profile"') :]
+        assert "if (!r.ok) throw" in profile
+        assert "setLoadError" in load
         assert "{loadError && (" in source
 
     @pytest.mark.ac("SPEC-083026-ef62/AC-6")

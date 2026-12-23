@@ -19,7 +19,6 @@ from __future__ import annotations
 import inspect
 import json
 from collections.abc import Iterator
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -29,9 +28,7 @@ from fastapi.testclient import TestClient
 from maistro.agents.types import ConductorOutput, LLMProviderError
 from maistro.container import create_container
 from maistro.runs.chat_execution import ATTEMPT_AGENT_KEY
-from maistro.runs.chat_refusal import ChatTurnRefused
-from maistro.runs.concurrency import RunConcurrencyExceeded
-from maistro.runs.model import TERMINAL_RUN_STATUSES, AttemptStatus, RunStatus
+from maistro.runs.model import TERMINAL_RUN_STATUSES, RunStatus
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.types.config import AgentConfig
 from maistro_server.api import chat_completions as chat_api

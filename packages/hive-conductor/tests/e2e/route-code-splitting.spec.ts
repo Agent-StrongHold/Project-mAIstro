@@ -38,12 +38,8 @@ test("a route's chunk is fetched only once its page is visited, not on cold load
   expect(scriptRequests.some((u) => /\/assets\/Home-[^/]+\.js$/.test(u))).toBe(true);
   // ... but a page nobody has navigated to yet did not ride along with it.
   expect(scriptRequests.some((u) => /\/assets\/Settings-[^/]+\.js$/.test(u))).toBe(false);
-  // #2274: retired legacy page chunks must not ship — modules are deleted.
+  // #2274: Dashboard chunk must not ship — the page module is deleted.
   expect(scriptRequests.some((u) => /\/assets\/Dashboard-[^/]+\.js$/.test(u))).toBe(false);
-  expect(scriptRequests.some((u) => /\/assets\/Missions-[^/]+\.js$/.test(u))).toBe(false);
-  expect(scriptRequests.some((u) => /\/assets\/WorkItems-[^/]+\.js$/.test(u))).toBe(false);
-  expect(scriptRequests.some((u) => /\/assets\/KnowledgeBase-[^/]+\.js$/.test(u))).toBe(false);
-  expect(scriptRequests.some((u) => /\/assets\/Docs-[^/]+\.js$/.test(u))).toBe(false);
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);

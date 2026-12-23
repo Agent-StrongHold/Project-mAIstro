@@ -28,12 +28,13 @@ from maistro.workspaces.campaigns import (
 )
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
-from maistro_server.api.principal import Principal
+from maistro_server.api.principal import AuthenticatedPrincipal
 
 
-def _principal(user_id: str) -> Principal:
-    return Principal(
+def _principal(user_id: str) -> AuthenticatedPrincipal:
+    return AuthenticatedPrincipal(
         user_id=user_id,
+        token=f"token-{user_id}",
         roles=frozenset({"user"}),
     )
 

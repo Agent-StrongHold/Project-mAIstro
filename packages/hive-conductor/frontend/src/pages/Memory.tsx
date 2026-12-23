@@ -126,6 +126,7 @@ export default function Memory() {
         <PageHeader
           title="Memory"
           subtitle={`${entries.length} entries — how the AI remembers things across conversations`}
+          helpHref="/docs#memory"
           actions={<button className="btn btn-accent" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => setCreating(true)}>+ new</button>}
         />
 
@@ -191,7 +192,7 @@ export default function Memory() {
             <div style={{ display: "flex", gap: 4 }}>
               {!editing && <button className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => startEdit(sel)}>edit</button>}
               <button className="btn" style={{ fontSize: 12, padding: "2px 8px", borderColor: "var(--danger)", color: "var(--danger)" }} onClick={() => setDeleteTarget(sel)}>delete</button>
-              <button type="button" className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => { setSel(null); setEditing(false); }}>close</button>
+              <span className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => { setSel(null); setEditing(false); }}>close</span>
             </div>
           </div>
 

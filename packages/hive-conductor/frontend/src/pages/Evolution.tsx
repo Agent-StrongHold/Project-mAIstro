@@ -1,7 +1,41 @@
 import { useCallback, useEffect, useState } from "react";
 import { useUser } from "../App";
 import { PageHeader } from "../components/shared";
-import { fetchEvolutionSnapshot, seedEvolutionPopulation, triggerEvolutionCycle, type EvoStatus, type Genome, type LeaderEntry } from "../lib/evolution";
+
+type Genome = {
+  id: string;
+  name: string;
+  fitness_score: number | null;
+  generation: number;
+  eval_scores: Record<string, number>;
+  topology: { nodes: { id: string; role: string; model: string; strategy: string; system_prompt: string }[] };
+  harness_params: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  parent_a_id: string | null;
+  parent_b_id: string | null;
+};
+
+type EvoStatus = {
+  running: boolean;
+  execution_available: boolean;
+  availability: "executable" | "degraded" | "unavailable";
+  availability_reason: string | null;
+  domain_state_only: boolean;
+  cycle_count: number;
+  population_size: number;
+  last_error: string | null;
+  last_run_id: string | null;
+  last_run_status: string | null;
+  tournament: { total_battles: number; total_genomes_rated: number; benchmarks_tracked: number };
+};
+
+type LeaderEntry = {
+  genome_id: string;
+  avg_elo: number;
+  total_battles: number;
+  win_rate: number;
+};
 
 export default function Evolution() {
   const user = useUser();
@@ -87,8 +121,7 @@ export default function Evolution() {
           />
           <button
             onClick={triggerCycle}
-            disabled={loading || !canRunEvolution || (status !== null && !status.execution_available)}
-            title={canRunEvolution ? "Run evolution cycle" : "Admin role required for evolution controls"}
+            disabled={loading || (status !== null && !status.execution_available)}
             className="btn"
             style={{ background: "var(--accent)", color: "var(--paper)" }}
           >

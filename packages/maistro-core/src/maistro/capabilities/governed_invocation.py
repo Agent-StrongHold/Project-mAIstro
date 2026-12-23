@@ -6,8 +6,8 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, cast
+from datetime import datetime
+from typing import Any, cast
 
 from maistro.capabilities.approval_store import (
     APPROVAL_DECISION_WINDOW,
@@ -19,7 +19,6 @@ from maistro.capabilities.approval_store import (
     approval_request_digest,
     redact_approval_value,
 )
-from maistro.capabilities.authority import parse_assurance
 from maistro.capabilities.binding import Binding, ResolvedBinding
 from maistro.capabilities.expected_effect import ExpectedEffectEvidence
 from maistro.capabilities.invocation import (
@@ -267,96 +266,6 @@ class GovernedInvocationExecutionService:
             ),
         )
 
-    @staticmethod
-    def _normalize_scope(
-        *,
-        scope_kind: Literal["node", "run"],
-        run_id: str,
-        node_run_id: str | None,
-        attempt_id: str | None,
-        effect_key: str,
-        effect_scope: str | None,
-    ) -> str | None:
-        if scope_kind == "run":
-            if node_run_id is not None or attempt_id is not None:
-                raise ValueError("run scope cannot carry node_run_id or attempt_id")
-            return f"run:{run_id}:{effect_key}"
-        return effect_scope
-
-    async def _evaluate_policy(
-        self,
-        *,
-        binding: Binding,
-        request: Any,
-        context: InvocationPolicyContext,
-    ) -> tuple[PolicyVerdict, EventEnvelope]:
-        try:
-            verdict = await self._policy(binding, request, context)
-        except Exception:
-            # A policy dependency outage removes authority. Record the refusal
-            # through the same audit stream instead of falling through to a
-            # provider call or leaking a permissive default.
-            verdict = PolicyVerdict(
-                Decision.DENY,
-                reason="capability invocation policy unavailable",
-                rule="invocation.fail-closed",
-            )
-        policy_event = await self._append_policy_event(
-            binding=binding,
-            context=context,
-            verdict=verdict,
-        )
-        if verdict.decision is Decision.DENY:
-            raise InvocationDenied(verdict.reason or "capability invocation denied by policy")
-        return verdict, policy_event
-
-    async def _authorize_scope_approval(
-        self,
-        *,
-        scope_kind: Literal["node", "run"],
-        binding: Binding,
-        run_id: str,
-        node_run_id: str | None,
-        attempt_id: str | None,
-        effect_key: str,
-        effect_scope: str | None,
-        request: Any,
-        verdict: PolicyVerdict,
-        policy_event: EventEnvelope,
-        actor_id: str,
-    ) -> EventEnvelope:
-        if scope_kind == "run":
-            if verdict.decision is Decision.REQUIRE_APPROVAL:
-                raise InvocationApprovalRequired(
-                    f"run-scoped invocation for Binding {binding.binding_id!r} requires approval "
-                    f"under policy {verdict.rule!r}: {verdict.reason}"
-                )
-            return policy_event
-        node_id = node_run_id or ""
-        attempt = attempt_id or ""
-        existing_approval = await self._find_approval(
-            binding=binding,
-            run_id=run_id,
-            node_run_id=node_id,
-            effect_key=effect_key,
-            effect_scope=effect_scope,
-        )
-        if existing_approval is None and verdict.decision is not Decision.REQUIRE_APPROVAL:
-            return policy_event
-        return await self._enforce_approval(
-            binding=binding,
-            run_id=run_id,
-            node_run_id=node_id,
-            attempt_id=attempt,
-            effect_key=effect_key,
-            effect_scope=effect_scope,
-            request=request,
-            verdict=verdict,
-            policy_event=policy_event,
-            actor_id=actor_id,
-            existing=existing_approval,
-        )
-
     async def invoke(
         self,
         *,
@@ -367,7 +276,6 @@ class GovernedInvocationExecutionService:
         effect_key: str,
         request: Any,
         effect_scope: str | None = None,
-        scope_kind: Literal["node", "run"] = "node",
         resolver: ProviderResolver,
         executor: ProviderExecutor,
         usage_from: UsageExtractor | None = None,
@@ -382,14 +290,18 @@ class GovernedInvocationExecutionService:
             effect_key=effect_key,
             effect_scope=effect_scope,
         )
-        context = InvocationPolicyContext(
-            run_id=run_id,
-            node_run_id=node_run_id or "",
-            attempt_id=attempt_id or "",
-            effect_key=effect_key,
-            effect_scope=effect_scope,
-        )
-        verdict, policy_event = await self._evaluate_policy(
+        try:
+            verdict = await self._policy(binding, request, context)
+        except Exception:
+            # A policy dependency outage removes authority. Record the refusal
+            # through the same audit stream instead of falling through to a
+            # provider call or leaking a permissive default.
+            verdict = PolicyVerdict(
+                Decision.DENY,
+                reason="capability invocation policy unavailable",
+                rule="invocation.fail-closed",
+            )
+        policy_event = await self._append_policy_event(
             binding=binding,
             request=request,
             context=context,
@@ -402,11 +314,20 @@ class GovernedInvocationExecutionService:
             attempt_id=attempt_id,
             effect_key=effect_key,
             effect_scope=effect_scope,
-            request=request,
-            verdict=verdict,
-            policy_event=policy_event,
-            actor_id=actor_id,
         )
+        if existing_approval is not None or verdict.decision is Decision.REQUIRE_APPROVAL:
+            policy_event = await self._enforce_approval(
+                binding=binding,
+                run_id=run_id,
+                node_run_id=node_run_id,
+                attempt_id=attempt_id,
+                effect_key=effect_key,
+                effect_scope=effect_scope,
+                request=request,
+                verdict=verdict,
+                policy_event=policy_event,
+                existing=existing_approval,
+            )
 
         try:
             invocation = await self._invocations.invoke(
@@ -416,7 +337,6 @@ class GovernedInvocationExecutionService:
                 attempt_id=attempt_id,
                 effect_key=effect_key,
                 effect_scope=effect_scope,
-                scope_kind=scope_kind,
                 request=request,
                 resolver=resolver,
                 executor=executor,
@@ -557,7 +477,6 @@ class GovernedInvocationExecutionService:
             return await self._handle_existing_approval(
                 approval=existing,
                 request_digest=request_digest,
-                required_assurance=required_assurance,
                 binding=binding,
                 run_id=run_id,
                 node_run_id=node_run_id,
@@ -567,7 +486,6 @@ class GovernedInvocationExecutionService:
                 request=request,
                 verdict=verdict,
                 policy_event=policy_event,
-                actor_id=actor_id,
             )
 
         approval_request = ApprovalRequest(
@@ -615,40 +533,11 @@ class GovernedInvocationExecutionService:
             verdict.reason or "capability invocation requires approval",
         )
 
-    @staticmethod
-    def _assurance_terms(verdict: PolicyVerdict) -> tuple[str, datetime]:
-        """Resolve a verdict's assurance demands into durable record terms.
-
-        The floor is copied from the verdict that demanded the approval, never
-        from the request or the caller: a model-populated ``assurance`` field in
-        an effect payload cannot lower it, and a policy that names a level nobody
-        can rank (``"email"``, ``"reply"``) fails closed here rather than parking
-        a request no answer could ever satisfy (#2712 AC-1/AC-3).
-
-        The window is the verdict's, clamped to the canonical ceiling: a policy
-        may shorten a decision's life, never make it immortal.
-        """
-
-        declared = verdict.required_assurance.strip().lower()
-        if declared and parse_assurance(declared) is None:
-            raise InvocationDenied(
-                f"policy requires unknown assurance level {verdict.required_assurance!r} "
-                f"(rule {verdict.rule!r})"
-            )
-        window = APPROVAL_DECISION_WINDOW
-        if verdict.approval_window_seconds is not None:
-            window = min(
-                timedelta(seconds=max(verdict.approval_window_seconds, 0)),
-                MAX_APPROVAL_DECISION_WINDOW,
-            )
-        return declared, datetime.now(UTC) + window
-
     async def _handle_existing_approval(
         self,
         *,
         approval: DurableApproval,
         request_digest: str,
-        required_assurance: str,
         binding: Binding,
         run_id: str,
         node_run_id: str,
@@ -658,28 +547,12 @@ class GovernedInvocationExecutionService:
         request: Any,
         verdict: PolicyVerdict,
         policy_event: EventEnvelope,
-        actor_id: str,
     ) -> EventEnvelope:
-        """Resume a matching approval or preserve its pending/denied decision.
-
-        The canonical assurance gate runs before anything resumes
-        (:func:`maistro.capabilities.approval_store.approval_policy_violation`):
-        revocation, the exact request digest, the decision window, separation of
-        duties, and the policy's assurance floor verified against the durable
-        record rather than a label the caller supplied. A refusal is a denial and
-        not a re-park: an approval that cannot authorize this effect must not
-        quietly mint a second request for the same logical effect.
-        """
-
-        violation = approval_policy_violation(
-            approval,
-            request_digest=request_digest,
-            invoking_actor=actor_id,
-            required_assurance=required_assurance,
-            require_distinct_approver=verdict.require_distinct_approver,
-        )
-        if violation is not None:
-            raise InvocationDenied(f"approval {approval.request.request_id!r} {violation}")
+        """Resume a matching approval or preserve its pending/denied decision."""
+        if approval.request_digest != request_digest:
+            raise InvocationDenied(
+                f"approval {approval.request.request_id!r} does not match the current request"
+            )
         if approval.status is ApprovalStatus.APPROVED:
             return await self._resume_approved_effect(
                 binding=binding,

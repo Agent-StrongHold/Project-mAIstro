@@ -40,26 +40,6 @@ def validate_permission_preset(value: str) -> str:
     return value
 
 
-def validate_task_policy_denials(entries: list[str]) -> list[str]:
-    """Reject a task-acceptance denial entry that names no (user, agent) pair.
-
-    ``TASK_POLICY_DENIED_PAIRS`` is a security control, so an entry that cannot
-    be parsed must fail the boot rather than be dropped: a denial list that
-    silently ignored ``artificer`` would read as enforced while admitting every
-    submission. The syntax lives with the policy that reads it (#2315).
-    """
-    from maistro.security.task_policy import DENIED_PAIR_ENTRY_DOC, parse_denied_pair
-
-    for position, entry in enumerate(entries, start=1):
-        if parse_denied_pair(str(entry)) is None:
-            msg = (
-                f"TASK_POLICY_DENIED_PAIRS entry {position} is not a "
-                f"{DENIED_PAIR_ENTRY_DOC.split(', e.g.', 1)[0]} pair"
-            )
-            raise ValueError(msg)
-    return entries
-
-
 def _has_http_origin_authority(parsed: SplitResult) -> bool:
     """Require a plain HTTP authority, without userinfo or URL components."""
     port = parsed.port  # May raise for malformed/out-of-range ports.
@@ -419,10 +399,6 @@ class Settings(BaseSettings):
         validate_circuit_max_domains
     )
 
-    _check_task_policy_denials = field_validator("task_policy_denied_pairs")(
-        validate_task_policy_denials
-    )
-
     default_model: str = "anthropic/claude-sonnet-4-20250514"
 
     max_tokens_per_task: int = Field(default=100_000, description="Max LLM tokens per task")
@@ -645,17 +621,6 @@ class MaistroYamlConfig(BaseModel):
     # -- see `maistro.types.config.ModelBindingConfig` for the shape and the
     # fail-closed default (empty authorizes nothing).
     model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
-    evaluator_binding: str = ""
-    # Where the provider catalog (tiers, fallback chains, cost rates, declared
-    # quota allocations) is loaded from (#2614). Empty keeps the shipped
-    # fail-closed default: an empty InMemoryProviderRegistry and a router
-    # with nothing to select. Threaded onto `AgentConfig.provider_config_path`
-    # by whoever builds that config from this loaded YAML.
-    provider_config_path: str = ""
-    # Per-pool gateway credentials (#2614): credential reference id -> key,
-    # threaded onto `AgentConfig.provider_gateway_keys` (see the loader's
-    # MAISTRO_PROVIDER_GATEWAY_KEYS override for the env form).
-    provider_gateway_keys: dict[str, str] = Field(default_factory=dict)
     database_url: str = ""
     redis_url: str = ""
     agents_dir: str = ""

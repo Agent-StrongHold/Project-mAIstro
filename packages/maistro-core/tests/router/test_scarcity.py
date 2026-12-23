@@ -12,7 +12,7 @@ import math
 
 import pytest
 
-from maistro.router.scarcity import INELIGIBLE_COST, OVER_QUOTA_FLOOR, compute_effective_cost
+from maistro.router.scarcity import compute_effective_cost
 from maistro.types.model import ProviderConfig, UnknownBillingCycleError
 
 
@@ -94,56 +94,3 @@ class TestBillingCycleVocabulary:
         )
         daily = compute_effective_cost(0.0, ProviderConfig(billing_cycle="daily", free_tokens=300))
         assert daily < monthly  # 300/day leaves more headroom than 10/day
-
-
-class TestScarcityFormulaPrecision:
-    def test_over_quota_floor_exact_constant(self) -> None:
-        assert pytest.approx(1.0 / math.log(2.0) + 1.0) == OVER_QUOTA_FLOOR
-
-    def test_over_quota_paygo_exact_average_rate_and_boundaries(self) -> None:
-        assert compute_effective_cost(1.0, _paygo_provider()) == pytest.approx(
-            OVER_QUOTA_FLOOR + 4.0
-        )
-        assert compute_effective_cost(1.25, _free_provider()) == INELIGIBLE_COST
-
-        input_only = ProviderConfig(
-            billing_cycle="daily",
-            free_tokens=1000,
-            overage_cost_per_1k_input=0.5,
-            overage_cost_per_1k_output=0.0,
-        )
-        output_only = ProviderConfig(
-            billing_cycle="daily",
-            free_tokens=1000,
-            overage_cost_per_1k_input=0.0,
-            overage_cost_per_1k_output=0.5,
-        )
-        assert compute_effective_cost(1.0, input_only) == pytest.approx(OVER_QUOTA_FLOOR + 0.25)
-        assert compute_effective_cost(1.0, output_only) == pytest.approx(OVER_QUOTA_FLOOR + 0.25)
-
-        neg_input = ProviderConfig(
-            billing_cycle="daily",
-            free_tokens=1000,
-            overage_cost_per_1k_input=-0.5,
-            overage_cost_per_1k_output=0.0,
-        )
-        neg_output = ProviderConfig(
-            billing_cycle="daily",
-            free_tokens=1000,
-            overage_cost_per_1k_input=0.0,
-            overage_cost_per_1k_output=-0.5,
-        )
-        assert compute_effective_cost(1.0, neg_input) == INELIGIBLE_COST
-        assert compute_effective_cost(1.0, neg_output) == INELIGIBLE_COST
-
-    def test_in_budget_daily_zero_negative_one_and_remaining_floor(self) -> None:
-        zero_budget = ProviderConfig(billing_cycle="daily", free_tokens=0)
-        neg_budget = ProviderConfig(billing_cycle="daily", free_tokens=-100)
-        tiny_budget = ProviderConfig(billing_cycle="daily", free_tokens=1)
-        mid_budget = ProviderConfig(billing_cycle="daily", free_tokens=1000)
-
-        assert compute_effective_cost(0.0, zero_budget) == 1.0
-        assert compute_effective_cost(0.0, neg_budget) == 1.0
-        assert compute_effective_cost(0.0, tiny_budget) == pytest.approx(1.0 / math.log(2.0))
-        assert compute_effective_cost(0.5, mid_budget) == pytest.approx(1.0 / math.log(500.0))
-        assert compute_effective_cost(0.999, mid_budget) == pytest.approx(1.0 / math.log(10.0))

@@ -75,14 +75,6 @@ async def test_benign_forwarded_history_reaches_model(
     messages.extend(
         [{"role": "assistant", "content": "hello there"}, {"role": "tool", "content": "42"}]
     )
-    if not has_user:
-        # Scanned clean, but a turn with no caller `user` message is not
-        # admitted (routes.chat._require_real_user_turn): 422, no model call.
-        with pytest.raises(HTTPException) as refused:
-            await _call(messages, surface)
-        assert refused.value.status_code == 422
-        assert model.requests == []
-        return
     result = await _call(messages, surface)
     if surface == "stream":
         _ = [chunk async for chunk in result.body_iterator]

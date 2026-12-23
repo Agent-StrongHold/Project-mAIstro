@@ -10,7 +10,6 @@ endpoints through the M0 conversational-only route boundary.
 from __future__ import annotations
 
 import asyncio
-import json
 import pathlib
 import sys
 from typing import Any
@@ -271,14 +270,9 @@ def test_complete_calls_conversational_llm_without_tools(authed_client: Any, mon
     )
     assert r.status_code == 200
     caller_req = captured[1]
-    # The server prompt stays authoritative: a caller's `system` text is
-    # demoted to delimited lower-trust `user` context, never a replacement.
-    assert [message["role"] for message in caller_req.messages] == ["system", "user", "user"]
-    assert "conversational-only" in caller_req.messages[0]["content"]
-    assert caller_req.messages[1]["content"] == (
-        "<app_supplied_context>\ncaller context\n</app_supplied_context>"
-    )
-    assert caller_req.messages[2]["content"] == "hello"
+    assert [message["role"] for message in caller_req.messages] == ["system", "user"]
+    assert caller_req.messages[0]["content"] == "caller context"
+    assert caller_req.messages[1]["content"] == "hello"
     assert caller_req.tools is None
 
 
@@ -310,7 +304,7 @@ def test_stream_emits_single_done_event_from_conversational_llm(
     assert '"type": "delta"' not in body and '"type":"delta"' not in body
 
 
-def test_stream_demotes_caller_provided_system_message(authed_client: Any, monkeypatch) -> None:
+def test_stream_preserves_caller_provided_system_message(authed_client: Any, monkeypatch) -> None:
     captured: list[Any] = []
 
     class FakeLLM:
@@ -335,15 +329,11 @@ def test_stream_demotes_caller_provided_system_message(authed_client: Any, monke
         "".join(r.iter_text())
 
     req = captured[0]
-    assert [message["role"] for message in req.messages] == ["system", "user", "user"]
-    assert "conversational-only" in req.messages[0]["content"]
-    assert "caller context" in req.messages[1]["content"]
-    assert req.messages[2]["content"] == "hello"
+    assert [message["role"] for message in req.messages] == ["system", "user"]
+    assert req.messages[0]["content"] == "caller context"
 
 
-def test_stream_reports_llm_exception_as_a_typed_failed_terminal_frame(
-    authed_client: Any, monkeypatch
-) -> None:
+def test_stream_swallows_llm_exception_as_done_event(authed_client: Any, monkeypatch) -> None:
     class FailingLLM:
         async def complete(self, req):
             raise RuntimeError("boom")
@@ -357,12 +347,4 @@ def test_stream_reports_llm_exception_as_a_typed_failed_terminal_frame(
     ) as r:
         assert r.status_code == 200
         body = "".join(r.iter_text())
-    # #3144: the failure is a typed terminal status — the provider detail
-    # stays in the Run's classification, and nothing rides in as an answer.
-    (frame,) = [
-        json.loads(line[len("data: ") :]) for line in body.splitlines() if line.startswith("data: ")
-    ]
-    assert frame["type"] == "done"
-    assert frame["status"] == "failed"
-    assert frame["error"] == "internal_error"
-    assert not frame.get("content")
+    assert "Error: RuntimeError" in body

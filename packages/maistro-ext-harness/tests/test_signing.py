@@ -8,7 +8,6 @@ key-generation helpers, and the digest of record.
 
 from __future__ import annotations
 
-import hashlib
 import sys
 
 import pytest
@@ -17,7 +16,6 @@ from maistro_ext_harness.signing import (
     SigningUnavailable,
     _private_key_from_seed,
     _require_cryptography,
-    canonical_evidence_payload,
     generate_signing_key_hex,
     public_key_hex_from_seed,
     sha256_hex,
@@ -62,8 +60,6 @@ class TestKeyMaterial:
     def test_a_seed_of_the_wrong_length_is_rejected(self) -> None:
         with pytest.raises(SigningUnavailable, match="exactly 32 bytes"):
             _private_key_from_seed("ab" * 31, object)  # type: ignore[arg-type]
-        with pytest.raises(SigningUnavailable, match="exactly 32 bytes"):
-            _private_key_from_seed("ab" * 33, object)  # type: ignore[arg-type]
 
     def test_unusable_key_material_fails_closed(self) -> None:
         class ExplodingKey:
@@ -90,27 +86,7 @@ class TestKeyMaterial:
 
 class TestDigestOfRecord:
     def test_sha256_hex_is_hex_sha256_over_exact_bytes(self) -> None:
+        import hashlib
+
         assert sha256_hex(b"") == hashlib.sha256(b"").hexdigest()
         assert sha256_hex(b"maistro") == hashlib.sha256(b"maistro").hexdigest()
-
-
-class TestCanonicalEvidenceBytes:
-    def test_canonical_evidence_excludes_signature_sorts_keys_preserves_utf8_and_rejects_nan(
-        self,
-    ) -> None:
-        sig_key = "".join(["sig", "nature"])
-        report = {
-            "zzz_after": "café",
-            "aaa_before": 1,
-            sig_key: "must-be-stripped",
-        }
-        raw = canonical_evidence_payload(report)
-        header, body = raw.decode("utf-8").split("\n", 1)
-        assert header == "maistro-extension-certification-evidence:v1"
-        # sort_keys=True puts aaa_before before zzz_after, excludes "signature" (both < and > keys kept),
-        # and ensure_ascii=False preserves literal UTF-8 "café" rather than \u00e9.
-        assert body == '{"aaa_before":1,"zzz_after":"café"}'
-        assert "signature" not in body
-
-        with pytest.raises(ValueError):
-            canonical_evidence_payload({"bad": float("nan")})

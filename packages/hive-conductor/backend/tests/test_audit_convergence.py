@@ -19,9 +19,6 @@ its entry is deleted.
 
 from __future__ import annotations
 
-import asyncio
-import logging
-import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,10 +28,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-import services.audit_bridge as audit_bridge
 import services.chat_completion as chat_completion
-from routes.audit import log_audit
-from services.audit_bridge import _pending_audit_tasks, bind_audit_event_loop
 from services.workspace_authority import canonical_store_for_tests, create_workspace
 
 from maistro.container import Container, create_container
@@ -254,6 +248,7 @@ async def test_core_detail_cannot_bypass_admin_scope_via_legacy_replica(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import stores
+    from routes.audit import log_audit
 
     await _login(client, _USER[1], _USER[2])
     marker = f"private-detail-{uuid4().hex}"
@@ -286,6 +281,7 @@ async def test_sync_audit_bridge_is_visible_in_memory_pages_and_export(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The sync route writer must maintain the same indexes as async log()."""
+    import asyncio
 
     from routes.audit import log_audit
 
@@ -547,83 +543,3 @@ def test_pm_audit_contract_against_each_production_authority(
         namespace["TestAuditTrail"]().test_audit_log_has_entries(
             pm, login.cookies.get("hive_session")
         )
-
-
-class _AsyncOnlyAuditLog:
-    """Async-only AuditLog shaped like PgAuditLog (neither SQLite nor InMemory)."""
-
-    def __init__(self) -> None:
-        self.entries: list[AuditEntry] = []
-
-    async def log(self, entry: AuditEntry) -> None:
-        await asyncio.sleep(0)
-        self.entries.append(entry)
-
-
-async def test_write_core_audit_sync_from_running_loop_does_not_deadlock(
-    booted: Container,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Sync ``log_audit`` called on the ASGI loop thread schedules instead of deadlocking."""
-    audit_log = _AsyncOnlyAuditLog()
-    monkeypatch.setattr(booted, "audit_log", audit_log)
-    bind_audit_event_loop(asyncio.get_running_loop())
-
-    try:
-        with caplog.at_level(logging.ERROR, logger="services.audit_bridge"):
-            started = time.monotonic()
-            log_audit("async_loop_sync_call", "alice", detail={"ok": True})
-            elapsed = time.monotonic() - started
-            if _pending_audit_tasks:
-                await asyncio.gather(*list(_pending_audit_tasks))
-    finally:
-        bind_audit_event_loop(None)
-
-    assert elapsed < 1.0, f"write_core_audit_sync blocked the event loop for {elapsed:.2f}s"
-    assert not [r for r in caplog.records if "core audit write failed" in r.getMessage()]
-    assert [e.boundary for e in audit_log.entries] == ["async_loop_sync_call"]
-
-
-async def test_write_core_audit_sync_from_worker_thread_blocks_until_persisted(
-    booted: Container,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Sync ``log_audit`` from a worker thread still completes before returning."""
-    audit_log = _AsyncOnlyAuditLog()
-    monkeypatch.setattr(booted, "audit_log", audit_log)
-    bind_audit_event_loop(asyncio.get_running_loop())
-
-    try:
-        await asyncio.to_thread(log_audit, "worker_thread_sync_call", "bob")
-    finally:
-        bind_audit_event_loop(None)
-
-    assert [e.boundary for e in audit_log.entries] == ["worker_thread_sync_call"]
-
-
-@pytest.mark.asyncio
-async def test_write_core_audit_sync_from_running_event_loop_does_not_deadlock(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Calling sync audit bridge from an async route on PgAuditLog must not self-deadlock."""
-    recorded: list[AuditEntry] = []
-
-    class _AsyncOnlyPgAuditStub:
-        async def log(self, entry: AuditEntry) -> None:
-            recorded.append(entry)
-
-    def _forbid_cross_thread_deadlock(*_args: Any, **_kwargs: Any) -> Any:
-        pytest.fail("run_coroutine_threadsafe on the currently running loop deadlocks the loop")
-
-    loop = asyncio.get_running_loop()
-    monkeypatch.setattr(audit_bridge, "_main_loop", loop)
-    monkeypatch.setattr(audit_bridge, "core_audit_log", lambda: _AsyncOnlyPgAuditStub())
-    monkeypatch.setattr(audit_bridge, "_engine_container", lambda: None)
-    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", _forbid_cross_thread_deadlock)
-
-    entry = AuditEntry(boundary="workshop_auto_actions_update", user_id="u-1", detail="{}")
-    audit_bridge.write_core_audit_sync(entry)
-    await asyncio.sleep(0)
-
-    assert recorded == [entry]

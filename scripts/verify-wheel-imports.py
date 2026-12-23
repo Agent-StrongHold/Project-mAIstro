@@ -71,11 +71,6 @@ CORE_PUBLIC_SURFACE = [
     # surface. Published library surface for downstream products; no process
     # entry point in this repository imports it until the recorded cutover.
     "maistro.backlog",
-    # Tenant branding and promotion policy for outward-facing surfaces (#2716):
-    # the mode matrix and the restricted-surface projection the Conductor's HITL
-    # door and Attention render through. Pure-library surface on pydantic +
-    # stdlib, so the bare (no-extras) tier imports it.
-    "maistro.branding",
     "maistro.builders",
     "maistro.capabilities",
     "maistro.classifier",
@@ -108,10 +103,6 @@ CORE_PUBLIC_SURFACE = [
     #   pure-library surface — `cryptography` is a declared dependency and
     #   aiosqlite is TYPE_CHECKING-only — and the bare tier asserts that.
     "maistro.extensions",
-    # Fleet communication layer (SPEC-286, #2627): owner relay, bounded
-    # attention, decision relay, agent-to-agent handoffs, daily digest.
-    # Stdlib-only, so the bare tier asserts it imports without any extra.
-    "maistro.fleet_comms",
     "maistro.graph",
     # External interaction gateway (#2719, M3-A6): the scoped non-member access
     # surface. Pydantic + stdlib only, so a bare install imports it and the
@@ -174,36 +165,9 @@ CORE_PUBLIC_SURFACE = [
     # over the M2 sandbox substrate (digests, snapshots, forks, warm pool).
     # Pure-library surface, no extras required.
     "maistro.eval_workspace",
-    # maistro-factory machine contracts (#2625): the productized build-system
-    # predicates (certification, dependency gates, completion measurement,
-    # provider-binding provisioning, ledger reconciliation). Pure-library
-    # surface — stdlib-only imports, so the bare tier asserts the import.
-    "maistro.factory",
-    # Referral paid-membership qualification (#2718, M7-B6): the deterministic
-    # evaluator folding authoritative billing events into a one-full-month
-    # qualification decision with audit evidence. Pure-library surface,
-    # stdlib-only imports, so the bare tier asserts the import. The evaluator
-    # owns no store and no execution lifecycle; its runtime consumers are the
-    # attribution (#2717) and settlement (#2723) lanes.
-    "maistro.referral",
     "maistro.governance",
     "maistro.integrations",
-    # Schema-driven external interaction surfaces (#2720, epic #2703 A7): the
-    # versioned surface contract an isolated external host imports. Pure-library
-    # surface — it reaches canonical HITL truth only through the governed-route
-    # table in maistro.extensions, which the bare tier already asserts, so no
-    # extra is required to import it. It owns no store, scheduler or authority.
-    "maistro.interactions",
     "maistro.interop",
-    # The in-repo cosmic-ray operator provider (PR #1994, #330). Importable
-    # from a bare install: cosmic-ray and parso sit behind a guarded import,
-    # so the module resolves and its provider names raise an error that says
-    # what is missing, rather than failing at import (the maistro.archive
-    # rule). It ships because the stevedore entry point that registers the
-    # provider is part of the published metadata; listing it here asserts the
-    # import contract instead of tolerating silence (SURFACE_EXEMPT is for
-    # modules a bare install should refuse, which this one is not).
-    "maistro.mutation_operator_provider",
     "maistro.observability",
     "maistro.personas",
     "maistro.policy",
@@ -310,7 +274,7 @@ PACKAGES = [
     Package("maistro-evolve", "maistro_evolve", widest_extra="ifeval"),
     Package("maistro-registry", "maistro_registry"),
     Package("maistro-rsi", "maistro_rsi"),
-    Package("maistro-bootstrap", "maistro_bootstrap"),
+    Package("maistro-bootstrap", "maistro_bootstrap", widest_extra="builders"),
     # The extension host harness (#974, #975). The whole point of the package
     # is third-party CI installability, so its wheel importing clean with zero
     # declared dependencies IS the acceptance surface — stdlib-only is not a

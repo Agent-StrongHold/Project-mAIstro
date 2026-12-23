@@ -88,17 +88,6 @@ class ProjectScopeStore(Protocol):
 
         ...
 
-    async def rename_project(
-        self,
-        project_id: str,
-        *,
-        name: str,
-        principal_id: str | None = None,
-    ) -> Project:
-        """Rename a non-root Project in place, preserving its scope identity."""
-
-        ...
-
     async def update_defaults(
         self,
         project_id: str,

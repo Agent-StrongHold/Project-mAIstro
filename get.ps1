@@ -79,8 +79,6 @@
   setup instructions and re-run manually; do not weaken the policy.
 
 .EXAMPLE
-  Get-ExecutionPolicy -List
-  # If execution is disallowed, stop and obtain administrator-approved setup instructions.
   Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/Agent-StrongHold/Project-mAIstro/main/get.ps1 -OutFile .\get.ps1
   Get-Content .\get.ps1
   # Review the downloaded script and run it only if you trust its contents.

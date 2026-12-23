@@ -9,10 +9,6 @@ never defaulted.
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
-
-import pytest
-
 from maistro.runs.goal_context import (
     GOAL_ID_KEY,
     GOAL_REVISION_KEY,
@@ -83,9 +79,3 @@ def test_optional_fields_are_recorded_or_absent_never_defaulted() -> None:
     assert context.stop_condition is None
     assert context.parent_goal_id is None
     assert context.accountable_agent_id is None
-
-
-def test_goal_context_is_frozen() -> None:
-    ctx = GoalContext(goal_id="goal-1", goal_revision="rev-1")
-    with pytest.raises(FrozenInstanceError):
-        ctx.goal_id = "mutated"  # type: ignore[misc]

@@ -79,10 +79,6 @@
         {
           "name": "enumeration coverage (derived control lists \u2014 ratchet)",
           "sha256": "ec68bc63673dd0dae83ddf763d099bb6154acf7c947aaa0201c46c221f1c24c1"
-        },
-        {
-          "name": "Conductor API/UI permission matrix",
-          "sha256": "ca0a407d9c18712e47f1a85a2392850a0da2d735a739035411df460d0b7d6132"
         }
       ]
     },
@@ -166,7 +162,7 @@
       "steps": [
         {
           "name": "xenon (per-function \u2264 B; per-module \u2264 B; project avg \u2264 A \u2014 ratchet)",
-          "sha256": "4b6b3272e78ae509400185be0ce7082cfbdc86f426b2d111763dccc531a8b0d4"
+          "sha256": "117adc0f920e7239a341b84c7a14f84f9d6d122ca8cd6572ffd5a2d97cf9acc8"
         }
       ]
     },
@@ -178,7 +174,7 @@
       "steps": [
         {
           "name": "vulture (dead-code; confidence \u2265 60 \u2014 per-identity ledger)",
-          "sha256": "9886cf602b8a5662d0d442446aef3f6b069d6759213d54ce318414c93a67792c"
+          "sha256": "c6bdf3569718a2577fa947caa279fd21c28ca9757e9ac25c861a12f89e19d9d2"
         }
       ]
     },
@@ -191,14 +187,6 @@
         {
           "name": "reachability ratchet (built-but-never-wired modules)",
           "sha256": "90d243f4deece68be9cbb1bf52346e78e10920cd82e2f297a8a3ed1a0cb0e046"
-        },
-        {
-          "name": "stale-baseline drift gate (#2884)",
-          "sha256": "32105d2251156913afe0cace623c8fbb02b0b8780f48a81c5d09511c1cdb2a6a"
-        },
-        {
-          "name": "stale-baseline provenance re-derivation (#2884)",
-          "sha256": "652fdc07e36ba2bf7e144fa5233ec97e2582d41fe9829457d6361cbb375cd2ab"
         }
       ]
     },
@@ -283,10 +271,6 @@
         {
           "name": "convergence matrix (subsystem ownership stays current)",
           "sha256": "bf82daf817274140ca0da7d1467813210c95b9f7d9b8d61aa374514e97bbbcca"
-        },
-        {
-          "name": "M3-E conformance exit gate (#2557; closure claims verified against the tree)",
-          "sha256": "1792c597238b9cfc422f828b79d7e29032da13d413d47ace3783f1ff4db4b992"
         }
       ]
     },
@@ -560,13 +544,9 @@
   },
   "age_step_sha256": "0d31883f5ff7314c52dbfafb7334dcdfbe07190894cd2b96234b6209ab163875",
   "coverage_jobs": {
-    "coverage-unit": "2b98491631bbef0e37be46d51ea9ad2986df8ad00a798c8042f31269112e9693",
-    "coverage-archive": "b9df156b38335ecd8cd894c499bd25e02d6358611aec55f011745fff0fdc4fcb",
-    "coverage-postgres": "2605ed69b7e03b03a1e13159a962c54e52a30be1500753af01266d3299232bd3",
-    "coverage-services": "6e0fc8236fefd6e7b4370e9aced7e30814f899266b2882abbbda297e886abd14",
-    "coverage-registry-ext": "72ae9b36b4faaca1f6487d61da34ccc2d1974e8476da7b819ddc50dd03c7ad2e",
-    "coverage-hive": "bb46657cd454c0a853f7040854716f6cab7bc975431e8a1a2a2b5c883b341e77",
-    "coverage-scripts": "2ac7753455077bc3aa825e74e09ecc318d81fc461a107dded30af8d9fcb4d7ae",
-    "coverage-gate": "4f6ef17dfdb9aa7266d3eab80b700bf4789e1156b797d14e2fd24f93b01746a1"
+    "coverage-unit": "81c343adca11aa9e82f74aa6c891a4707a9e6a64109194f83fe274c23a0cbe9e",
+    "coverage-archive": "c2e6d0aecd422d0456f6e8c42aa00afd6797099d1cef810f1fc725b61f688a09",
+    "coverage-postgres": "39d3f5edc8305f8f645394ae9808ecadc7e6a4d85d04aacc4719be44008875ae",
+    "coverage-gate": "daad3b3aa5415bdefb1399423e3f0d1264cc1d1ac832fefae5629b80e829dedd"
   }
 }

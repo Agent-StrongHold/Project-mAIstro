@@ -20,18 +20,12 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from maistro.security.composition import build_canonical_security_dependencies
 
-from .config import (
-    TURING_SERVICE_NAME,
-    build_registry,
-    cognition_enabled,
-    cors_origins,
-)
-from .dormancy import require_cognition_enabled
+from .config import TURING_SERVICE_NAME, build_registry, cors_origins
 from .execution import reset_execution_plane
 from .middleware.auth import TuringAuthMiddleware
 from .routes import admin, auth, chat, feed, health, state
@@ -66,10 +60,6 @@ def create_app(*, inbound_security: TuringInboundSecurity | None = None) -> Fast
         "turing service identity configured: %s (scopes bounded by the "
         "TURING_INTERNAL_SCOPES route allowlist)",
         TURING_SERVICE_NAME,
-    )
-    logger.info(
-        "turing cognitive surface: %s (#54 dormancy gate enforced at the route seam)",
-        "active" if cognition_enabled() else "dormant",
     )
 
     app.add_middleware(

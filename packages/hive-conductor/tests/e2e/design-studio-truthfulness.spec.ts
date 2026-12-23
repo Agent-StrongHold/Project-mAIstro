@@ -329,11 +329,13 @@ test("/cli/canvas is a compatibility redirect to the canonical Design Studio rou
   await expect(page.getByRole("heading", { name: "Design Studio", exact: true })).toBeVisible();
 });
 
-// #95: the canonical Design Studio route is a deep link (#2862: it holds no
-// permanent nav row — ADR-120326-b51e decision 1; the contextual entry is
-// the design module's widget).
-test("the canonical Design Studio route deep-links directly", async () => {
-  await page.goto("/design-studio", { waitUntil: "domcontentloaded" });
+// #95: primary navigation uses the canonical Design Studio route, so the
+// product is a first-class destination rather than a path only insiders type.
+test("primary navigation deep-links the canonical Design Studio route", async () => {
+  await page.goto("/home", { waitUntil: "domcontentloaded" });
+  const navLink = page.locator(".icon-sidebar").getByRole("link", { name: "Design Studio" });
+  await expect(navLink).toBeVisible();
+  await navLink.click();
   await expect(page).toHaveURL(/\/design-studio$/);
   await expect(page.getByRole("heading", { name: "Design Studio", exact: true })).toBeVisible();
 });

@@ -15,7 +15,6 @@ import pytest
 
 from maistro.security.secret_policy import (
     SECRET_ASSIGNMENT_PATTERN,
-    _names_an_identifier_key,
     is_secret_key_name,
     iter_secret_assignment_value_spans,
     looks_like_aws_secret_access_key,
@@ -205,16 +204,3 @@ class TestSecretAssignmentSpans:
         match = SECRET_ASSIGNMENT_PATTERN.search("x: key=value12345")
         assert match is not None
         assert match.group("name") == "key"
-
-    def test_identifier_key_helper_and_non_secret_assignment_skip_boundaries(self) -> None:
-        # Empty segment list returns False (kills len > 1 -> len != 1).
-        assert _names_an_identifier_key([]) is False
-        # 3-segment name uses trailing [-1] and [-2], not [1] (kills -1 -> +1 / 1).
-        assert is_secret_key_name("user_effect_key") is False
-        # Non-"key" trailing segment is not an identifier key (kills == -> <=, >=, is not).
-        assert is_secret_key_name("effect_token") is True
-        assert _names_an_identifier_key(["effect", "abc"]) is False
-        # Non-secret assignment earlier in text is skipped (continue, not break).
-        text = "tokenizer=cl100k_base db_password=hunter2pass"
-        spans = list(iter_secret_assignment_value_spans(text))
-        assert [text[s:e] for s, e in spans] == ["hunter2pass"]

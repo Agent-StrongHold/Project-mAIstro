@@ -31,9 +31,6 @@ def evolution_status() -> dict:
             "availability": "unavailable",
             "availability_reason": "evolution service not started",
             "domain_state_only": True,
-            "cadence_authorized": False,
-            "cadence_authority_reason": "evolution service not started",
-            "cadence_principal": None,
             "cycle_count": 0,
             "population_size": 0,
             "last_error": None,
@@ -206,69 +203,3 @@ async def trigger_cycle(request: Request) -> dict:
             status_code=500,
             detail=f"{type(exc).__name__}: evolution failed; see server logs",
         ) from exc
-
-
-@router.post("/pack-promotions/{request_id}/approve")
-async def approve_pack_promotion(request_id: str, request: Request) -> dict:
-    """Record the human approval for one pending preferred promotion (#2829)."""
-    return await _record_pack_promotion_decision(request_id, request, approved=True)
-
-
-@router.post("/pack-promotions/{request_id}/reject")
-async def reject_pack_promotion(request_id: str, request: Request) -> dict:
-    """Record the human rejection for one pending preferred promotion (#2829)."""
-    return await _record_pack_promotion_decision(request_id, request, approved=False)
-
-
-async def _record_pack_promotion_decision(
-    request_id: str, request: Request, *, approved: bool
-) -> dict:
-    from services.evolution import (
-        EvolutionServiceNotStarted,
-        EvolutionUnavailableError,
-        get_evolution_service,
-    )
-
-    approver = _actor_principal_id(request)
-    if not approver:
-        # A preferred promotion's approval must name its human; an anonymous
-        # click is refused rather than recorded as an unattributable decision.
-        raise HTTPException(
-            status_code=403, detail="pack promotion approval requires an authenticated actor"
-        )
-    try:
-        svc = get_evolution_service()
-        decided = await svc.record_pack_approval_decision(
-            request_id=request_id,
-            approved=approved,
-            approver=approver,
-        )
-        return {
-            "request_id": decided.request_id,
-            "status": decided.status,
-            "approver": decided.approver,
-            "decided_at": decided.decided_at,
-        }
-    except EvolutionServiceNotStarted as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "evolution_unavailable",
-                "availability": "unavailable",
-                "message": str(exc),
-            },
-        ) from None
-    except EvolutionUnavailableError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "evolution_unavailable",
-                "availability": exc.availability,
-                "message": str(exc),
-            },
-        ) from None
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from None
-    except ValueError as exc:
-        # An already-decided request: the recorded decision is final.
-        raise HTTPException(status_code=409, detail=str(exc)) from None

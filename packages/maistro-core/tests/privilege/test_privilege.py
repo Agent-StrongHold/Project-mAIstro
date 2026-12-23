@@ -8,25 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
-
-import maistro.privilege as priv_mod
-from maistro.privilege import (
-    ElevationDeniedError,
-    ElevationGrant,
-    ElevationRequest,
-    GrantKeyMismatchError,
-    InsufficientUsersError,
-    PrivilegeGuard,
-    UserInfo,
-    UsersStore,
-    UsersTamperError,
-    _Policy,
-    _sign,
-)
 
 _TRUSTED_SIGNING_KEY = "host-owned-users-integrity-key"
 
@@ -83,7 +67,7 @@ class TestUsersToml:
         ``admin=eve/attacker-controlled-key``; the external trust root must
         reject it.
         """
-        from maistro.privilege import _verify
+        from maistro.privilege import UsersStore, UsersTamperError, _verify
 
         attacker_key = "attacker-controlled-key"
         forged_content = """[[users]]
@@ -115,7 +99,7 @@ permissions = "*"
         construction the audit reproduced and the pre-fix verifier accepted
         (loading an entirely attacker-authored file, first admin included).
         """
-        from maistro.privilege import _verify
+        from maistro.privilege import UsersStore, UsersTamperError, _verify
 
         attacker_key = "attacker-controlled-key"
         forged_content = """[[users]]
@@ -152,6 +136,7 @@ permissions = "*"
         current root), aborting the migration before anything is written, and
         after a completed migration only the new external root is authoritative.
         """
+        from maistro.privilege import UsersStore, UsersTamperError
 
         store = UsersStore(data_dir=str(tmp_path), trusted_signing_key=_TRUSTED_SIGNING_KEY)
         store.initialize("alice", "pk_admin", "lilly", "pk_lilly")
@@ -203,7 +188,7 @@ permissions = "*"
         outright, and the deprecated store exposes no file-triggerable
         migration entry point at all.
         """
-        from maistro.privilege import _verify
+        from maistro.privilege import UsersStore, UsersTamperError, _verify
 
         store = UsersStore(data_dir=str(tmp_path), trusted_signing_key=_TRUSTED_SIGNING_KEY)
         store.initialize("alice", "pk_admin", "bob", "pk_user")
@@ -247,6 +232,7 @@ permissions = "*"
         The documented procedure therefore derives the roster shape from the
         authenticated artifact via ``users()`` before re-signing.
         """
+        from maistro.privilege import InsufficientUsersError, UsersStore, UsersTamperError
 
         store = UsersStore(
             data_dir=str(tmp_path),
@@ -305,6 +291,7 @@ permissions = "*"
         assert "host-owned-users-integrity-key-v2" not in on_disk
 
     def test_unsigned_single_line_fails_closed(self, tmp_path: Path) -> None:
+        from maistro.privilege import UsersStore, UsersTamperError
 
         (tmp_path / "users.toml").write_text('[[users]] name = "eve"')
 
@@ -312,7 +299,7 @@ permissions = "*"
             UsersStore(data_dir=str(tmp_path), trusted_signing_key=_TRUSTED_SIGNING_KEY)
 
     def test_empty_external_trust_root_is_rejected(self, tmp_path: Path) -> None:
-        from maistro.privilege import UsersTrustRootError
+        from maistro.privilege import UsersStore, UsersTrustRootError
 
         with pytest.raises(UsersTrustRootError, match="external"):
             UsersStore(data_dir=str(tmp_path), trusted_signing_key="")

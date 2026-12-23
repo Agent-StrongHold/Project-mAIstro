@@ -4,13 +4,10 @@ import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { ChatApiMessage, ChatSessionDetail, ChatSessionSummary } from "../lib/chatSessions";
 import {
-  applyChatStreamFrame,
   fetchModelsCatalog,
-  initialChatStreamAccumulator,
   openChatStream,
   sessionPath,
   sessionsListPath,
-  settleChatStream,
 } from "../lib/chatSessions";
 import type {
   BriefField,
@@ -20,7 +17,6 @@ import type {
   Session,
   ToolStep,
 } from "../lib/chatUi";
-import { chatTerminalNotice } from "../lib/chatUi";
 import { useWorkspaces } from "../context/WorkspaceContext";
 
 const SOURCE_LABEL: Record<BriefField["source"], string> = {
@@ -32,41 +28,12 @@ const SOURCE_LABEL: Record<BriefField["source"], string> = {
 };
 
 function BriefSoFar({ brief }: { brief: BriefView }) {
-  const commit = brief.commit;
-  if (commit && (commit.status === "committed" || commit.status === "already_committed")) {
-    return (
-      <aside className="brief-panel card" aria-label="Committed brief">
-        <div className="brief-panel-head">
-          <span>Committed</span>
-          <span className="brief-panel-meta">
-            {commit.status === "already_committed" ? "same commit — no duplicate" : "durable"}
-          </span>
-        </div>
-        <div className="brief-row">
-          <span className="brief-row-label">Goal</span>
-          <span className="brief-row-value">{commit.goal_id}</span>
-          <span className="brief-tag">r{commit.goal_revision}</span>
-        </div>
-        <div className="brief-row">
-          <span className="brief-row-label">Brief</span>
-          <span className="brief-row-value">{commit.brief_id}</span>
-          <span className="brief-tag">v{commit.brief_version}</span>
-        </div>
-        <a className="brief-panel-meta" href="/goals">
-          Open on the Goals board →
-        </a>
-      </aside>
-    );
-  }
   if (brief.draft) {
-    const retrying = commit && (commit.status === "failed" || commit.status === "unavailable");
     return (
       <aside className="brief-panel card" aria-label="Brief draft">
         <div className="brief-panel-head">
           <span>Draft ready</span>
-          <span className="brief-panel-meta">
-            {retrying ? `commit ${commit.status} — say "commit it" to retry` : "nothing written yet"}
-          </span>
+          <span className="brief-panel-meta">nothing written yet</span>
         </div>
         {Object.entries(brief.draft.fields).map(([key, value]) => (
           <div key={key} className={`brief-row${brief.draft?.assumed.includes(key) ? " brief-row--assumed" : ""}`}>
@@ -320,28 +287,6 @@ export default function ChatPage() {
       })
       .catch(() => {});
   }, []);
-  const modelButtonRef = useRef<HTMLButtonElement>(null);
-  const modelDropdownRef = useRef<HTMLUListElement>(null);
-
-  // A menu that closes without returning focus strands the keyboard user on
-  // <body>, so the next Tab restarts at the top of the page instead of where
-  // they were (#370). Selecting an option or pressing Escape both land back on
-  // the trigger.
-  const closeModelMenu = useCallback(() => {
-    setModelOpen(false);
-    modelButtonRef.current?.focus();
-  }, []);
-
-  // Opening the listbox moves focus onto the selected option so Arrow/Enter
-  // operate it without a pointer.
-  useEffect(() => {
-    if (!modelOpen) return;
-    const dropdown = modelDropdownRef.current;
-    const option =
-      dropdown?.querySelector<HTMLButtonElement>(".model-option--active") ??
-      dropdown?.querySelector<HTMLButtonElement>("button");
-    option?.focus();
-  }, [modelOpen]);
 
   const activeSession =
     sessions.find((s) => s.id === activeId) ??
@@ -508,9 +453,6 @@ export default function ChatPage() {
         timestamp: new Date(),
       };
 
-      // Only completed answers are history (#3144): a failed, cancelled,
-      // still-open or interrupted turn's partial output is not something the
-      // model said.
       const prior = (sessions.find((s) => s.id === sessionId)?.messages ?? [])
         .filter((m) => m.content && !m.terminal && !m.interrupted)
         .map((m) => ({ role: m.role, content: m.content }));
@@ -727,14 +669,6 @@ export default function ChatPage() {
     })();
   };
 
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 767px)");
-    const update = () => setIsMobile(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-
   const canCompose = Boolean(activeWorkspaceId && activeId && !loadingSessions && !loadError);
   const isEmpty = canCompose && activeSession.messages.length === 0;
 
@@ -925,15 +859,6 @@ export default function ChatPage() {
                     data-testid="chat-interrupted"
                   >
                     Interrupted — reopen the session for persisted truth
-                  </div>
-                )}
-                {msg.terminal && !msg.status && (
-                  <div
-                    className="chat-status"
-                    aria-label="Turn status"
-                    data-testid={`chat-terminal-${msg.terminal}`}
-                  >
-                    {chatTerminalNotice(msg.terminal, msg.failure)}
                   </div>
                 )}
                 {msg.content && (

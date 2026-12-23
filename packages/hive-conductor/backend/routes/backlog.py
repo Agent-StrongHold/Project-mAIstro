@@ -21,9 +21,8 @@ from services.backlog import (
     VersionConflictError,
 )
 from services.request_principal import require_actor_id
-from services.workshop_events import default_workshop_event_bus
 
-from routes.audit import log_audit_async
+from routes.audit import log_audit
 
 router = APIRouter(tags=["backlog"])
 
@@ -155,9 +154,7 @@ async def create_backlog_item(spec: BacklogCreate, request: Request) -> dict[str
         )
     except BacklogError as exc:
         raise _http_error(exc) from exc
-    await log_audit_async(
-        "backlog.item.created", actor, target=item.id, detail={"title": item.title}
-    )
+    log_audit("backlog.item.created", actor, target=item.id, detail={"title": item.title})
     return item.model_dump(mode="json")
 
 
@@ -166,35 +163,18 @@ async def update_backlog_item(
     item_id: str, body: BacklogUpdate, request: Request
 ) -> dict[str, Any]:
     actor = _actor(request)
-    previous_status: str | None = None
-    if "status" in body.changes:
-        try:
-            prior_detail = await backlog_svc.get_detail(actor, item_id)
-            previous_status = str(prior_detail.get("item", {}).get("status") or "") or None
-        except BacklogError:
-            previous_status = None
     try:
         item = await backlog_svc.update_item(
             actor, item_id, expected_version=body.expected_version, changes=body.changes
         )
     except BacklogError as exc:
         raise _http_error(exc) from exc
-    await log_audit_async(
+    log_audit(
         "backlog.item.updated",
         actor,
         target=item_id,
         detail={"version": item.version, "fields": sorted(body.changes)},
     )
-    if item.workspace_id and "status" in body.changes and item.status != previous_status:
-        await default_workshop_event_bus.emit(
-            item.workspace_id,
-            trigger="backlog_status_changed",
-            actor=actor,
-            item_id=item.id,
-            source_column=previous_status,
-            target_column=item.status,
-            autonomy_mode=item.autonomy_mode,
-        )
     return item.model_dump(mode="json")
 
 
@@ -213,9 +193,7 @@ async def reorder_backlog_item(
         )
     except BacklogError as exc:
         raise _http_error(exc) from exc
-    await log_audit_async(
-        "backlog.item.reordered", actor, target=item_id, detail={"rank": body.rank}
-    )
+    log_audit("backlog.item.reordered", actor, target=item_id, detail={"rank": body.rank})
     return item.model_dump(mode="json")
 
 
@@ -232,9 +210,7 @@ async def block_backlog_item(item_id: str, body: BacklogBlock, request: Request)
         )
     except BacklogError as exc:
         raise _http_error(exc) from exc
-    await log_audit_async(
-        "backlog.item.blocked", actor, target=item_id, detail={"reason": body.reason}
-    )
+    log_audit("backlog.item.blocked", actor, target=item_id, detail={"reason": body.reason})
     return item.model_dump(mode="json")
 
 
@@ -249,7 +225,7 @@ async def unblock_backlog_item(
         )
     except BacklogError as exc:
         raise _http_error(exc) from exc
-    await log_audit_async("backlog.item.unblocked", actor, target=item_id)
+    log_audit("backlog.item.unblocked", actor, target=item_id)
     return item.model_dump(mode="json")
 
 
@@ -267,17 +243,7 @@ def _flag_endpoint(flag: str, action: str, value: bool):
             )
         except BacklogError as exc:
             raise _http_error(exc) from exc
-        await log_audit_async(f"backlog.item.{action}", actor, target=item_id)
-        if item.workspace_id and value and flag in ("paused", "archived"):
-            await default_workshop_event_bus.emit(
-                item.workspace_id,
-                trigger="run_paused",
-                actor=actor,
-                item_id=item.id,
-                source_column=item.status,
-                target_column=flag,
-                autonomy_mode=item.autonomy_mode,
-            )
+        log_audit(f"backlog.item.{action}", actor, target=item_id)
         return item.model_dump(mode="json")
 
     return _endpoint
@@ -316,7 +282,7 @@ async def decompose_backlog_item(
         )
     except BacklogError as exc:
         raise _http_error(exc) from exc
-    await log_audit_async(
+    log_audit(
         "backlog.item.decomposed",
         actor,
         target=item_id,

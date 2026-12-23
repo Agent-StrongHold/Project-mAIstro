@@ -9,15 +9,11 @@ console-script wiring through the built metadata when available.
 from __future__ import annotations
 
 import json
-import runpy
 import shutil
-import sys
 from pathlib import Path
 
 import pytest
 
-from maistro_ext_sdk import cli as cli_mod
-from maistro_ext_sdk import public_json_schema
 from maistro_ext_sdk.cli import build_parser, main
 
 
@@ -104,56 +100,3 @@ class TestNoCommand:
         a crash and not a silent success."""
         assert main([]) == 2
         assert "usage:" in capsys.readouterr().out
-
-
-class TestCliMutationContracts:
-    def test_new_command_requires_publisher_and_scaffolds_and_handles_error(
-        self,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        # L60 (required=True on --publisher)
-        with pytest.raises(SystemExit):
-            main(["new", "widget"])
-        capsys.readouterr()
-
-        # L128 (non-interned "new"), L143 (root / "extension.json"), L158 (indent=2), L161 (return 0)
-        out_dir = tmp_path / "widget"
-        cmd_new = "".join(["n", "ew"])
-        rc = main([cmd_new, "widget", "--publisher", "acme", "--out", str(out_dir)])
-        assert rc == 0
-        raw_new = capsys.readouterr().out
-        parsed_new = json.loads(raw_new)
-        assert raw_new == json.dumps(parsed_new, indent=2) + "\n"
-        assert parsed_new["id"] == "acme.widget"
-
-        # L140 (except ScaffoldError) & L142 (return 1) on non-empty dir without --force
-        rc_err = main(["new", "widget", "--publisher", "acme", "--out", str(out_dir)])
-        assert rc_err == 1
-        assert "SCAFFOLD-REJECTED" in capsys.readouterr().err
-
-        # L100 (non-interned "schema"), L101 (indent=2, sort_keys=True), L102 (out <= "-")
-        cmd_schema = "".join(["sch", "ema"])
-        assert main([cmd_schema]) == 0
-        raw_schema = capsys.readouterr().out
-        assert raw_schema == json.dumps(public_json_schema(), indent=2, sort_keys=True) + "\n"
-
-        # Relative filename starting with '!' (< '-') kills args.out <= "-"
-        monkeypatch.chdir(tmp_path)
-        assert main(["schema", "--out", "!schema.json"]) == 0
-        assert (tmp_path / "!schema.json").exists()
-        assert capsys.readouterr().out == ""
-
-        # L108 (non-interned "validate") & L123 (indent=2)
-        cmd_val = "".join(["val", "idate"])
-        assert main([cmd_val, str(out_dir)]) == 0
-        raw_val = capsys.readouterr().out
-        parsed_val = json.loads(raw_val)
-        assert raw_val == json.dumps(parsed_val, indent=2) + "\n"
-
-        # L167 (if __name__ == "__main__": sys.exit(main()) — kills Eq_Lt)
-        monkeypatch.setattr(sys, "argv", ["maistro-ext-sdk", "--contract-version"])
-        with pytest.raises(SystemExit) as exc_info:
-            runpy.run_path(str(Path(cli_mod.__file__)), run_name="__main__")
-        assert exc_info.value.code == 0

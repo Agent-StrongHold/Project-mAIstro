@@ -187,11 +187,11 @@ class TestPostSetupRegistrationIsClosed:
         """Bootstrap belongs to the one-shot setup state alone: even a forced
         `open` record is inert while no account exists (#313 AC)."""
         import stores
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
         from services import registration_policy as rp
         from services.model_store import ModelStore
 
-        monkeypatch.setattr(stores, "users", ModelStore("users", HiveAccount))
+        monkeypatch.setattr(stores, "users", ModelStore("users", HiveUser))
         rp.set_mode("open", actor="admin:test")
 
         decision = rp.evaluate_registration(None)
@@ -202,11 +202,11 @@ class TestPostSetupRegistrationIsClosed:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import stores
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
         from services import registration_policy as rp
         from services.model_store import ModelStore
 
-        monkeypatch.setattr(stores, "users", ModelStore("users", HiveAccount))
+        monkeypatch.setattr(stores, "users", ModelStore("users", HiveUser))
         token = rp.issue_invitation(actor="admin:test")["token"]
 
         decision = rp.evaluate_registration(token)
@@ -517,24 +517,11 @@ class TestInvitations:
         from routes import auth as auth_routes
         from services import registration_policy as rp
 
-        from maistro.security.auth_throttle import AuthLimits, AuthThrottle
+        from maistro.security.auth_throttle import AuthThrottle
 
         rp.set_mode("open", actor="admin:test")
-        # A fresh throttle isolates this test from the process-global budget,
-        # but the production registration budgets (per_client=5,
-        # per_account=3) are *below* the eight contenders here, and every 409
-        # loser records a failure (`_REGISTER_THROTTLE.record_failure` in
-        # routes/auth.py). When machine load staggers the eight `check()`
-        # calls, a late arrival reads a filled budget and the route lawfully
-        # answers 429 — the assertion then fails on scheduler timing, not on
-        # the username claim under test (#1248). Budgets at the contender
-        # count keep the route's real check/record path exercised while
-        # making the outcome depend on the critical section alone: at most
-        # seven failures can be recorded, so no scope can refuse.
         monkeypatch.setattr(
-            auth_routes,
-            "_REGISTER_THROTTLE",
-            AuthThrottle(AuthLimits(per_client=8, per_account=8, global_failures=8)),
+            auth_routes, "_REGISTER_THROTTLE", AuthThrottle(auth_routes._STRICTER.register)
         )
 
         def slow_hash(_password: str) -> str:
@@ -581,7 +568,7 @@ class TestInvitations:
 
         import stores
         from main import app
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
         from routes import auth as auth_routes
         from services import registration_policy as rp
         from services import username_registry
@@ -605,7 +592,7 @@ class TestInvitations:
             other_id = str(uuid4())
             real_create_users(
                 [
-                    HiveAccount(
+                    HiveUser(
                         id=other_id,
                         username=users[0].username,
                         password_hash="sha256$reconciled$other",
@@ -689,7 +676,7 @@ class TestInvitations:
 
     def test_independent_process_writers_publish_one_username(self, tmp_path: pathlib.Path) -> None:
         """The SQLite uniqueness claim survives separate application processes (#1248)."""
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
 
         from maistro.state import PersistedStore, State
 
@@ -699,10 +686,10 @@ class TestInvitations:
         persisted.initialize()
         from services.model_store import ModelStore
 
-        users = ModelStore("users", HiveAccount, persisted=persisted, unique_fields=("username",))
+        users = ModelStore("users", HiveUser, persisted=persisted, unique_fields=("username",))
         assert users.put_if_unique(
             "existing-user",
-            HiveAccount(
+            HiveUser(
                 id="existing-user",
                 username="existing-user",
                 password_hash="test-hash",
@@ -734,7 +721,7 @@ class TestInvitations:
         state = State(db_path)
         persisted = PersistedStore(state)
         persisted.initialize()
-        users = persisted.list_all("users", HiveAccount)
+        users = persisted.list_all("users", HiveUser)
         state.close()
         usernames = [user.username for user in users]
         assert usernames.count("existing-user") == 1
@@ -889,11 +876,11 @@ class TestFirstSetupIsOneShot:
     @staticmethod
     def _fresh_instance(monkeypatch: pytest.MonkeyPatch) -> None:
         import stores
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
         from routes import setup as setup_routes
         from services.model_store import JsonStore, ModelStore
 
-        monkeypatch.setattr(stores, "users", ModelStore("users", HiveAccount))
+        monkeypatch.setattr(stores, "users", ModelStore("users", HiveUser))
         # The claim index is process-global like the users store; isolate it
         # with the same lifetime as the users store so this class's usernames
         # (firstadmin, racer-*, ...) cannot leave active claims that a later
@@ -1034,12 +1021,12 @@ class TestSetupGuardEdges:
         the app would test the fixture rather than the handler.
         """
         import stores
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
         from routes import setup as setup_routes
         from services.model_store import ModelStore
 
         monkeypatch.setattr(setup_routes, "_is_setup_complete", lambda: False)
-        monkeypatch.setattr(stores, "users", ModelStore("users", HiveAccount))
+        monkeypatch.setattr(stores, "users", ModelStore("users", HiveUser))
 
     @staticmethod
     def _full_body() -> dict:
@@ -1200,7 +1187,7 @@ class TestSetupGuardEdges:
         as the claim is that passing it once, outside, proves nothing about
         the state by the time the insert would run."""
         import stores
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
         from routes import setup as setup_routes
         from routes.setup import complete_setup
         from services.model_store import ModelStore
@@ -1211,7 +1198,7 @@ class TestSetupGuardEdges:
             "_is_setup_complete",
             lambda: next(guard_results, True),
         )
-        monkeypatch.setattr(stores, "users", ModelStore("users", HiveAccount))
+        monkeypatch.setattr(stores, "users", ModelStore("users", HiveUser))
 
         with pytest.raises(HTTPException) as exc_info:
             complete_setup(self._full_body())
@@ -1257,7 +1244,7 @@ class TestPersistedSetupIsOneShot:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
     ) -> None:
         import stores
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
         from routes import setup as setup_routes
         from services.model_store import JsonStore, ModelStore
 
@@ -1266,7 +1253,7 @@ class TestPersistedSetupIsOneShot:
         state = State(db_path=tmp_path / "one-shot.db")
         persisted = PersistedStore(state)
         persisted.initialize()
-        monkeypatch.setattr(stores, "users", ModelStore("users", HiveAccount))
+        monkeypatch.setattr(stores, "users", ModelStore("users", HiveUser))
         kv_sessions = JsonStore("sessions", persisted=persisted)
         kv_sessions.initialize()
         # Restored by hand rather than monkeypatch: the module autouse fixture
@@ -1319,7 +1306,7 @@ class TestLostSetupMarkerCannotReopenBootstrap:
     ) -> None:
         """A marker fault after account writes must fail closed across restart."""
         import stores
-        from models.schemas import HiveAccount
+        from models.schemas import HiveUser
         from routes import setup as setup_routes
         from services.model_store import JsonStore, ModelStore
 
@@ -1334,7 +1321,7 @@ class TestLostSetupMarkerCannotReopenBootstrap:
             state = State(db_path=db)
             persisted = PersistedStore(state)
             persisted.initialize()
-            first_users = ModelStore("users", HiveAccount, persisted=persisted)
+            first_users = ModelStore("users", HiveUser, persisted=persisted)
             first_users.initialize()
             first_sessions = JsonStore("sessions", persisted=persisted)
             first_sessions.initialize()
@@ -1370,7 +1357,7 @@ class TestLostSetupMarkerCannotReopenBootstrap:
             restarted_state = State(db_path=db)
             restarted = PersistedStore(restarted_state)
             restarted.initialize()
-            restarted_users = ModelStore("users", HiveAccount, persisted=restarted)
+            restarted_users = ModelStore("users", HiveUser, persisted=restarted)
             restarted_users.initialize()
             restarted_sessions = JsonStore("sessions", persisted=restarted)
             restarted_sessions.initialize()
@@ -1637,68 +1624,3 @@ class TestPublicSurfaceDoesNotLeakAccounts:
 
         rp.set_mode("open", actor="admin:test")
         assert rp.public_view() == {"mode": "open"}
-
-
-class TestExpiredInvitationAccountingAndConcurrentDistinctInvitations:
-    """Close remaining #313 and #1248 edge cases: expired-invitation reporting
-    and concurrent distinct invitations racing case-variant usernames."""
-
-    def test_describe_excludes_expired_invitations_from_pending_count(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from services import registration_policy as rp
-
-        base = datetime.now(UTC)
-        monkeypatch.setattr(rp, "_now", lambda: base)
-        rp.issue_invitation(actor="admin:test", ttl_seconds=600)
-        rp.issue_invitation(actor="admin:test", ttl_seconds=3600)
-
-        # Advance past the first invitation's TTL while the second stays valid.
-        monkeypatch.setattr(rp, "_now", lambda: base + timedelta(seconds=1200))
-        summary = rp.describe()
-        assert summary["pending_invitations"] == 1
-
-    def test_concurrent_distinct_invitations_racing_case_variant_username_create_one_account(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Six distinct invitations racing case variants of one username admit one identity (#313, #1248)."""
-        from concurrent.futures import ThreadPoolExecutor
-
-        import stores
-        from main import app
-        from routes import auth as auth_routes
-        from services import registration_policy as rp
-
-        from maistro.security.auth_throttle import AuthLimits, AuthThrottle
-
-        tokens = [rp.issue_invitation(actor="admin:test")["token"] for _ in range(6)]
-        variants = ["CaseRace", "caserace", "CASERACE", "CaSeRaCe", "caseRACE", "CASerace"]
-        monkeypatch.setattr(
-            auth_routes,
-            "_REGISTER_THROTTLE",
-            AuthThrottle(AuthLimits(per_client=12, per_account=12, global_failures=12)),
-        )
-
-        def slow_hash(_password: str) -> str:
-            time.sleep(0.05)
-            return "test-registration-hash"
-
-        monkeypatch.setattr(auth_routes, "hash_password", slow_hash)
-        before = len(stores.users)
-        barrier = threading.Barrier(6)
-
-        def attempt(index: int) -> int:
-            barrier.wait(timeout=10)
-            r = TestClient(app).post(
-                "/v1/auth/register", json=_register_body(variants[index], tokens[index])
-            )
-            return r.status_code
-
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            outcomes = list(pool.map(attempt, range(6)))
-
-        assert outcomes.count(200) == 1
-        assert outcomes.count(409) == 5
-        assert len(stores.users) == before + 1
-        matched = [u for u in stores.users.values() if u.username.casefold() == "caserace"]
-        assert len(matched) == 1

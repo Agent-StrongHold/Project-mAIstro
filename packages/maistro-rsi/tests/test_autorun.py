@@ -7,11 +7,11 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import httpx
 import pytest
 
 from maistro.config.settings import get_settings
 from maistro.http import sync_client as _real_sync_client
-from maistro.runs.model import RunStatus
 from maistro.security.outbound import (
     OutboundBlockedError,
     configure_outbound_policy,
@@ -25,6 +25,7 @@ from maistro_rsi.autorun import (
     LearningsLedger,
     _gateway_chat_sync,
     _parse_benchmarks,
+    _post,
     _repo_slug,
     build_executor,
     build_prompt,
@@ -233,7 +234,7 @@ class TestLlmProposerFallback:
         async def boom(*args, **kwargs):
             raise ConnectionError("no gateway")
 
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", boom)
+        monkeypatch.setattr("maistro_rsi.autorun._post", boom)
         proposer = make_llm_proposer()
         context = _context("root hyp")
 
@@ -247,7 +248,10 @@ class TestLlmProposerFallback:
         async def empty_reply(*args, **kwargs):
             return {"choices": [{"message": {"content": "   "}}]}
 
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", empty_reply)
+            def json(self):
+                return {"choices": [{"message": {"content": "   "}}]}
+
+        monkeypatch.setattr("maistro_rsi.autorun._post", lambda *a, **k: _Resp())
         proposer = make_llm_proposer()
         context = _context("root hyp")
         assert proposer(context) == template_proposer(context)
@@ -785,7 +789,7 @@ class TestProposerCircuitBreaker:
         async def _boom(*args, **kwargs):
             raise _httpx.ConnectError("gateway down")
 
-        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _boom)
+        monkeypatch.setattr("maistro_rsi.autorun._post", _boom)
         return make_llm_proposer("some-model")
 
     def _context(self):
@@ -1451,21 +1455,21 @@ def test_post_reaches_an_operator_configured_origin_through_the_guarded_seam(
     server = _loopback_gateway()
     try:
         origin = f"http://127.0.0.1:{server.server_address[1]}"
+        monkeypatch.setattr(autorun_module, "sync_client", _real_sync_client)
         # The operator's own configuration is what makes a loopback gateway
         # reachable — the same registration `make_llm_proposer` performs from
-        # settings. `_gateway_chat_sync` itself contributes nothing to the policy.
+        # settings. `_post` itself contributes nothing to the policy.
         configure_outbound_policy(origin)
 
-        body = _gateway_chat_sync(
-            base_url=origin,
-            api_key="sk-test",
-            model="default",
-            messages=[{"role": "user", "content": "hi"}],
-            max_tokens=32,
+        response = _post(
+            f"{origin}/v1/chat/completions",
+            json={},
+            headers={"Authorization": "Bearer sk-test"},
             timeout=2.0,
         )
 
-        assert body["choices"][0]["message"]["content"] == "h"
+        assert response.status_code == 200
+        assert response.json()["choices"][0]["message"]["content"] == "h"
     finally:
         reset_outbound_policy()
         server.shutdown()
@@ -1486,17 +1490,11 @@ def test_post_never_authorizes_the_url_it_is_handed(
     server = _loopback_gateway()
     try:
         origin = f"http://127.0.0.1:{server.server_address[1]}"
+        monkeypatch.setattr(autorun_module, "sync_client", _real_sync_client)
         assert not current_outbound_policy().allows(origin)
 
         with pytest.raises(OutboundBlockedError):
-            _gateway_chat_sync(
-                base_url=origin,
-                api_key="",
-                model="default",
-                messages=[{"role": "user", "content": "hi"}],
-                max_tokens=32,
-                timeout=2.0,
-            )
+            _post(f"{origin}/v1/chat/completions", json={}, headers={}, timeout=2.0)
 
         assert not current_outbound_policy().allows(origin)
     finally:
@@ -1516,6 +1514,7 @@ def test_registration_is_exact_and_the_guard_stays_active_for_everything_else(
     """
     reset_outbound_policy()
     try:
+        monkeypatch.setattr(autorun_module, "sync_client", _real_sync_client)
         configure_outbound_policy("http://gw.test:4000")
         assert current_outbound_policy().allows("http://gw.test:4000/v1/chat/completions")
         assert not current_outbound_policy().allows("http://gw.test:4001/v1/chat/completions")
@@ -1531,15 +1530,15 @@ def test_registration_is_exact_and_the_guard_stays_active_for_everything_else(
 def test_proposer_registers_the_configured_gateway_origin(monkeypatch) -> None:
     """The proposer's allowance comes from settings, where it is operator
     configuration — registered where the settings object is read (#1096),
-    never from the URL the gateway helper happens to be handed."""
+    never from the URL `_post` happens to be handed."""
     reset_outbound_policy()
     try:
         settings = get_settings()
 
-        async def _boom(*args: object, **kwargs: object) -> dict[str, object]:
+        def _boom(*args: object, **kwargs: object) -> httpx.Response:
             raise ConnectionError("no gateway in this test")
 
-        monkeypatch.setattr(autorun_module, "execute_model_chat", _boom)
+        monkeypatch.setattr(autorun_module, "_post", _boom)
         proposer = make_llm_proposer()
         context = _context("root hyp")
 

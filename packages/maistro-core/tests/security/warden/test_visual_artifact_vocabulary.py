@@ -19,9 +19,7 @@ from maistro.security.warden.patterns import (
     VISUAL_ARTIFACT_PATTERNS,
 )
 
-_TS_RENDERER = Path(
-    "packages/hive-conductor/frontend/src/packages/canvas/lib/visualArtifactRenderer.tsx"
-)
+_TS_RENDERER = Path("packages/hive-conductor/frontend/src/lib/visualArtifactRenderer.tsx")
 
 
 def _monorepo_root() -> Path:

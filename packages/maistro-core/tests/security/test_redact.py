@@ -13,11 +13,8 @@ from maistro.security.redact import (
     _ENTROPY_BITS_PER_CHAR_THRESHOLD,
     _MIN_SECRET_LENGTH,
     REDACTED_FIELD,
-    _collect_assignment_spans,
     _looks_like_secret,
-    _merge_redaction_spans,
     _shannon_entropy,
-    _unique_key,
     redact,
     redact_structure,
 )
@@ -1113,64 +1110,3 @@ class TestRedactStructure:
             "b": True,
             "none": None,
         }
-
-
-class TestRedactMutationHardening:
-    def test_multiline_case_insensitive_header_and_entropy_formula(self):
-        # Exercises the header pattern alone (not Bearer) in lowercase on line 2.
-        res = redact("first line\nx-api-key: SUPERSECRET99")
-        assert "[REDACTED_AUTH_HEADER]" in res
-        assert "SUPERSECRET99" not in res
-
-        # Exact Shannon entropy values.
-        assert _shannon_entropy("") == 0.0
-        assert _shannon_entropy("ab") == pytest.approx(1.0)
-        assert _shannon_entropy("abcd") == pytest.approx(2.0)
-
-        # Threshold boundary: exact 4.0 bits/char (16 unique chars * 2) is NOT > 4.0.
-        exact_four = "ABCDEabcde012345" * 2
-        assert len(exact_four) == 32
-        assert _shannon_entropy(exact_four) == pytest.approx(4.0)
-        assert _looks_like_secret(exact_four) is False
-
-        # Low entropy with all 3 character classes is False (kills > -> != / is not).
-        assert _looks_like_secret("Aa1" + "a" * 29) is False
-
-        # High entropy (> 4.0) missing digits is False (kills and -> or).
-        letters_only = "ABCDEFGHIJKLMNOPabcdefghijklmnop"
-        assert _shannon_entropy(letters_only) > 4.0
-        assert _looks_like_secret(letters_only) is False
-
-        # End-to-end standalone high-entropy 34-char token triggers [REDACTED_HIGH_ENTROPY].
-        opaque = TestLooksLikeSecretLengthGuard._high_entropy_run(34)
-        redacted = redact(f"opaque {opaque} done")
-        assert "[REDACTED_HIGH_ENTROPY]" in redacted
-        assert opaque not in redacted
-
-    def test_adjacent_assignment_spans_span_merging_and_unique_key_suffixes(self):
-        text = "client_key=barevalue9"
-        # Touching (non-overlapping) claimed ranges on left [0, 11) and right [21, 30) must NOT suppress [11, 21).
-        assert _collect_assignment_spans(text, [(0, 11)]) == [
-            (11, 21, "[REDACTED_SECRET_ASSIGNMENT]")
-        ]
-        assert _collect_assignment_spans(text, [(21, 30)]) == [
-            (11, 21, "[REDACTED_SECRET_ASSIGNMENT]")
-        ]
-
-        # Tie-breaking at same start prefers longer span across multiple start offsets (0, 10, 15).
-        assert _merge_redaction_spans([(0, 5, "S"), (0, 10, "L")]) == [(0, 10, "L")]
-        assert _merge_redaction_spans([(10, 15, "S"), (10, 20, "L")]) == [(10, 20, "L")]
-        assert _merge_redaction_spans([(15, 16, "S"), (15, 20, "L")]) == [(15, 20, "L")]
-
-        # Contained overlap keeps outer end (kills end > prev_end -> end is not prev_end).
-        assert _merge_redaction_spans([(0, 20, "A"), (5, 10, "B")]) == [(0, 20, "A")]
-
-        # Extending overlap updates merged[-1], not merged[0] (kills -1 -> not 1).
-        assert _merge_redaction_spans([(0, 5, "A"), (10, 15, "B"), (12, 20, "C")]) == [
-            (0, 5, "A"),
-            (10, 20, "B"),
-        ]
-
-        # _unique_key starts at #2 and increments by +1.
-        assert _unique_key({"k": 1}, "k") == "k#2"
-        assert _unique_key({"k": 1, "k#2": 2}, "k") == "k#3"

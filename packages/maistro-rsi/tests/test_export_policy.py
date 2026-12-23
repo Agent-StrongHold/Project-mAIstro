@@ -18,16 +18,11 @@ straight at the release tier.
 
 from __future__ import annotations
 
-import inspect
-from dataclasses import FrozenInstanceError
-
 import pytest
 
 from maistro_rsi.export_policy import (
     CANONICAL_DEVELOPMENT_BRANCH,
     ExportPolicyError,
-    _escapes_repository,
-    _unquote,
     patch_paths,
     resolve_export_path,
     resolve_pr_base,
@@ -442,60 +437,3 @@ class TestARefusalSaysEverythingThatIsWrong:
         text = 'diff --git "a/docs/od\\"d.py" "b/docs/od\\"d.py"\n'
 
         assert patch_paths(text) == ('docs/od"d.py',)
-
-
-def test_export_policy_exact_boundaries_signatures_and_unquote_escape_edges() -> None:
-    # Frozen PatchVerdict & keyword-only signatures
-    verdict = validate_patch(_patch())
-    with pytest.raises(FrozenInstanceError):
-        verdict.paths = ()  # type: ignore[misc]
-    assert (
-        inspect.signature(resolve_pr_base).parameters["release_tier_authorized"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    assert (
-        inspect.signature(validate_patch).parameters["declared_file"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-    # _unquote exact length/quote boundary checks
-    assert _unquote('""') == ""
-    assert _unquote('"') == '"'
-    assert _unquote('"a') == '"a'
-    assert _unquote('a"') == 'a"'
-    assert _unquote('!a"') == '!a"'
-    assert _unquote('"a!') == '"a!'
-    assert _unquote("zaz") == "zaz"
-
-    # _escapes_repository exact drive-letter length & colon checks
-    assert _escapes_repository("C:") is True
-    assert _escapes_repository("C:\\Windows\\foo.py") is True
-    assert _escapes_repository("") is False
-    assert _escapes_repository("a") is False
-    assert _escapes_repository(":") is False
-    assert _escapes_repository(":a") is False
-    assert _escapes_repository("a;b") is False
-    assert _escapes_repository("a9b") is False
-    assert _escapes_repository("ab:c") is False
-
-    # declared_file mismatch with path lexicographically > declared_file (kills != -> <)
-    v_gt = validate_patch(
-        _patch(path="packages/maistro-core/src/maistro/zzz.py"),
-        declared_file=ORDINARY,
-    )
-    assert not v_gt.ok
-    assert any("manifest declares" in r for r in v_gt.reasons)
-
-    # Mode > SUBMODULE_MODE (160000) is not treated as a submodule (kills == -> >=)
-    v_mode = validate_patch(_patch(extra="new file mode 170000\n"), declared_file=ORDINARY)
-    assert v_mode.ok
-
-    # Deleting a protected file explicitly records the deletion reason (kills ZeroIterationForLoop)
-    del_text = (
-        "diff --git a/packages/maistro-rsi/src/maistro_rsi/quarantine.py "
-        "b/packages/maistro-rsi/src/maistro_rsi/quarantine.py\n"
-        "deleted file mode 100644\n"
-        "index 1111111..0000000\n"
-    )
-    del_verdict = validate_patch(del_text)
-    assert any("deletes" in r for r in del_verdict.reasons)

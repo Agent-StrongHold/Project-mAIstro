@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 
-import maistro.security.auth_jwt as auth_jwt_mod
 from maistro.protocols.auth import AuthError, CredentialNotApplicable
 from maistro.security._types import IdentityKind
 from maistro.security.auth_jwt import JWTAuthProvider

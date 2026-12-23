@@ -21,18 +21,6 @@ router = APIRouter(tags=["missions"])
 logger = logging.getLogger("hive.missions")
 
 
-def _lookup_local_mission(task_id: str) -> tuple[str | None, str | None] | None:
-    """Expose local mission owner and lifecycle status for task-scoped elevation (#1239)."""
-    mission = stores.missions.get(task_id)
-    if mission is None:
-        return None
-    owner = mission.user_id if mission.user_id else None
-    return owner, str(mission.status)
-
-
-auth_routes.register_task_authority(_lookup_local_mission)
-
-
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -199,11 +187,6 @@ async def create_mission(
         except WorkspaceNotRoutable as exc:
             logger.warning("workspace_not_routable %s", exc)
             raise HTTPException(status_code=501, detail=WORKSPACE_NOT_ROUTABLE_DETAIL) from exc
-        except TaskPolicyDenied as exc:
-            # #2315: the wired acceptance policy refused the (user, agent)
-            # pair before any receipt or Run existed. 403 says who was
-            # refused and by what; a 500 would read as an outage.
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
         log_audit("mission_create", _user_id(request), target=rec.id, detail={"name": body.name})
         return _public_mission(_task_to_mission(rec))
 
@@ -298,7 +281,6 @@ async def delete_mission(mission_id: str, request: Request) -> None:
         raise HTTPException(status_code=404, detail="mission not found")
     stores.missions.pop(mission_id, None)
     stores.mission_steps.pop(mission_id, None)
-    _revoke_task_elevation(request, mission_id)
     log_audit("mission_delete", uid, target=mission_id)
 
 

@@ -42,18 +42,11 @@ def canonicalize_inbound(value: Any) -> str:
     the scanned text, not metadata discarded by a values-only walker.  A
     serialization failure is an ingress refusal rather than an opportunity to
     pass an opaque object downstream.
-
-    ``ensure_ascii=False`` is deliberate (#66/#1158): ASCII-escaping would
-    transliterate a zero-width space into the six literal characters
-    ``\\u200b`` before the scanner sees it, and an injection split as
-    ``igno\\u200bre ...`` then evades the normalizer that folds the real
-    character everywhere else. The canonical form is the representation the
-    peer actually sent, not an ASCII transcription of it.
     """
     return json.dumps(
         value,
         default=_json_default,
-        ensure_ascii=False,
+        ensure_ascii=True,
         separators=(",", ":"),
         sort_keys=True,
     )
@@ -66,18 +59,8 @@ def default_warden() -> InboundWarden:
     return Warden()
 
 
-async def scan_inbound(
-    warden: InboundWarden | None,
-    value: Any,
-    boundary: str = "a2a_inbound",
-) -> WardenVerdict:
-    """Scan one inbound representation and fail closed on unavailable policy.
-
-    ``boundary`` labels the trust boundary in the verdict's audit evidence;
-    the A2A ingress keeps the historical default, while other lanes reusing
-    this canonical composition (canonicalize, scan, fail closed) name their
-    own boundary rather than borrowing an A2A label.
-    """
+async def scan_inbound(warden: InboundWarden | None, value: Any) -> WardenVerdict:
+    """Scan one A2A representation and fail closed on unavailable policy."""
     if warden is None:
         return WardenVerdict(
             clean=False,
@@ -86,7 +69,7 @@ async def scan_inbound(
         )
     try:
         content = canonicalize_inbound(value)
-        return await warden.scan(content, boundary)
+        return await warden.scan(content, "a2a_inbound")
     except Exception:
         # A scanner or serializer failure must not turn peer data into trusted
         # content.  Keep the reason static so no remote value enters telemetry.

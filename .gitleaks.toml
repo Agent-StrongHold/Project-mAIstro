@@ -107,27 +107,6 @@ regexes = [
 ]
 
 [[allowlists]]
-# SPEC-101826-1836's mutation table quotes one did:key specimen: the canonical
-# example DID published in the W3C did:key specification (an Ed25519 test
-# vector that authenticates to nothing). The document is a byte-exact
-# golden-vector contract -- the digest column is pinned to those exact input
-# bytes, to become literal test assertions on acceptance -- so rewording the
-# specimen would invalidate the recorded digest, and splitting the literal
-# cannot clear findings from already-written commit patches inside a PR-range
-# scan (the same reason the commit-scoped entry below exists). The generic
-# api-key rule matches the `key:` field-name prefix without regard to whether
-# what follows is a value or a specification specimen -- the same reason
-# ADR-064 and SPEC-070626-5341 keep their specimens. The reviewed identity is
-# the value itself: content-scoped, line-number- and commit-independent, and
-# scoped to the one rule family. Any OTHER credential-shaped value in this
-# document still fails closed. (#1836 introduced the document.)
-description = "W3C did:key specification's published example DID, quoted as a golden-vector input by SPEC-101826-1836; a public test vector that authenticates to nothing."
-targetRules = ["generic-api-key"]
-regexes = [
-  '''z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK''',
-]
-
-[[allowlists]]
 # The sentinel PII-filter fixture suite builds a PEM specimen in code:
 # an f-string whose body is the placeholder `{body}`, spliced between the
 # BEGIN/END markers at runtime. There is no key material on that line — the
@@ -193,59 +172,4 @@ targetRules = ["generic-api-key"]
 commits = ["7e00a4aa818427813399b24160c7bd4676aa362b"]
 paths = [
   '''packages/hive-conductor/backend/tests/test_dag_failure_public_projection\.py$'''
-]
-
-[[allowlists]]
-# PR #2740's interaction-assurance suite (#2712) binds its pinned approval
-# signing sentinel through keyword-named parameters (historically
-# `secret=_SECRET`, now `material=_SECRET`) as the last argument of a mint
-# call, and gitleaks' generic-api-key rule flags those bindings as credential
-# assignments: its keyword set matches the `assurance="password"` on the same
-# line, its assignment operator set includes `,`, and the captured secret is
-# the following binding. `gitleaks git` scans each commit's own patch, so the
-# introducing commits (c8a7d9a4ad, e1cd36f859) keep the finding until history
-# stops being scanned -- the same situation as the de04b449 / 1e4058c3c /
-# 4806d967 / 7e00a4aa8 entries above. `condition = "and"` is load-bearing:
-# gitleaks evaluates allowlist criteria with OR semantics by default, and a
-# matching path alone is then enough to allow a fragment (det.go's
-# checkCommitOrPathAllowed), so a plain paths + targetRules entry would
-# silently blanket-disable generic-api-key for the whole file -- a real
-# credential committed there later would be suppressed. With AND, this entry
-# only allows findings that both sit in that one file and whose captured
-# secret ends with the `_SECRET` sentinel; any other credential-shaped value
-# in that file still fails closed (verified against gitleaks 8.30.1: a
-# synthetic commit adding non-sentinel credential-shaped bindings to that
-# file is flagged identically with and without this entry, and the
-# `commits` constraint is ignored by this version, which is why it is not
-# used here).
-description = "Pinned signing-sentinel bindings (_SECRET) in the PR #2740 interaction-assurance suite."
-condition = "and"
-targetRules = ["generic-api-key"]
-paths = [
-  '''packages/maistro-core/tests/capabilities/test_interaction_assurance_policy\.py$'''
-]
-regexes = ['_SECRET$']
-
-[[allowlists]]
-# Synthetic redaction-fuzz test sentinels split in working tree; narrow
-# content-and-path exemptions cover the introducing commits in PR range scans.
-description = "Synthetic test sentinel in test_hunk_apply_and_seams.py (split in working tree)."
-condition = "and"
-targetRules = ["generic-api-key"]
-paths = [
-  '''packages/hive-conductor/backend/tests/test_hunk_apply_and_seams\.py$'''
-]
-regexes = ['''sk-1234567890abcdef123456''']
-
-[[allowlists]]
-description = "Synthetic PEM template and ReDoS fuzz sentinel in formal/models/test_security_boundary_fuzz.py (split in working tree)."
-condition = "and"
-targetRules = ["generic-api-key", "private-key"]
-paths = [
-  '''formal/models/test_security_boundary_fuzz\.py$'''
-]
-regexes = [
-  '''A9xK2mQpL7vR4nW8zB3cF6jH1tY5dE0g''',
-  '''BEGIN RSA PRIVATE KEY-----\\n\{secret_body\}''',
-  '''BEGIN PRIVATE KEY-----" \* 200''',
 ]

@@ -80,12 +80,12 @@ class TestTheStoreStatesItsReachAndItsTable:
 
     @pytest.mark.ac("SPEC-083026-6cef/AC-2")
     def test_the_capability_table_has_a_migration(self) -> None:
-        touching = [
+        creating = [
             path.name
             for path in sorted(_MIGRATIONS.glob("*.py"))
             if "capability_invocations" in path.read_text()
         ]
-        assert touching == ["035_capability_invocations.py", "078_invocation_scope.py"]
+        assert creating == ["035_capability_invocations.py"]
 
     def test_the_migration_scan_has_a_corpus(self) -> None:
         assert len(list(_MIGRATIONS.glob("*.py"))) > 10

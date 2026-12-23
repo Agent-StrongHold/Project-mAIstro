@@ -110,10 +110,10 @@ would have pointed several such callers at one shared record.
 
 ## Acceptance Criteria
 
-AC-6 is the panel's behaviour, and it is proven: six tests in
-`test_profile_durability.py` read `Profile.tsx` (after `KnowledgeBase.tsx` was
-retired under #2274) and fail if the empty `.catch(() => {})` returns, if a
-non-OK response stops counting as a failure, or if nothing renders from one. What it cannot have is an `ac-modules` anchor.
+AC-6 is the panel's behaviour, and it is proven: four tests in
+`test_profile_durability.py` read `KnowledgeBase.tsx` and fail if the empty
+`.catch(() => {})` returns, if a non-OK response stops counting as a failure,
+or if nothing renders from one. What it cannot have is an `ac-modules` anchor.
 The `reachable` rung requires a module the reachability graph can get to, and
 that graph is over Python modules; it has no name for a `.tsx` file, so any
 anchor here would either dangle (#631) or point at an unrelated module to

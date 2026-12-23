@@ -58,10 +58,10 @@ def test_public_setup_api_rejects_weak_admin_password_before_claim(
     import stores
     from fastapi.testclient import TestClient
     from main import app
-    from models.schemas import HiveAccount
+    from models.schemas import HiveUser
     from services.model_store import ModelStore
 
-    fresh_users = ModelStore("users", HiveAccount)
+    fresh_users = ModelStore("users", HiveUser)
     monkeypatch.setattr(stores, "users", fresh_users)
     monkeypatch.setattr("routes.setup._get_kv", lambda: None)
 
@@ -104,10 +104,10 @@ def test_public_setup_api_reports_typed_validation_errors_without_state(
     import stores
     from fastapi.testclient import TestClient
     from main import app
-    from models.schemas import HiveAccount
+    from models.schemas import HiveUser
     from services.model_store import ModelStore
 
-    fresh_users = ModelStore("users", HiveAccount)
+    fresh_users = ModelStore("users", HiveUser)
     monkeypatch.setattr(stores, "users", fresh_users)
     monkeypatch.setattr("routes.setup._get_kv", lambda: None)
 
@@ -203,11 +203,11 @@ def test_requested_identity_persistence_failure_aborts_before_creating_accounts(
     """A selected identity cannot report setup success without a durable seed."""
     import stores
     from fastapi import HTTPException
-    from models.schemas import HiveAccount
+    from models.schemas import HiveUser
     from routes.setup import complete_setup
     from services.model_store import ModelStore
 
-    fresh_users = ModelStore("users", HiveAccount)
+    fresh_users = ModelStore("users", HiveUser)
     monkeypatch.setattr(stores, "users", fresh_users)
     monkeypatch.setattr("routes.setup._get_kv", lambda: None)
     monkeypatch.setattr("routes.setup._init_vault_best_effort", lambda: True)
@@ -325,10 +325,10 @@ def test_identical_admin_and_user_usernames_are_rejected_before_any_write(
     import stores
     from fastapi.testclient import TestClient
     from main import app
-    from models.schemas import HiveAccount
+    from models.schemas import HiveUser
     from services.model_store import ModelStore
 
-    fresh_users = ModelStore("users", HiveAccount, unique_fields=("username",))
+    fresh_users = ModelStore("users", HiveUser, unique_fields=("username",))
     monkeypatch.setattr(stores, "users", fresh_users)
     monkeypatch.setattr("routes.setup._get_kv", lambda: None)
 

@@ -69,11 +69,8 @@ test("the shell skeleton, not a loading sentence, is what first paints", async (
   });
 
   const navigation = page.goto("/", { waitUntil: "commit" });
-  // #2671: the shell's busy label carries the product name, and the product
-  // name is the orchestra one — asserting the retired brand here is how this
-  // spec went red the moment the cutover landed.
-  await page.waitForSelector('[aria-label="Loading mAIstro\'s Workshop"]', { timeout: 5000 });
-  const skeleton = page.getByLabel("Loading mAIstro's Workshop");
+  await page.waitForSelector('[aria-label="Loading Hive Conductor"]', { timeout: 5000 });
+  const skeleton = page.getByLabel("Loading Hive Conductor");
   await expect(skeleton).toBeVisible();
   await expect(skeleton).toHaveAttribute("aria-busy", "true");
   // The old placeholder was exactly this sentence; it must be gone.
@@ -96,7 +93,7 @@ test("the shell chrome appears before the auth chain finishes for a signed-in us
   // route further down must hold the navigation's whoami, not a login-page
   // leftover. The shell being usable is the fact that proves the calls are
   // done: the redirect they gate is what renders it.
-  await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible({
+  await expect(page.getByRole("link", { name: "Chat", exact: true })).toBeVisible({
     timeout: 15000,
   });
 
@@ -156,15 +153,15 @@ test("the shell chrome appears before the auth chain finishes for a signed-in us
   } finally {
     clearTimeout(interceptionTimeout);
   }
-  await page.waitForSelector('[aria-label="Loading mAIstro\'s Workshop"]', { timeout: 5000 });
-  await expect(page.getByLabel("Loading mAIstro's Workshop")).toBeVisible();
+  await page.waitForSelector('[aria-label="Loading Hive Conductor"]', { timeout: 5000 });
+  await expect(page.getByLabel("Loading Hive Conductor")).toBeVisible();
   releaseWhoami();
   await navigation;
   // Workspace-independent, and present at any viewport width: a fresh admin
   // account may hold no workspace, so the tab bar is not guaranteed, and the
   // hamburger only shows at narrow widths. The persistent nav rail is
   // neither.
-  await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible({
+  await expect(page.getByRole("link", { name: "Chat", exact: true })).toBeVisible({
     timeout: 15000,
   });
   await page.unroute("**/v1/auth/whoami");
@@ -184,7 +181,7 @@ test("a hung whoami does not hold up the setup wizard on a fresh instance", asyn
   });
 
   await page.goto("/", { waitUntil: "commit" });
-  await expect(page.getByLabel("Workshop name", { exact: true })).toBeVisible({
+  await expect(page.getByLabel("Conductor name", { exact: true })).toBeVisible({
     timeout: 5000,
   });
 

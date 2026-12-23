@@ -70,7 +70,7 @@ from maistro.capabilities.governed_invocation import (
     InvocationDenied,
 )
 from maistro_server.api.auth import RequireAuth
-from maistro_server.api.principal import Principal
+from maistro_server.api.principal import AuthenticatedPrincipal
 from maistro_server.api.workspace_access import (
     get_workspace_store,
     require_workspace_membership,

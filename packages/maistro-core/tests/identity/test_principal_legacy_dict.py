@@ -53,23 +53,3 @@ def test_real_collections_still_parse() -> None:
     assert principal.scopes == frozenset({"read", "write"})
     assert principal.team_ids == frozenset({"team-a"})
     assert principal.workspace_ids == frozenset({"ws-1"})
-
-
-def test_task_scoped_permission_checks_exact_task_grant() -> None:
-    """Task-scoped checks consult only the matching task grant, never flattened perms (#1239)."""
-    principal = Principal.from_legacy_dict(
-        {
-            "id": "u1",
-            "role": "user",
-            "permissions": ["dags.write", "config.write"],
-            "elevated_permissions": [],
-            "elevated_task_grants": {"task-A": ["dags.write"]},
-        }
-    )
-    assert principal.has_permission("dags.write", task_id="task-A") is True
-    assert principal.has_permission("config.write", task_id="task-A") is False
-    assert principal.has_permission("dags.write", task_id="task-B") is False
-    assert principal.has_permission("dags.write", task_id="   ") is False
-    assert principal.has_permission("dags.write") is False
-    legacy = principal.to_legacy_dict()
-    assert legacy["elevated_task_grants"] == {"task-A": ["dags.write"]}

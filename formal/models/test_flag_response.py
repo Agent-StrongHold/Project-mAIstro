@@ -10,6 +10,9 @@ from maistro.security.warden.flag_response import build_audit_payload, build_fla
 _BANNER_MARKER = "WARNING SECURITY NOTICE: This tool result has been flagged by Warden."
 
 
+_BANNER_MARKER = "WARNING SECURITY NOTICE: This tool result has been flagged by Warden."
+
+
 class FlagResponseMachine(RuleBasedStateMachine):
     """Transparency properties for the flagged-response builder.
 

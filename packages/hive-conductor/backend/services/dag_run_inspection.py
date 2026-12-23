@@ -57,11 +57,9 @@ path is closeout-reviewed policy, and its boundaries are load-bearing:
 from __future__ import annotations
 
 import asyncio
-import json
-import logging
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
-from typing import Any, Literal
+from dataclasses import asdict
+from typing import Any
 
 from services.dag_run_store import (
     MAX_EVENTS_PER_RUN,
@@ -70,29 +68,6 @@ from services.dag_run_store import (
     get_dag_run_store,
 )
 from services.workspace_authority import list_views_for_user
-
-logger = logging.getLogger("hive.dag_run_inspection")
-
-#: Explicit status-provenance contract (#1036): every inspection row names
-#: whether its lifecycle facts were verified against the canonical Run spine
-#: or are read-only noncanonical presentation data.
-StatusAuthority = Literal[
-    "canonical",
-    "projection_only",
-    "canonical_absent",
-    "cross_workspace_link",
-    "reader_unavailable",
-]
-
-
-class CanonicalReaderUnavailable(RuntimeError):
-    """The wired canonical Run reader failed transiently during lookup (#1036)."""
-
-
-@dataclass(frozen=True)
-class _CanonicalLookupResult:
-    runs: dict[str, Any]
-    reader_state: Literal["ok", "absent", "unavailable"]
 
 
 def _fresh_store() -> DagRunStore:
@@ -106,36 +81,22 @@ def _canonical_run_id(record: dict[str, Any]) -> str:
     return str(record.get("canonical_run_id") or record.get("id") or "")
 
 
-async def _lookup_canonical_runs(run_ids: list[str], user_id: str) -> _CanonicalLookupResult:
-    """Resolve readable canonical Runs and report reader health explicitly (#1036)."""
+async def _readable_canonical_runs(run_ids: list[str], user_id: str) -> dict[str, Any]:
+    """The canonical Runs among `run_ids` that `user_id` may read, keyed by id."""
     wanted = [run_id for run_id in run_ids if run_id]
+    if not wanted:
+        return {}
     try:
         from services.engine import get_engine
 
-        reader = getattr(get_engine(), "run_reader", None)
-    except RuntimeError:
-        return _CanonicalLookupResult(runs={}, reader_state="absent")
-    if reader is None:
-        return _CanonicalLookupResult(runs={}, reader_state="absent")
-    if not wanted:
-        return _CanonicalLookupResult(runs={}, reader_state="ok")
-    try:
-        return _CanonicalLookupResult(
-            runs=dict(await reader.get_runs(wanted, principal_id=user_id)),
-            reader_state="ok",
-        )
-    except Exception as exc:
-        logger.warning(
-            "canonical_run_reader_unavailable count=%d error_type=%s",
-            len(wanted),
-            type(exc).__name__,
-        )
-        return _CanonicalLookupResult(runs={}, reader_state="unavailable")
-
-
-async def _readable_canonical_runs(run_ids: list[str], user_id: str) -> dict[str, Any]:
-    """The canonical Runs among `run_ids` that `user_id` may read, keyed by id."""
-    return (await _lookup_canonical_runs(run_ids, user_id)).runs
+        reader = get_engine().run_reader
+        if reader is None:
+            return {}
+        return dict(await reader.get_runs(wanted, principal_id=user_id))
+    except Exception:
+        # Projection reads remain available in standalone mode, but never
+        # invent canonical status when the spine is unavailable.
+        return {}
 
 
 def _goal_context_identity(run: Any) -> dict[str, Any] | None:
@@ -253,51 +214,6 @@ async def _creative_artifacts(canonical_run_id: str) -> list[dict[str, Any]]:
     if durable_record is None:
         return []
     return [asdict(item) for item in artifact_provenance(durable_record)]
-
-
-def _status_authority(
-    record: dict[str, Any],
-    run: Any,
-    *,
-    reader_state: Literal["ok", "absent", "unavailable"],
-) -> StatusAuthority:
-    """Classify whether a served row's lifecycle comes from canonical truth (#1036)."""
-    if run is not None:
-        if run.workspace_id == str(record.get("workspace_id") or ""):
-            return "canonical"
-        return "cross_workspace_link"
-    if reader_state == "unavailable":
-        return "reader_unavailable"
-    if reader_state == "ok" and str(record.get("canonical_run_id") or ""):
-        return "canonical_absent"
-    return "projection_only"
-
-
-def _with_canonical_provenance(
-    record: dict[str, Any],
-    run: Any,
-    *,
-    reader_state: Literal["ok", "absent", "unavailable"],
-) -> dict[str, Any]:
-    """Overlay canonical lifecycle and mark noncanonical rows explicitly (#1036).
-
-    Canonical rows preserve the exact locked inspection shape (`#463` golden
-    baseline `m1.inspection.post_cutover.v2`). Noncanonical rows — historical
-    projection-only records, missing canonical Runs, cross-Workspace links, and
-    transient reader failures — carry explicit `noncanonical: True`,
-    `read_only: True`, and `status_authority` markers so they can never be
-    mistaken for verified live canonical status.
-    """
-    projected = _overlay(record, run)
-    authority = _status_authority(record, run, reader_state=reader_state)
-    if authority == "canonical":
-        return projected
-    return {
-        **projected,
-        "noncanonical": True,
-        "status_authority": authority,
-        "read_only": True,
-    }
 
 
 async def _canonical_projection(record: dict[str, Any], user_id: str) -> dict[str, Any]:
@@ -443,10 +359,7 @@ async def _recent_canonical_runs(user_id: str, allowed: set[str]) -> list[Any]:
     """Discovery belongs to the canonical scoped owner, not projection retention."""
     from services.engine import get_engine
 
-    try:
-        reader = getattr(get_engine(), "run_reader", None)
-    except RuntimeError:
-        return []
+    reader = get_engine().run_reader
     if reader is None:
         return []
     runs = []
@@ -455,12 +368,8 @@ async def _recent_canonical_runs(user_id: str, allowed: set[str]) -> list[Any]:
             runs.extend(
                 await reader.list_recent_runs(workspace_id, principal_id=user_id, limit=MAX_RUNS)
             )
-        except Exception as exc:
-            logger.warning(
-                "canonical_recent_runs_unavailable workspace_id=%s error_type=%s",
-                workspace_id,
-                type(exc).__name__,
-            )
+        except Exception:
+            # Preserve the reviewed standalone/read-unavailable fallback.
             continue
     return runs
 
@@ -481,17 +390,10 @@ async def list_visible_runs(user_id: str, *, limit: int = 25) -> list[dict[str, 
     ]
     # One batched canonical read for the page, not one membership resolution
     # per row.
-    lookup = await _lookup_canonical_runs(
+    runs = await _readable_canonical_runs(
         [_canonical_run_id(summary) for summary in in_scope], user_id
     )
-    visible = [
-        _with_canonical_provenance(
-            summary,
-            lookup.runs.get(_canonical_run_id(summary)),
-            reader_state=lookup.reader_state,
-        )
-        for summary in in_scope
-    ]
+    visible = [_overlay(summary, runs.get(_canonical_run_id(summary))) for summary in in_scope]
     represented = {
         (_canonical_run_id(summary), str(summary.get("workspace_id") or "")) for summary in in_scope
     }
@@ -504,30 +406,6 @@ async def list_visible_runs(user_id: str, *, limit: int = 25) -> list[dict[str, 
     return visible[: max(0, limit)]
 
 
-def _canonical_template_id(run: Any) -> str:
-    """The DAG identity a canonical Run executed, from its own snapshot.
-
-    ``dag_id`` on the projection shape is a projection-only field: a Run
-    admitted by the scheduler and executed by the Container consumer has no
-    projection row to fill it, so the summary resolves the template identity
-    from the Graph snapshot's ``source_template`` -- the template id the
-    admitter instantiated. A hand-built or pre-provenance Graph honestly
-    resolves to empty, like the event-history fields below.
-    """
-    snapshot = getattr(run, "graph", None)
-    raw = getattr(snapshot, "definition_json", "") if snapshot is not None else ""
-    if not raw:
-        return ""
-    try:
-        definition = json.loads(raw)
-    except ValueError:
-        return ""
-    source = definition.get("source_template")
-    if not isinstance(source, dict):
-        return ""
-    return str(source.get("template_id") or "")
-
-
 def _canonical_only_detail(run: Any) -> dict[str, Any]:
     """Detail served straight from a canonical Run with no projection row.
 
@@ -535,9 +413,7 @@ def _canonical_only_detail(run: Any) -> dict[str, Any]:
     the scoped reader just authorized -- canonical identity, lifecycle and
     result, with the event-history fields honestly empty: this store holds
     no event history for a run it never recorded, and inspection names that
-    gap rather than filling it with fabricated events (#1036). ``dag_id`` is
-    not event history: it is resolved from the Run's own Graph snapshot so
-    schedule-admitted Runs carry their template identity like any row.
+    gap rather than filling it with fabricated events (#1036).
     """
     creative = _creative_run_provenance(run)
     goal_context = _goal_context_identity(run)
@@ -545,7 +421,7 @@ def _canonical_only_detail(run: Any) -> dict[str, Any]:
         "id": run.run_id,
         "canonical_run_id": run.run_id,
         "user_id": str(run.actor_principal_id or ""),
-        "dag_id": _canonical_template_id(run),
+        "dag_id": "",
         "status": run.status.value,
         "result": run.result,
         "error": run.error,
@@ -567,35 +443,14 @@ async def can_inspect_run(user_id: str, run_id: str) -> bool:
     Called before the SSE route opens anything: the stream, its replay, and
     every existence signal behind it stay closed until this says yes (#1174).
     A canonical Run the projection never recorded is answerable directly
-    through the scoped reader (#1036): readable means inspectable, absent or
-    foreign stays closed, and a transient operational error on the wired
-    reader raises ``CanonicalReaderUnavailable`` so routes answer 503 rather
-    than pretending the Run does not exist.
+    through the scoped reader (#1036): readable means inspectable, and every
+    reader refusal (absent, down, foreign) stays closed.
     """
     record = _fresh_store().get_run(run_id)
     if record is None:
-        lookup = await _lookup_canonical_runs([run_id], user_id)
-        if lookup.reader_state == "unavailable":
-            raise CanonicalReaderUnavailable("canonical execution spine unavailable")
-        return bool(lookup.runs)
+        return bool(await _readable_canonical_runs([run_id], user_id))
     allowed = await authorized_workspace_ids(user_id)
     return _in_scope(record, allowed)
-
-
-async def _enrich_canonical_detail(
-    detail: dict[str, Any], *, canonical_id: str, user_id: str, workspace_id: str
-) -> dict[str, Any]:
-    """Attach canonical NodeRun/Attempt evidence, events, and creative artifacts."""
-    evidence = await _execution_evidence(canonical_id, user_id, workspace_id=workspace_id)
-    if evidence is not None:
-        detail["node_runs"] = evidence
-    events = await _canonical_events(canonical_id, user_id, workspace_id=workspace_id)
-    if events is not None:
-        detail["events"] = events
-        detail["event_count"] = len(events)
-    if detail.get("creative_provenance"):
-        detail["artifacts"] = await _creative_artifacts(canonical_id)
-    return detail
 
 
 async def visible_run_detail(user_id: str, run_id: str) -> dict[str, Any] | None:
@@ -606,43 +461,49 @@ async def visible_run_detail(user_id: str, run_id: str) -> dict[str, Any] | None
     the same 404-shaped refusal a missing id gets and the response confirms
     nothing about runs the caller cannot see (#1174). A canonical Run from
     any producer that left no projection row is answered from the canonical
-    Run itself, by its own id, through the same scoped reader (#1036). When
-    no projection row exists and the wired canonical reader fails transiently,
-    raises ``CanonicalReaderUnavailable`` so callers serve 503 instead of a
-    misleading 404.
+    Run itself, by its own id, through the same scoped reader (#1036).
     """
     record = _fresh_store().get_run(run_id)
     if record is None:
-        lookup = await _lookup_canonical_runs([run_id], user_id)
-        if lookup.reader_state == "unavailable":
-            raise CanonicalReaderUnavailable("canonical execution spine unavailable")
-        run = lookup.runs.get(run_id)
+        runs = await _readable_canonical_runs([run_id], user_id)
+        run = runs.get(run_id)
         if run is None:
             return None
-        return await _enrich_canonical_detail(
-            _canonical_only_detail(run),
-            canonical_id=run.run_id,
-            user_id=user_id,
-            workspace_id=run.workspace_id,
-        )
+        detail = _canonical_only_detail(run)
+        evidence = await _execution_evidence(run.run_id, user_id, workspace_id=run.workspace_id)
+        if evidence is not None:
+            detail["node_runs"] = evidence
+        events = await _canonical_events(run.run_id, user_id, workspace_id=run.workspace_id)
+        if events is not None:
+            detail["events"] = events
+            detail["event_count"] = len(events)
+        # AC-10 (#775), same rule as the projection path below: per-artifact
+        # state is only reachable when the caller just read the canonical Run.
+        if detail.get("creative_provenance"):
+            detail["artifacts"] = await _creative_artifacts(run.run_id)
+        return detail
     allowed = await authorized_workspace_ids(user_id)
     if not _in_scope(record, allowed):
         return None
-    canonical_id = _canonical_run_id(record)
-    lookup = await _lookup_canonical_runs([canonical_id], user_id)
-    detail = _with_canonical_provenance(
-        record,
-        lookup.runs.get(canonical_id),
-        reader_state=lookup.reader_state,
+    detail = await _canonical_projection(record, user_id)
+    evidence = await _execution_evidence(
+        _canonical_run_id(record), user_id, workspace_id=str(record.get("workspace_id") or "")
     )
-    if detail.get("noncanonical"):
-        return detail
-    return await _enrich_canonical_detail(
-        detail,
-        canonical_id=canonical_id,
-        user_id=user_id,
-        workspace_id=str(record.get("workspace_id") or ""),
+    if evidence is not None:
+        detail["node_runs"] = evidence
+    events = await _canonical_events(
+        _canonical_run_id(record), user_id, workspace_id=str(record.get("workspace_id") or "")
     )
+    if events is not None:
+        detail["events"] = events
+        detail["event_count"] = len(events)
+    # AC-10 (#775): Graph inspection in Conductor explains each artifact's
+    # lineage. Only reachable when the creative block survived the scoped
+    # overlay — i.e. the caller just read the canonical Run — so per-artifact
+    # state is never exposed beyond the run-level authorization above.
+    if detail.get("creative_provenance"):
+        detail["artifacts"] = await _creative_artifacts(_canonical_run_id(record))
+    return detail
 
 
 async def canonical_runs_for(user_id: str, run_ids: Iterable[str]) -> dict[str, Any]:
@@ -713,11 +574,7 @@ async def event_subscription(user_id: str, run_id: str) -> asyncio.Queue[Any] | 
     SSE route turns that into the same 404-shaped refusal `visible_run_detail`
     answers with.
     """
-    try:
-        allowed = await can_inspect_run(user_id, run_id)
-    except CanonicalReaderUnavailable:
-        return None
-    if not allowed:
+    if not await can_inspect_run(user_id, run_id):
         return None
     return get_dag_run_store().subscribe(run_id)
 

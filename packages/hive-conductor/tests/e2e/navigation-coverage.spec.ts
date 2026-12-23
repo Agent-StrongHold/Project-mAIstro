@@ -1,34 +1,22 @@
 /**
- * Navigation coverage (#1417, reworked by #2862): every permanent primary-nav
- * destination is reachable from the supported navigation without typing its
- * URL, and every URL-only destination renders at its route while staying out
- * of the navigation. The route/entry-point inventory this spec enforces is
- * `packages/hive-conductor/docs/route-inventory.md`.
+ * Navigation coverage (#1417): every retained shipped surface is reachable
+ * from the supported navigation without typing its URL, and every alias or
+ * redirect resolves to its canonical surface with exactly one active nav
+ * entry. The route/entry-point inventory this spec enforces is
+ * `docs/route-inventory.md`.
  *
- * #2862 / ADR-120326-b51e decision 1: primary navigation is Project-first.
- * The permanent rail carries Home and the account utilities (Credentials,
- * Settings) — the surfaces that pass the issue's "nearly every user needs
- * this" test. Every subsystem destination (Chat, Goals, Attention,
- * Approvals, Design Studio, DAG Builder, DAG Runs, Schedules, Missions,
- * Backlog, Capabilities, Quotas, Inner Temple, RSI, Containers, CLI, Audit)
- * holds NO permanent nav row: its contextual entry is the module's widget
- * inside a Project composition (`components/ProjectComposition.tsx`) or on
- * Home, and its deep-link route stays registered until its #2274 retirement
- * row burns (decision 7: migration is inventory-first, deletion-last — no
- * route purge). The URL-only walks below pin both halves: the route still
- * serves its surface, and the rail never advertises it.
- *
- * Each permanent row must exist in BOTH chrome modes (desktop icon rail,
+ * Deliberately not a link-count assertion: the inventory is the contract,
+ * and a count alone would pass while hiding an orphaned or mislabeled
+ * destination. Each row must exist in BOTH chrome modes (desktop icon rail,
  * narrow-screen drawer), be reachable by keyboard, land on its destination,
- * and leave exactly one active entry bearing its accessible name. A
- * URL-only destination must leave NO active rail entry — nothing in the
- * chrome may claim a surface the nav does not carry.
+ * and leave exactly one active entry bearing its accessible name.
  *
  * Reachability is per principal, matching AppShell's capabilities-driven nav
- * filter (#373): the scoped URL-only surfaces (Schedules, Containers, RSI)
- * are walked under the admin account, which `principal_has_permission`
- * passes through every gate; the daily user (granted only `dags.write`)
- * asserts their absence from both chrome modes.
+ * filter (#373): the entries carrying an authorization gate (`schedules.write`,
+ * `containers.control`, and since #373 RSI's `rsi.execute` surface) are
+ * asserted absent for the setup wizard's daily user (granted only
+ * `dags.write`) and walked under the admin account, which
+ * `principal_has_permission` passes through every gate.
  */
 
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
@@ -45,59 +33,55 @@ let adminNarrowContext: BrowserContext;
 let adminPage: Page;
 let adminNarrowPage: Page;
 
-/** One row per permanent `fullNav` entry in AppShell.tsx (#2862: Home plus
- * the account utilities). A label that disappears from the shell fails the
- * visibility step; a destination that fails to render fails the probe; an
- * ambiguous active state fails the single-active check. No permanent row
- * carries an authorization gate anymore: the scoped surfaces are URL-only
- * (see URL_ONLY_SCOPED_ENTRIES), so their gating lives at the surface, not
- * in the chrome (#373's contract now enforced by authorization.spec.ts). */
-const NAV_ENTRIES: Array<{ label: string; path: string; probe: (p: Page) => Locator }> = [
+/** One row per `fullNav` entry in AppShell.tsx. A label that disappears from
+ * the shell fails the visibility step; a destination that fails to render
+ * fails the probe; an ambiguous active state fails the single-active check.
+ *
+ * `scope` marks the entries AppShell renders conditionally: the value is the
+ * API-enforced permission that gate reads (`scope` for the mutation gates,
+ * and since #373 the RSI surface's `rsi.execute` — same policy table, same
+ * `/v1/auth/capabilities` contract), so the entry is only expected for a
+ * principal holding the grant — the setup wizard's admin (every permission)
+ * and not the daily user (see DAILY_USER_ENTRIES below). */
+const NAV_ENTRIES: Array<{ label: string; path: string; scope?: string; probe: (p: Page) => Locator }> = [
   // #1048 / #2274: Home is the default landing; legacy Dashboard deleted.
-  { label: "Home", path: "/home", probe: (p) => p.getByTestId("workspace-home") },
-  // Account utilities (#58/#1050): Settings sits in the Chrome top bar for every
-  // user; Credentials also sits in the top bar for admins and in the user menu.
+  { label: "Home", path: "/home", probe: (p) => p.getByRole("heading", { name: "Home", exact: true }) },
+  { label: "Chat", path: "/chat", probe: (p) => p.getByLabel("Chat messages") },
+  // #65: the Goal-centric inspection surface. Its reachability is asserted
+  // here like every other shipped destination; goals-navigation.spec.ts owns
+  // the surface's own deep-link behavior so this row stays a chrome check.
+  { label: "Goals", path: "/goals", probe: (p) => p.getByRole("heading", { name: "Goals", exact: true }) },
+  { label: "Attention", path: "/attention", probe: (p) => p.getByRole("heading", { name: "Attention", exact: true }) },
+  { label: "Approvals", path: "/approvals", probe: (p) => p.getByRole("heading", { name: "Approvals", exact: true }) },
+  { label: "Design Studio", path: "/design-studio", probe: (p) => p.getByRole("heading", { name: "Design Studio", exact: true }) },
+  { label: "DAG Builder", path: "/dags", probe: (p) => p.getByRole("heading", { name: "DAG Builder", exact: true }) },
+  { label: "DAG Runs", path: "/dag-runs", probe: (p) => p.getByRole("heading", { name: "Runs", exact: true }) },
+  { label: "Schedules", path: "/schedules", scope: "schedules.write", probe: (p) => p.getByRole("heading", { name: "Schedules", exact: true }) },
+  { label: "Missions", path: "/missions", probe: (p) => p.getByRole("heading", { name: "Missions", exact: true }) },
+  { label: "Backlog", path: "/backlog", probe: (p) => p.getByRole("heading", { name: "Backlog", exact: true }) },
+  { label: "Capabilities", path: "/capabilities", probe: (p) => p.getByRole("heading", { name: "Capabilities", exact: true }) },
+  // #1049 MERGE: Optimizer + Messages removed from nav; URLs redirect to Attention.
+  { label: "Quotas", path: "/quotas", probe: (p) => p.getByRole("heading", { name: "Quotas & Stats", exact: true }) },
+  { label: "Inner Temple", path: "/knowledge", probe: (p) => p.getByRole("heading", { name: "Inner Temple", exact: true }) },
+  // #373: RSI is a gated surface — without an effective-or-elevatable
+  // `rsi.execute` the entry is hidden entirely, with the entry carrying a
+  // locked marker when the grant only needs self-elevation. Either state
+  // changes the accessible name away from the plain "RSI" the walk matches,
+  // so like the other gated rows it is asserted absent for the daily user
+  // and walked under the admin account.
+  { label: "RSI", path: "/rsi", scope: "rsi.execute", probe: (p) => p.getByRole("heading", { name: "RSI — Recursive Self-Improvement", exact: true }) },
+  { label: "Containers", path: "/containers", scope: "containers.control", probe: (p) => p.getByRole("heading", { name: "Containers", exact: true }) },
+  { label: "CLI", path: "/cli", probe: (p) => p.getByRole("heading", { name: "CLI", exact: true }) },
+  { label: "Credentials", path: "/credentials", probe: (p) => p.getByRole("heading", { name: "Integration credentials", exact: true }) },
+  { label: "Audit", path: "/audit", probe: (p) => p.getByRole("heading", { name: "Audit Log", exact: true }) },
   { label: "Settings", path: "/settings", probe: (p) => p.getByRole("heading", { name: "Settings", exact: true }) },
 ];
 
-const DRAWER_NAV_ENTRIES: Array<{ label: string; path: string; probe: (p: Page) => Locator }> = [
-  ...NAV_ENTRIES,
-  { label: "Credentials", path: "/credentials", probe: (p) => p.getByRole("heading", { name: "Integration credentials", exact: true }) },
-];
-
-/** Surfaces that keep their deep-link route but hold NO primary nav row
- * (#2862 / decision 1). Their contextual entry is the module's composition
- * widget inside a Project or on Home; the route survives until its #2274
- * retirement row burns. Each must still render its surface (walked under
- * the daily user) and never appear in the rail. */
-const URL_ONLY_ENTRIES: Array<{ path: string; navLabel: string; probe: (p: Page) => Locator }> = [
-  { path: "/memory", navLabel: "Memory", probe: (p) => p.getByRole("heading", { name: "Memory", exact: true }) },
-  { path: "/chat", navLabel: "Chat", probe: (p) => p.getByLabel("Chat messages") },
-  // #65: the Goal-centric inspection surface; its contextual entry is the
-  // goal-list/goal-card widget (goals-navigation.spec.ts owns the surface's
-  // own deep-link behavior).
-  { path: "/goals", navLabel: "Goals", probe: (p) => p.getByRole("heading", { name: "Goals", exact: true }) },
-  { path: "/attention", navLabel: "Attention", probe: (p) => p.getByRole("heading", { name: "Attention", exact: true }) },
-  { path: "/approvals", navLabel: "Approvals", probe: (p) => p.getByRole("heading", { name: "Approvals", exact: true }) },
-  { path: "/design-studio", navLabel: "Design Studio", probe: (p) => p.getByRole("heading", { name: "Design Studio", exact: true }) },
-  { path: "/dags", navLabel: "DAG Builder", probe: (p) => p.getByRole("heading", { name: "DAG Builder", exact: true }) },
-  { path: "/dag-runs", navLabel: "DAG Runs", probe: (p) => p.getByRole("heading", { name: "Runs", exact: true }) },
-  { path: "/backlog", navLabel: "Backlog", probe: (p) => p.getByRole("heading", { name: "Backlog", exact: true }) },
-  { path: "/capabilities", navLabel: "Capabilities", probe: (p) => p.getByRole("heading", { name: "Capabilities", exact: true }) },
-  { path: "/quotas", navLabel: "Quotas", probe: (p) => p.getByRole("heading", { name: "Quotas & Stats", exact: true }) },
-  { path: "/cli", navLabel: "CLI", probe: (p) => p.getByRole("heading", { name: "CLI", exact: true }) },
-  { path: "/audit", navLabel: "Audit", probe: (p) => p.getByRole("heading", { name: "Audit Log", exact: true }) },
-];
-
-/** The URL-only surfaces whose page itself is authorization-gated
- * (`schedules.write`, `containers.control`, `rsi.execute` — #373/#1417):
- * the daily user gets the safe boundary instead of the page, so the render
- * half is walked under the admin account. The rail-absence half applies to
- * every principal and is asserted in both chrome modes below. */
-const URL_ONLY_SCOPED_ENTRIES: Array<{ path: string; navLabel: string; probe: (p: Page) => Locator }> = [
-  { path: "/schedules", navLabel: "Schedules", probe: (p) => p.getByRole("heading", { name: "Schedules", exact: true }) },
-  { path: "/containers", navLabel: "Containers", probe: (p) => p.getByRole("heading", { name: "Containers", exact: true }) },
-  { path: "/rsi", navLabel: "RSI", probe: (p) => p.getByRole("heading", { name: "RSI — Recursive Self-Improvement", exact: true }) },
+/** Legacy rows the cutover plan replaces or hides (docs/route-inventory.md):
+ * they must keep rendering at their URL while staying out of the nav. */
+const URL_ONLY_ENTRIES: Array<{ path: string; heading: string; navLabel: string }> = [
+  { path: "/work-items", heading: "Jira drafts", navLabel: "Work Items" },
+  { path: "/memory", heading: "Memory", navLabel: "Memory" },
 ];
 
 /** #2273: deleted capability pages — deep links redirect to Capabilities and
@@ -110,12 +94,16 @@ const CAPABILITY_RETIREMENT_REDIRECTS: Array<{ path: string; navLabel: string }>
 ];
 
 /** What the setup wizard's daily user is granted: routes/setup.py's
- * `_DEFAULT_DAILY_USER_PERMISSIONS` is `["dags.write"]`. #2862: no permanent
- * nav row carries a scope gate anymore, so the daily-user walk covers every
- * permanent row. */
-const DAILY_USER_ENTRIES = NAV_ENTRIES;
+ * `_DEFAULT_DAILY_USER_PERMISSIONS` is `["dags.write"]`, and AppShell's
+ * capabilities-driven filter hides any gated entry whose permission the
+ * session cannot act on or elevate to (#1417 review; #373 moved the whole
+ * filter onto the live capability snapshot). The ordinary-principal walk
+ * below covers exactly these rows; the gated rows are asserted absent for
+ * this account and walked under the admin account instead. */
+const DAILY_USER_ENTRIES = NAV_ENTRIES.filter((entry) => !entry.scope);
 
-/** CI's 20s per-test budget splits the daily user's nav rows into chunks. */
+/** CI's 20s per-test budget, not caution, splits the daily user's nav rows
+ * into chunks (#1049 removed Messages + Optimizer from the rail). */
 function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -123,15 +111,9 @@ function chunk<T>(items: T[], size: number): T[][] {
 }
 
 async function expectSingleActiveRailEntry(p: Page, label: string): Promise<void> {
-  const active = p.locator(".chrome-tab-bar a.active");
+  const active = p.locator(".icon-sidebar .nav-icon.active");
   await expect(active).toHaveCount(1);
   await expect(active).toHaveAccessibleName(label);
-}
-
-async function expectNoActiveRailEntry(p: Page): Promise<void> {
-  // A URL-only destination must leave the top bar with no active entry: the
-  // chrome may not claim a surface the nav does not carry.
-  await expect(p.locator(".chrome-tab-bar a.active")).toHaveCount(0);
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -162,9 +144,10 @@ test.beforeAll(async ({ browser }) => {
   await setupIfNeeded(narrowPage);
   await loginAsPM(narrowPage);
 
-  // Admin sessions for the scoped URL-only surfaces: `principal_has_permission`
-  // (middleware/auth.py) passes an admin through every gate, so their pages
-  // (not just their boundaries) render for this principal.
+  // Admin sessions for the two scope-bearing rows: `principal_has_permission`
+  // (middleware/auth.py) passes an admin through every gate, so `visibleNav`
+  // shows them all — this is the principal for whom Schedules and Containers
+  // are meant to appear.
   adminContext = await browser.newContext({
     baseURL: test.info().project.use.baseURL,
     viewport: { width: 1440, height: 900 },
@@ -199,13 +182,15 @@ const RAIL_CHUNK_SIZE = 7;
 const DRAWER_CHUNK_SIZE = 7;
 
 for (const [index, group] of chunk(DAILY_USER_ENTRIES, RAIL_CHUNK_SIZE).entries()) {
-  test(`desktop Chrome top bar reaches destinations ${index + 1}/${chunk(DAILY_USER_ENTRIES, RAIL_CHUNK_SIZE).length} by keyboard (${group[0].label} → ${group[group.length - 1].label})`, async () => {
+  test(`desktop icon rail reaches destinations ${index + 1}/${chunk(DAILY_USER_ENTRIES, RAIL_CHUNK_SIZE).length} by keyboard (${group[0].label} → ${group[group.length - 1].label})`, async () => {
     await page.goto("/home");
     for (const entry of group) {
-      // Scoped to the top bar: the drawer renders the same labels and is
-      // hidden here — a page-level name query would resolve two links
-      // and violate strict mode.
-      const link = page.locator(".chrome-tab-bar").getByRole("link", { name: entry.label, exact: true });
+      // Scoped to the rail: the drawer renders the same labels and is
+      // display:none here — a page-level name query would resolve two links
+      // and violate strict mode. The rail is visible from every destination,
+      // so the chunk chains from wherever the previous row landed instead of
+      // paying a full SPA reload per entry inside CI's 20s budget.
+      const link = page.locator(".icon-sidebar").getByRole("link", { name: entry.label, exact: true });
       await expect(link).toBeVisible();
       // Keyboard activation, not click: the entry must be operable without a
       // pointer, per the acceptance criteria.
@@ -218,8 +203,8 @@ for (const [index, group] of chunk(DAILY_USER_ENTRIES, RAIL_CHUNK_SIZE).entries(
   });
 }
 
-for (const [index, group] of chunk(DRAWER_NAV_ENTRIES, DRAWER_CHUNK_SIZE).entries()) {
-  test(`narrow-screen drawer reaches destinations ${index + 1}/${chunk(DRAWER_NAV_ENTRIES, DRAWER_CHUNK_SIZE).length} by keyboard and dismisses (${group[0].label} → ${group[group.length - 1].label})`, async () => {
+for (const [index, group] of chunk(DAILY_USER_ENTRIES, DRAWER_CHUNK_SIZE).entries()) {
+  test(`narrow-screen drawer reaches destinations ${index + 1}/${chunk(DAILY_USER_ENTRIES, DRAWER_CHUNK_SIZE).length} by keyboard and dismisses (${group[0].label} → ${group[group.length - 1].label})`, async () => {
     await narrowPage.goto("/home");
     for (const entry of group) {
       const hamburger = narrowPage.getByRole("button", { name: "Open menu" });
@@ -241,15 +226,15 @@ for (const [index, group] of chunk(DRAWER_NAV_ENTRIES, DRAWER_CHUNK_SIZE).entrie
   });
 }
 
-/** The permission half of the contract (route-inventory.md), restated for
- * #2862's URL-only chrome: the daily user holds no
- * `schedules.write`/`containers.control`/`rsi.execute` grant, and none of
- * the retired permanent subsystem destinations may appear in EITHER chrome
- * mode for this account — their contextual entries are composition widgets,
- * not rail rows. The reset first arranges the no-grant state this test
+/** The permission half of the contract (route-inventory.md): the daily user
+ * holds no `schedules.write`/`containers.control`/`rsi.execute` grant, so
+ * AppShell must not render those entries in EITHER chrome mode — the pages'
+ * every mutation would 403 for this account. Hidden, not merely unlinked
+ * from the rail. The reset first arranges the no-grant state this test
  * asserts from, whatever an earlier spec (authorization.spec.ts grants and
- * revokes `rsi.execute` on the same store-persistent account) left behind. */
-test("retired subsystem destinations stay out of both chrome modes for every principal", async ({ request }) => {
+ * revokes `rsi.execute` on the same store-persistent account) left behind;
+ * authorization.spec.ts pins the same discipline. */
+test("mutation-scoped destinations stay out of both chrome modes without the grant", async ({ request }) => {
   const login = await request.post("/v1/auth/login", {
     data: { username: ADMIN_USER, password: ADMIN_PASS },
   });
@@ -267,20 +252,20 @@ test("retired subsystem destinations stay out of both chrome modes for every pri
   await page.reload();
   await narrowPage.reload();
 
-  const retired = URL_ONLY_ENTRIES.map((e) => e.navLabel).concat(URL_ONLY_SCOPED_ENTRIES.map((e) => e.navLabel));
-  // #1048: Home is the default landing; the union restarts from the new
-  // landing after the reload above.
+  const scoped = NAV_ENTRIES.filter((entry) => entry.scope);
+  await expect(page.locator(".icon-sidebar").getByRole("link", { name: "RSI", exact: true })).toHaveCount(0);
+  // #1048: Home is the default landing; the union keeps #373's RSI absence
+  // check at the reloaded page above and restarts from the new landing.
   await page.goto("/home");
-  const rail = page.locator(".chrome-tab-bar");
-  for (const label of retired) {
-    await expect(rail.getByRole("link", { name: label, exact: true })).toHaveCount(0);
+  for (const entry of scoped) {
+    await expect(page.locator(".icon-sidebar").getByRole("link", { name: entry.label, exact: true })).toHaveCount(0);
   }
   const hamburger = narrowPage.getByRole("button", { name: "Open menu" });
   await expect(hamburger).toBeVisible();
   await hamburger.focus();
   await narrowPage.keyboard.press("Enter");
-  for (const label of retired) {
-    await expect(narrowPage.locator("nav.drawer").getByRole("link", { name: label, exact: true })).toHaveCount(0);
+  for (const entry of scoped) {
+    await expect(narrowPage.locator("nav.drawer").getByRole("link", { name: entry.label, exact: true })).toHaveCount(0);
   }
   // Dismiss via the drawer's own close control so the assertion above ran
   // against a genuinely open drawer and the session is left clean.
@@ -288,30 +273,35 @@ test("retired subsystem destinations stay out of both chrome modes for every pri
   await expect(narrowPage.locator(".drawer.open")).toHaveCount(0);
 });
 
-for (const [index, group] of chunk(URL_ONLY_ENTRIES, 7).entries()) {
-  test(`URL-only destinations render and stay out of the navigation ${index + 1}/${chunk(URL_ONLY_ENTRIES, 7).length} (${group[0].navLabel} → ${group[group.length - 1].navLabel})`, async () => {
-    const rail = page.locator(".chrome-tab-bar");
-    for (const entry of group) {
-      // Not deleted: the route still serves its surface while its #2274
-      // retirement row is pending (decision 7 — deletion-last).
-      await page.goto(entry.path);
-      await expect(entry.probe(page)).toBeVisible();
-      await expectNoActiveRailEntry(page);
-      await expect(rail.getByRole("link", { name: entry.navLabel, exact: true })).toHaveCount(0);
+for (const scopedGroup of chunk(NAV_ENTRIES.filter((entry) => entry.scope), 7)) {
+  test(`admin icon rail reaches the grant-gated destinations by keyboard (${scopedGroup.map((e) => e.label).join(", ")})`, async () => {
+    await adminPage.goto("/home");
+    for (const entry of scopedGroup) {
+      const link = adminPage.locator(".icon-sidebar").getByRole("link", { name: entry.label, exact: true });
+      await expect(link).toBeVisible();
+      await link.focus();
+      await adminPage.keyboard.press("Enter");
+      await adminPage.waitForURL(`**${entry.path}`);
+      await expect(entry.probe(adminPage)).toBeVisible();
+      await expectSingleActiveRailEntry(adminPage, entry.label);
     }
   });
-}
 
-for (const entry of URL_ONLY_SCOPED_ENTRIES) {
-  test(`scoped URL-only destination ${entry.navLabel} renders for the granted principal and stays out of the navigation`, async () => {
-    // The page (not just its boundary) renders for the admin, but the rail
-    // still carries no entry — for any principal.
-    await adminPage.goto(entry.path);
-    await expect(entry.probe(adminPage)).toBeVisible();
-    await expectNoActiveRailEntry(adminPage);
-    await expect(
-      adminPage.locator(".chrome-tab-bar").getByRole("link", { name: entry.navLabel, exact: true }),
-    ).toHaveCount(0);
+  test(`admin drawer reaches the grant-gated destinations by keyboard and dismisses (${scopedGroup.map((e) => e.label).join(", ")})`, async () => {
+    await adminNarrowPage.goto("/home");
+    for (const entry of scopedGroup) {
+      const hamburger = adminNarrowPage.getByRole("button", { name: "Open menu" });
+      await expect(hamburger).toBeVisible();
+      await hamburger.focus();
+      await adminNarrowPage.keyboard.press("Enter");
+      const drawerLink = adminNarrowPage.locator("nav.drawer").getByRole("link", { name: entry.label, exact: true });
+      await expect(drawerLink).toBeVisible();
+      await drawerLink.focus();
+      await adminNarrowPage.keyboard.press("Enter");
+      await adminNarrowPage.waitForURL(`**${entry.path}`);
+      await expect(adminNarrowPage.locator(".drawer.open")).toHaveCount(0);
+      await expect(entry.probe(adminNarrowPage)).toBeVisible();
+    }
   });
 }
 
@@ -323,47 +313,58 @@ test("legacy /messages /optimizer /optimization-inbox redirect to Attention with
     await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Message Board", exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Optimization Inbox", exact: true })).toHaveCount(0);
-    // #2862: Attention is URL-only, so no rail entry claims it.
-    await expectNoActiveRailEntry(page);
-    await expect(page.locator(".chrome-tab-bar").getByRole("link", { name: "Messages", exact: true })).toHaveCount(0);
-    await expect(page.locator(".chrome-tab-bar").getByRole("link", { name: "Optimizer", exact: true })).toHaveCount(0);
+    await expectSingleActiveRailEntry(page, "Attention");
+    await expect(page.locator(".icon-sidebar").getByRole("link", { name: "Messages", exact: true })).toHaveCount(0);
+    await expect(page.locator(".icon-sidebar").getByRole("link", { name: "Optimizer", exact: true })).toHaveCount(0);
   }
 });
 
 test("/cli/canvas keeps its compatibility redirect onto Design Studio", async () => {
   // Preserved contract (#95), asserted here alongside
   // design-studio-truthfulness.spec.ts so the nav-coverage inventory carries
-  // the redirect's URL-only half: the destination renders, the rail claims
-  // nothing (#2862 — Design Studio is not a permanent destination).
+  // the redirect's active-state half too.
   await page.goto("/cli/canvas");
   await page.waitForURL("**/design-studio");
   await expect(page.getByRole("heading", { name: "Design Studio", exact: true })).toBeVisible();
-  await expectNoActiveRailEntry(page);
+  await expectSingleActiveRailEntry(page, "Design Studio");
 });
 
 test("browser back and forward return canonical surfaces after rail navigation", async () => {
-  // Settings, not Attention: the back/forward invariant is about history and
-  // active state, and its rail row must be a permanent destination (#2862
-  // retired the subsystem rows from the chrome).
+  // Attention, not Schedules: the back/forward invariant is about history and
+  // active state, and the daily-user session driving it may not hold
+  // `schedules.write` (the scoped rows are walked under the admin account).
   await page.goto("/home");
-  const link = page.locator(".chrome-tab-bar").getByRole("link", { name: "Settings", exact: true });
+  const link = page.locator(".icon-sidebar").getByRole("link", { name: "Attention", exact: true });
   await link.click();
-  await page.waitForURL("**/settings");
-  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await page.waitForURL("**/attention");
+  await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
 
   await page.goBack();
   await page.waitForURL("**/home");
-  await expect(page.getByTestId("workspace-home")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   await expectSingleActiveRailEntry(page, "Home");
 
   await page.goForward();
-  await page.waitForURL("**/settings");
-  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
-  await expectSingleActiveRailEntry(page, "Settings");
+  await page.waitForURL("**/attention");
+  await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
+  await expectSingleActiveRailEntry(page, "Attention");
+});
+
+test("URL-only legacy rows still render but stay out of the navigation", async () => {
+  for (const entry of URL_ONLY_ENTRIES) {
+    // Not deleted: the route still serves its surface while its replacement
+    // is owned by the cutover issues.
+    await page.goto(entry.path);
+    await expect(page.getByRole("heading", { name: entry.heading, exact: true })).toBeVisible();
+  }
+  const rail = page.locator(".icon-sidebar");
+  for (const entry of URL_ONLY_ENTRIES) {
+    await expect(rail.getByRole("link", { name: entry.navLabel, exact: true })).toHaveCount(0);
+  }
 });
 
 test("retired capability URLs redirect to Capabilities without reviving legacy modules (#2273)", async () => {
-  const rail = page.locator(".chrome-tab-bar");
+  const rail = page.locator(".icon-sidebar");
   for (const entry of CAPABILITY_RETIREMENT_REDIRECTS) {
     await page.goto(entry.path);
     await page.waitForURL("**/capabilities");
@@ -374,37 +375,9 @@ test("retired capability URLs redirect to Capabilities without reviving legacy m
     await expect(page.getByRole("heading", { name: "MCP", exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Skills", exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Topology", exact: true })).toHaveCount(0);
-    // #2862: Capabilities is URL-only, so no rail entry claims it.
-    await expectNoActiveRailEntry(page);
+    await expectSingleActiveRailEntry(page, "Capabilities");
     await expect(rail.getByRole("link", { name: entry.navLabel, exact: true })).toHaveCount(0);
   }
-});
-
-test("retired /missions and /work-items redirect to Backlog without reviving deleted modules (#2274)", async () => {
-  const rail = page.locator(".icon-sidebar");
-  for (const entry of [
-    { path: "/missions", navLabel: "Missions" },
-    { path: "/work-items", navLabel: "Work Items" },
-  ] as const) {
-    await page.goto(entry.path);
-    await page.waitForURL("**/backlog");
-    await expect(page.getByRole("heading", { name: "Backlog", exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Missions", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Jira drafts", exact: true })).toHaveCount(0);
-    await expectNoActiveRailEntry(page);
-    await expect(rail.getByRole("link", { name: entry.navLabel, exact: true })).toHaveCount(0);
-  }
-});
-
-test("retired /knowledge redirects to Profile without reviving Inner Temple (#2274)", async () => {
-  await page.goto("/knowledge");
-  await page.waitForURL("**/profile");
-  await expect(page.getByTestId("workspace-default-landing")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Inner Temple", exact: true })).toHaveCount(0);
-  await expectNoActiveRailEntry(page);
-  await expect(
-    page.locator(".icon-sidebar").getByRole("link", { name: "Inner Temple", exact: true }),
-  ).toHaveCount(0);
 });
 
 test("Evolution is hidden for v1.0 — no nav entry and no shipped surface (#2275)", async () => {
@@ -420,6 +393,6 @@ test("Evolution is hidden for v1.0 — no nav entry and no shipped surface (#227
   await expect(page.locator(".app-shell[aria-busy='true']")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Evolution Engine", exact: true })).toHaveCount(0);
   await expect(
-    page.locator(".chrome-tab-bar").getByRole("link", { name: "Evolution", exact: true }),
+    page.locator(".icon-sidebar").getByRole("link", { name: "Evolution", exact: true }),
   ).toHaveCount(0);
 });

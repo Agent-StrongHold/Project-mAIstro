@@ -749,7 +749,7 @@ def test_concurrent_authorized_scores_share_one_model_invocation(
         dag_id = "d"
         project_id = "p"
 
-    async def _scene() -> tuple[dict[str, Any], dict[str, Any]]:
+    async def _scene() -> list[dict[str, Any]]:
         first = ej.score_run(_Rec(), llm_call=_slow_stub, actor_id="a-1")
         second = ej.score_run(_Rec(), llm_call=_slow_stub, actor_id="a-2")
         return await asyncio.gather(first, second)
@@ -779,18 +779,19 @@ def _chat_result(canonical_run_id: str) -> dict[str, Any]:
 def _patch_producer_llm(monkeypatch: pytest.MonkeyPatch, payload: str) -> list[str]:
     """Let the chat producer run the REAL service through a stub model.
 
-    `_eval_judge_score` passes no `llm_call`, so this substitutes the
-    governed judge call while leaving the scoring and persistence path intact.
+    `_eval_judge_score` passes no `llm_call`, so the service takes its lazy
+    `graph_runner._build_llm_call` branch — the production path — and each
+    built call records that one model effect happened.
     """
-    import services.eval_judge as ej
+    import services.graph_runner as gr
 
     invocations: list[str] = []
 
-    async def _stub_llm(**kw: Any) -> str:
+    async def _stub_llm(messages: list[dict], **kw: Any) -> str:
         invocations.append("producer")
         return payload
 
-    monkeypatch.setattr(ej, "_governed_judge_call", _stub_llm)
+    monkeypatch.setattr(gr, "_build_llm_call", lambda: _stub_llm)
     return invocations
 
 
@@ -814,13 +815,7 @@ def test_automatic_chat_score_and_manual_retry_are_one_logical_score(
     from services.chat_completion import _eval_judge_score
 
     scored = asyncio.run(
-        _eval_judge_score(
-            scene["row_id"],
-            "dag-chat",
-            _chat_result(scene["canonical_run_id"]),
-            actor_id=scene["initiator"],
-            workspace_id=scene["workspace_id"],
-        )
+        _eval_judge_score(scene["row_id"], "dag-chat", _chat_result(scene["canonical_run_id"]))
     )
     assert scored["status"] == "ok" and scored["score"] == 88
     assert invocations == ["producer"]

@@ -47,8 +47,6 @@ from maistro.observability.metrics import (
 from maistro.runs.cancellation import CancellationDisposition, CancellationReceipt
 from maistro.runs.model import RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE
-from maistro.runs.task_kinds import resolve_direct_work
-from maistro.security.task_policy import TaskAcceptancePolicy, TaskPolicyDenied
 from maistro.tasks.admission import (
     TASK_ID_KEY,
     TASK_PAYLOAD_KEY,
@@ -527,31 +525,6 @@ def _task_from_run(run: Any) -> tuple[TaskResponse | None, str | None]:
     return task.model_copy(update={"run_id": run.run_id, "status": TaskStatus.QUEUED}), None
 
 
-def _reread_refused(
-    row: AdmissionRecord,
-    own_token: str,
-    atomic: tuple[PgRootAdmissionCoordinator, Any] | None,
-) -> bool:
-    """Whether the post-claim reread row must be refused outright.
-
-    The reread is evidence of the row's current state, never this caller's
-    proof of ownership (#1845): ownership is the token
-    ``_claim_until_resolved`` handed back. An unbound row under a different
-    token is a successor's live claim — its stamps would happily verify
-    against themselves in the coordinator's fences, letting this caller bind
-    onto (or, on a preparation failure, release) a claim it never won. On
-    the atomic tier any such substitution is refused. On the legacy tier
-    only a *fresh* unbound takeover is refused: a begun row is the
-    ambiguous window the queue waits out (or resolves by discovery) below,
-    and its ``begin`` refuses a foreign token anyway, so it keeps the
-    designed wait-out path.
-    """
-    foreign = not row.admitted and row.claim_token != own_token
-    if atomic is not None:
-        return foreign
-    return foreign and not row.begun
-
-
 async def _has_attempt_evidence(run_store: Any, node_runs: list[Any]) -> bool:
     """Whether any physical Attempt exists under these NodeRuns.
 
@@ -576,7 +549,6 @@ class TaskQueue:
         *,
         admitter: TaskAdmitter | None = None,
         idempotency_store: TaskIdempotencyStore | None = None,
-        acceptance_policy: TaskAcceptancePolicy | None = None,
     ) -> None:
         # Canonical execution identity (#41). When an admitter is wired every
         # submission creates a Run before the task is queued, and the task row
@@ -589,11 +561,6 @@ class TaskQueue:
         # wired) — which is the documented behaviour for a deployment that has
         # not grown the claim tier yet.
         self._idempotency = idempotency_store
-        # Task acceptance policy (#2315). When wired, ``submit`` consults it
-        # BEFORE any claim, receipt or Run exists: a denied submission leaves
-        # nothing behind to reconcile. Unwired, admission is unconditional —
-        # the deployment has declined enforcement, not failed a check.
-        self._acceptance_policy = acceptance_policy
         self._tasks: OrderedDict[str, TaskResponse] = OrderedDict()
         self._pending: asyncio.Queue[str] = asyncio.Queue()
         self._lock = asyncio.Lock()
@@ -735,11 +702,7 @@ class TaskQueue:
         reconciles to the original receipt and Run instead of minting a second
         one. With no idempotency store wired, the key is accepted and echoed
         but reconciles nothing — the deployment's own durability tier.
-
-        Raises :class:`TaskPolicyDenied` before anything is minted when the
-        wired acceptance policy refuses the (user, agent) pair (#2315).
         """
-        self._enforce_acceptance_policy(request, user_id=user_id)
         key = normalize_idempotency_key(idempotency_key, request.idempotency_key)
         if self._idempotency is None:
             return await self._submit_once(
@@ -760,31 +723,6 @@ class TaskQueue:
             delegation_id=delegation_id,
             actor_kind=actor_kind,
         )
-
-    def _enforce_acceptance_policy(self, request: TaskCreate, *, user_id: str) -> None:
-        """Consult the wired acceptance policy before any admission state exists.
-
-        The check runs ahead of claim/receipt/Run creation, so a refusal is
-        not an admission failure to clean up — nothing was created. The owner
-        follows the same precedence the receipt records (the authenticated
-        caller, then the request's own user field). The agent name is the
-        canonical execution target — ``resolve_direct_work`` with the same
-        registry admission uses — not the raw request field: policy must
-        judge what will run, or ``" artificer "`` and a ``task_type`` alone
-        would route around a denial that names ``artificer``.
-        """
-        if self._acceptance_policy is None:
-            return
-        owner = user_id or request.user_id or ""
-        intents = getattr(self._admitter, "_intents", None)
-        work = resolve_direct_work(
-            description=request.description,
-            task_type=request.task_type,
-            agent_id=request.agent_id,
-            registry=intents,
-        )
-        if not self._acceptance_policy.check_task_creation(owner, work.agent_name):
-            raise TaskPolicyDenied(owner, work.agent_name)
 
     async def _scope_binding(self, workspace_id: str | None) -> tuple[str, str]:
         """Return the effective Workspace and Project for key scoping.
@@ -817,51 +755,6 @@ class TaskQueue:
         project = getattr(admitter, "project_id", "")
         return workspace, project.strip() if isinstance(project, str) else ""
 
-    async def _admission_inputs(
-        self,
-        request: TaskCreate,
-        key: str | None,
-        *,
-        user_id: str,
-        workspace_id: str | None,
-        service_principal_id: str | None,
-        delegation_id: str | None,
-        actor_kind: TaskActorKind,
-    ) -> tuple[str, str, str, str]:
-        """Derive the stable identity a submission is admitted under.
-
-        Returns the owner, the payload fingerprint, the scoped claim key and
-        the request JSON the claim row persists. The scope must name the
-        binding a Run will actually use (``_scope_binding``), so two Project
-        bindings in one Workspace cannot reconcile one another's Runs; a key
-        absent from the request is derived from the fingerprint so a
-        byte-identical retry inside the replay window lands on the same key.
-        """
-        owner = user_id or request.user_id or ""
-        fingerprint = request_fingerprint(request)
-        textual = key if key is not None else f"{DERIVED_KEY_PREFIX}{fingerprint}"
-        effective_workspace, _ = await self._scope_binding(workspace_id)
-        scope_key = admission_scope_key(
-            principal=owner,
-            workspace_id=effective_workspace,
-            action=TASK_SUBMIT_ACTION,
-            key=textual,
-        )
-        # The request as admitted: the owner, principal evidence and explicit
-        # key are persisted so restart replay reconstructs the same receipt.
-        request_json = json.dumps(
-            request.model_copy(
-                update={
-                    "user_id": owner,
-                    "idempotency_key": key,
-                    "service_principal_id": service_principal_id,
-                    "delegation_id": delegation_id,
-                    "actor_kind": actor_kind,
-                }
-            ).model_dump(mode="json")
-        )
-        return owner, fingerprint, scope_key, request_json
-
     async def _submit_idempotent(
         self,
         request: TaskCreate,
@@ -888,14 +781,28 @@ class TaskQueue:
         store = self._idempotency
         if store is None:  # pragma: no cover - guarded by the only caller
             raise RuntimeError("_submit_idempotent called without an idempotency store")
-        owner, fingerprint, scope_key, request_json = await self._admission_inputs(
-            request,
-            key,
-            user_id=user_id,
-            workspace_id=workspace_id,
-            service_principal_id=service_principal_id,
-            delegation_id=delegation_id,
-            actor_kind=actor_kind,
+        owner = user_id or request.user_id or ""
+        fingerprint = request_fingerprint(request)
+        textual = key if key is not None else f"{DERIVED_KEY_PREFIX}{fingerprint}"
+        effective_workspace, _ = await self._scope_binding(workspace_id)
+        scope_key = admission_scope_key(
+            principal=owner,
+            workspace_id=effective_workspace,
+            action=TASK_SUBMIT_ACTION,
+            key=textual,
+        )
+        # The request as admitted: the owner, principal evidence and explicit
+        # key are persisted so restart replay reconstructs the same receipt.
+        request_json = json.dumps(
+            request.model_copy(
+                update={
+                    "user_id": owner,
+                    "idempotency_key": key,
+                    "service_principal_id": service_principal_id,
+                    "delegation_id": delegation_id,
+                    "actor_kind": actor_kind,
+                }
+            ).model_dump(mode="json")
         )
         for _ in range(ADMISSION_REACQUIRE_ROUNDS):
             outcome = await self._claim_until_resolved(
@@ -930,28 +837,13 @@ class TaskQueue:
                     actor_kind=actor_kind,
                 )
             atomic = await self._atomic_admission(workspace_id)
-            if _reread_refused(claim, outcome.token, atomic):
-                # The reread is evidence of the row's current state, never
-                # this caller's proof of ownership (#1845): ownership is the
-                # token ``_claim_until_resolved`` handed back. An unbound row
-                # under a different token is a successor's live claim — its
-                # stamps would happily verify against themselves in the
-                # coordinator's fences, letting this caller bind onto (or, on
-                # a preparation failure, release) a claim it never won. Bind
-                # nothing, release nothing, re-claim bounded.
-                await logger.awarning(
-                    "task_admission_row_changed",
-                    scope="task_idempotency",
-                    missing=False,
-                )
-                continue
             if atomic is None:
                 return await self._submit_legacy(
                     request,
                     key,
                     store=store,
                     scope_key=scope_key,
-                    claim_token=outcome.token,
+                    claim_token=claim.claim_token,
                     user_id=user_id,
                     workspace_id=workspace_id,
                     service_principal_id=service_principal_id,
@@ -2410,7 +2302,6 @@ def configure_task_queue(
     *,
     admitter: TaskAdmitter | None,
     idempotency_store: TaskIdempotencyStore | None = None,
-    acceptance_policy: TaskAcceptancePolicy | None = None,
 ) -> TaskQueue:
     """Install the process singleton with a Run admitter wired (#41).
 
@@ -2421,9 +2312,6 @@ def configure_task_queue(
     afterwards without inventing its execution history. The idempotency store
     rides along for the same reason (#1176): a claim tier chosen after the
     first submission would leave those first submissions unreconcilable.
-    The acceptance policy (#2315) is installed here too, for the same
-    before-the-first-submission reason: a policy that arrives after traffic
-    would split admissions into a pre-policy and post-policy regime.
     """
     global _queue
     if _queue is not None and _queue._tasks:
@@ -2431,9 +2319,5 @@ def configure_task_queue(
             "configure_task_queue() called after tasks were submitted; the "
             "already-queued tasks have no Run and cannot be given one"
         )
-    _queue = TaskQueue(
-        admitter=admitter,
-        idempotency_store=idempotency_store,
-        acceptance_policy=acceptance_policy,
-    )
+    _queue = TaskQueue(admitter=admitter, idempotency_store=idempotency_store)
     return _queue

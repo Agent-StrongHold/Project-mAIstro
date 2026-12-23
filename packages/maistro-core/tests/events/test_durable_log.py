@@ -5,7 +5,6 @@ from __future__ import annotations
 import inspect
 import time
 from collections.abc import AsyncIterator
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import Any
 

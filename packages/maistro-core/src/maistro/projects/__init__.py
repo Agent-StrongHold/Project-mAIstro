@@ -31,19 +31,6 @@ from .rubric_store import (
     RubricScopeMismatchError,
     RubricStore,
 )
-from .source_bindings import (
-    FORGE_PROVIDER_SPECS,
-    LEGACY_HOST_HINTS,
-    ForgeProviderSpec,
-    LegacyHostHint,
-    LegacyHostNotMapped,
-    ProjectRepoLinkSource,
-    RepoLinkGapReason,
-    RepoLinkUnresolved,
-    ResolvedRepoLinks,
-    migrate_legacy_host_binding,
-    resolve_repo_links,
-)
 from .store import InMemoryProjectStore, ProjectStore
 from .types import (
     AirtableResourceBinding,
@@ -72,7 +59,6 @@ __all__ = [
     "AirtableResourceBinding",
     "CheckoutBinding",
     "DomainConfig",
-    "ForgeProviderSpec",
     "GoalRevisionCatalog",
     "GoalRevisionSnapshot",
     "InMemoryProjectStore",
@@ -92,9 +78,6 @@ __all__ = [
     "RepoLinkGapReason",
     "RepoLinkUnresolved",
     "RepoResourceBinding",
-    "ResolvedRepoLinks",
-    "ReviewKind",
-    "ReviewTargetBinding",
     "RubricError",
     "RubricGoalNotLiveError",
     "RubricNotFoundError",
@@ -103,9 +86,6 @@ __all__ = [
     "RubricRunBindingConflictError",
     "RubricScopeMismatchError",
     "RubricStore",
-    "TrackerBinding",
-    "TrackerKind",
-    "VcsKind",
     "domain_for",
     "domain_use_cases",
     "migrate_legacy_host_binding",

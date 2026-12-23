@@ -52,11 +52,6 @@ class WorkspacePresentation(BaseModel):
     tool_bindings: list[AgentToolBinding] = Field(default_factory=list)
     theme_id: str = "default"
     voice_tone_override: str | None = None
-    #: The tenant's declared outward branding posture (#2716). ``None`` means
-    #: "never declared", which resolves to ``standard`` -- the storage half of
-    #: "tenant policy enforced server-side"; every surface reads the resolved
-    #: policy through ``services.tenant_branding``, never this field directly.
-    branding: TenantBrandingDeclaration | None = None
     active: bool = True
     updated_at: datetime
 

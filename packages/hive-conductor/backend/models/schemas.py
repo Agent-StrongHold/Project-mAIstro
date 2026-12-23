@@ -58,7 +58,6 @@ class CreateSessionBody(BaseModel):
 
     title: str = "New chat"
     workspace_id: str
-    kind: ChatSessionKind = "chat"
 
 
 class ChatCompletionRequest(BaseModel):

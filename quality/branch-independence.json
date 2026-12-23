@@ -63,14 +63,6 @@
       "reason": "Reviewed M1 convergence freeze specification, not a generated measurement."
     },
     {
-      "id": "m3e-conformance-evidence",
-      "kind": "specification",
-      "paths": [
-        "quality/m3e-conformance-evidence.json"
-      ],
-      "reason": "The M3-E evidence ledger is the candidate-authored closure-claim specification for issue #2557: the gate reads the candidate tree's own claims to validate them against the candidate tree, so there is no prior-state oracle to resolve against a base; a closure claim is the substantive change reviewers read."
-    },
-    {
       "id": "ratchet-authorizations",
       "kind": "specification",
       "paths": [
@@ -357,14 +349,6 @@
         "quality/license-policy.json"
       ],
       "reason": "Reviewed legal license policy (#363): dependency-class evidence requirements, surface classifications, and per-component reviewed resolutions are policy whose change is the substantive, reviewable legal decision; the inventory gate reads the candidate copy as the landing state, so a prior-tree oracle would predate the review it must not substitute for."
-    },
-    {
-      "id": "stale-baseline-inventory",
-      "kind": "generated",
-      "paths": [
-        "quality/stale-baseline-inventory.json"
-      ],
-      "reason": "Artifact provenance rows are machine-derived and checker-validated (#2884): capture-baseline-provenance.py writes each row from a real derivation and verify refuses hand-shaped provenance, so amendments are branch-independent evidence, not bookkeeping edits."
     }
   ]
 }

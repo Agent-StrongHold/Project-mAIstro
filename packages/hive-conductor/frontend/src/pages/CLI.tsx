@@ -26,7 +26,7 @@ function failureLines(err: unknown): string[] {
     if (err.status === 401) return ["error: unauthorized — sign in and retry"];
     // lib/api.ts wraps every transport-level failure (aborted, dropped
     // connection, offline) as ApiError with status 0 (#1423/#1436) — the
-    // same words the boot path uses, so an unreachable backend reads as
+    // same words the boot path uses, so an unreachable hive reads as
     // unreachable, not as "command failed (0)".
     if (err.status === 0) return ["error: could not reach hive-conductor"];
     return [`error: command failed (${err.status})`];
@@ -136,7 +136,7 @@ export default function CLI() {
 
   return (
     <div>
-      <PageHeader title="CLI" subtitle="Operational console — status and inspection commands" />
+      <PageHeader title="CLI" subtitle="Operational console — status and inspection commands" helpHref="/docs#cli" />
       <div className="card" style={{ fontFamily: "var(--mono)", fontSize: 12, minHeight: 320, background: "var(--ink)", color: "var(--paper)", padding: "12px 14px", borderRadius: 6, lineHeight: 1.7 }}>
         {lines.map((line, i) => (
           <div key={i} style={{ color: line.startsWith("$") ? "var(--pencil)" : line.startsWith("!") ? "var(--danger)" : line.includes("\u2713") ? "var(--ok)" : line.includes("error") ? "var(--danger)" : "var(--paper)", whiteSpace: "pre" }}>{line}</div>

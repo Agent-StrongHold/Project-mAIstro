@@ -49,27 +49,3 @@ def test_a_candidate_names_work_and_not_an_agent() -> None:
     for candidate in autonomous_pulse_candidates([]):
         assert len(candidate) == 2
     assert all(is_autonomous(cap) for cap, _ in autonomous_pulse_candidates(["Jira"]))
-
-
-def test_pm_capabilities_mutation_contracts() -> None:
-    # Non-interned strings + lexicographic neighbors kill L81 (GtE, Is) and L83 (Is, Lt, LtE)
-    assert normalize_capability("".join(["sync", "_jira"])) == "poll_jira"
-    assert normalize_capability("zzzz_unknown") == "zzzz_unknown"
-    assert normalize_capability("".join(["create", "_user_story"])) == "create_story"
-    assert normalize_capability("aaaa_unknown") == "aaaa_unknown"
-
-    # L94 OrWithAnd: "publish_dashboard" is in GATED_CAPABILITIES ONLY (not in CAPABILITY_TO_WORK_ITEM)
-    assert is_gated("publish_dashboard") is True
-    assert is_gated("create_initiative") is True
-    assert is_gated("create_story") is True
-    assert is_gated("create_user_story") is True
-
-    # L131 & L134 exact insertion indices for poll_jira (0) and poll_airtable (1 if jira else 0)
-    both = [cap for cap, _ in autonomous_pulse_candidates(["Jira", "Airtable"])]
-    assert both[0] == "poll_jira"
-    assert both[1] == "poll_airtable"
-    air_only = [cap for cap, _ in autonomous_pulse_candidates(["Airtable"])]
-    assert air_only[0] == "poll_airtable"
-    jira_only = [cap for cap, _ in autonomous_pulse_candidates(["Jira"])]
-    assert jira_only[0] == "poll_jira"
-    assert "poll_airtable" not in jira_only

@@ -262,7 +262,6 @@ class DurableRunExecutionStore:
                     result=result,
                     error=error,
                     accepted_outcome=accepted_outcome,
-                    expected_current_attempt_id=expected_current_attempt_id,
                 )
             updated = await self._mutate(
                 lambda record: self._replace_node_run(record, canonical_node)

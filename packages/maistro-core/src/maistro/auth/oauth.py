@@ -202,18 +202,6 @@ class InMemoryStateStore:
         return entry
 
 
-def _admitted_issuers(config: OAuthProviderConfig) -> tuple[str, ...] | None:
-    """Every ``iss`` value this config admits, or ``None`` to skip issuer checks.
-
-    ``config.issuer`` stays the canonical form; ``extra_issuers`` adds the
-    provider's documented alternate spellings so a real provider token is not
-    rejected by generic validation before the specialization canonicalizes it.
-    """
-    if config.issuer is None:
-        return None
-    return (config.issuer, *config.extra_issuers)
-
-
 def _validate_oidc_claims(
     claims: dict[str, Any],
     config: OAuthProviderConfig,
@@ -304,7 +292,7 @@ class JWKSIdTokenVerifier:
                 key=key,
                 algorithms=["RS256", "ES256", "PS256"],
                 audience=config.client_id,
-                issuer=_admitted_issuers(config),
+                issuer=config.issuer,
                 options={
                     "verify_iss": config.issuer is not None,
                     "require": ["aud", "exp", "sub"],

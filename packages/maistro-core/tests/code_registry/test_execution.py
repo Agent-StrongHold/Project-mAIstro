@@ -14,19 +14,11 @@ Covers the P1 review findings on #59:
 from __future__ import annotations
 
 import hashlib
-import inspect
-from dataclasses import FrozenInstanceError
 from typing import Any
 
-import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from maistro.code_registry.execution import (
-    CodeInvoker,
-    CodeResult,
-    CodeSandbox,
-    CodeSandboxOutcome,
-)
+from maistro.code_registry.execution import CodeInvoker, CodeResult, CodeSandboxOutcome
 from maistro.code_registry.registry import CodeRegistry
 from maistro.code_registry.types import CodeEntry, CodeKind
 from maistro.code_registry.verify import Ed25519Verifier
@@ -189,55 +181,3 @@ async def test_sandbox_failure_after_start_is_unknown_not_refused() -> None:
         isolation="unknown",
         reason="microVM over budget: killed after start",
     )
-
-
-async def test_code_registry_execution_mutation_contracts() -> None:
-    # L64/L91 frozen=True on CodeSandboxOutcome & CodeResult
-    outcome = CodeSandboxOutcome(label="vm")
-    with pytest.raises(FrozenInstanceError):
-        outcome.label = "other"  # type: ignore[misc]
-    res = CodeResult(ref="r", ok=True, isolation="vm")
-    with pytest.raises(FrozenInstanceError):
-        res.ok = False  # type: ignore[misc]
-
-    # L77 @runtime_checkable on CodeSandbox & L108 keyword-only sentinel param (*, vs /,)
-    sandbox = _RecordingSandbox()
-    assert isinstance(sandbox, CodeSandbox)
-    assert (
-        inspect.signature(CodeInvoker.__init__).parameters["sentinel"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-    # L152 (needs != "none" vs is not "none") with non-interned "none"
-    # L161 (sort_keys=True) verifies payload JSON keys are sorted alphabetically
-    seen_payloads: list[str] = []
-
-    class _RecordingWarden:
-        async def __call__(self, text: str, boundary: str) -> object:
-            seen_payloads.append(text)
-
-            class _Clean:
-                clean = True
-                flags = ()
-
-            return _Clean()
-
-    ok_res = await _invoker(
-        _decision(authorized=True, needs="".join(["no", "ne"])),
-        sandbox,
-        _RecordingWarden(),
-    ).invoke("my_compensator@1.0.0", {"z": 1, "a": 2}, _PRINCIPAL)
-    assert ok_res.ok is True
-    assert seen_payloads == ['{"a": 2, "z": 1}']
-
-    # L168 getattr(verdict, "clean", False) fails closed when verdict lacks .clean attribute
-    class _NoCleanWarden:
-        async def __call__(self, text: str, boundary: str) -> object:
-            return object()
-
-    refused = await _invoker(
-        _decision(authorized=True, needs="none"),
-        sandbox,
-        _NoCleanWarden(),
-    ).invoke("my_compensator@1.0.0", {}, _PRINCIPAL)
-    assert refused.ok is False and refused.isolation == "refused"

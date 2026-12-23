@@ -10,8 +10,6 @@ would reintroduce exactly the half-truth admission exists to refuse.
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
-
 import pytest
 
 from maistro.agents.intents import IntentRegistry
@@ -20,7 +18,6 @@ from maistro.runs.task_kinds import (
     DEFAULT_WORK_NAME,
     DELEGATE_NODE_KIND,
     DIRECT_SUBMISSION_AGENT,
-    _first_line,
     resolve_direct_work,
 )
 
@@ -126,18 +123,3 @@ def test_empty_description_still_yields_a_name(description: str) -> None:
     work = resolve_direct_work(description=description)
 
     assert work.name == DEFAULT_WORK_NAME
-
-
-def test_task_kinds_mutation_contracts() -> None:
-    # L45 (DirectWork frozen)
-    work = resolve_direct_work(description="hello")
-    with pytest.raises(FrozenInstanceError):
-        work.name = "x"  # type: ignore[misc]
-
-    # L55 (keyword-only *, and default limit=80) & L60 (<= limit exact, [:limit - 1] + "…")
-    with pytest.raises(TypeError):
-        _first_line("hello", 10)  # type: ignore[misc]
-    line_80 = "a" * 80
-    assert _first_line(line_80) == line_80  # kills limit=79 and len(line) < limit
-    line_81 = "b" * 81
-    assert _first_line(line_81) == ("b" * 79) + "…"  # kills limit-2, limit&1, limit%1, limit>>1

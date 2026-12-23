@@ -6,11 +6,7 @@ follow, and both are asserted:
 
 - One listing route, one uniform entry shape. There is no
   `/design/packs/{pack_id}` route and no route naming a specific pack —
-  product/game/book and the M7-A15 cohort (#1614: website, novel,
-  training_program, interactive, small_business), plus the M3-E workshop
-  patterns as data (#2867: plant_shop, dog_training, social_media_workshop,
-  novel_workshop), are bundles of one loop, not products of the API. Adding
-  a pack adds a listing entry, never a route (#990).
+  product/game/book are bundles of one loop, not products of the API.
 - `canvas` appears only under `execute_backends` (a binding), never as a
   `pack_id`.
 """
@@ -23,21 +19,7 @@ from main import app
 from services import design_service
 
 PATH = "/v1/design/packs"
-PACK_IDS = {
-    "product",
-    "game",
-    "book",
-    "website",
-    "novel",
-    "training_program",
-    "interactive",
-    "small_business",
-    # M3-E workshop patterns as data (#2867).
-    "plant_shop",
-    "dog_training",
-    "social_media_workshop",
-    "novel_workshop",
-}
+PACK_IDS = {"product", "game", "book"}
 
 
 @pytest.fixture
@@ -67,7 +49,7 @@ async def client(monkeypatch):
 
 
 class TestTheSelectorListing:
-    def test_it_lists_exactly_the_twelve_shipped_packs(self, client) -> None:
+    def test_it_lists_exactly_the_three_shipped_packs(self, client) -> None:
         body = client.get(PATH)
         assert body.status_code == 200
         entries = body.json()
@@ -106,9 +88,3 @@ class TestNoPackBecomesAProduct:
         assert "canvas" not in by_id  # canvas is never a pack
         assert "canvas" in by_id["product"]["execute_backends"]
         assert "canvas" not in by_id["book"]["execute_backends"]
-        # The M3-E cohort (#2867) binds canvas per pattern: only the
-        # social-media workshop renders a canvas; the plant shop, dog
-        # training, and novel patterns ship none.
-        assert "canvas" in by_id["social_media_workshop"]["execute_backends"]
-        for pack_id in ("plant_shop", "dog_training", "novel_workshop"):
-            assert "canvas" not in by_id[pack_id]["execute_backends"]

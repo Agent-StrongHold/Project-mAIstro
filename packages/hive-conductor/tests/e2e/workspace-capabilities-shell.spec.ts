@@ -14,10 +14,12 @@ test.beforeEach(async ({ page }) => {
   await loginAsPM(page);
 });
 
-test("Capabilities deep link loads the API surface (#2862: no permanent nav row)", async ({ page }) => {
-  // #2862 / ADR-120326-b51e decision 1: Capabilities holds no permanent rail
-  // entry; the deep link is the URL-only entry until its #2274 row burns.
-  await page.goto("/capabilities");
+test("Capabilities is reachable from the icon rail and loads the API surface", async ({ page }) => {
+  await page.goto("/home");
+  const link = page.locator(".icon-sidebar").getByRole("link", { name: "Capabilities", exact: true });
+  await expect(link).toBeVisible();
+  await link.click();
+  await page.waitForURL("**/capabilities");
   await expect(page.getByRole("heading", { name: "Capabilities", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Re-discover providers" })).toBeVisible();
 });
@@ -54,14 +56,11 @@ test("Capabilities happy path: list slots and re-discover over the public API", 
 
 test("Agents, Integrations, Skills, and Topology stay out of primary nav", async ({ page }) => {
   await page.goto("/capabilities");
-  const topBar = page.locator(".chrome-tab-bar");
-  await expect(topBar.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
-  await expect(topBar.getByRole("link", { name: "Integrations", exact: true })).toHaveCount(0);
-  await expect(topBar.getByRole("link", { name: "Skills", exact: true })).toHaveCount(0);
-  await expect(topBar.getByRole("link", { name: "Topology", exact: true })).toHaveCount(0);
-  // #2862: Capabilities itself is URL-only too — the whole subsystem row
-  // family stays out of the chrome.
-  await expect(topBar.getByRole("link", { name: "Capabilities", exact: true })).toHaveCount(0);
+  const rail = page.locator(".icon-sidebar");
+  await expect(rail.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
+  await expect(rail.getByRole("link", { name: "Integrations", exact: true })).toHaveCount(0);
+  await expect(rail.getByRole("link", { name: "Skills", exact: true })).toHaveCount(0);
+  await expect(rail.getByRole("link", { name: "Topology", exact: true })).toHaveCount(0);
 });
 
 test("legacy capability URLs redirect to Capabilities and do not revive deleted modules", async ({

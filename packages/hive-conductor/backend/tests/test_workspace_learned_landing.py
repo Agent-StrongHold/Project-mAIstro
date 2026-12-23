@@ -9,8 +9,6 @@ defaults are never applied silently; accept is explicit.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from services.workspace_preferences import (
     ALLOWED_LANDING_PATHS,
@@ -95,22 +93,3 @@ def test_every_landing_option_is_eligible(path: str) -> None:
         pattern=pattern, explicit_default="/home", suppressed_paths=set()
     )
     assert show is True and detail == path
-
-
-def test_landing_suggestion_banner_is_event_driven_and_gates_profile_fetch() -> None:
-    """LandingSuggestionBanner must not poll GET /v1/profile on a timer.
-
-    Regression for continuous ~2s ``GET /v1/profile`` polling on authenticated
-    pages: same-tab localStorage updates propagate via ``LANDING_UI_STATE_EVENT``,
-    and ``loadProfile()`` is only called when local streak state qualifies.
-    """
-    frontend_src = Path(__file__).resolve().parents[2] / "frontend" / "src"
-    banner = (frontend_src / "components" / "LandingSuggestionBanner.tsx").read_text(
-        encoding="utf-8"
-    )
-    ui_state = (frontend_src / "lib" / "uiState.ts").read_text(encoding="utf-8")
-
-    assert "setInterval" not in banner
-    assert "LANDING_UI_STATE_EVENT" in banner
-    assert "LANDING_UI_STATE_EVENT" in ui_state
-    assert banner.index("LEARNED_STREAK_MIN") < banner.index("await loadProfile()")

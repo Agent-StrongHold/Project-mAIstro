@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 
 from maistro.runs.chat_refusal import CHAT_TURN_RETRY_AFTER_S
 from maistro.runs.concurrency import RunConcurrencyExceeded
-from maistro.security.task_policy import TaskPolicyDenied
 from maistro.tasks.http_contract import (
     DELEGATION_HEADER,
     IDEMPOTENCY_KEY_HEADER,
@@ -23,13 +22,13 @@ from maistro.tasks.queue import TaskQueue, get_task_queue
 from maistro.tools.sandbox.workspace import validate_workspace_path
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.delegation import resolve_delegated_identity
-from maistro_server.api.principal import Principal
+from maistro_server.api.principal import AuthenticatedPrincipal
 from maistro_server.api.schemas import PaginatedTasks, TaskCancelledResponse, TaskCreatedResponse
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
-def _owner_id(auth: Principal | None) -> str:
+def _owner_id(auth: AuthenticatedPrincipal | None) -> str:
     """Compatibility view of the non-delegated effective owner."""
     return "dev" if auth is None else auth.user_id
 
@@ -105,14 +104,6 @@ async def create_task(
     except InvalidIdempotencyKey as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
-    except TaskPolicyDenied as exc:
-        # Admission refused by the task acceptance policy (#2315): the queue
-        # raised before any claim, receipt or Run existed, so 403 says who was
-        # refused and by what — there is no task id to return.
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
         ) from exc
     except IdempotencyKeyMismatch as exc:

@@ -15,6 +15,7 @@ from maistro.security.external_content import (
     wrap_external_content,
 )
 
+
 _START_MARKER = "<<<EXTERNAL_UNTRUSTED_CONTENT>>>"
 _END_MARKER = "<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>"
 

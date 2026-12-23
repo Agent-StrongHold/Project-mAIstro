@@ -62,18 +62,14 @@ becomes the production routing authority. How the family satisfied it:
 
 ## The seam facts the family established
 
-These are findings about the original benchmark baselines, not a claim that the
-production routing stack has remained unchanged. The closeout below reconciles
-subsequent Decision Engine work.
-
 Two structural facts, both test-pinned in-tree, frame every result below:
 
 1. **The shipped model-selection seams are blind to the signal the research question is
    about.** `CostAwareRouter.select` never reads its `task` argument (pinned by
    `test_shipped_router_selection_ignores_the_task_descriptor` in
    [tests/test_bench_model_routing.py](../../tests/test_bench_model_routing.py));
-   the benchmark calls `score_candidate` with its neutral preference multiplier,
-   consuming operator catalog metadata plus live usage counters, not outcome feedback.
+   `score_candidate` is stateless across requests and consumes only operator catalog
+   metadata plus live usage counters — no outcome label ever returns to the router.
 2. **The only conditioning levers shipped today are exclusion and static pins.**
    `RouterBudget` can forbid models (cost/latency ceilings, `reasoning` flag) but cannot
    prefer one or protect a task whose context exceeds a model's window; the only
@@ -140,87 +136,6 @@ epic contract and initiative guardrails, any production adoption (conditioned ro
 escalation criteria, outcome feedback, fan-out) is created by, and routed to, the
 existing model-routing/evaluation owner through normal architecture and evidence gates.
 
-## Contract closeout and cross-family reconciliation (#2964)
-
-The scoped leaves are #914, #915, #916, #917, and #919; #918 belongs to M8-A.
-All five have artifact links in the [research index](README.md). Their hypotheses,
-seams, baselines, metrics, reproducible procedures, and trust boundaries remain in
-the linked leaf notes; the simulator/fixture results above do not satisfy real-traffic
-requirements. The remaining evidence is explicit rather than an implicit adoption task:
-
-| Leaf | Retained disposition | Next evidence / reassessment trigger |
-|---|---|---|
-| [#914](914-task-conditioned-model-routing.md#disposition) | INCUBATE | Replay recorded Runs with real model, tokens, cost, latency, and independently evaluated outcomes against the shipped router, including degraded availability. |
-| [#915](915-cheap-model-first-cascades.md#disposition) | WATCH | A real paired cheap/strong corpus shows savings at non-inferior success with bounded false confidence; report sunk cheap spend, threshold robustness, and provider-error sensitivity. |
-| [#916](916-contextual-bandit-model-routing.md#disposition) | INCUBATE | Apply production eligibility first, then replay real joined decision/outcome records with propensities, conservative OPE bounds, and a disjoint evaluation period before considering shadow use. |
-| [#917](917-speculative-parallel-model-calls.md#disposition) | WATCH | A measured tail-latency-bound workload whose owner accepts the token multiple, genuine multi-provider egress behind the governed seam, and a verifier with bounded real-traffic error. |
-| [#919](919-prompt-model-co-routing.md#disposition) | WATCH | A real paired model/template grid beats both single-axis arms on disjoint families at acceptable maintenance burden, with version-bump regret reported. |
-
-**Operational-cost gap disposition.** Benchmark token/cost arithmetic is not an
-implementation estimate. No production service or required CI job is added by this
-closeout. Serving overhead, maintenance effort, and real false-positive rates remain
-unmeasured and are deferred to the replay procedures above: #914 must price telemetry
-and capacity-aware selection; #915 must price calibration plus double calls; #916
-must price decision/outcome joins, propensity validation, refits, and holdout upkeep;
-#917 must price cancellation waste and verifier operation; #919 must count active
-model/template versions and refit/curation work. These are prerequisites to any
-adoption recommendation, not zero-cost assumptions.
-
-**Overlap and apparent contradictions with M8-F.**
-
-- #914 and [#934](934-heterogeneous-fleet-benchmark.md) use the same capacity-blind
-  `CostAwareRouter` baseline. Their positive conditioned-routing results are not
-  independent production replications; both use authored outcomes. #934 additionally
-  prices local throughput and hardware constraints. Neither satisfies the other's
-  real replay requirement.
-- #915 escalation and #934 local-first failover both incur sunk first-call spend.
-  Quality-based escalation needs a calibrated observable signal; availability-based
-  fallback does not establish that signal. Their quality gains cannot be combined
-  by borrowing simulated ground truth.
-- #917 reduces tail latency by spending more concurrent calls; [#935](935-cross-agent-batching-kv-reuse.md)
-  amortizes calls but can increase held-delivery latency. Different workloads and
-  accounting explain the apparent tension: no combined latency/cost win is evidenced.
-  Each physical call still needs its own authorized Invocation; batching cannot own
-  Run scheduling, and cache reuse cannot cross Workspace/context identity boundaries.
-- #919 changes prompt/model pairs, so #935 cache identity must change with messages,
-  tools, model/provider, and generation semantics. A co-routing win does not establish
-  safe cache reuse. [#2121](2121-gpu-rental-arbitrage.md) prices infrastructure offers,
-  not model routing; its synthetic availability/capability cells cannot supply the
-  missing observed outcomes for either family. Its spending NO-GO remains in force.
-
-**Current architecture reconciliation.** Accepted
-[ADR-121626-ebe5](../adr/ADR-121626-ebe5-discriminative-decision-engine-and-preference-learning.md)
-now defines bounded preference learning and propensity logging. The shipped
-[`score_candidate`](../../packages/maistro-core/src/maistro/router/scorer.py) accepts a
-bounded preference multiplier, and
-[`DecisionRoutingCoordinator`](../../packages/maistro-core/src/maistro/decisions/routing.py)
-logs decision propensities. Thus the historical blanket claim that no feedback or
-telemetry exists is no longer current. Those mechanisms are not a paired,
-independently evaluated routing-outcome corpus and do not upgrade any leaf's evidence.
-The accepted ADR, not an M8 prototype, owns production learning; ADR-079 remains
-Proposed and is not adoption authorization. Fulfillment stays within authorized
-Binding → Invocation → provider selection (Accepted
-[ADR-081226-6b46](../adr/ADR-081226-6b46-capability-provider-binding-invocation.md));
-execution remains `Goal -> Graph -> Run -> NodeRun -> Attempt`. No benchmark,
-batcher, cache, fleet controller, or learner gains lifecycle or authorization authority.
-
-Closeout validation against production code at `a2d6ae9cb1` (documentation-only
-changes; no new tests or suite inventory delta):
-
-```bash
-uv run pytest tests/test_bench_{model_routing,outcome_routing,speculative_parallel,fleet_routing,gpu_rental_arbitrage}.py packages/maistro-rsi/tests/test_m8{b2_cascade_benchmark,b5_corouting_benchmark,f2_caching_batching}_research.py -x -q
-# 310 passed: all eight leaves' existing research harnesses
-uv run pytest packages/maistro-core/tests/capabilities/test_{model_chat_egress,run_scoped_model_chat}.py packages/maistro-core/tests/decisions/test_{routing_eligibility_and_preferences,speculative_routing}.py -x -q
-# 96 passed: governed calls, pin refusal, run correlation, eligibility and preferences
-```
-
-`ruff check .`, `ruff format --check .`, `scripts/check-doc-links.py`, and
-`scripts/check-model-egress.py` also pass via `uv run` (Python scripts via
-`uv run python`). The egress scan reports 14 physical callers, including seven
-reachable escapes: this is no expansion, not proof that migration is complete.
-These deterministic checks exercise shipped seams with test transports, not live
-provider quality, hardware utilization, or a new real-traffic corpus.
-
 ## Exit
 
 - Every leaf ends with exactly one terminal disposition: #914 **INCUBATE**, #915
@@ -228,7 +143,7 @@ provider quality, hardware utilization, or a new real-traffic corpus.
   REJECT.
 - Family disposition: **INCUBATE** — the structural case for conditioning is verified
   in code and the in-world evidence is positive, but no leaf holds production evidence,
-  because no real joined routing/outcome replay is supplied by these artifacts.
+  because the per-decision routing telemetry a real replay needs does not exist.
   Re-evaluation triggers are recorded per leaf (real paired-corpus runs for #915/#919,
   replay with production eligibility for #916, measured tail-latency-bound workloads
   plus multi-provider egress for #917, recorded-Run replay through the B1 evaluator for

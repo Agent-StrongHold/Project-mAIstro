@@ -7,7 +7,8 @@ from typing import ClassVar
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
+from hypothesis.stateful import RuleBasedStateMachine, rule, invariant
+
 from maistro.security.sentinel.pii_filter import (
     PIIMatch,
     normalize_for_scan,
@@ -29,7 +30,7 @@ class PIIScanMachine(RuleBasedStateMachine):
 
     # Real credential shapes from the governed oracle space (masked preview
     # not required here — the raw sample never enters the model state).
-    _SAMPLES: ClassVar[list[tuple[str, str]]] = [
+    _SAMPLES = [
         ("aws_key", "AKIAIOSFODNN7EXAMPLE"),
         ("github_token", "ghp_" + "aBcDeFgHiJkLmNoPqRsTtUvWxYz0123456789"[:36]),
         ("email", "alice@example.com"),

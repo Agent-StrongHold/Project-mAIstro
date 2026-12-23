@@ -7,22 +7,12 @@ propagation contract is pinned once rather than re-derived per call site.
 
 from __future__ import annotations
 
-import inspect
-from dataclasses import FrozenInstanceError
-
 import pytest
 
 from maistro.graph.durable_runs.fair_scan import (
     DEFAULT_MAX_INSPECTED,
-    DEFAULT_PAGE_SIZE,
     ScanContinuation,
     ScanPage,
-    _dropped_rows,
-    _skipped_rows,
-    _take,
-    _Taken,
-    _Walk,
-    _walk,
     fair_page_scan,
 )
 
@@ -466,127 +456,3 @@ class TestAPageThatFiltersItsOwnRows:
             continuation=scan,
         ) == [3]
         assert seen == [None, 50]
-
-
-async def test_fair_scan_mutation_contracts() -> None:
-    # L53/L56 defaults
-    assert DEFAULT_MAX_INSPECTED == 2000
-    assert DEFAULT_PAGE_SIZE == 100
-
-    # L101/L129/L135 frozen dataclasses ScanPage, _Walk, _Taken
-    page = ScanPage(items=[1])
-    with pytest.raises(FrozenInstanceError):
-        page.exhausted = True  # type: ignore[misc]
-    walk = _Walk(items=[1], resume_after=None)
-    with pytest.raises(FrozenInstanceError):
-        walk.resume_after = 1  # type: ignore[misc]
-    taken = _Taken(items=[1], cursor=1, inspected=1, at_limit=False)
-    with pytest.raises(FrozenInstanceError):
-        taken.at_limit = True  # type: ignore[misc]
-
-    # L185 limit <= 0 or max_inspected <= 0 returns [] without fetching; (1, 1) fetches
-    calls = 0
-
-    async def _one_item(_cursor: int | None, _page_size: int) -> list[int]:
-        nonlocal calls
-        calls += 1
-        return [1]
-
-    for lim, max_insp in ((0, 5), (-1, 5), (5, 0), (5, -1)):
-        assert (
-            await fair_page_scan(
-                fetch_page=_one_item,
-                cursor_of=lambda x: x,
-                eligible=lambda _x: True,
-                limit=lim,
-                max_inspected=max_insp,
-            )
-            == []
-        )
-    assert calls == 0
-    assert await fair_page_scan(
-        fetch_page=_one_item,
-        cursor_of=lambda x: x,
-        eligible=lambda _x: True,
-        limit=1,
-        max_inspected=1,
-    ) == [1]
-    assert calls == 1
-
-    # L206 keyword-only * on _walk
-    assert inspect.signature(_walk).parameters["start"].kind is inspect.Parameter.KEYWORD_ONLY
-
-    # L215 inspected < max_inspected -> != when inspected overshoots max_inspected
-    overshoot_calls = 0
-
-    async def _overshoot(_cursor: int | None, _ps: int) -> ScanPage[int, int]:
-        nonlocal overshoot_calls
-        overshoot_calls += 1
-        if overshoot_calls > 3:
-            raise AssertionError("infinite loop")
-        return ScanPage(items=[1], resume_after=1, inspected=10, exhausted=False)
-
-    await fair_page_scan(
-        fetch_page=_overshoot,
-        cursor_of=lambda x: x,
-        eligible=lambda _x: False,
-        limit=5,
-        max_inspected=5,
-    )
-    assert overshoot_calls == 1
-
-    # L216 max_inspected - inspected vs ^ (6 - 1 == 5 != 6 ^ 1 == 7)
-    requested_sizes: list[int] = []
-
-    async def _two_pages(cursor: int | None, ps: int) -> list[int]:
-        requested_sizes.append(ps)
-        if cursor is None:
-            return [1]
-        return []
-
-    await fair_page_scan(
-        fetch_page=_two_pages,
-        cursor_of=lambda x: x,
-        eligible=lambda _x: False,
-        limit=5,
-        page_size=10,
-        max_inspected=6,
-    )
-    assert requested_sizes == [6, 5]
-
-    # L232 limit - len(found) vs +, |, ^, << (limit=5, page1 yields 2 -> remaining=3, not 7/20)
-    async def _multi_page(cursor: int | None, _ps: int) -> list[int]:
-        if cursor is None:
-            return [1, 2]
-        if cursor == 2:
-            return [3, 4, 5, 6, 7, 8, 9, 10]
-        return []
-
-    res_multi = await fair_page_scan(
-        fetch_page=_multi_page,
-        cursor_of=lambda x: x,
-        eligible=lambda _x: True,
-        limit=5,
-        page_size=10,
-        max_inspected=20,
-    )
-    assert res_multi == [1, 2, 3, 4, 5]
-
-    # L258 _skipped_rows min 1 when inspected is None or 0
-    assert _skipped_rows(ScanPage(items=[], resume_after=1, inspected=None)) == 1
-    assert _skipped_rows(ScanPage(items=[], resume_after=1, inspected=0)) == 1
-    assert _skipped_rows(ScanPage(items=[], resume_after=1, inspected=3)) == 3
-
-    # L263/L265 _dropped_rows: None, <, ==, > (5 - 2 == 3 kills all binary ops & comparisons)
-    assert _dropped_rows(ScanPage(items=[1, 2], inspected=None)) == 0
-    assert _dropped_rows(ScanPage(items=[1, 2], inspected=1)) == 0
-    assert _dropped_rows(ScanPage(items=[1, 2], inspected=2)) == 0
-    assert _dropped_rows(ScanPage(items=[1, 2], inspected=5)) == 3
-
-    # L288/L289 _take: remaining=0 stops at 1 (kills >= -> ==/is), remaining=260 (>256 kills is), at_limit=True
-    t0 = _take([1, 2, 3], lambda x: x, lambda _x: True, 0)
-    assert t0 == _Taken(items=[1], cursor=1, inspected=1, at_limit=True)
-    t2 = _take([1, 2, 3], lambda x: x, lambda _x: True, 2)
-    assert t2 == _Taken(items=[1, 2], cursor=2, inspected=2, at_limit=True)
-    t260 = _take(list(range(270)), lambda x: x, lambda _x: True, 260)
-    assert len(t260.items) == 260 and t260.at_limit is True

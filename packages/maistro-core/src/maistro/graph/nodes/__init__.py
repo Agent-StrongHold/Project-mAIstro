@@ -56,26 +56,12 @@ AUTHORITY_NAMES: Final[frozenset[str]] = frozenset(
         "node_resolver",
         "provider_registry",
         "llm_router",
-        # Container-owned capability slot registry (#2405): the reconstructible
-        # infra.approval_gated_action node resolves its infra_action provider
-        # through the live registry on resume instead of a serialized object.
-        # Optional for every existing kind; the approval node requires it.
-        "capability_registry",
         # Inbound A2A content policy and its audit trail (#1137): the delegate
         # node scans peer-controlled payloads at the canonical boundary and
         # records verdicts beside the canonical security audit log. Optional
         # everywhere; `scan_inbound` fails closed when the policy is absent.
         "warden",
         "audit_log",
-        # Per-cycle discovery context (#1051): Workspace config, budgets and
-        # fresh Persona/user-model/Goal notes, read at execution time so a
-        # scheduled fire with no HTTP caller still runs a bounded, configured
-        # cycle. Optional everywhere; the bare default provides nothing.
-        "discovery_context",
-        # Graph template store (#2827): `fusion.fan_out` resolves the
-        # pack-driven lane graph template by `lane_graph_id`. Optional
-        # everywhere; template-driven fan-out fails closed without it.
-        "graph_template_store",
     }
 )
 

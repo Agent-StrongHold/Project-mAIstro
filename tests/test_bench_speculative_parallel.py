@@ -25,7 +25,6 @@ stores) so the suite's `--timeout=30` producer budget is respected.
 from __future__ import annotations
 
 import asyncio
-import gc
 import importlib.util
 import json
 import sys
@@ -438,16 +437,11 @@ class TestLedgerHonesty:
 
 class TestEndToEnd:
     async def test_runs_are_byte_identical_for_a_fixed_seed(self) -> None:
-        # Flush inherited cyclic-GC backlog from earlier tests and use a wider
-        # simulated-clock scale (~27ms winner-to-loser gap vs 5ms at SCALE) so
-        # a runner GC pause cannot race asyncio task cancellation on run 1.
-        gc.collect()
         first = asdict(
-            await bench.run_strategy("parallel-early-stop", "diverse", 4, seed=917, scale=0.02)
+            await bench.run_strategy("parallel-early-stop", "diverse", 4, seed=917, scale=SCALE)
         )
-        gc.collect()
         second = asdict(
-            await bench.run_strategy("parallel-early-stop", "diverse", 4, seed=917, scale=0.02)
+            await bench.run_strategy("parallel-early-stop", "diverse", 4, seed=917, scale=SCALE)
         )
         assert first == second
 

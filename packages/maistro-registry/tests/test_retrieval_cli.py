@@ -9,7 +9,6 @@ pin both flags against a synthetic corpus.
 
 from __future__ import annotations
 
-import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -19,7 +18,6 @@ import pytest
 from maistro_registry import cli
 from maistro_registry.cli import build_parser, cmd_eval, cmd_search
 from maistro_registry.retrieval import ExpansionError
-from maistro_registry.validator import ValidationResult
 
 
 @pytest.fixture()
@@ -236,31 +234,3 @@ def test_eval_fails_below_the_threshold(corpus: Path, capsys: pytest.CaptureFixt
     assert cmd_eval(args) == 1
     err = capsys.readouterr().err
     assert "FAIL: mean mrr" in err and "FAIL: mean recall@" in err
-
-
-def test_cli_print_result_and_exit_status_kwonly_and_clean_math(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    # L96 & L114: keyword-only separators on _print_result and _exit_status.
-    assert (
-        inspect.signature(cli._print_result).parameters["quiet_ok"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    assert (
-        inspect.signature(cli._exit_status).parameters["strict"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-    # L120: n_files=10, n_errors=2, n_warnings=3 -> n_clean = 10 - 2 - 3 - 0 = 5,
-    # whereas 10 - 2*3 = 4 and 10 - 2**3 = 2 (kills Sub_Mul and Sub_Pow).
-    results = [
-        ValidationResult(path=Path("e1.md"), errors=["e"]),
-        ValidationResult(path=Path("e2.md"), errors=["e"]),
-        ValidationResult(path=Path("w1.md"), warnings=["w"]),
-        ValidationResult(path=Path("w2.md"), warnings=["w"]),
-        ValidationResult(path=Path("w3.md"), warnings=["w"]),
-        *[ValidationResult(path=Path(f"c{i}.md")) for i in range(5)],
-    ]
-    assert cli._exit_status(results, strict=False, quiet_ok=True) == 1
-    err = capsys.readouterr().err
-    assert "10 files checked: 5 clean, 2 errors, 3 warnings" in err

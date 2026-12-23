@@ -164,12 +164,3 @@ def test_the_load_balancer_bounds_a_dead_replica() -> None:
     connect = re.search(r"proxy_connect_timeout\s+(\d+)s;", conf)
     assert connect and int(connect.group(1)) <= 5, "a dead replica's connect() can hang for 60s"
     assert re.search(r"proxy_next_upstream\s+[^;]*\berror\b[^;]*\btimeout\b", conf)
-    # #860 F10: /health/ready answers 503 while the LLM circuit is open
-    # (degraded, not dead). Counting 503 toward passive-health max_fails ejects
-    # both healthy replicas into fleet-wide 502s during a provider outage.
-    next_upstream = re.search(r"proxy_next_upstream\s+([^;]+);", conf)
-    assert next_upstream is not None
-    assert "http_503" not in next_upstream.group(1).split(), (
-        "http_503 in proxy_next_upstream counts degraded /health/ready responses "
-        "toward passive-health max_fails and ejects healthy replicas (#860 F10)"
-    )

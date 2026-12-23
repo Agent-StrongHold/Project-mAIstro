@@ -16,7 +16,7 @@ from maistro.agents.base import (
     _extract_user_text,
     _redact_message_content,
 )
-from maistro.security._types import ANONYMOUS_AUTH, AuthContext
+from maistro.security._types import AuthContext
 from maistro.security.sentinel.policy import Sentinel as RealSentinel
 from maistro.security.warden.detector import Warden
 from maistro.sessions.store import InMemorySessionStore

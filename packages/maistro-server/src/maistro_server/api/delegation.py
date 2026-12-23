@@ -8,11 +8,11 @@ from fastapi import HTTPException, status
 
 from maistro.tasks.http_contract import verify_delegation_context
 from maistro.tasks.models import TaskActorKind
-from maistro_server.api.principal import Principal
+from maistro_server.api.principal import AuthenticatedPrincipal
 
 
 def resolve_delegated_identity(
-    auth: Principal | None,
+    auth: AuthenticatedPrincipal | None,
     delegation: str | None,
 ) -> tuple[str, str, str | None, TaskActorKind]:
     """Resolve an effective actor from service auth and signed delegation.

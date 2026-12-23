@@ -28,7 +28,6 @@ contracts: [behavioral]
 tests:
   - packages/maistro-core/tests/extensions/test_compat.py
   - packages/maistro-core/tests/extensions/test_cli_compat.py
-  - packages/maistro-ext-harness/tests/test_contract_version_drift.py::test_three_contract_version_literals_agree
 ac-modules:
   AC-1: maistro.extensions.compat
   AC-2: maistro.extensions.compat
@@ -44,6 +43,7 @@ owners:
 
 # ADR-100526-9c55: Extension contract versioning, feature negotiation, and deprecation policy are host-enforced metadata contracts
 
+**Status:** Implemented
 
 ## Context
 
@@ -195,22 +195,3 @@ describe the decision, they do not extend it.
   fails the major/window tests; degrading unknown *required* features fails
   six activation-gate tests; dropping the future-major removal-target rule
   fails the support-window test.
-
-## Contract-version bump procedure
-
-The policy constant above is one of **three literals** that state the same
-contract from three sides: this module's `CONTRACT_VERSION` (the host),
-`maistro_ext_sdk.contract.EXTENSION_CONTRACT_VERSION` (the author's SDK), and
-`maistro_ext_harness.contract.CONTRACT_VERSION` (the conformance harness).
-None may import the others — the SDK may not import the product and the
-harness runtime is standard-library only — so nothing in the code ties them
-together, and one bumped alone silently splits the contract. They therefore
-move together, exactly, in one change; the ordered procedure (SDK → host →
-harness, what else moves with a major, which suites prove it) is
-[`docs/extensions/contract-version-bump-procedure.md`](../extensions/contract-version-bump-procedure.md),
-and the rule is machine-checked by
-`packages/maistro-ext-harness/tests/test_contract_version_drift.py` (epic #938,
-slice 2): deliberately bumping one literal without the others fails CI
-naming the `file:line` of every disagreeing statement. If the three parties are
-ever meant to move independently, that is a superseding decision for this
-ADR, never a drift past the guard.

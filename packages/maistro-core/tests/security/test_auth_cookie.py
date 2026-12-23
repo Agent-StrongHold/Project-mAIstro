@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-import maistro.security.auth_cookie as auth_cookie_mod
 from maistro.protocols.auth import AuthError, CredentialNotApplicable
 from maistro.security._types import AuthContext
 from maistro.security.auth_cookie import CookieAuthProvider

@@ -24,8 +24,8 @@
     },
     {
       "issue": 382,
-      "disposition": "resolved",
-      "scope": "Containers build/suggest canned-success surfaces removed: routes return truthful 501 (PR #1887; packages/hive-conductor/backend/routes/containers.py, packages/hive-conductor/backend/tests/test_containers_routes.py)"
+      "disposition": "unresolved",
+      "scope": "container image build facade"
     }
   ],
   "product_status_checks": [
@@ -151,16 +151,6 @@
       "production_enabled": true,
       "reason": "drops the session and clears the cookie",
       "effect_owner": "hive session/user stores + audit log"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/auth.py",
-      "method": "POST",
-      "route": "/oauth/{provider}/convert",
-      "handler": "convert_external_principal",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "explicit progressive conversion (M7/B1 #2714): consents, through a server-held single-use ticket the unlinked callback issued, to a role=user account for the verified identity; admitted by the durable registration policy",
-      "effect_owner": "pending-conversion ticket store + username claim registry + durable identity-link store + default Workspace authority + hive session/user stores + audit log"
     },
     {
       "source": "packages/hive-conductor/backend/routes/auth.py",
@@ -487,20 +477,20 @@
       "method": "POST",
       "route": "/build",
       "handler": "build_container",
-      "disposition": "disabled",
-      "production_enabled": false,
-      "owner_issue": 382,
-      "reason": "truthful refusal, not a facade: routes/containers.py:300 raises HTTPException 501 ('no build was started') instead of the old fake {status: building}; pinned by backend/tests/test_containers_routes.py:523 test_build_container_is_explicitly_unsupported and :541 test_unsupported_containers_routes_refuse_even_with_a_reachable_backend, which records that a reachable Docker daemon receives no Engine API call and no success-shaped payload leaks; the governed build feature itself stays owned by #382"
+      "disposition": "unresolved",
+      "production_enabled": true,
+      "reason": "canned success-shaped response: no image build is performed (#382)",
+      "owner_issue": 382
     },
     {
       "source": "packages/hive-conductor/backend/routes/containers.py",
       "method": "POST",
       "route": "/suggest",
       "handler": "suggest_dockerfile",
-      "disposition": "disabled",
-      "production_enabled": false,
-      "owner_issue": 382,
-      "reason": "truthful refusal, not a canned suggestion: routes/containers.py:324 raises HTTPException 501 ('Dockerfile suggestion is not implemented') — the old hard-coded template is gone; pinned by backend/tests/test_containers_routes.py:531 test_suggest_dockerfile_is_explicitly_unsupported and the :541 parametrized refusal test (no Engine API call reaches a reachable daemon)"
+      "disposition": "local-only",
+      "production_enabled": true,
+      "reason": "canned template suggestion; the real build path is tracked in #382",
+      "truth_contract": "returns one static starter Dockerfile template; no repository analysis or build happens"
     },
     {
       "source": "packages/hive-conductor/backend/routes/containers.py",
@@ -581,26 +571,6 @@
       "production_enabled": true,
       "reason": "cancels a visible DAG run by delegating to RunExecutionService.cancel_run on the durable Run spine, preferring the projection's canonical_run_id mapping",
       "effect_owner": "maistro.runs.service.RunExecutionService.cancel_run (Run transition + physical Attempt cancellation)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/dag_runs.py",
-      "method": "POST",
-      "route": "/{run_id}/hunks/apply",
-      "handler": "apply_run_hunks",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "applies human-confirmed accepted/edited unified diff hunks strictly within a server-authorized worktree for a visible Run via maistro.builders.hunk_apply.apply_selected_hunks after canonical Workspace visibility and non-viewer role checks",
-      "effect_owner": "maistro.builders.hunk_apply.apply_selected_hunks (authorized worktree patch apply + audit log)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/dag_runs.py",
-      "method": "POST",
-      "route": "/{run_id}/time-travel/{sequence}/fork",
-      "handler": "fork_time_travel",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "forks a child Run at a durable event sequence by delegating to CanonicalDurableRunStore.fork_from_state (#1612) after the RunStoreBoundary mutation gate; the source Run is never written and no work starts",
-      "effect_owner": "maistro.graph.durable_runs.canonical_store.CanonicalDurableRunStore.fork_from_state (child Run admission + continuation)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/dags.py",
@@ -713,26 +683,6 @@
       "effect_owner": "services.dashboard_layouts store"
     },
     {
-      "source": "packages/hive-conductor/backend/routes/decision_routing.py",
-      "method": "POST",
-      "route": "/decision-preferences/reset",
-      "handler": "reset_decision_preferences",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "clears the caller's own learned routing preference head and recorded feedback (SPEC-121626-d7f3), and nobody else's; the store is process memory, so there is nothing durable to clear and each worker holds its own copy",
-      "effect_owner": "services.decision_routing reset_preferences -> maistro.decisions.preference_store.InMemoryPreferenceStore (process memory, not durable)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/decision_routing.py",
-      "method": "POST",
-      "route": "/{workspace_id}/decision/feedback",
-      "handler": "post_decision_feedback",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "records a Workspace member's routing feedback and applies a rank-1 update to the caller's preference head (SPEC-121626-d7f3); the store is process memory and unbounded, so heads and feedback are lost on restart and are not shared between workers, and routing runs in shadow mode, so nothing learned changes live model selection",
-      "effect_owner": "services.decision_routing record_feedback -> maistro.decisions.preference_store.InMemoryPreferenceStore (process memory, not durable)"
-    },
-    {
       "source": "packages/hive-conductor/backend/routes/design.py",
       "method": "POST",
       "route": "/projects",
@@ -750,7 +700,7 @@
       "disposition": "local-only",
       "production_enabled": true,
       "reason": "cross-artifact consistency inspection (#779): runs the deterministic evaluator over the submitted frozen snapshot and returns the result contract; it proposes refinement, it never rewrites project state",
-      "truth_contract": "pure evaluation of the request body \u2014 no store access, no durable effect, no model call; the same evaluator the design.consistency_eval graph node runs inside a Run"
+      "truth_contract": "pure evaluation of the request body — no store access, no durable effect, no model call; the same evaluator the design.consistency_eval graph node runs inside a Run"
     },
     {
       "source": "packages/hive-conductor/backend/routes/design.py",
@@ -792,26 +742,6 @@
       "production_enabled": true,
       "reason": "spawns and adds genomes to the population",
       "effect_owner": "evolution population store"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/evolution.py",
-      "method": "POST",
-      "route": "/pack-promotions/{request_id}/approve",
-      "handler": "approve_pack_promotion",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "records the named human's approval of one pending preferred pack promotion; the decision is published exactly once under the domain-store key before it is applied (#2829)",
-      "effect_owner": "services.evolution record_pack_approval_decision -> evolve_domain_store pack publication journal"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/evolution.py",
-      "method": "POST",
-      "route": "/pack-promotions/{request_id}/reject",
-      "handler": "reject_pack_promotion",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "records the named human's rejection of one pending preferred pack promotion; the decision is published exactly once under the domain-store key before it is applied (#2829)",
-      "effect_owner": "services.evolution record_pack_approval_decision -> evolve_domain_store pack publication journal"
     },
     {
       "source": "packages/hive-conductor/backend/routes/feedback.py",
@@ -894,56 +824,6 @@
       "effect_owner": "hitl store settles the cancelled pause"
     },
     {
-      "source": "packages/hive-conductor/backend/routes/hitl.py",
-      "method": "POST",
-      "route": "/{run_id}/{node_id}/reassign",
-      "handler": "reassign_human_work",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "#2722 A9: rebinds one live human pause to a new reviewer; the canonical store revokes the stale reviewer binding in the same durable write, the caller needs the same Project mutation authority (HITL_CANCEL) a cancellation takes, and a settled or non-human node is a 409",
-      "effect_owner": "durable HITL store reassign_hitl (canonical reviewer binding)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/interactions.py",
-      "method": "POST",
-      "route": "/{workspace_id}/interactions/{run_id}/{node_id}/remind",
-      "handler": "remind_workspace_interaction",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "#2722 A9: records one idempotent reminder request for a live pending interaction; the path Workspace scopes the write and canonical pause state is re-read at write time — the door never touches the pause, deadline, or Run",
-      "effect_owner": "services.interactions interaction_reminders evidence store"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/hitl.py",
-      "method": "POST",
-      "route": "/{run_id}/{node_id}/invitations",
-      "handler": "issue_interaction_invitation",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "issues the one-time invitation credential binding one paused interaction to one verified recipient",
-      "effect_owner": "services.interaction_invitations insert-only invitation ledger row"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/hitl.py",
-      "method": "POST",
-      "route": "/invitations/{invitation_id}/revoke",
-      "handler": "revoke_interaction_invitation",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "revokes one outstanding invitation so it can no longer be redeemed (idempotent)",
-      "effect_owner": "services.interaction_invitations revocation marker"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/hitl.py",
-      "method": "POST",
-      "route": "/invitations/{invitation_id}/reissue",
-      "handler": "reissue_interaction_invitation",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "revokes the predecessor token and issues a fresh one for the same binding",
-      "effect_owner": "services.interaction_invitations revocation marker plus successor ledger row"
-    },
-    {
       "source": "packages/hive-conductor/backend/routes/home.py",
       "method": "PUT",
       "route": "/{workspace_id}/home/layout",
@@ -994,36 +874,6 @@
       "effect_owner": "services.attention.dismissal_store (JsonStore preference)"
     },
     {
-      "source": "packages/hive-conductor/backend/routes/attention.py",
-      "method": "POST",
-      "route": "/{workspace_id}/attention/stacks/{root_run_id}/decide",
-      "handler": "decide_stacked_run_attention",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "records stacked dependent-Run approve/prefix/deny decisions on #2828's durable decision stream and emits Run-correlated canonical EventEnvelopes (#2885)",
-      "effect_owner": "services.stacked_run_decisions (SqliteDecisionStreamStore + CanonicalEventPublisher)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/workshop_stream.py",
-      "method": "PUT",
-      "route": "/{workspace_id}/workshop/auto-actions",
-      "handler": "put_workshop_auto_actions",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "configures opt-in per-Workspace Workshop Event Bus automatic action rules (404 outside membership, 403 viewer on write; Slice 2G / ADR-121626-c306)",
-      "effect_owner": "services.workshop_events.auto_actions_store + audit log"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/workshop_stream.py",
-      "method": "POST",
-      "route": "/{workspace_id}/workshop/events",
-      "handler": "post_workshop_event",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "evaluates Workshop Event Bus triggers through Sentinel APPROVAL_REQUIRED_EFFECTS, DelegationGrant validation, and check_admission_holds before admitting canonical Runs via RunStore or invoking worktree quarantine salvage (Slice 2G / ADR-121626-c306)",
-      "effect_owner": "services.workshop_events.WorkshopEventBus -> engine.run_store + audit log"
-    },
-    {
       "source": "packages/hive-conductor/backend/routes/home.py",
       "method": "POST",
       "route": "/{workspace_id}/home/adaptive/compose",
@@ -1032,436 +882,6 @@
       "production_enabled": true,
       "reason": "persists the Agent's composition of the unpinned space; the service refuses pinned writes to Agent and API alike",
       "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/home.py",
-      "method": "POST",
-      "route": "/{workspace_id}/home/priorities/override",
-      "handler": "set_home_priority_override",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "records a per-principal Eisenhower quadrant override (item-only or preference rule, revision-checked); never mutates canonical Attention/HITL/Backlog/Goal authority (#2807)",
-      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/home.py",
-      "method": "DELETE",
-      "route": "/{workspace_id}/home/priorities/override",
-      "handler": "reset_home_priority_override",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "resets a per-principal Eisenhower quadrant override back to canonical computed ordering (#2807)",
-      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/home.py",
-      "method": "POST",
-      "route": "/{workspace_id}/home/priorities/snooze",
-      "handler": "snooze_home_priority",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "records a per-principal snooze preference on Home priorities without answering or settling HITL; severity escalation breaks through snooze (#2807)",
-      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/home.py",
-      "method": "DELETE",
-      "route": "/{workspace_id}/home/priorities/snooze",
-      "handler": "unsnooze_home_priority",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "clears a per-principal snooze preference on Home priorities (#2807)",
-      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/home.py",
-      "method": "PUT",
-      "route": "/{workspace_id}/home/priorities/preferences",
-      "handler": "update_home_priority_preferences",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists per-principal Home Eisenhower widget visibility and matrix/list view mode without disabling critical Attention escalation (#2807)",
-      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/home/regions",
-      "handler": "add_home_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "adds one widget instance to the Workspace Home composition under the shared composition runtime (#2554); writer members only, revision-checked",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/home/regions/{region_id}/configure",
-      "handler": "configure_home_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "replaces one Home instance's module-validated configuration; pinned instances are refused for API and Agent alike (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/home/regions/{region_id}/move",
-      "handler": "move_home_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "reorders one Home instance to a new ordinal position; pinned positions cannot be moved (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/home/regions/{region_id}/resize",
-      "handler": "resize_home_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "resizes one Home instance within the closed size set; pinned instances are refused (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "DELETE",
-      "route": "/{workspace_id}/home/regions/{region_id}",
-      "handler": "remove_home_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "removes one Home widget instance; the bound canonical resource is untouched and pinned instances are refused (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/regions",
-      "handler": "add_project_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "adds one widget instance to a Project's composition; writer members with project-host authorization only, revision-checked (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/configure",
-      "handler": "configure_project_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "replaces one Project instance's module-validated configuration; pinned instances are refused (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/move",
-      "handler": "move_project_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "reorders one Project instance; pinned positions cannot be moved (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/resize",
-      "handler": "resize_project_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "resizes one Project instance within the closed size set; pinned instances are refused (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "DELETE",
-      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}",
-      "handler": "remove_project_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "removes one Project widget instance; the bound canonical resource is untouched and pinned instances are refused (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/adaptive/compose",
-      "handler": "compose_project_adaptive",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "the Agent's write path for a Project composition: fills the unpinned space through the same service function as Home; pinned writes refused to Agent and API alike (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views",
-      "handler": "create_project_worksurface_view",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "creates a nested worksurface view tab for the calling member under the Project composition; revision-checked and idempotent (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/rename",
-      "handler": "rename_project_worksurface_view",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "renames a nested worksurface view tab without altering its key or stored layout row; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/duplicate",
-      "handler": "duplicate_project_worksurface_view",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "duplicates a nested worksurface view tab and clones its composition layout with freshly minted instance ids; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/reorder",
-      "handler": "reorder_project_worksurface_view",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "reorders a nested worksurface view tab within the member's view index; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/close",
-      "handler": "close_project_worksurface_view",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "hides a nested worksurface view tab from the active tab strip while retaining its durable layout; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "DELETE",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}",
-      "handler": "delete_project_worksurface_view",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "permanently deletes a custom nested worksurface view tab and removes its stored layout row; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/baseline/publish",
-      "handler": "publish_project_worksurface_baseline",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "publishes the writer's worksurface views and layouts as the Project's shared baseline; writer members only (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/baseline/adopt",
-      "handler": "adopt_project_worksurface_baseline",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "adopts the Project's shared worksurface baseline into the calling member's personal views and layouts (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "PUT",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/layout",
-      "handler": "save_project_worksurface_view_layout",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists a full validated fixed/adaptive layout update for one nested worksurface view; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions",
-      "handler": "add_project_view_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "adds one widget instance to a nested worksurface view's composition; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/configure",
-      "handler": "configure_project_view_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "replaces one nested worksurface view widget's module-validated configuration; pinned instances are refused (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/move",
-      "handler": "move_project_view_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "reorders one nested worksurface view widget to a new ordinal position; pinned positions are refused (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/resize",
-      "handler": "resize_project_view_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "resizes one nested worksurface view widget within the closed size set; pinned instances are refused (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/pin",
-      "handler": "pin_project_view_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "pins or unpins one widget instance in a nested worksurface view between fixed and adaptive zones; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "DELETE",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}",
-      "handler": "remove_project_view_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "removes one widget instance from a nested worksurface view; pinned instances are refused and canonical resources remain untouched (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/compose",
-      "handler": "compose_project_view_adaptive",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "fills the adaptive space of a nested worksurface view through the shared composition runtime; pinned writes are refused (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/clear",
-      "handler": "clear_project_view_adaptive",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "clears adaptive widget instances from a nested worksurface view while preserving pinned fixed regions; revision-checked (#2806)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/place",
-      "handler": "place_project_view_adaptive",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "governed bring-it-here adaptive placement routed through compose_adaptive_scope; validates hosted module registry, respects locks/dirty panels, refuses silent eviction, and records surgical undo receipt (#2809)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo",
-      "handler": "undo_project_view_adaptive",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "surgically reverts a still-matching adaptive layout placement without overwriting external edits or locked panels; revision-checked and idempotent (#2809)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/discovery.py",
-      "method": "PUT",
-      "route": "/{workspace_id}/discovery/config",
-      "handler": "put_discovery_config",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists the Workspace discovery config (enable/disable, budgets, topics, Binding ids) after a writer-membership check",
-      "effect_owner": "services.discovery store (proactive_discovery JsonStore) + audit log"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/discovery.py",
-      "method": "POST",
-      "route": "/{workspace_id}/discovery/run",
-      "handler": "trigger_discovery",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "triggers one bounded discovery cycle as a canonical Run of the registered proactive-discovery seed through run_registered_dag; refused cleanly when disabled or budget-exhausted",
-      "effect_owner": "services.discovery.run_discovery_cycle -> canonical Run store + ledger charge"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/discovery.py",
-      "method": "POST",
-      "route": "/{workspace_id}/discovery/items/{fingerprint}/feedback",
-      "handler": "post_discovery_feedback",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "records keep/dismiss feedback: item status + per-category preference evidence + Attention dismissal preference; viewer members are refused",
-      "effect_owner": "services.discovery store + attention dismissal store + audit log"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
-      "method": "PUT",
-      "route": "/{workspace_id}/projects/{project_id}/github/binding",
-      "handler": "put_project_github_binding",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "binds an authorized owner/name GitHub repository to a Project for the read-only issue -> PR -> checks worksurface (#2808); writer members only",
-      "effect_owner": "services.github_worksurface binding store + audit log"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
-      "method": "DELETE",
-      "route": "/{workspace_id}/projects/{project_id}/github/binding",
-      "handler": "delete_project_github_binding",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "revokes a Project's authorized GitHub repository binding and purges cached worksurface projections (#2808); writer members only",
-      "effect_owner": "services.github_worksurface binding store + projection cache + audit log"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/github/adaptive-request",
-      "handler": "post_project_github_adaptive_request",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "resolves a typed read-only worksurface request by composing/reusing adaptive Project regions without performing any GitHub write operation (#2808)",
-      "effect_owner": "services.github_worksurface -> stores.home_layouts adaptive composition"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/github/webhook-invalidate",
-      "handler": "post_project_github_webhook_invalidate",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "deduplicates a webhook delivery id and invalidates only this Project's authorized GitHub worksurface cache (#2808); writer members only",
-      "effect_owner": "services.github_worksurface projection cache + delivery dedup table"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/interaction_access.py",
-      "method": "POST",
-      "route": "/redeem",
-      "handler": "redeem_invitation",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "spends the caller's own one-time invitation for the session's verified federated identity; insert-once receipt, same-recipient retry is idempotent, and no role, membership or approval is granted",
-      "effect_owner": "services.interaction_invitations spend marker plus redemption receipt"
     },
     {
       "source": "packages/hive-conductor/backend/routes/install.py",
@@ -1488,10 +908,10 @@
       "method": "POST",
       "route": "/discover",
       "handler": "discover_tools",
-      "disposition": "disabled",
-      "production_enabled": false,
-      "owner_issue": 389,
-      "reason": "truthful refusal, not a facade: routes/mcp.py:301 raises HTTPException 501 ('MCP tool discovery is not implemented') instead of the old fake {'tools': [], 'status': 'scanning'}, and points at the wired alternative POST /v1/mcp/test; pinned by backend/tests/test_mcp_routes.py:344 test_discover_tools_is_explicitly_unsupported (501, detail names the real surface)"
+      "disposition": "unresolved",
+      "production_enabled": true,
+      "reason": "returns an empty tool list with a 'scanning' status; no discovery runs (#389)",
+      "owner_issue": 389
     },
     {
       "source": "packages/hive-conductor/backend/routes/mcp.py",
@@ -1518,10 +938,10 @@
       "method": "POST",
       "route": "/servers/{server_id}/scan",
       "handler": "scan_server",
-      "disposition": "disabled",
-      "production_enabled": false,
-      "owner_issue": 389,
-      "reason": "truthful refusal, not a fabricated verdict: routes/mcp.py:236 answers 404 for an unknown server then raises HTTPException 501 ('MCP server security scanning is not implemented') instead of the old canned {'findings': [], 'status': 'clean'}; pinned by backend/tests/test_mcp_routes.py:241 test_scan_server_found_is_explicitly_unsupported and :249 test_scan_server_missing_404"
+      "disposition": "unresolved",
+      "production_enabled": true,
+      "reason": "returns canned clean findings without scanning anything (#389)",
+      "owner_issue": 389
     },
     {
       "source": "packages/hive-conductor/backend/routes/mcp.py",
@@ -1558,10 +978,10 @@
       "method": "POST",
       "route": "/entries/{entry_id}/contradict",
       "handler": "contradict_entry",
-      "disposition": "domain-state",
+      "disposition": "unresolved",
       "production_enabled": true,
-      "reason": "records the contradiction durably on the entry, not an acknowledgment: routes/memory.py:128 increments the entry's stored contradictions counter, stamps updated_at, and returns the updated record through the owned store (404 for missing/foreign entries); pinned by backend/tests/test_memory_routes.py:248 test_contradict_entry_changes_durable_state (two POSTs persist contradictions 1 then 2)",
-      "effect_owner": "services.owned_records memory entries store (contradictions + updated_at)"
+      "reason": "returns 'contradiction_registered' without recording any contradiction (#389)",
+      "owner_issue": 389
     },
     {
       "source": "packages/hive-conductor/backend/routes/memory.py",
@@ -1814,46 +1234,6 @@
       "effect_owner": "services program run_program_pulse"
     },
     {
-      "source": "packages/hive-conductor/backend/routes/project_widgets.py",
-      "method": "PUT",
-      "route": "/{workspace_id}/projects/{project_id}/composition",
-      "handler": "put_project_composition",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists the user's durable Project layout with optimistic-concurrency revision; viewer members are refused \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/project_widgets.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/adaptive",
-      "handler": "compose_project_adaptive",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists the Agent's composition of the Project's unpinned space through the same service the chat tool calls; the service refuses pinned writes to Agent and API alike \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/project_widgets.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/pin",
-      "handler": "pin_project_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/project_widgets.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/preferences",
-      "handler": "record_project_module_preference",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "records a counted module preference (dismiss/more/less) as reinforcement signal through the canonical service; viewer members are refused",
-      "effect_owner": "stores.project_module_preferences"
-    },
-    {
       "source": "packages/hive-conductor/backend/routes/projects.py",
       "method": "DELETE",
       "route": "/{project_id}",
@@ -1922,26 +1302,6 @@
       "production_enabled": true,
       "reason": "stores the provider API key in the vault",
       "effect_owner": "vault store"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/referrals.py",
-      "method": "POST",
-      "route": "/settle",
-      "handler": "settle_credit",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "appends an exactly-once referral credit settlement (#2723): qualification is re-derived from the posted authoritative billing events (B6 contract), the charge_key is server-generated from (referrer, referee, qualifying event) so client-influenced ids cannot suppress or duplicate a settlement, a concurrent or post-restart replay returns the original receipt (JsonStore insert-once), and the amount comes from the configured reward policy port (no banked value); requires billing.write",
-      "effect_owner": "services.referral_ledger referral_settlements/referral_reversals/referral_referee_claims JsonStores (distinct from the provider quota panel, AC4); the referee claim is taken only after the reward policy resolves a payable credit, so a failed resolution records nothing"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/referrals.py",
-      "method": "POST",
-      "route": "/reverse",
-      "handler": "reverse_credit",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "appends a refund/chargeback reversal record that debits the full credited amount without mutating the original settlement row beyond its status (append-only reconciliation, #2723 AC2); keyed on (settlement, reversal event) so a replayed refund returns the original receipt and a different reversal event answers 409 (no second correction identity) \u2014 the already-reversed decision is a durable insert-once pointer keyed by settlement_id, so a second worker whose cache predates the first reversal cannot append a second correction; requires billing.write",
-      "effect_owner": "services.referral_ledger reversals log + referral_settlement_reversal_pointers insert-once pointer (distinct from the provider quota panel, AC4)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/rsi.py",
@@ -2058,10 +1418,10 @@
       "method": "POST",
       "route": "/reload",
       "handler": "reload_settings",
-      "disposition": "domain-state",
+      "disposition": "unresolved",
       "production_enabled": true,
-      "reason": "re-reads the durable settings record for real, then returns it: routes/settings.py:175 calls services.settings_store.reload() (drops the in-process cache and reads the store), answers 503 when the store cannot be read instead of claiming a reload, and appends a settings_reload audit entry; pinned by backend/tests/test_noop_route_contracts.py:94 test_settings_reload_reflects_an_out_of_band_write (an out-of-band record write becomes visible without a restart) and :126 test_settings_reload_with_unavailable_store_is_503",
-      "effect_owner": "services.settings_store durable record (cache drop + re-read) + audit log"
+      "reason": "returns {'status': 'reloaded'} without reloading anything (#389)",
+      "owner_issue": 389
     },
     {
       "source": "packages/hive-conductor/backend/routes/settings.py",
@@ -2254,36 +1614,6 @@
       "effect_owner": "engine.submit_task canonical Run + confirm_post_stub"
     },
     {
-      "source": "packages/hive-conductor/backend/routes/workspace_projects.py",
-      "method": "DELETE",
-      "route": "/{project_id}",
-      "handler": "delete_project",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "deletes an empty non-root Project through the canonical scope store; the tree rules refuse everything else (#2553)",
-      "effect_owner": "project scope store"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/workspace_projects.py",
-      "method": "PATCH",
-      "route": "/{project_id}",
-      "handler": "rename_project",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "renames the Project in place through the canonical scope store; identity-preserving (#2553)",
-      "effect_owner": "project scope store"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/workspace_projects.py",
-      "method": "POST",
-      "route": "",
-      "handler": "create_project",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "creates a generic nested Project (no mandatory type) under an existing parent through the canonical scope store (#2553)",
-      "effect_owner": "project scope store"
-    },
-    {
       "source": "packages/hive-conductor/backend/routes/workspaces.py",
       "method": "DELETE",
       "route": "/{workspace_id}",
@@ -2372,16 +1702,6 @@
       "production_enabled": true,
       "reason": "replaces per-agent tool/prompt bindings (owner-only)",
       "effect_owner": "stores.workspaces"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/workspaces.py",
-      "method": "PUT",
-      "route": "/{workspace_id}/branding",
-      "handler": "put_workspace_branding",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "declares the Workspace's branding posture (standard/tenant-configured/white-label/transactional-only), validated server-side and answered with the effective policy; the restricted resolution surfaces read that policy (#2716)",
-      "effect_owner": "services.workspace_authority.update_presentation (workspace_presentations)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/workspaces.py",
@@ -2694,46 +2014,6 @@
       "effect_owner": "maistro.runs.store.RunStore.claim_run_by_effect (idempotent canonical Run admission)"
     },
     {
-      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
-      "method": "GET",
-      "route": "/receipts/{receipt_token}",
-      "handler": "get_receipt",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "always-accessible success receipt (#2725): derives the settlement receipt from the registered evidence, answers identically before and after any trial decision; 503 when adoption is not configured, 404 for unknown receipt tokens",
-      "effect_owner": "in-memory settlement index (read-only)"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
-      "method": "GET",
-      "route": "/receipts/{receipt_token}/offer",
-      "handler": "get_offer",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "optional trial opt-in (#2725): returns the trial offer derived from the settlement evidence and tenant-resolved promotion mode; 204 with no body when promotion is off, so the restricted surface contains no promotion payload; 503 when unconfigured, 404 for unknown tokens",
-      "effect_owner": "in-memory settlement index (read-only)"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
-      "method": "POST",
-      "route": "/receipts/{receipt_token}/decision",
-      "handler": "post_decision",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "explicit trial decision (#2725): records the participant's accept or decline with acknowledged consent and verified identity reuse through the account-provisioner port (#2714); refuses without consent (422), without provisioner when accepting (503), or on conflict (409); emits privacy-safe conversion events",
-      "effect_owner": "trial decision store + conversion event sink + audit log"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
-      "method": "POST",
-      "route": "/settlements",
-      "handler": "register_settlement",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "canonical settlement registration (#2725, #2721 seam): registers a confirmed settlement and its tenant-resolved promotion mode, returning the receipt capability token; guarded by adoption_settlement_secret (shared-secret webhook precedent), 503 when unconfigured, 401 on secret mismatch, 409 on unsettled evidence",
-      "effect_owner": "in-memory settlement index + receipt token derivation"
-    },
-    {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
       "method": "DELETE",
       "route": "/designs/{design_id}",
@@ -2861,7 +2141,7 @@
       "disposition": "local-only",
       "production_enabled": true,
       "reason": "deterministic policy dry run for admin inspection (#971): same fixed rule order as enforcement, no record, no audit row",
-      "truth_contract": "stateless policy evaluation; persists nothing \u2014 the side-effect-free twin of the enforcement decision"
+      "truth_contract": "stateless policy evaluation; persists nothing — the side-effect-free twin of the enforcement decision"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
@@ -2941,16 +2221,6 @@
       "disposition": "domain-state",
       "production_enabled": true,
       "reason": "deletes the project (owner-only)",
-      "effect_owner": "project scope store"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/projects.py",
-      "method": "PATCH",
-      "route": "/{project_id}",
-      "handler": "rename_project",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "renames the project in place (owner-only); identity-preserving (#2553 Project tabs)",
       "effect_owner": "project scope store"
     },
     {
@@ -3051,36 +2321,6 @@
       "disposition": "domain-state",
       "production_enabled": true,
       "reason": "removes a dependency edge (contributor or owner)",
-      "effect_owner": "Workspace BacklogItem store"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
-      "method": "POST",
-      "route": "/{item_id}/claim",
-      "handler": "claim_backlog_item",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "takes the item's atomic claim/lease (#100): policy-gated, fenced, records claimant/Run; submits no Run and touches no Goal",
-      "effect_owner": "Workspace BacklogItem store"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
-      "method": "POST",
-      "route": "/{item_id}/claim/renew",
-      "handler": "renew_backlog_item_claim",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "extends the live claim's lease at the same fence generation (holder-only)",
-      "effect_owner": "Workspace BacklogItem store"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
-      "method": "POST",
-      "route": "/{item_id}/claim/release",
-      "handler": "release_backlog_item_claim",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "releases the live claim; holder fields clear and the fence advances",
       "effect_owner": "Workspace BacklogItem store"
     },
     {
@@ -3362,69 +2602,19 @@
       "production_enabled": true,
       "reason": "records observed budget consumption against the campaign's stop conditions",
       "effect_owner": "campaign store + campaign audit"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
-      "method": "POST",
-      "route": "/admin/strikes/{target_user_id}/unlock",
-      "handler": "unlock_strikes",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "admin strike recovery over Container.strike_recovery (#2315): clears a strike-ladder lock; 403 without the admin role, Sentinel-authorizes the actor, refuses self-service, 503 unless wired",
-      "effect_owner": "strike tracker records + audit log"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
-      "method": "POST",
-      "route": "/admin/strikes/{target_user_id}/enable",
-      "handler": "enable_strikes",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "admin strike recovery over Container.strike_recovery (#2315): re-enables a disabled strike record; 403 without the admin role, Sentinel-authorizes the actor, refuses self-service, 503 unless wired",
-      "effect_owner": "strike tracker records + audit log"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
-      "method": "POST",
-      "route": "/admin/strikes/{target_user_id}/remove",
-      "handler": "remove_strikes",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "admin strike recovery over Container.strike_recovery (#2315): removes N (count>=1, default all) recorded strikes; 403 without the admin role, Sentinel-authorizes the actor, refuses self-service, 503 unless wired",
-      "effect_owner": "strike tracker records + audit log"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
-      "method": "POST",
-      "route": "/workspaces/{workspace_id}/invites",
-      "handler": "create_invite",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "#2719: mints one scoped non-member invite (interaction id + external identity + expiry + use budget) and returns its opaque token once; the canonical Workspace membership check runs first, so a non-member gets the same 404 an unknown Workspace gets",
-      "effect_owner": "maistro.interactions invite store via ExternalInteractionGateway.issue_invite"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
-      "method": "DELETE",
-      "route": "/workspaces/{workspace_id}/invites/{invite_id}",
-      "handler": "revoke_invite",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "#2719: revokes one invite so its token stops resolving; membership is checked canonically and the gateway binds the id to this workspace, so another tenant's id is answered as unknown rather than as a refusal that proves it exists",
-      "effect_owner": "maistro.interactions invite store via ExternalInteractionGateway.revoke_invite"
-    },
-    {
-      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
-      "method": "POST",
-      "route": "/interactions/external/settle",
-      "handler": "external_settle",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "#2719: the only external write on the non-member surface. Requires the X-External-Request header, re-resolves the token through the gateway's full validation chain, derives the interaction id from the invite rather than the body, and records a use plus a settlement carrying the token's digest and never the token",
-      "effect_owner": "maistro.interactions invite use counts + settlement records via ExternalInteractionGateway.settle"
     }
   ],
   "frontend_surfaces": [
+    {
+      "source": "packages/hive-conductor/frontend/src/components/AppShell.tsx",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/auth/logout",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "signs out through the real backend route",
+      "effect_owner": "routes/auth.py logout (session store + audit)"
+    },
     {
       "source": "packages/hive-conductor/frontend/src/lib/chatSessions.ts",
       "signal": "mutating-api-call",
@@ -3436,7 +2626,17 @@
       "effect_owner": "routes/chat.py stream_complete (LLM port)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/evolution.ts",
+      "source": "packages/hive-conductor/frontend/src/pages/DeckBuilder.tsx",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/chat/complete",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "requests a completion through the real backend route",
+      "effect_owner": "routes/chat.py complete (LLM port)"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/pages/Evolution.tsx",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "${API}/cycle",
@@ -3446,7 +2646,7 @@
       "effect_owner": "routes/evolution.py trigger_cycle -> canonical Run response"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/evolution.ts",
+      "source": "packages/hive-conductor/frontend/src/pages/Evolution.tsx",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "${API}/seed",
@@ -3454,6 +2654,56 @@
       "production_enabled": true,
       "reason": "seeds the population through the real backend route",
       "effect_owner": "routes/evolution.py seed_population"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
+      "signal": "mutating-api-call",
+      "method": "DELETE",
+      "route": "/v1/memory/entries/${id}",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deletes an entry through the real backend route",
+      "effect_owner": "routes/memory.py delete_entry"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
+      "signal": "mutating-api-call",
+      "method": "PATCH",
+      "route": "/v1/profile",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "updates the profile through the real backend route",
+      "effect_owner": "routes/profile.py patch_profile"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/chat/stream",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "streams a completion through the real backend route",
+      "effect_owner": "routes/chat.py stream_complete (LLM port)"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/memory/entries",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates an entry through the real backend route",
+      "effect_owner": "routes/memory.py create_entry"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/memory/entries/${id}/reinforce",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reinforces an entry through the real backend route",
+      "effect_owner": "routes/memory.py reinforce_entry"
     },
     {
       "source": "packages/hive-conductor/frontend/src/pages/Login.tsx",
@@ -3499,16 +2749,6 @@
       "source": "packages/hive-conductor/frontend/src/lib/attention.ts",
       "signal": "mutating-api-call",
       "method": "POST",
-      "route": "/v1/workspaces/${workspaceId}/attention/stacks/${rootRunId}/decide",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "Attention stacked dependent-Run Approve/Prefix/Deny CTA settles through #2828 decision stream and canonical EventStore (#2885)",
-      "effect_owner": "routes/attention.py decide_stacked_run_attention"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/lib/attention.ts",
-      "signal": "mutating-api-call",
-      "method": "POST",
       "route": "/v1/optimizer/proposals/${encodeURIComponent(proposalId)}/${decision}",
       "disposition": "canonical",
       "production_enabled": true,
@@ -3516,24 +2756,14 @@
       "effect_owner": "routes/optimizer.py accept_proposal / reject_proposal"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/interactions.ts",
+      "source": "packages/hive-conductor/frontend/src/lib/dagRuns.ts",
       "signal": "mutating-api-call",
       "method": "POST",
-      "route": "/v1/hitl/${encodeURIComponent(runId)}/${encodeURIComponent(nodeId)}/reassign",
+      "route": "/v1/dag-runs/${runId}/cancel",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "interactions Reassign CTA posts to the canonical HITL reassign door (#2722); the store revokes the stale reviewer binding in the same write",
-      "effect_owner": "routes/hitl.py reassign_human_work (durable HITL store)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/lib/interactions.ts",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/workspaces/${encodeURIComponent(workspaceId)}/interactions/${encodeURIComponent(runId)}/${encodeURIComponent(nodeId)}/remind",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "interactions Remind CTA posts to the idempotent reminder door (#2722); repeated requests stay one logical reminder server-side",
-      "effect_owner": "routes/interactions.py remind_workspace_interaction (interaction_reminders evidence)"
+      "reason": "DagRuns Cancel control posts through the #1036 inspection cancel door",
+      "effect_owner": "routes/dag_runs.py cancel_run -> RunExecutionService.cancel_run"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/profile.ts",
@@ -3546,7 +2776,7 @@
       "effect_owner": "routes/chat.py stream_complete (LLM port)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/rsi.ts",
+      "source": "packages/hive-conductor/frontend/src/pages/RSI.tsx",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "${API}/runs",
@@ -3556,27 +2786,35 @@
       "effect_owner": "routes/rsi.py start_run"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/rsi.ts",
+      "source": "packages/hive-conductor/frontend/src/pages/RSI.tsx",
       "signal": "mutating-api-call",
       "method": "POST",
-      "route": "${API}/runs/${runId}/stop",
+      "route": "${API}/runs/${r.run_id}/stop",
       "disposition": "canonical",
       "production_enabled": true,
       "reason": "stops an RSI run through the real backend route",
       "effect_owner": "routes/rsi.py stop_run"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/rsi.ts",
+      "source": "packages/hive-conductor/frontend/src/pages/RSI.tsx",
       "signal": "mutating-api-call",
       "method": "POST",
-      "route": "${API}/runs/${runId}/reviews/${sha}",
+      "route": "${API}/runs/${selectedRun}/reviews/${sha}",
       "disposition": "canonical",
       "production_enabled": true,
       "reason": "decides a review through the real backend route",
       "effect_owner": "routes/rsi.py decide_review"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/setup.ts",
+      "source": "packages/hive-conductor/frontend/src/pages/RSI.tsx",
+      "signal": "timer-status-simulation",
+      "disposition": "unresolved",
+      "production_enabled": true,
+      "owner_issue": 359,
+      "reason": "the scanned timer is the #359 backoff re-arm (setTimeout(() => void run(false), backoffDelayMs())), which polls real backend state; the status words the detector matches inside its lazily captured body are the runs-list JSX (`r.status === 'running'`), which renders the backend's own status rather than a client-timer success animation. Unresolved only because the detector cannot yet distinguish a re-arm timer from a success-animation timer, not because any state is faked."
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/pages/Setup.tsx",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "/v1/auth/login",
@@ -3586,7 +2824,7 @@
       "effect_owner": "routes/auth.py login"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/setup.ts",
+      "source": "packages/hive-conductor/frontend/src/pages/Setup.tsx",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "/v1/setup/complete",

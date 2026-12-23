@@ -2,9 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import pytest
-
-from maistro_evolve import crossover as crossover_mod
 from maistro_evolve.archive import OperatorKind
 from maistro_evolve.crossover import crossover, crossover_and_mutate
 from maistro_evolve.types import DAGEdgeGenome, DAGTopology, EvalWeights, NodeGenome, PipelineGenome

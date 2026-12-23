@@ -90,7 +90,7 @@ def test_a_caller_supplied_repository_is_refused_not_ignored(admin_client, tmp_p
 
 
 @pytest.mark.ac("SPEC-082926-a6ab/AC-8")
-def test_the_refusal_happens_before_anything_is_recorded(admin_client, tmp_path, rsi_activated):
+def test_the_refusal_happens_before_anything_is_recorded(admin_client, tmp_path):
     """Refused early, or the decision sidecar lands and the retry is settled.
 
     A guard placed after the write would leave the review marked decided by a
@@ -163,7 +163,7 @@ def test_resume_requeues_the_patch_but_the_review_stays_open(admin_client, tmp_p
     assert len(list((tmp_path / "export").glob("*.patch"))) == 1
 
 
-def test_approve_after_resume_does_not_duplicate_the_export(admin_client, tmp_path, rsi_activated):
+def test_approve_after_resume_does_not_duplicate_the_export(admin_client, tmp_path):
     sha = "apprres123456789"
     run_id = _seed_run_with_review(tmp_path, sha)
 
@@ -240,9 +240,7 @@ def test_core_error_classes_map_onto_their_api_semantics():
     assert sha[:12] in unreadable.detail
 
 
-def test_garbage_feature_values_are_refused_409_through_the_route(
-    admin_client, tmp_path, rsi_activated
-):
+def test_garbage_feature_values_are_refused_409_through_the_route(admin_client, tmp_path):
     """Metadata whose feature VALUES are not numbers passes the route's
     key-subset check but cannot reach the RLPHD update — the core raises
     TypeError and the route must refuse the decision (409), not 500 and not

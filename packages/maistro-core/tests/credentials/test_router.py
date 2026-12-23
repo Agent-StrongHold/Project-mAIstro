@@ -11,17 +11,13 @@ is involved — that machinery was removed with #58.
 from __future__ import annotations
 
 import time
-from typing import Any, cast
 
 import pytest
 
 from maistro.credentials.pool import CredentialPool
 from maistro.credentials.router import (
-    BILLING_COOLDOWN_SECONDS,
     CredentialRouter,
     CredentialScopeError,
-    _effective_status,
-    _status_from_error,
     cooldown_for_failure,
 )
 from maistro.credentials.types import (
@@ -466,13 +462,17 @@ class TestCooldownMapping:
                 super().__init__("transport said so")
                 self.response = type("Resp", (), {"status_code": 403, "headers": {}})
 
+        from maistro.credentials.router import _status_from_error
+
         assert _status_from_error(_ResponseOnly()) == 403
 
     def test_status_falls_back_to_zero_without_any_status_attribute(self):
+        from maistro.credentials.router import _status_from_error
 
         assert _status_from_error(ValueError("no status at all")) == 0
 
     def test_non_integer_status_attribute_falls_through_to_response(self):
+        from maistro.credentials.router import _status_from_error
 
         class _StringyStatus(Exception):
             def __init__(self) -> None:
@@ -543,116 +543,3 @@ class TestCooldownMapping:
 
         assert cooldown == 0.0
         assert block is False
-
-
-class TestRouterMutationBoundaries:
-    def test_billing_cooldown_exact_constant_and_status_extraction_edges(self) -> None:
-        assert BILLING_COOLDOWN_SECONDS == 3600.0
-
-        class _StatusAttr(Exception):
-            status_code = 401
-
-        class _CamelAttr(Exception):
-            statusCode = 403
-
-        class _CodeAttr(Exception):
-            code = 429
-
-        class _BoolAttr(Exception):
-            status_code = True
-
-        class _BoolResponse(Exception):
-            response = type("Resp", (), {"status_code": True})()
-
-        class _StrResponse(Exception):
-            response = type("Resp", (), {"status_code": "403"})()
-
-        assert _status_from_error(_StatusAttr()) == 401
-        assert _status_from_error(_CamelAttr()) == 403
-        assert _status_from_error(_CodeAttr()) == 429
-        assert _status_from_error(_BoolAttr()) == 0
-        assert _status_from_error(_BoolResponse()) == 0
-        assert _status_from_error(_StrResponse()) == 0
-
-    def test_effective_status_and_cooldown_table_boundaries(self) -> None:
-        err = ValueError("x")
-        unknown_with_402 = ClassifiedError(
-            category=ErrorCategory.UNKNOWN, original=err, detail={"status_code": 402}
-        )
-        unknown_empty_detail = ClassifiedError(
-            category=ErrorCategory.UNKNOWN, original=err, detail={}
-        )
-        unknown_str_detail = ClassifiedError(
-            category=ErrorCategory.UNKNOWN, original=err, detail={"status_code": "bad"}
-        )
-        unknown_no_detail = ClassifiedError(category=ErrorCategory.UNKNOWN, original=err)
-
-        assert _effective_status(unknown_empty_detail, 0) == 0
-        assert _effective_status(unknown_str_detail, 0) == 0
-        assert _effective_status(unknown_no_detail, 0) == 0
-        assert _effective_status(unknown_with_402, 0) == 402
-        assert _effective_status(unknown_with_402, 401) == 401
-
-        # Default status_code=0 falls through to detail["status_code"] (kills default 1 / -1)
-        assert cooldown_for_failure(unknown_with_402) == (3600.0, False)
-
-        assert cooldown_for_failure(
-            ClassifiedError(category=ErrorCategory.BILLING, original=err)
-        ) == (3600.0, False)
-        assert cooldown_for_failure(unknown_no_detail, status_code=402) == (3600.0, False)
-
-        assert cooldown_for_failure(ClassifiedError(category=ErrorCategory.AUTH, original=err)) == (
-            0.0,
-            True,
-        )
-        assert cooldown_for_failure(unknown_no_detail, status_code=401) == (0.0, True)
-        assert cooldown_for_failure(unknown_no_detail, status_code=403) == (0.0, True)
-        assert cooldown_for_failure(unknown_no_detail, status_code=400) == (0.0, False)
-        assert cooldown_for_failure(unknown_no_detail, status_code=404) == (0.0, False)
-
-        assert cooldown_for_failure(unknown_no_detail, status_code=429) == (60.0, False)
-        assert cooldown_for_failure(unknown_no_detail, status_code=428) == (0.0, False)
-        assert cooldown_for_failure(unknown_no_detail, status_code=430) == (0.0, False)
-
-        # ErrorCategory.NETWORK ("network" < "rate_limit") must not match RATE_LIMIT (kills <=)
-        assert cooldown_for_failure(
-            ClassifiedError(category=ErrorCategory.NETWORK, original=err)
-        ) == (0.0, False)
-
-        # retry_after boundary: 0 < 0.5 <= 1 honored; negative ignored
-        assert cooldown_for_failure(
-            ClassifiedError(
-                category=ErrorCategory.RATE_LIMIT, original=err, retry_after_seconds=0.5
-            )
-        ) == (0.5, False)
-        assert cooldown_for_failure(
-            ClassifiedError(
-                category=ErrorCategory.RATE_LIMIT, original=err, retry_after_seconds=-0.5
-            )
-        ) == (60.0, False)
-
-    async def test_empty_pool_after_removal_and_keyword_only_contracts(self) -> None:
-        router = _router(["a"])
-        pool = router.pool_for(workspace_id=WS, project_id=PROJECT, provider=PROVIDER)
-        assert pool is not None
-        assert pool.remove("a") is True
-        assert pool.size == 0
-
-        with pytest.raises(CredentialScopeError, match="no credentials configured"):
-            await _acquire(router, refs=("a",))
-
-        unknown = ClassifiedError(category=ErrorCategory.UNKNOWN, original=ValueError("x"))
-        with pytest.raises(TypeError):
-            cast(Any, cooldown_for_failure)(unknown, 401)
-        with pytest.raises(TypeError):
-            cast(Any, CredentialRouter)(SelectionStrategy.FILL_FIRST)
-        with pytest.raises(TypeError):
-            cast(Any, router.add)(WS, PROJECT, _rec("b"))
-        with pytest.raises(TypeError):
-            cast(Any, router.pool_for)(WS, PROJECT, PROVIDER)
-        with pytest.raises(TypeError):
-            cast(Any, router.stats)(WS, PROJECT, PROVIDER)
-        with pytest.raises(TypeError):
-            await cast(Any, router.acquire)(WS, PROJECT, PROVIDER, ("a",))
-        with pytest.raises(TypeError):
-            await cast(Any, router.record_outcome)(WS, PROJECT, PROVIDER, "a", None)

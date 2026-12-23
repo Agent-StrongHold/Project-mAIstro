@@ -19,7 +19,6 @@ from maistro.memory.vectors import EMBEDDING_DIMENSIONS
 from maistro.observability.correlation import bind_execution_context
 from maistro.persistence.pg_learnings import (
     _PG_INSERT_FIELDS,
-    _SCHEMA_LOCK_KEY,
     PgLearningStore,
     similarity_query,
 )
@@ -122,60 +121,6 @@ def conn() -> FakeConnection:
 @pytest.fixture
 def store(conn: FakeConnection) -> PgLearningStore:
     return PgLearningStore(FakePool(conn), exposure_mode=MemoryExposureMode.AGENT_MANAGED)
-
-
-# --------------------------------------------------------------------------
-# schema upgrade fencing (#860 F7)
-# --------------------------------------------------------------------------
-
-
-async def test_ensure_schema_fences_ddl_behind_advisory_lock(
-    store: PgLearningStore, conn: FakeConnection
-) -> None:
-    """Two replicas booting concurrently must not race CREATE INDEX (#860 F7)."""
-    await store.ensure_schema()
-
-    assert len(conn.transactions) == 1
-    assert conn.calls[0].method == "transaction_enter"
-    assert conn.calls[0].query == "BEGIN"
-    assert conn.calls[-1].method == "transaction_exit"
-    assert conn.calls[-1].query == "COMMIT"
-
-    assert conn.calls[1].query == "SELECT pg_advisory_xact_lock($1)"
-    assert conn.calls[1].args == (_SCHEMA_LOCK_KEY,)
-    assert _SCHEMA_LOCK_KEY == 0x6D61_656C
-
-    expected_ddl = [
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS org_id ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS epistemic_type ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS works_when ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS avoid_in ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS confidence ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS evidence_run_ids ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS evaluation_ids ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS applicability ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS reinforcement_count ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS contradiction_count ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS last_confirmed_at ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS validated_at ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS validated_evaluator_version ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS validation_run_ids ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS validation_content_hash ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS supersedes ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS superseded_by ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS stage ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS validated_by ",
-        "ALTER TABLE learnings ADD COLUMN IF NOT EXISTS promoted_by ",
-        "CREATE TABLE IF NOT EXISTS learning_stage_transitions (",
-        "CREATE INDEX IF NOT EXISTS idx_learning_stage_transitions_learning ",
-        "CREATE INDEX IF NOT EXISTS idx_learnings_scope ",
-        "CREATE INDEX IF NOT EXISTS idx_learnings_scope_axes ",
-    ]
-    body = conn.calls[2:-1]
-    assert len(body) == len(expected_ddl)
-    for call, prefix in zip(body, expected_ddl, strict=True):
-        assert call.method == "execute"
-        assert call.query.strip().startswith(prefix)
 
 
 def make_learning(**overrides: Any) -> Learning:

@@ -33,66 +33,28 @@ covered by the conformance suites in ``maistro-core``).
 
 from __future__ import annotations
 
-import ast
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from maistro.graph.durable_runs import (
-    CanonicalDurableRunStore,
-    InMemoryGraphContinuationStore,
-    RunStatus,
-)
-from maistro.graph.durable_runs.attempt_executor import (
-    resume_durable_graph,
-    run_durable_graph,
-)
-from maistro.graph.durable_runs.launch import durable_graph_launch_provenance
-from maistro.graph.durable_runs.stores import answer_record
-from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_REVIEW
+from maistro.graph.durable_runs import RunStatus
 from maistro.ontology import InMemoryOntology
-from maistro.ontology.rubric import RubricGate, RubricProvenance
-from maistro.projects.rubric_store import GoalRevisionSnapshot, RubricStore
+from maistro.projects.rubric_store import RubricStore
 from maistro.runs.eval import eval_summary
 from maistro.runs.sqlite_store import SqliteRunStore
 from maistro.runs.store import InMemoryRunStore
-from maistro_design import proof as proof_module
-from maistro_design.packs import PackRegistry, pack_graph_template
 from maistro_design.proof import (
     _CLAIM_EVIDENCE_CITATION,
     PLANTED_DIMENSION_ID,
     PRODUCT_GOAL_STATEMENT,
     PROOF_GOAL_ID,
     InMemoryGoalRevisionCatalog,
-    _proof_node_resolver,
-    pack_rubric_dimensions,
     run_design_loop_proof,
     score_artifact_against_rubric,
 )
 
 WORKSPACE_ID = "ws-795-proof"
-
-#: The thick product catalog's dimension ids (M7-A9, #985), in manifest
-#: order — the full set the proof's Rubric revisions carry.
-_PRODUCT_DIMENSION_IDS = (
-    "job",
-    "metric",
-    "scope",
-    "surface",
-    "empty",
-    "authority",
-)
-#: The spec fields the presence-check dimensions read (everything but the
-#: planted ``authority`` dimension, which reads the claims' citations).
-_SPEC_FIELDS = {
-    "job": "Keep one hydration promise on a single-SKU store page",
-    "metrics": ["Return rate under 2% in the first 30 days"],
-    "surfaces": ["store"],
-    "non_goals": ["No marketplace listings", "No B2B pricing"],
-    "empty_state": "An empty store page renders the first-product guide",
-}
 
 
 @pytest.fixture(params=["memory", "sqlite"])
@@ -139,7 +101,7 @@ class TestPlantedFailureIsDurableEvidence:
             proof.run_id,
             rubric_id=proof.rubric_id,
             rubric_revision=proof.rubric_revision_initial,
-            dimension_ids=list(_PRODUCT_DIMENSION_IDS),
+            dimension_ids=[PLANTED_DIMENSION_ID, "clarity_of_offer", "channel_fit"],
         )
         assert summary_v1.complete
         assert summary_v1.failed_dimensions == (PLANTED_DIMENSION_ID,)
@@ -167,10 +129,7 @@ class TestPlantedFailureIsDurableEvidence:
         )
         rubric_v1 = await rubrics.get_revision(proof.rubric_id, proof.rubric_revision_initial)
         assert rubric_v1 is not None
-        unevidenced = {
-            "claims": [{"text": "c", "evidence": None}],
-            **_SPEC_FIELDS,
-        }
+        unevidenced = {"claims": [{"text": "c", "evidence": None}], "offer": "o", "channel": "c"}
         scores = {s.dimension_id: s for s in score_artifact_against_rubric(unevidenced, rubric_v1)}
         assert scores[PLANTED_DIMENSION_ID].passed is False
         # An unevidenced artifact cites nothing: the empty pointer list is
@@ -182,7 +141,8 @@ class TestPlantedFailureIsDurableEvidence:
                 {"text": "c2", "evidence": "source:x#1"},
                 {"text": "c3", "evidence": "source:y#2"},
             ],
-            **_SPEC_FIELDS,
+            "offer": "o",
+            "channel": "c",
         }
         scores = {s.dimension_id: s for s in score_artifact_against_rubric(evidenced, rubric_v1)}
         assert scores[PLANTED_DIMENSION_ID].passed is True
@@ -192,8 +152,8 @@ class TestPlantedFailureIsDurableEvidence:
             "source:x#1",
             "source:y#2",
         ]
-        assert scores["job"].evidence_pointers == []
-        assert scores["surface"].evidence_pointers == []
+        assert scores["clarity_of_offer"].evidence_pointers == []
+        assert scores["channel_fit"].evidence_pointers == []
 
 
 @pytest.mark.asyncio
@@ -248,8 +208,8 @@ class TestFenceCycleIsCanonical:
         assert reread_run is not None
         assert reread_run.status is RunStatus.COMPLETED
         scores = await run_store.list_eval_scores(proof.run_id)
-        # Six dimensions at v1 (one failing) + six passing at v2.
-        assert len(scores) == 12
+        # Three dimensions at v1 (one failing) + three passing at v2.
+        assert len(scores) == 6
         v1_failed = [s for s in scores if s.rubric_revision == 1 and not s.passed]
         assert [s.dimension_id for s in v1_failed] == [PLANTED_DIMENSION_ID]
         assert await rubrics.get_revision(proof.rubric_id, 1) is not None
@@ -287,7 +247,7 @@ class TestRefineAttemptsAndAcceptance:
         assert len(failed_records) == 1
         assert failed_records[0].attempt_id == evaluate.attempts[0].attempt_id
         winning = [s for s in proof.lineage.eval_scores if s.attempt_id == proof.re_eval_attempt_id]
-        assert len(winning) == 6
+        assert len(winning) == 3
         assert all(s.passed for s in winning)
         assert all(s.rubric_revision == proof.rubric_revision_redirected for s in winning)
         # The passing claim_evidence record cites the exact repair citation,
@@ -440,231 +400,6 @@ class TestNoTimers:
         assert accepted["answered_at"]
 
 
-async def _park_at_first_fence(
-    run_store: Any, rubrics: RubricStore, goals: Any, project_id: str
-) -> tuple[Any, Any, dict[str, str], Any, Any]:
-    """Drive the proof scenario to its first park, exactly as the driver does.
-
-    Mirrors the first half of ``run_design_loop_proof`` (Goal revision, Rubric
-    revision 1, the pack Graph admitted as a Run, one walk) and stops at the
-    ``evaluate.accept`` fence. Returns the driver's own handles — the durable
-    store, the node resolver, the semantic-name → node-id map, the parked
-    record, and Rubric revision 1 — so a test can stand at the fence and try
-    to move the Run through the real executor.
-    """
-    goals.register_goal(
-        GoalRevisionSnapshot(
-            goal_id=PROOF_GOAL_ID,
-            goal_revision=1,
-            workspace_id=WORKSPACE_ID,
-            project_id=project_id,
-        ),
-    )
-    pack = PackRegistry.builtin().get("product")
-    rubric_v1 = await rubrics.create(
-        workspace_id=WORKSPACE_ID,
-        project_id=project_id,
-        goal_id=PROOF_GOAL_ID,
-        goal_revision=1,
-        dimensions=pack_rubric_dimensions(pack),
-        gate=RubricGate(pass_threshold=80.0),
-        provenance=RubricProvenance(
-            authored_by="proof-runner", origin="pack", pack_id=pack.pack_id.value
-        ),
-    )
-    graph = pack_graph_template(pack, workspace_id=WORKSPACE_ID).instantiate(project_id=project_id)
-    launch_inputs = {"payload": {"goal_statement": PRODUCT_GOAL_STATEMENT}}
-    durable = CanonicalDurableRunStore(run_store, InMemoryGraphContinuationStore())
-    admitted = await run_store.create_run(
-        graph,
-        initial_status=RunStatus.QUEUED,
-        actor_principal_id="proof-runner",
-        provenance={
-            "goal_id": PROOF_GOAL_ID,
-            "goal_revision": 1,
-            "rubric_id": rubric_v1.rubric_id,
-            "rubric_revision": rubric_v1.revision,
-            "pack_id": pack.pack_id.value,
-            "proof": "M7-A6",
-            **durable_graph_launch_provenance(inputs=launch_inputs),
-        },
-    )
-    resolver = _proof_node_resolver(run_store, rubrics, rubric_v1.rubric_id)
-    node_ids = {node.name: node.node_id for node in graph.nodes}
-    record = await run_durable_graph(
-        graph,
-        store=durable,
-        node_resolver=resolver,
-        run_id=admitted.run_id,
-        run_store=run_store,
-        inputs=launch_inputs,
-    )
-    assert record.run.status is RunStatus.PAUSED
-    return durable, resolver, node_ids, record, rubric_v1
-
-
-def _assert_human_pause_without_deadline(record: Any, node_id: str) -> dict[str, Any]:
-    """The node's parked state is a canonical human pause with no wakeup time.
-
-    ``resume_at`` is the durable executor's timer: a pause that carries one
-    resumes on its own when the deadline passes. The proof's fences must carry
-    none — only a person's answer moves them.
-    """
-    pauses = record.graph_state.metadata["pauses"]
-    assert node_id in pauses
-    pause = pauses[node_id]
-    assert pause["kind"] == "hitl"
-    assert pause["resume_at"] is None
-    assert pause["metadata"]["fence_point"] == "evaluate.accept"
-    return pause
-
-
-@pytest.mark.asyncio
-@pytest.mark.contract("behavioral")
-class TestRunNeverAdvancesWithoutDecision:
-    """The parked Run moves when — and only when — a person answers.
-
-    ``test_proof_advances_only_on_decisions`` observes a *completed* Run; a
-    timer-driven driver would complete too, so that test alone cannot tell
-    the two apart. This class stands at the fence itself, through the real
-    durable executor: the parked proof Run is a canonical human pause with no
-    wakeup deadline, the resume path refuses it while no answer exists and
-    leaves the parked record untouched, and the person's answer is what moves
-    it — to the next fence, which is again a human pause.
-    """
-
-    async def test_parked_run_refuses_resume_until_a_person_answers(self, proof_spine: Any) -> None:
-        run_store, rubrics, goals, project_id = proof_spine
-        durable, resolver, node_ids, record, rubric_v1 = await _park_at_first_fence(
-            run_store, rubrics, goals, project_id
-        )
-        run_id = record.run.run_id
-        evaluate_id = node_ids["evaluate.rubric"]
-        refine_id = node_ids["refine.revise"]
-
-        # Parked in a canonical human pause at the fence — with no wakeup
-        # deadline, and no decision recorded from anyone.
-        assert record.run.status is RunStatus.PAUSED
-        assert record.resume_at is None
-        _assert_human_pause_without_deadline(record, evaluate_id)
-        assert record.hitl_answers == {}
-
-        # No decision: the resume path refuses, and the parked record is the
-        # same record it was — same version, same pause, still no answer.
-        with pytest.raises(ValueError, match="must receive an answer before resume"):
-            await resume_durable_graph(
-                run_id, store=durable, node_resolver=resolver, run_store=run_store
-            )
-        still = await durable.get(run_id)
-        assert still is not None
-        assert still.version == record.version
-        assert still.run.status is RunStatus.PAUSED
-        assert still.graph_state.metadata["pauses"] == record.graph_state.metadata["pauses"]
-        assert still.hitl_answers == {}
-
-        # The person's redirect is the only thing that moves it — and it moves
-        # it to the *next* fence (the refine proposal), which is a human pause
-        # too: the evaluate fence is behind, exactly one decision is on the
-        # record, and it is the answered fence that moved.
-        rubric_v2 = await rubrics.update_dimensions(
-            rubric_v1.rubric_id,
-            dimensions=[d.model_copy(deep=True) for d in rubric_v1.dimensions],
-        )
-        answered = answer_record(
-            record,
-            evaluate_id,
-            {"decision": "redirect_rubric", "rubric_id": rubric_v2.rubric_id},
-        )
-        await durable.update(answered)
-        record = await resume_durable_graph(
-            run_id, store=durable, node_resolver=resolver, run_store=run_store
-        )
-        assert record.run.status is RunStatus.PAUSED
-        assert record.resume_at is None
-        assert evaluate_id not in record.graph_state.metadata["pauses"]
-        refine_pause = _assert_human_pause_without_deadline(record, refine_id)
-        assert refine_pause["metadata"]["proposal"] == "accept"
-        assert set(record.hitl_answers) == {evaluate_id}
-        assert record.hitl_answers[evaluate_id]["decision"] == "redirect_rubric"
-
-        # The second fence holds the same rule: parked, no deadline, and the
-        # resume path refuses until the person accepts.
-        with pytest.raises(ValueError, match="must receive an answer before resume"):
-            await resume_durable_graph(
-                run_id, store=durable, node_resolver=resolver, run_store=run_store
-            )
-        still = await durable.get(run_id)
-        assert still is not None
-        assert still.version == record.version
-        assert still.run.status is RunStatus.PAUSED
-        assert still.graph_state.metadata["pauses"] == record.graph_state.metadata["pauses"]
-        assert set(still.hitl_answers) == {evaluate_id}
-
-    async def test_lineage_carries_every_attempt_of_every_node_run(self, proof_spine: Any) -> None:
-        """Lineage names every Attempt exactly, not "at least one per node"."""
-        run_store, rubrics, goals, project_id = proof_spine
-        proof = await run_design_loop_proof(
-            run_store,
-            rubrics,
-            goals,
-            workspace_id=WORKSPACE_ID,
-            project_id=project_id,
-        )
-        # Explore x1 each, Execute x1, Evaluate x2 (planted-failure visit,
-        # redirect-resolution visit), Refine x3 (proposal, re-evaluation
-        # Attempt, accept) -- nine Attempts, every one on this Run's spine.
-        assert {n.node_name: [a.ordinal for a in n.attempts] for n in proof.lineage.node_runs} == {
-            "explore.positioning": [1],
-            "explore.audience": [1],
-            "explore.artifact_plan": [1],
-            "execute.produce": [1],
-            "evaluate.rubric": [1, 2],
-            "refine.revise": [1, 2, 3],
-        }
-        attempts = [a for n in proof.lineage.node_runs for a in n.attempts]
-        assert len(attempts) == 9
-        assert {a.node_run_id for a in attempts} == set(proof.node_run_ids.values())
-        # The re-evaluation Attempt's durable result is itself a parked
-        # continuation naming the canonical human-pause reason — the fence,
-        # not a clock, is what it waits on.
-        refine = next(n for n in proof.lineage.node_runs if n.node_name == "refine.revise")
-        re_eval = next(a for a in refine.attempts if a.attempt_id == proof.re_eval_attempt_id)
-        assert re_eval.result["status"] == "paused"
-        assert re_eval.result["metadata"]["paused_reason"] == PAUSE_AWAITING_HUMAN_REVIEW
-        assert re_eval.result["metadata"]["fence_point"] == "evaluate.accept"
-
-
-def test_proof_driver_imports_no_timer_primitives() -> None:
-    """Static tripwire: the driver cannot sleep, schedule, or time out.
-
-    The behavioral proof above shows a parked Run refuses to move unanswered;
-    this pins the other half — that no timer primitive is even reachable in
-    the driver. ``proof.py`` imports neither ``asyncio`` nor ``time`` and
-    calls no scheduling primitive, so a timer cannot be introduced into the
-    proof without this test failing.
-    """
-    source = Path(proof_module.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source, filename="proof.py")
-    imported_roots: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported_roots |= {alias.name.split(".")[0] for alias in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            imported_roots.add((node.module or "").split(".")[0])
-    assert not imported_roots & {"asyncio", "time"}, (
-        f"timer-capable import in the proof driver: {sorted(imported_roots & {'asyncio', 'time'})}"
-    )
-    called = {
-        n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Call)
-    }
-    scheduling = {"sleep", "call_later", "call_at", "call_soon", "wait_for", "Timer"}
-    assert not called & scheduling, (
-        f"scheduling primitive called in the proof driver: {sorted(called & scheduling)}"
-    )
-
-
 # ---------------------------------------------------------------------------
 # Degenerate paths: every guard on the proof path fails closed, loudly, and
 # names what was missing. These pin the unhappy arcs the happy-path proof walk
@@ -707,65 +442,31 @@ def _proof_rubric(rubrics: RubricStore, goals: Any, project_id: str) -> Any:
 @pytest.mark.contract("behavioral")
 class TestScorerDegeneratePaths:
     async def test_missing_prose_fields_fail_with_their_reasons(self, proof_spine: Any) -> None:
-        """An artifact with evidenced claims but a bare spec fails exactly the
-        five presence dimensions — and only them."""
+        """An artifact with evidenced claims but no offer/channel fails exactly
+        the two prose dimensions — and only them."""
         _run_store, rubrics, goals, project_id = proof_spine
         rubric = await _proof_rubric(rubrics, goals, project_id)
         artifact = {"claims": [{"text": "c", "evidence": "source:x#1"}]}
         verdicts = {s.dimension_id: s for s in score_artifact_against_rubric(artifact, rubric)}
         assert verdicts[PLANTED_DIMENSION_ID].passed is True
-        assert verdicts["job"].passed is False
-        assert verdicts["job"].detail["reasons"] == ["no job statement on the artifact"]
-        assert verdicts["metric"].passed is False
-        assert verdicts["metric"].detail["reasons"] == ["no success metric on the artifact"]
-        assert verdicts["scope"].passed is False
-        assert verdicts["scope"].detail["reasons"] == ["no non-goal fence on the artifact"]
-        assert verdicts["surface"].passed is False
-        assert verdicts["surface"].detail["reasons"] == ["no surface named on the artifact"]
-        assert verdicts["empty"].passed is False
-        assert verdicts["empty"].detail["reasons"] == ["no empty/error state on the artifact"]
+        assert verdicts["clarity_of_offer"].passed is False
+        assert verdicts["clarity_of_offer"].detail["reasons"] == [
+            "no offer statement on the artifact"
+        ]
+        assert verdicts["channel_fit"].passed is False
+        assert verdicts["channel_fit"].detail["reasons"] == ["no channel named on the artifact"]
 
     async def test_planted_dimension_fails_when_there_are_no_claims(self, proof_spine: Any) -> None:
-        """A claim-free artifact cannot pass the authority dimension by
+        """A claim-free artifact cannot pass the evidence dimension by
         vacuity: ``no claims to evaluate`` is a failure, not a pass."""
         _run_store, rubrics, goals, project_id = proof_spine
         rubric = await _proof_rubric(rubrics, goals, project_id)
-        artifact = {"claims": [], **_SPEC_FIELDS}
+        artifact = {"claims": [], "offer": "o", "channel": "c"}
         verdicts = {s.dimension_id: s for s in score_artifact_against_rubric(artifact, rubric)}
         assert verdicts[PLANTED_DIMENSION_ID].passed is False
         assert verdicts[PLANTED_DIMENSION_ID].detail["reasons"] == ["no claims to evaluate"]
-        assert verdicts["job"].passed is True
-        assert verdicts["surface"].passed is True
-
-    async def test_raw_scores_sit_on_the_declared_anchor_scale(self, proof_spine: Any) -> None:
-        """The declared 1-5 anchor scale is what the scorer records: a pass
-        is the high anchor, a fail the low anchor — never a synthetic value
-        outside the range the manifest names."""
-        _run_store, rubrics, goals, project_id = proof_spine
-        rubric = await _proof_rubric(rubrics, goals, project_id)
-        evidenced = {"claims": [{"text": "c", "evidence": "source:x#1"}], **_SPEC_FIELDS}
-        scores = score_artifact_against_rubric(evidenced, rubric)
-        assert all(s.raw_score == 5.0 for s in scores)
-        assert all(s.passed for s in scores)
-        failing = score_artifact_against_rubric({"claims": []}, rubric)
-        assert all(s.raw_score == 1.0 and not s.passed for s in failing)
-
-    async def test_rubric_projection_carries_the_manifest_thickness(self, proof_spine: Any) -> None:
-        """The ontology projection keeps the thick catalog's weights, anchors,
-        and declared method — the judgment a Goal instantiates is the pack's
-        own, not a flattened name list."""
-        from maistro.ontology.rubric import NumericScale, ScoringMethod
-
-        _run_store, rubrics, goals, project_id = proof_spine
-        rubric = await _proof_rubric(rubrics, goals, project_id)
-        assert [d.id for d in rubric.dimensions] == list(_PRODUCT_DIMENSION_IDS)
-        assert [d.weight for d in rubric.dimensions] == [0.22, 0.20, 0.18, 0.16, 0.12, 0.12]
-        for dimension in rubric.dimensions:
-            assert dimension.method is ScoringMethod.MODEL_JUDGE
-            scale = dimension.scale.numeric
-            assert scale is not None and (scale.min_value, scale.max_value) == (1.0, 5.0)
-        assert isinstance(rubric.dimensions[0].scale.numeric, NumericScale)
-        assert rubric.dimensions[_PRODUCT_DIMENSION_IDS.index("authority")].evidence_required
+        assert verdicts["clarity_of_offer"].passed is True
+        assert verdicts["channel_fit"].passed is True
 
     async def test_refine_preserves_an_existing_citation(self) -> None:
         """The refine repair adds evidence where it is missing and never

@@ -31,12 +31,6 @@ from collections.abc import Callable, Mapping, Sequence
 import httpx
 import structlog
 
-from maistro.capabilities.providers.llm_gateway import (
-    GatewayEndpoint,
-    LlmGatewayProvider,
-    ModelChatRequest,
-    execute_model_chat,
-)
 from maistro.http import sync_client
 from maistro.security.outbound import configure_outbound_policy
 from maistro_rsi.gateway import _gateway_base, _gateway_key
@@ -57,22 +51,6 @@ _OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 # gateway registers this under the `or-free-router` / `openrouter/openrouter/free`
 # aliases; direct, it is just `openrouter/free`.
 _FREE_ROUTER_PRESET = "openrouter/free"
-
-
-def _run_model_chat(
-    provider: LlmGatewayProvider,
-    request: ModelChatRequest,
-    *,
-    endpoint: GatewayEndpoint,
-) -> dict[str, object]:
-    """Run ``execute_model_chat`` synchronously, even when a loop is active."""
-    coro = execute_model_chat(provider, request, endpoint=endpoint)
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return dict(asyncio.run(coro))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return dict(pool.submit(asyncio.run, coro).result())
 
 
 def _post(
@@ -125,9 +103,19 @@ def resolve_concrete_free_model(
         base_url_is_api_base=True,
     )
     try:
-        payload = _run_model_chat(provider, request, endpoint=endpoint)
-        served = payload.get("model")
-    except Exception as exc:
+        resp = _post(
+            _OPENROUTER_DIRECT,
+            json={
+                "model": preset,
+                "messages": [{"role": "user", "content": "ping"}],
+                "max_tokens": 1,
+            },
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        served = resp.json().get("model")
+    except (httpx.HTTPError, ValueError) as exc:
         logger.warning("free_router_resolve_failed", error=str(exc))
         return None
     if not isinstance(served, str) or not served or served == preset:

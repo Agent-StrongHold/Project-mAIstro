@@ -27,11 +27,8 @@ from typing import Any
 import pytest
 
 #: Environment variable naming the PostgreSQL server the durable leg runs
-#: against. Same contract as the events durable-store conformance suite;
-#: ``MAISTRO_TEST_PG_DSN`` is also honored for CI jobs (such as
-#: ``quality-acceptance``) that export the DSN under that name.
+#: against. Same contract as the events durable-store conformance suite.
 PG_URL_ENV = "MAISTRO_TEST_DATABASE_URL"
-PG_DSN_ENV = "MAISTRO_TEST_PG_DSN"
 
 #: When this is set, an empty ``PG_URL_ENV`` is a CI misconfiguration, not a
 #: skip: the leg must run and must not silently go green.
@@ -40,16 +37,16 @@ PG_REQUIRE_ENV = "MAISTRO_REQUIRE_PG_LEGS"
 
 def require_postgres_url() -> str:
     """The durable-test server URL, or a skip unless a server is guaranteed."""
-    url = os.environ.get(PG_URL_ENV, "") or os.environ.get(PG_DSN_ENV, "")
+    url = os.environ.get(PG_URL_ENV, "")
     if url:
         return url
     if os.environ.get(PG_REQUIRE_ENV):
         msg = (
-            f"{PG_REQUIRE_ENV} is set but neither {PG_URL_ENV} nor {PG_DSN_ENV} is set: "
+            f"{PG_REQUIRE_ENV} is set but {PG_URL_ENV} is empty: "
             "the PostgreSQL leg cannot run and must not be silently skipped"
         )
         raise RuntimeError(msg)
-    pytest.skip(f"{PG_URL_ENV}/{PG_DSN_ENV} is unset; the PostgreSQL leg needs a real server")
+    pytest.skip(f"{PG_URL_ENV} is unset; the PostgreSQL leg needs a real server")
 
 
 @dataclass
@@ -184,156 +181,3 @@ async def build_approval_leg(backend: str, tmp_path: Any) -> ConformanceLeg:
     if backend == "postgres":
         return await _postgres_approval_leg()
     raise ValueError(f"unknown ApprovalStore backend {backend!r}")
-
-
-# ---------------------------------------------------------------------------
-# The Workshop composition stack (#2861)
-#
-# The Workshop legs are bundles, not single stores: the composition runtime,
-# the importer and the exporter are real consumers wired over the three
-# durable stores, and the contract below checks them through that wiring —
-# the way the host will run them. A restart rebuilds the whole bundle over
-# the same durable substrate (the same file, the same database), which is
-# what the durability checks read through.
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class WorkshopBundle:
-    """One wired Workshop stack: the three stores and their consumers."""
-
-    registry: Any
-    templates: Any
-    layouts: Any
-    runtime: Any
-    importer: Any
-    exporter: Any
-
-
-def _wire_workshop_bundle(
-    registry: Any,
-    templates: Any,
-    layouts: Any,
-) -> WorkshopBundle:
-    from maistro.workshop.exporter import WorkspaceTemplateExporter
-    from maistro.workshop.importer import WorkspaceTemplateImporter
-    from maistro.workshop.runtime import WorkshopCompositionRuntime
-
-    runtime = WorkshopCompositionRuntime(layouts, registry)
-    return WorkshopBundle(
-        registry=registry,
-        templates=templates,
-        layouts=layouts,
-        runtime=runtime,
-        importer=WorkspaceTemplateImporter(templates, runtime, registry),
-        exporter=WorkspaceTemplateExporter(templates, runtime),
-    )
-
-
-def _memory_workshop_bundle() -> WorkshopBundle:
-    from maistro.workshop.registry import InMemoryWidgetRegistry
-    from maistro.workshop.stores import InMemoryWorkspaceLayoutStore, InMemoryWorkspaceTemplateStore
-
-    return _wire_workshop_bundle(
-        InMemoryWidgetRegistry(),
-        InMemoryWorkspaceTemplateStore(),
-        InMemoryWorkspaceLayoutStore(),
-    )
-
-
-def in_memory_workshop_leg() -> ConformanceLeg:
-    return ConformanceLeg("memory", durable=False, _store=_memory_workshop_bundle())
-
-
-async def _sqlite_workshop_leg(tmp_path: Any) -> ConformanceLeg:
-    import aiosqlite
-
-    from maistro.workshop.sqlite_store import (
-        SqliteWidgetRegistry,
-        SqliteWorkspaceLayoutStore,
-        SqliteWorkspaceTemplateStore,
-    )
-
-    path = tmp_path / "conformance-workshop.db"
-    conn_ref: list[Any] = []
-
-    async def open_bundle() -> WorkshopBundle:
-        conn = await aiosqlite.connect(path)
-        conn_ref.clear()
-        conn_ref.append(conn)
-        registry = SqliteWidgetRegistry(conn)
-        templates = SqliteWorkspaceTemplateStore(conn)
-        layouts = SqliteWorkspaceLayoutStore(conn)
-        await registry.ensure_schema()
-        await templates.ensure_schema()
-        await layouts.ensure_schema()
-        return _wire_workshop_bundle(registry, templates, layouts)
-
-    async def reopen() -> WorkshopBundle:
-        # Durability means the reopened file reproduces what was written —
-        # registrations, templates and compositions alike.
-        if conn_ref:
-            await conn_ref[0].close()
-        return await open_bundle()
-
-    async def close() -> None:
-        if conn_ref:
-            await conn_ref[0].close()
-            conn_ref.clear()
-
-    bundle = await open_bundle()
-    return ConformanceLeg("sqlite", durable=True, _store=bundle, _restart=reopen, _close=close)
-
-
-async def _postgres_workshop_leg() -> ConformanceLeg:
-    import asyncpg
-
-    from maistro.workshop.pg_store import (
-        PgWidgetRegistry,
-        PgWorkspaceLayoutStore,
-        PgWorkspaceTemplateStore,
-    )
-
-    pool_ref: list[Any] = []
-
-    async def open_pool() -> Any:
-        pool = await asyncpg.create_pool(require_postgres_url(), min_size=1, max_size=2)
-        pool_ref.clear()
-        pool_ref.append(pool)
-        return pool
-
-    async def open_bundle(pool: Any) -> WorkshopBundle:
-        registry = PgWidgetRegistry(pool)
-        templates = PgWorkspaceTemplateStore(pool)
-        layouts = PgWorkspaceLayoutStore(pool)
-        await registry.ensure_schema()
-        await templates.ensure_schema()
-        await layouts.ensure_schema()
-        return _wire_workshop_bundle(registry, templates, layouts)
-
-    async def reopen() -> WorkshopBundle:
-        if pool_ref:
-            await pool_ref[0].close()
-            pool_ref.clear()
-        pool = await open_pool()
-        return await open_bundle(pool)
-
-    async def close() -> None:
-        if pool_ref:
-            await pool_ref[0].close()
-            pool_ref.clear()
-
-    pool = await open_pool()
-    bundle = await open_bundle(pool)
-    return ConformanceLeg("postgres", durable=True, _store=bundle, _restart=reopen, _close=close)
-
-
-async def build_workshop_leg(backend: str, tmp_path: Any) -> ConformanceLeg:
-    """Build the Workshop composition-stack leg named by *backend*."""
-    if backend == "memory":
-        return in_memory_workshop_leg()
-    if backend == "sqlite":
-        return await _sqlite_workshop_leg(tmp_path)
-    if backend == "postgres":
-        return await _postgres_workshop_leg()
-    raise ValueError(f"unknown Workshop backend {backend!r}")

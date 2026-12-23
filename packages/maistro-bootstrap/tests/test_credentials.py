@@ -22,7 +22,6 @@ from maistro.config.first_run import (
 from maistro_bootstrap.credentials import (
     BOOTSTRAP_CREDENTIALS_FILENAME,
     UnsafeStagedCredentialsError,
-    _fsync_dir,
     build_bootstrap_credentials,
     staged_credentials_valid,
     validate_bootstrap_credentials,
@@ -501,81 +500,3 @@ def test_answers_schema_still_rejects_password_fields() -> None:
     assert ("extra_forbidden", "user_password") in errs
     # There is no validated answers object to inspect — the payload never
     # existed, which is stronger than "the fields disappeared after parsing".
-
-
-def test_credentials_exact_signatures_fchmod_indent_fsync_and_nested_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Keyword-only signature on build_bootstrap_credentials
-    assert (
-        inspect.signature(build_bootstrap_credentials).parameters["admin_password"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-    # Nested non-existent target_dir is created automatically (kills parents=False)
-    nested = tmp_path / "deep" / "nested"
-    written = write_bootstrap_credentials(nested, _creds())
-    assert written.exists()
-    # Exact indent=2 JSON formatting (kills indent=1 / indent=3)
-    assert '\n  "admin_username":' in written.read_text(encoding="utf-8")
-
-    # _fsync_dir tolerates OSError from both os.open and os.fsync
-    monkeypatch.setattr(os, "open", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("no dirfd")))
-    _fsync_dir(nested)
-    monkeypatch.undo()
-    monkeypatch.setattr(os, "fsync", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("no fsync")))
-    _fsync_dir(nested)
-    monkeypatch.undo()
-
-    # Rollback succeeds even if tmp file vanished before unlink (kills missing_ok=False)
-    vanish_dir = tmp_path / "vanish"
-    vanish_dir.mkdir()
-
-    def _vanish_then_boom(src: object, _dst: object) -> None:
-        Path(str(src)).unlink()
-        raise OSError("rename failed after vanish")
-
-    monkeypatch.setattr(os, "replace", _vanish_then_boom)
-    with pytest.raises(OSError, match="rename failed after vanish"):
-        write_bootstrap_credentials(vanish_dir, _creds())
-    monkeypatch.undo()
-
-    # Mode strictly < 0o600 (0o400) is NOT accepted as _OWNER_ONLY (kills != -> >)
-    if os.name != "nt":
-        ro_dir = tmp_path / "ro"
-        ro_dir.mkdir()
-        ro_file = _staged_path(ro_dir)
-        _write_valid_staged_file(ro_file)
-        ro_file.chmod(0o400)
-        assert staged_credentials_valid(ro_file) is False
-
-        # os.name < "nt" still runs POSIX checks (kills os.name != "nt" -> > "nt")
-        ro_file.chmod(0o644)
-        monkeypatch.setattr(os, "name", "aaa")
-        monkeypatch.setattr("maistro_bootstrap.credentials.Path", PosixPath)
-        assert staged_credentials_valid(ro_file) is False
-        monkeypatch.undo()
-
-        # Spy on os.fchmod across posix, os.name < "nt", and non-interned "nt" (kills all L174 mutants)
-        fchmod_calls: list[int] = []
-        real_fchmod = os.fchmod
-
-        def _spy_fchmod(fd: int, mode: int) -> None:
-            fchmod_calls.append(mode)
-            real_fchmod(fd, mode)
-
-        monkeypatch.setattr(os, "fchmod", _spy_fchmod)
-        monkeypatch.setattr("maistro_bootstrap.credentials.Path", PosixPath)
-
-        write_bootstrap_credentials(tmp_path / "fchmod_posix", _creds())
-        assert fchmod_calls == [0o600]
-
-        fchmod_calls.clear()
-        monkeypatch.setattr(os, "name", "aaa")
-        write_bootstrap_credentials(tmp_path / "fchmod_aaa", _creds())
-        assert fchmod_calls == [0o600]
-
-        fchmod_calls.clear()
-        monkeypatch.setattr(os, "name", "".join(["n", "t"]))
-        write_bootstrap_credentials(tmp_path / "fchmod_nt", _creds())
-        assert fchmod_calls == []

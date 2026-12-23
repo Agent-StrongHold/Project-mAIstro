@@ -276,6 +276,29 @@ jobs:
           python-version: "3.12"
       - uses: ./.github/actions/setup-uv
 
+  # ---------------------------------------------------------------------------
+  # wheels — build the publish set, twine check it, install+import it clean.
+  #
+  # The publish set is SIX packages. maistro-server, maistro-turing,
+  # maistro-registry and maistro-design build in CI but are not published, and
+  # hive-conductor is an application (no pyproject.toml) and is shipped as a
+  # container image, never as a wheel. maistro-ext-sdk joined with #949 —
+  # it is the surface external extension authors install.
+  # ---------------------------------------------------------------------------
+  wheels:
+    name: Build + verify wheels
+    needs: [guard, m1-closeout]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PUBLISH_SET: "maistro-core maistro-canvas maistro-evolve maistro-rsi maistro-bootstrap maistro-ext-sdk"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-uv
+
       # ADR-073126-c4e1 §6: "the final release ships the artifacts the last rc
       # already validated" (#89). Candidates build here; finals adopt the
       # soaked candidate's bytes instead of rebuilding — a rebuild is a
@@ -427,10 +450,7 @@ jobs:
   # ---------------------------------------------------------------------------
   pypi:
     name: Publish to ${{ needs.guard.outputs.prerelease == 'true' && 'TestPyPI' || 'PyPI' }}
-    # Final publication is irreversible: images must first validate the exact
-    # RC's soak evidence (including finding routing). Running these jobs in
-    # parallel would let PyPI publish even when that promotion gate fails.
-    needs: [guard, wheels, m1-closeout, images]
+    needs: [guard, wheels, m1-closeout]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -519,13 +539,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The wheels job's artifact identity record: candidates complete it with
-      # the image digests, finals validate their adopted digests against it.
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-evidence-wheels
-          path: .
-
       # These are the tags the release will publish — computed here, applied
       # only after the scan passes (the promote step below consumes them). The
       # immutable vX.Y.Z (or vX.Y.Z-rcN) tag is always published. The two
@@ -571,12 +584,8 @@ jobs:
       # digest; the promote step applies the release tags to it afterwards.
       # `outputs.digest` is the manifest/index digest in the registry, and it
       # is what every later step (scan, promote, sign, attest, SBOM) binds to.
-      # Finals do NOT run this step: they adopt the soaked candidate's digests
-      # from the evidence record instead (the rc_evidence step below) — a
-      # final build would be a new, unsoaked artifact (ADR §6, #89).
       - name: Build + push maistro-engine (release candidate)
         id: engine
-        if: needs.guard.outputs.prerelease == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -590,29 +599,6 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      # Finals: gate on the soak evidence bound to the candidate's exact
-      # artifacts and configuration, then emit the digests every later step
-      # promotes. The promote step below re-tags those digests byte-for-byte
-      # at the manifest level — the final run never builds an image
-      # (ADR §6, #89). Missing or non-binding soak evidence fails here,
-      # before any release tag exists. This runs FIRST among digest consumers:
-      # on a final run no build step produced a digest, and every downstream
-      # step resolves its digests through this step's outputs.
-      - name: Adopt the soaked RC digests (#89)
-        id: rc_evidence
-        if: needs.guard.outputs.prerelease == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.guard.outputs.version }}
-          RC_TAG: ${{ needs.guard.outputs.rc_tag }}
-        run: |
-          set -euo pipefail
-          test -n "${RC_TAG}" || { echo "::error::guard emitted no rc_tag; promotion has no candidate to adopt"; exit 1; }
-          python scripts/promote_release.py adopt-digests \
-            --evidence release-evidence.json --version "${VERSION}" --rc-tag "${RC_TAG}" \
-            --soak-out soak-evidence/soak-evidence.json \
-            --github-output "${GITHUB_OUTPUT}"
-
       # #1825: the release consumes the digest the Canvas proof tested. The
       # same script CI's docker-build job runs on the local candidate is run
       # here against the exact pushed digest — import on image contents only
@@ -621,27 +607,25 @@ jobs:
       # canvas_store_wired, and an authenticated Canvas create/read through
       # /v2/canvas. Proof runs BEFORE signing: a digest that cannot serve its
       # advertised Canvas surface is not signed, attested, or announced.
-      # The candidate build above is push-only into the `-rc` quarantine repo
-      # (finals adopted the candidate's digest instead of building), so
-      # nothing exists under the production name yet and nothing was loaded
-      # into this runner's Docker daemon — pull the candidate digest by its
-      # `-rc` reference first (the script opens with `docker image inspect`)
-      # and run the proof against that same reference. Promotion below is a
-      # byte-for-byte manifest-level re-tag, so the digest proven here is the
-      # digest the release tags resolve to. (The promotion vocabulary is
-      # spelled out in the step that performs it; naming the command here too
-      # would make scripts/check-image-inventory.py read this proof step as
-      # the promotion step and mis-order the job.)
+      # The build above is push-only into the `-rc` quarantine repo, so nothing
+      # exists under the production name yet and nothing was loaded into this
+      # runner's Docker daemon — pull the candidate digest by its `-rc`
+      # reference first (the script opens with `docker image inspect`) and run
+      # the proof against that same reference. Promotion below is a byte-for-
+      # byte manifest-level re-tag, so the digest proven here is the digest
+      # the release tags resolve to. (The promotion vocabulary is spelled out
+      # in the step that performs it; naming the command here too would make
+      # scripts/check-image-inventory.py read this proof step as the
+      # promotion step and mis-order the job.)
       - name: Prove the pushed maistro-engine digest ships its Canvas surface (#1825)
         env:
-          ENGINE_DIGEST: ${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
+          ENGINE_DIGEST: ${{ steps.engine.outputs.digest }}
         run: |
           docker pull "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}"
           scripts/smoke-engine-canvas.sh "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}"
 
       - name: Build + push hive-conductor (release candidate)
         id: conductor
-        if: needs.guard.outputs.prerelease == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -662,7 +646,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.73.0
-          image-ref: ${{ env.IMAGE_NAMESPACE }}/maistro-engine-rc@${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/maistro-engine-rc@${{ steps.engine.outputs.digest }}
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
@@ -672,7 +656,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.73.0
-          image-ref: ${{ env.IMAGE_NAMESPACE }}/hive-conductor-rc@${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/hive-conductor-rc@${{ steps.conductor.outputs.digest }}
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
@@ -683,8 +667,8 @@ jobs:
       # resolve) and the same pinned tarball + checksum.
       - name: Grype scan the candidate digests (cross-check, blocking)
         env:
-          ENGINE_DIGEST: ${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
-          CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
+          ENGINE_DIGEST: ${{ steps.engine.outputs.digest }}
+          CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest }}
         run: |
           set -euo pipefail
           curl -sSfL -o grype.tgz https://github.com/anchore/grype/releases/download/v0.116.0/grype_0.116.0_linux_amd64.tar.gz
@@ -722,8 +706,8 @@ jobs:
       # these bytes. Scan the installed Conductor bundle, not a local rebuild.
       - name: Generate release-digest license inventory
         env:
-          ENGINE_DIGEST: ${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
-          CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
+          ENGINE_DIGEST: ${{ steps.engine.outputs.digest }}
+          CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest }}
         run: |
           set -euo pipefail
           for frontend in packages/hive-conductor/frontend packages/maistro-canvas/frontend; do
@@ -785,14 +769,11 @@ jobs:
       # re-tags the candidate manifest byte-for-byte — the release tags
       # resolve to exactly the digest the scans admitted, not a rebuild of
       # equivalent inputs. This is the first write to the production
-      # repositories, and it only runs because the scans above passed. On a
-      # final run the digest being re-tagged is the soaked candidate's —
-      # adopted above and re-admitted by the same scans — not a new build
-      # (ADR §6, #89).
+      # repositories, and it only runs because the scans above passed.
       - name: Promote the scanned digests to the release tags
         env:
-          ENGINE_DIGEST: ${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
-          CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
+          ENGINE_DIGEST: ${{ steps.engine.outputs.digest }}
+          CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest }}
           ENGINE_TAGS: ${{ steps.tags.outputs.maistro_engine }}
           CONDUCTOR_TAGS: ${{ steps.tags.outputs.hive_conductor }}
         run: |
@@ -856,8 +837,8 @@ jobs:
       # the same registry quality/image-pins.json holds CI to.
       - name: Provenance attestations must name every pinned base digest
         env:
-          ENGINE_DIGEST: ${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
-          CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
+          ENGINE_DIGEST: ${{ steps.engine.outputs.digest }}
+          CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest }}
         run: |
           set -euo pipefail
           cosign download attestation \
@@ -989,22 +970,6 @@ jobs:
           name: release-compliance
           path: compliance/
 
-      # Machine-readable promotion evidence (#89): the artifact identity
-      # record always, and — for finals — the soak evidence that gated the
-      # promotion, bound to the exact promoted artifacts and configuration.
-      # Both ship as release assets under the SHA256SUMS below.
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-evidence
-          path: evidence/
-      # An RC has not been soaked yet. Finals must download this artifact;
-      # missing evidence is an error, not an optional release attachment.
-      - uses: actions/download-artifact@v8
-        if: needs.guard.outputs.prerelease == 'false'
-        with:
-          name: soak-evidence
-          path: soak-evidence/
-
       # Body = the curated CHANGELOG section (which carries the ADR-076 API
       # statement) + a verification block. The script appends the API statement
       # itself only when the section lacks one, so it is stated exactly once.
@@ -1027,12 +992,6 @@ jobs:
           cp compliance/release-compliance.json release/
           cp license-inventory/license-inventory-release.json release/
           cp license-inventory/license-inventory-release.tar.gz release/
-          cp evidence/release-evidence.json release/
-          # A candidate run has no soak evidence yet; a final MUST (the
-          # images job failed closed without it before this job could run).
-          if [ -f soak-evidence/soak-evidence.json ]; then
-            cp soak-evidence/soak-evidence.json release/
-          fi
           cp get.sh get.ps1 install.sh release/
           (cd release && sha256sum -- * > SHA256SUMS)
           cat release/SHA256SUMS

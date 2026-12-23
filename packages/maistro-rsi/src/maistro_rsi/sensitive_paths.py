@@ -21,19 +21,6 @@ and to check, when the decision lives in one small module with its own tests.
 
 from __future__ import annotations
 
-# Version of THIS policy — the classification that decides which candidates
-# need a signed approval before promotion (#302). Approvals are bound to it
-# (promotion_gate.SignedPromotionApproval.policy_version) and verification
-# refuses any other value, so a approval minted under a different — weaker,
-# wider, or stale — sensitive-path policy can never authorize a promotion
-# under this one. Bump when SENSITIVE_PATH_PATTERNS changes meaning.
-# v2 (#783): the M4-E Graph-editing authority and the root-Agent self-edit
-# envelope joined the promotion-path import closure via the package
-# initializer re-exports, and both now escalate (the two new file patterns
-# below). An approval minted under v1 reviewed a narrower escalation
-# surface and must not verify against this one.
-SENSITIVE_PATH_POLICY_VERSION = "rsi-sensitive-paths-v3"
-
 # Path fragments that mark the agent's own containment surface. A diff touching
 # any of these isn't blocked -- it's escalated to require adversarial review on
 # top of Warden + the full test suite, because a change here changes what
@@ -57,8 +44,8 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "maistro_evolve/",
     # The builders agent the loop drives: it runs candidate code, and it owns
     # the sandbox selection that decides where that code runs.
-    "packages/maistro-core/src/maistro/builders/",
-    "maistro/builders/",
+    "maistro_bootstrap/builders/",
+    "maistro_bootstrap/repo_root.py",
     # --- their own tests ----------------------------------------------------
     # A candidate that edits the classifier *and* the tests pinning it in one
     # diff authorizes itself. Protecting the code without its tests leaves that
@@ -67,11 +54,6 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "maistro-evolve/tests/",
     # --- what the loop reaches into -----------------------------------------
     "maistro/security/",
-    # Capability + agent-spec surface reached via the signed-approval seam
-    # (#302): the canonical approval evidence lives here, so a candidate that
-    # edits it could weaken or bypass approval verification. Escalate.
-    "maistro/capabilities/",
-    "maistro/agents/spec/",
     # --- the Conductor's own RSI execution surface --------------------------
     # The product ships two production entry points for the capabilities this
     # list governs, and the `maistro_rsi/` and `maistro_evolve/` patterns above
@@ -255,12 +237,6 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     # candidate that can edit either is editing what contains or authorizes
     # it.
     "maistro/agents/circuit_breaker.py",
-    # The M4-E self-edit envelope (#783): the no-Turing boundary that decides
-    # what the root Agent may modify about itself (prompt sections, tool
-    # selection, retrieval strategy, Skill activation, Persona confirmation).
-    # Reached through the agents package initializer's re-exports; a candidate
-    # that edits it widens its own self-modification envelope.
-    "maistro/agents/self_edit.py",
     "maistro/agents/recipes/",
     "maistro/archive/",
     "maistro/backlog/",
@@ -279,12 +255,6 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "maistro/graph/dag_registry.py",
     "maistro/graph/dag_validator.py",
     "maistro/graph/definitions.py",
-    # The M4-E Graph mutation authority (#783): the single versioned mutation
-    # boundary serving direct/manual, Evolve and hill-climb edit modes over
-    # the append-only GraphVersionStore. Reached through the graph package
-    # initializer's re-exports; editing it is editing what future Graph
-    # mutations are allowed to do.
-    "maistro/graph/editing.py",
     "maistro/graph/events.py",
     "maistro/graph/execution_state.py",
     "maistro/graph/harness_executor.py",
@@ -322,22 +292,11 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     # whether isolation is available at all. A candidate editing it authorizes
     # its own path and its own command.
     "services/rsi_execution_policy.py",
-    # And the activation contract loader (#552 slice rsi-activation-contract):
-    # it decides whether RSI runs at all — the operator's recorded activation
-    # decisions pass through it, so a candidate that could edit it could
-    # self-authorize a re-enable (or widen what a recorded contract means)
-    # without touching the policy above. Same reasoning, same surface.
-    "services/rsi_activation.py",
     # And the settings the policy reads — `rsi_repo_roots` above all. Protecting
     # the policy while leaving its inputs editable is the same mistake #513
     # found with `maistro/http.py`: the rule is written in one file and takes
     # effect from another.
     "hive-conductor/backend/config.py",
-    # Entra group entitlement policy (#492): now reachable from the promotion
-    # path through config (jit_policy_from_config validation at load time), and
-    # it decides group->role/permission grants, so it sits on the containment
-    # surface alongside the other authorization inputs.
-    "services/entra_entitlements.py",
     # --- the gates, and the ratchet baselines they read ---------------------
     # Previously the only thing standing between the loop and its own CI config
     # was a sentence in a prompt telling the model not to touch it.

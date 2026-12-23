@@ -70,13 +70,6 @@ test.describe("Retired Backlog & Knowledge deep links (#2274)", () => {
     }
   });
 
-  test("/knowledge redirects to Profile", async ({ page }) => {
-    await page.goto("/knowledge");
-    await page.waitForURL("**/profile");
-    await expect(page.getByTestId("workspace-default-landing")).toBeVisible({ timeout: 10000 });
-  });
-});
-
 test.describe("Schedules Page", () => {
   test("loads schedules with tabs", async ({ page }) => {
     await page.goto("/schedules");

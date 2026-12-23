@@ -8,10 +8,8 @@ never select the mode and a host denial is never softened into a weaker one.
 
 from __future__ import annotations
 
-import inspect
 import pathlib
 import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -23,10 +21,7 @@ _BACKEND = pathlib.Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from services.execution_mode import (  # noqa: E402
-    resolve_authorized_execution_mode,
-    resolve_execution_mode,
-)
+from services.execution_mode import resolve_authorized_execution_mode  # noqa: E402
 
 #: The grant the shipped Conductor profiles state for graph-node execution
 #: (``MAISTRO_PERMISSIONS`` in the compose stacks). The deployment-level pin
@@ -312,52 +307,3 @@ async def test_a_principal_without_a_host_role_is_denied() -> None:
         )
         == "blocked"
     )
-
-
-@pytest.mark.asyncio
-async def test_execution_mode_kwonly_and_needs_comparison_edges() -> None:
-    """Kills L43/L60 *, -> /, and L89 decision.needs != 'none' -> > / is not."""
-    assert (
-        inspect.signature(resolve_execution_mode).parameters["reversibility"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    assert (
-        inspect.signature(resolve_authorized_execution_mode).parameters["args"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-    principal = Principal(id="owner-1", kind="human", roles=("user",))
-
-    class _FakeSentinel:
-        def __init__(self, needs: str, tier: Tier) -> None:
-            self._needs = needs
-            self._tier = tier
-
-        async def authorize(self, *_args: object, **_kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(authorized=True, needs=self._needs)
-
-        def resolve_tier(self, *_args: object, **_kwargs: object) -> Tier:
-            return self._tier
-
-    # needs="admin" < "none" kills != -> > (L89).
-    assert (
-        await resolve_authorized_execution_mode(
-            _FakeSentinel("admin", Tier.ROLE_AUTO),
-            "graph.node.execute",
-            principal,
-        )
-        == "sandbox"
-    )
-    # Non-interned "none" kills != -> is not (L89).
-    fresh_none = "".join(["n", "o", "n", "e"])
-    assert (
-        await resolve_authorized_execution_mode(
-            _FakeSentinel(fresh_none, Tier.ROLE_AUTO),
-            "graph.node.execute",
-            principal,
-        )
-        == "async"
-    )
-    # Tier.ADMIN ("admin_elevation" < "blocked") kills L49 tier == Tier.BLOCKED -> <=.
-    assert resolve_execution_mode(_FakeSentinel("none", Tier.ADMIN), "a", principal) == "sandbox"
-    assert resolve_execution_mode(_FakeSentinel("none", Tier.OPEN), "a", principal) == "async"

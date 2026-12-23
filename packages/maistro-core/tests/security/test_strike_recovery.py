@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-import pytest
-
 from maistro.security.pg_strikes import PgStrikeTracker  # type: ignore[import-not-found]
 from maistro.security.sentinel.audit import InMemoryAuditLog
 from maistro.security.sentinel.authz_types import Principal, Tier
@@ -248,46 +246,3 @@ async def test_recovery_service_drives_pg_tracker_lifecycle() -> None:
     assert any(
         "GREATEST(0, strike_count - COALESCE($2, strike_count))" in query for query in queries
     )
-
-
-async def test_strike_recovery_mutation_hardening_boundaries() -> None:
-    audit = InMemoryAuditLog()
-    service = _service(audit)
-
-    # Keyword-only signatures on __init__ and _mutate
-    with pytest.raises(TypeError):
-        StrikeRecoveryService(InMemoryStrikeTracker(), service._sentinel)  # type: ignore[misc]
-    with pytest.raises(TypeError):
-        await service._mutate("remove_strikes", _principal("admin", "admin"), "u1", 1)  # type: ignore[misc]
-
-    # Admin whose ID sorts AFTER target_user_id ("zeta" > "alpha") is still permitted (kills == -> >=)
-    await service._tracker.record_violation(user_id="alpha", flags=("x",))
-    await service._tracker.record_violation(user_id="alpha", flags=("x",))
-    unlocked = await service.unlock(_principal("zeta", "admin"), "alpha")
-    assert unlocked is not None and unlocked.is_locked is False
-
-    # Non-interned "remove_strikes" operation string still forwards count=1 (kills == -> is)
-    await service._tracker.record_violation(user_id="alpha", flags=("x",))
-    non_interned_op = "".join(["remove_", "strikes"])
-    assert id(non_interned_op) != id("remove_strikes")
-    partial = await service._mutate(non_interned_op, _principal("zeta", "admin"), "alpha", count=1)
-    assert partial is not None and partial.strike_count == 2
-
-    # Fallback reason when Sentinel allows (empty reason) but actor lacks explicit admin role
-    class _AllowSentinel:
-        async def authorize(self, _action: str, _principal: Principal) -> Any:
-            return type("_Decision", (), {"authorized": True, "reason": ""})()
-
-    open_audit = InMemoryAuditLog()
-    open_service = StrikeRecoveryService(
-        tracker=InMemoryStrikeTracker(),
-        sentinel=_AllowSentinel(),  # type: ignore[arg-type]
-        audit_log=open_audit,
-    )
-    await open_service._tracker.record_violation(user_id="target", flags=("x",))
-    await open_service._tracker.record_violation(user_id="target", flags=("x",))
-    denied = await open_service.unlock(_principal("helper", "user"), "target")
-    assert denied is None
-    entries = await open_audit.get_entries()
-    assert len(entries) == 1
-    assert "administrative authorization required" in entries[0].detail

@@ -99,23 +99,13 @@ replicas cannot race the schema. A migration failure keeps readiness down and
 terminates the container with a non-zero status. Do not shell-source `.env`:
 Compose reads it directly, preserving the JSON representation of `API_KEYS`.
 
-**Building under a restrictive umask (issue #2546):** `COPY` in a Dockerfile
-preserves the host files' permission modes. A repo checkout made under e.g.
-`umask 077` carries mode-600 files into the build context; the shipped images
-normalize their `/app` trees (`RUN chmod -R a+rX`) before dropping to the
-non-root runtime user, so the image itself is unaffected. Bind-mounted files
-keep their host modes regardless — if you bind-mount repo files (e.g.
-`./init-db.sql` into the Postgres first-boot init, or a `maistro.yaml`
-override), make them readable on the host (`chmod a+r init-db.sql`) or the
-container's runtime user cannot open them.
-
 Alembic and the application resolve that URL through the same function
 (`require_database_url`, [#187](https://github.com/Agent-StrongHold/Project-mAIstro/issues/187)),
 so `DATABASE_URL` and the `DB_*` variables both work and mean the same thing.
 PostgreSQL 18 volume and major-upgrade guidance is in
 [`docs/install/postgres-volume-upgrades.md`](docs/install/postgres-volume-upgrades.md).
 
-The repo is a `uv` workspace: **eleven Python packages**, plus the **`packages/hive-conductor`** Workspaces app (frontend + backend + Docker) and reference extensions under `extensions/`.
+The repo is a `uv` workspace: **nine Python packages**, plus the **`packages/hive-conductor`** reference app (frontend + backend + Docker).
 
 > **Platform compatibility:** MAIstro targets modern 64-bit platforms. Intel (x86_64) Macs and 32-bit Windows have limited compatibility because `cryptography` 50.x no longer provides those upstream wheel/support paths. Apple Silicon Macs, 64-bit Windows, and supported 64-bit Linux platforms are the normal targets.
 
@@ -149,9 +139,9 @@ request ──► conduit ──► classifier ──► orchestrator ──► 
 - **router** — picks model and agent via the scoring formula `quality^(qw·p) / (1 + normalized_cost)^cw`
 - **agents** — base / factory / strategies / roster + A2A delegation
 - **memory** — learning, episodic, outcome stores; episodic decays without reinforcement (driven hourly, see feature table). **Vector similarity: schema-ready, not enabled by default.** The Postgres `learnings` and `memory_entries` tables carry `embedding vector(1536)` columns with HNSW cosine indexes (migrations 011/029, #188); `outcomes` and `episodic_memories` deliberately carry none until a producer writes them. `DurableHybridLearningStore` writes embeddings on store and composes scope filters with the vector search in one query — but only when the container is handed an embedding client, and no production entrypoint constructs one: without a client the column stays `NULL` and retrieval is keyword/attribute matching.
-- **security** — Warden (input), Sentinel (output), Gate (boundary), PII filter. Workspaces chat and voice routes now traverse the fail-closed Warden boundary (`services/chat_gate.py`, #315) and canonical Run admission (`services/chat_runs.py`, #1037) before model dispatch; full Sentinel enforcement on every tool/effect path and Warden at A2A/RSI/Turing inbound boundaries remain tracked under M2 ([#2315](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2315), see [`SECURITY.md`](SECURITY.md))
-- **skills & extensions** — marketplace + Forge + canary in core (`maistro.skills`), governed extension registry (`maistro.extensions`), and out-of-tree `maistro-ext-sdk` / `maistro-ext-harness`; the Workspaces Skills UI remains backed by a local CRUD store pending full convergence
-- **graph & runs** — canonical execution spine (`Workspace/Project → Graph → Run → NodeRun → Attempt`, [`ADR-062`](docs/adr/ADR-062-graph-execution-protocol.md)) and governed effect path (`Capability → Provider → Binding → Invocation`)
+- **security** — Warden (input), Sentinel (output), Gate (boundary), PII filter. ⚠️ **These are library components, not a pipeline the Conductor's chat path currently traverses** — see #350 and `SECURITY.md`
+- **skills** — marketplace + Forge + canary (library only; the Conductor's Skills UI is a separate CRUD store — see feature table)
+- **graph** — DAG execution: nodes, executor, optimizer ([`ADR-062`](docs/adr/ADR-062-graph-execution-protocol.md))
 - **observability** — traces, Prometheus metrics, structlog logs, domain events ([`ADR-037`](docs/adr/ADR-037-observability-taxonomy.md))
 - **resilience** — retries, circuit breakers, fallbacks, SLO error budgets ([`ADR-038`](docs/adr/ADR-038-reliability-taxonomy.md))
 
@@ -201,24 +191,25 @@ tested modules with no call path, so "the code is there" is not the bar.
 | Knowledge base / memory API | **Partial** | Per-user Hive store; `reinforce`, `decay`, and `contradict` durably update per-entry counters (#389), but are not yet wired to `maistro.memory`'s episodic decay/weight-floor and graph NodeRun consolidation pipeline (#2310). |
 | Missions | **Partial** | Real when an engine is configured; otherwise falls back to local records. |
 | Deck builder | **Partial** | AI generation is real; the slide library is hardcoded demo content. |
-| Topology | **Partial** | Agent/MCP/skill graph; does not use the `/v1/topology` compare API. Superseded by Capabilities (#2273, #2274). |
-| **Schedules — execution** | **Partial** | Due schedules and manual "Run now" both admit canonical Runs through the Container-wired `ScheduleRunAdmitter` (#231, #1120) and execute on the canonical spine; the durable `ScheduleStore` cursor advances only after a Run exists and `max_runs` auto-disables the schedule. Remaining convergence: `/v1/schedules` CRUD still mirrors a Hive store alongside canonical definitions (see [`CONVERGENCE-MATRIX.md`](docs/architecture/CONVERGENCE-MATRIX.md)). |
-| **Design Studio** | **Partial** | Resource discovery, artifact-mode selection, and prompt entry are real (backed by `/v1/design/*` project generation, and asserted by the `design-studio-truthfulness` browser E2E). Full product E2E over the built-in Canvas worker and export pipeline remains open (#773; see [KNOWN-GAPS.md](KNOWN-GAPS.md)). |
-| **Forge (agents, skills)** | **Partial** | Agent Forge (`POST /v1/agents/forge`, #294) deterministically synthesizes, Warden-scans (fail-closed), and persists a content-fingerprinted agent artifact (no LLM call); Skill Forge (`POST /v1/skills/forge`) content-scans and stores a basic template record. |
-| **Scan (agents, skills)** | **Complete** | Real content scans: a proposed or saved agent config is walked field-by-field for injection patterns, findings name the field they were found in, and a scan failure fails closed (#418); skills run the parser's `security_scan` (#346). |
-| **Scan (MCP) & MCP discover** | **Partial** | Explicitly unsupported (`501`, #389) — no longer fabricates a clean verdict or fake scan; use `POST /v1/mcp/test` for live connectivity checks. |
-| **CLI page (`/cli`)** | **Partial** | Limited operational console backed by `GET /v1/cli/commands` and `POST /v1/cli/exec` (#292) for audited, read-only introspection (unregistered commands return 404); not a general shell. |
-| Evolution (population, tournament, champion) | **v1.1+** | Staged for v1.2 (#2275): `/evolution` route remains registered but hidden from nav; `/v1/evolution/*` is gated behind an optional router. |
-| RSI page | **v1.1+** | `maistro-rsi` is not installed in the shipped image; `/v1/rsi/*` degrades behind an optional router. Use the `maistro-rsi` CLI. |
-| Work Items → post to Jira | **v1.1+** | `/v1/work-items` routes are mounted, but `confirm_post_stub` remains a stub. |
+| Topology | **Partial** | Agent/MCP/skill graph. Does not use the `/v1/topology` compare API. |
+| **Schedules — execution** | **Partial** | Due schedules execute for real: the background runner delegates evaluate → occurrence claim → Run admit → cursor advance to the Container-wired `ScheduleRunAdmitter`, and the durable `ScheduleStore` cursor advances only after a Run exists (#231). "Run now" fires a real Run and returns 409 when it cannot — it no longer stamps a timestamp. `max_runs` is enforced and auto-disables the schedule. Remaining convergence: execution still flows through `run_registered_dag`, whose `DurableRunStore` is disjoint from the canonical `RunStore` (#251); the `/v1/schedules` CRUD row store is in-memory, so rows vanish on restart — the canonical definitions the runner reads are durable only when a database spine is wired. |
+| **Design Studio** | **Partial** | Resource discovery, artifact-mode selection, and prompt entry are real (backed by `/v1/design/*` project generation, and asserted by the `design-studio-truthfulness` browser E2E). Visual generation is disabled — no image is produced — server-side publish/export are unavailable, and artifact state is browser-local, not server-persisted (#286; see [KNOWN-GAPS.md](KNOWN-GAPS.md)). The product does not simulate the unavailable operations. |
+| **Forge (agents, skills)** | **TODO** | Fabricates a record with a generated name. No LLM is called. |
+| **Scan (agents, skills)** | **Complete** | Real content scans: a proposed or saved agent config is walked field-by-field for injection patterns, findings name the field they were found in, and a scan failure fails closed (#418); skills run the parser's `security_scan` (#346). Pinned by `TestTheScanActuallyScans` and `test_skills_routes.py`. |
+| **Scan (MCP)** | **TODO** | Returns `{"findings": [], "status": "clean"}` unconditionally. Nothing is scanned; `POST /v1/mcp/discover` is likewise a stub. Both are `unresolved` facades in `quality/shipped-surface-truth.json`. |
+| **Memory reinforce / decay / contradict** | **TODO** | Increments/decrements an integer. Not the `maistro.memory` decay or weight-floor logic. |
+| **CLI page** | **TODO** | A simulated terminal supporting four hardcoded `hctl` strings. |
+| **Containers build / suggest Dockerfile** | **TODO** | Canned status string; one hardcoded Dockerfile. |
+| RSI page | **v1.1** | `maistro-rsi` is not installed in the shipped image. Use the `maistro-rsi` CLI. |
+| Work Items → post to Jira | **v1.1** | PM-POC mode only, and the post is a stub. |
 
 ### APIs
 
 | Feature | Status | Notes |
 |---|---|---|
-| `maistro-server` — tasks, OpenAI-compatible chat, runs, workspaces, webhooks, WS, `/metrics` | **Complete** | Webhooks fail closed without a secret. Task admission persists a QUEUED canonical Run before 202 and recovers on restart when a database is configured (#91). |
-| Workspaces BFF `/v1/*` — the surfaces marked Complete above | **Complete** | AuthMiddleware gates `/v1/*`; optional routers degrade explicitly at startup (#97). |
-| `/v1/design/*` | **Partial** | Project preparation, discovery, and domain packs are available; server-side rendering/export integration remains gated on the optional `maistro-design` router and Design Studio product E2E (`quality/shipped-surface-truth.json`, #286, #773). |
+| `maistro-server` — tasks, OpenAI-compatible chat, webhooks, WS, `/metrics` | **Complete** | Webhooks fail closed without a secret. |
+| Conductor `/v1/*` — the surfaces marked Complete above | **Complete** | |
+| `/v1/design/*` | **Partial** | Project generation is available; server-side rendering returns 501 until a canonical worker, durable artifact store, and output-serving route exist (`quality/shipped-surface-truth.json`, #286). |
 | `/v1/harness/*` (inbound foreign-harness API) | **Complete** | Lets another orchestrator drive this instance. |
 | `/v1/models` | **Partial** | Four static tier pseudo-models (`maistro-tier-1`..`4`). |
 | `/v2/canvas` | **Partial** | `maistro-server` wires `PgCanvasStore` + ADR-044 AssetInstance routes when PostgreSQL is configured (#851, #2311), with governed `design.export` publish/export (#94) and a built-in `maistro-canvas-worker` (SPEC-203); answers 503 honestly when no database is configured. Product E2E remains open ([KNOWN-GAPS.md](KNOWN-GAPS.md)). |
@@ -229,11 +220,10 @@ tested modules with no call path, so "the code is there" is not the bar.
 | Feature | Status | Notes |
 |---|---|---|
 | `curl \| bash` installer (`get.sh`, `install.sh`, `get.ps1`) | **Complete** | Includes WSL2 setup on Windows. |
-| `maistro install` / `launch server` / `builders` / `approvals` / `portability` / `archive` / `sandbox` | **Complete** | `maistro builders` requires the `tui` extra (`textual`). |
-| `maistro upgrade` | **Complete** | Supports `git`/`tag`, `archive` (tarball re-download, verify, atomic swap), `package` (`uv tool upgrade`), and `container` installs with preflight backup and rollback. |
+| `maistro install` / `launch server` / `builders` / `approvals` / `portability` | **Complete** | |
 | `maistro-install`, `maistro-registry` | **Complete** | |
-| `maistro-ext-sdk`, `maistro-ext-harness` | **Complete** | Out-of-tree extension manifest validation and stdlib conformance runner. |
 | `maistro-rsi`, `maistro-rsi-autorun`, `maistro-rsi-campaign` | **Complete** | The real RSI product is the CLI, not the UI page. `maistro-rsi-campaign` runs a bounded frontier-vs-baseline objective-pool experiment through the gateway (#114). |
+| `maistro upgrade` | **Partial** | `git pull` + `uv sync`. Does nothing useful for a tarball install. |
 | `maistro launch tui` | **TODO** | Prints "coming soon". |
 | `maistro-core`, `-server`, `-evolve`, `-registry`, `-bootstrap`, `-design` | **Complete** | |
 | `maistro-canvas` (Python library + worker) | **Complete** | Mounted in `maistro-server` (`/v2/canvas`, #851/#2311) and `hive-conductor` (optional router), plus `maistro-canvas-worker` (SPEC-203). |
@@ -245,7 +235,13 @@ tested modules with no call path, so "the code is there" is not the bar.
 
 These exist in the tree with **no production call path** (verified against `quality/reachability-baseline.json` and `uv run python scripts/check-convergence-matrix.py --census`):
 
-*Whole subsystems parked or unwired:* `maistro.collaboration` (3/3 — parked until A2UI, #2323), `maistro.integrations` (5/5 — unowned external bridges excluded from v1, #2320), `maistro.repertoire` (4/4), plus `maistro.testing` (test scaffolding by construction).
+*Whole subsystems:* `maistro.builders`, `ontology`, `governance`, `delivery`,
+`repertoire`, `collaboration`, `code_registry`, `sandbox`, `integrations`.
+(`maistro.scheduling` left this list: the Conductor's background runner constructs its
+admitter and evaluation from app lifespan — see the Schedules row above.
+`maistro.portability` left it too: the ADR-101 adapters now ship through the
+`maistro portability` CLI subcommand — see the Portability row of the convergence
+matrix.)
 
 *Notable unreachable modules inside otherwise-live subsystems:*
 
@@ -280,6 +276,12 @@ For the subsystem-by-subsystem view — who owns each subsystem's lifecycle, per
 
 Per-change test-count deltas belong in `docs/testing/inventory-notes/` as front-matter-only slug-named markdown files; folded counts live in [`docs/testing/inventory/baseline.json`](docs/testing/inventory/baseline.json) ([`ADR-082526-547c`](docs/adr/ADR-082526-547c-the-inventory-count-is-a-sum-of-deltas.md)). Do not add repair-round evidence as root-level `REPAIR-NOTES-*.md` — use `docs/testing/inventory-notes/` or the PR body.
 
+For the subsystem-by-subsystem view — who owns each subsystem's lifecycle, persistence and
+authorization today, and whether it is being kept, migrated, retired or connected — see
+[`docs/architecture/CONVERGENCE-MATRIX.md`](docs/architecture/CONVERGENCE-MATRIX.md). It is
+CI-checked against the code it describes, so a stale row fails the build rather than
+misleading a reader.
+
 ## ADRs and specs
 
 - All architectural decisions are recorded as ADRs under `docs/adr/`.
@@ -291,7 +293,7 @@ Per-change test-count deltas belong in `docs/testing/inventory-notes/` as front-
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full author guide. The essentials:
 
 - Branch model is `feat/* → develop → integration → main` — topic branches use the accepted prefixes (`feat/`, `bug/`, `fix/`, `idea/`, `doc/`, `docs/`, `chore/`, the set [`branch-protection.json`](.github/branch-protection.json) defines and CI validates); base feature work off `develop`, never open PRs against `main` directly ([`ADR-095`](docs/adr/ADR-095-four-tier-branch-model.md)).
-- New ADRs and specs use date-based IDs `ADR-MMDDYY-xxxx` / `SPEC-MMDDYY-xxxx` ([`ADR-062026-9b30`](docs/adr/ADR-062026-9b30-date-based-adr-spec-ids.md)); legacy `ADR-NNN` / `SPEC-NNN` files remain frozen. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and validate with `uv run python -m maistro_registry.cli lint .`.
+- ADRs live in `docs/adr/ADR-NNN-<slug>.md` with required front-matter ([`ADR-031`](docs/adr/ADR-031-front-matter-and-registry.md)); validate with `python -m maistro_registry.cli lint .`.
 - Tests carry `@pytest.mark.contract` and `@pytest.mark.scope(...)` ([`ADR-032`](docs/adr/ADR-032-contracts-as-acceptance-criteria.md)).
 - External-library adoption follows [`ADR-039`](docs/adr/ADR-039-external-library-adoption-policy.md): import / service-boundary / pattern-reference / reject.
 

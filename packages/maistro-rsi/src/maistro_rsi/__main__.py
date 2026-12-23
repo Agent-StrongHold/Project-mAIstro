@@ -558,7 +558,7 @@ def _evolve(args: argparse.Namespace) -> int:
     # The sentinel can't drive the meta-LLM either; prefer a concrete allowed model.
     mutator_model = args.mutator_model or (allowed[0] if allowed else None)
     if mutator_model:
-        from maistro.builders.responses_callable import ResponsesAPICallable
+        from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
         from maistro_rsi.harvest_boundary import HarvestCorrelation, WardenHarvestBoundary
 
         callable_ = ResponsesAPICallable(model=mutator_model, timeout=300.0)
@@ -1076,27 +1076,6 @@ def _test_argv(raw: str) -> tuple[str, ...]:
     return tuple(parsed)
 
 
-def _print_genome_summary(loop: LocalRsiLoop) -> None:
-    """Print the population summary after a genome-db run."""
-    summary = loop._population_summary()
-    print(
-        f"\nEvolution: {summary['population_size']} genome(s), generations={summary['generations']}"
-    )
-    for g in summary["top_genomes"]:
-        print(
-            f"  champion: {g['name']} (gen {g['generation']}, {g['model']}) "
-            f"fitness={g['fitness']} tdd_rigor={g['tdd_rigor']} "
-            f"test_style={g['test_style']}"
-        )
-    if summary["reliability"]:
-        print(
-            "  reliability: "
-            + ", ".join(f"{m}={round(v, 3)}" for m, v in sorted(summary["reliability"].items()))
-        )
-    if summary["benched_models"]:
-        print(f"  benched: {', '.join(summary['benched_models'])}")
-
-
 def _run(args: argparse.Namespace) -> int:
     repo = Path(args.repo).expanduser()
     # `.git` is a dir in a normal checkout, a file in a linked worktree.
@@ -1120,8 +1099,6 @@ def _run(args: argparse.Namespace) -> int:
     emergency_models = models.emergency
     scout_fallback_models = models.scout_fallback
     local_fallback_model = models.local_fallback
-
-    from maistro_rsi.promotion_gate import DirectoryApprovalStore
 
     config = LocalRsiConfig(
         repo_path=str(repo),
@@ -1157,12 +1134,6 @@ def _run(args: argparse.Namespace) -> int:
         roster_size=args.roster_size,
         emergency_models=emergency_models,
         local_fallback_model=local_fallback_model,
-        # #302: pre-staged approvals are the ONLY way a sensitive-surface
-        # candidate may promote under the CLI; omitted means the default
-        # fail-closed posture (sensitive diffs park, baseline unchanged).
-        approval_provider=(
-            DirectoryApprovalStore(args.approval_dir) if args.approval_dir else None
-        ),
     )
     print(
         f"RSI local loop -> clone of {repo} in {work_root} ({args.cycles} cycles, model={args.model or 'env default'})"

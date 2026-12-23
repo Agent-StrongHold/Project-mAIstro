@@ -617,23 +617,15 @@ test("a success resets the cadence to base and the failure ladder to fresh", asy
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(pollBanner()).toHaveCount(0, { timeout: 5_000 });
 
-  // Back under outage: sync on the BANNER, not on request counts. A manual
-  // refresh whose click Playwright has to re-verify after the cleared banner
-  // shifts layout can dispatch the refresh handler twice (CI run
-  // 43806818617, job 133099866372: a fixed `counts >= 4` window then indexed
-  // the extra manual refresh as a loop poll and measured the base cadence —
-  // 3.76s — as the "fresh ladder" gap, on both attempts). The banner's
-  // reappearance marks the loop's (or a late duplicate refresh's) first
-  // post-refresh outage poll in every dispatch ordering, so the two gaps
-  // around it ARE the contract: the first proves the success re-armed the
-  // base interval, the second proves the next failure started a fresh first
-  // backoff step (7.5s) instead of a leftover 15s rung.
+  // Back under outage: the poll after the success must come at the BASE
+  // interval (the success rearmed base cadence, not a leftover backoff
+  // step), and the one after that at a FRESH first backoff step (7.5s) — an
+  // unreset failure counter would wait 15s there.
   setModes("abort");
-  await expect(pollBanner()).toHaveAttribute("data-health", "unreachable", { timeout: 15_000 });
-  const nFailure = times.status.length;
-  await expect.poll(() => times.status.length, { timeout: 15_000 }).toBe(nFailure + 1);
-  const gapBase = times.status[nFailure - 1] - times.status[nFailure - 2];
-  const gapFresh = times.status[nFailure] - times.status[nFailure - 1];
+  await expect.poll(() => counts.status, { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
+  const n = times.status.length;
+  const gapBase = times.status[n - 2] - times.status[n - 3];
+  const gapFresh = times.status[n - 1] - times.status[n - 2];
   expect(gapBase, "success re-arms the base interval (3.75s pinned), not 7.5s").toBeLessThanOrEqual(5_000);
   expect(gapFresh, "a new failure starts a fresh 7.5s ladder, not 15s").toBeGreaterThanOrEqual(6_800);
   expect(gapFresh).toBeLessThanOrEqual(11_000);
@@ -684,9 +676,7 @@ test("an unmount aborts the in-flight patch-feed request and stops both loops", 
   // SPA navigation unmounts the page while the fetch is in flight; the app's
   // own AbortController must reject the fetch as AbortError.
   await page.getByRole("link", { name: "Home" }).click();
-  // #2862: RSI holds no rail row (ADR-120326-b51e decision 1) — a permanent
-  // rail entry is the shell-rendered signal instead.
-  await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "RSI" })).toBeVisible();
   await expect
     .poll(abortedReviews, "the in-flight reviews request was aborted on unmount")
     .toContainEqual({ url: expect.stringContaining("/reviews"), name: "AbortError" });
@@ -711,13 +701,7 @@ test("a slow patch-feed response never overlaps the next poll", async () => {
   ctl.reviewsDelayMs = 2_500;
   counts.reviews = 0;
   times.reviews.splice(0);
-  // #2862: RSI holds no rail row — same-document router navigation replaces
-  // the retired rail click, so the arrival stays an SPA mount, not a reload.
-  await page.evaluate(() => {
-    window.history.pushState({}, "", "/rsi");
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  });
-  await page.waitForURL("**/rsi");
+  await page.getByRole("link", { name: "RSI" }).click();
   await page.getByRole("button", { name: `completed ${RUN_ID} 2/5 promoted` }).click();
   await expect.poll(() => counts.reviews).toBe(1);
 

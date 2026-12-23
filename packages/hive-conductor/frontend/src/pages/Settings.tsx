@@ -79,6 +79,7 @@ export default function Settings() {
       <PageHeader
         title="Settings"
         subtitle="System configuration — some changes require admin elevation"
+        helpHref="/docs#dashboard"
       />
 
       {/* Kept unconditionally rather than deleted with the flag (#190). The
@@ -139,7 +140,7 @@ export default function Settings() {
                   <button className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => setEditing(null)}>cancel</button>
                 </div>
               ) : (
-                <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>
+                <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)", cursor: "pointer" }} onClick={() => startEdit(key)} title="click to edit">
                   {typeof value === "boolean" ? (
                     <span style={{ color: value ? "var(--ok)" : "var(--pencil)" }}>{value ? "true" : "false"}</span>
                   ) : typeof value === "number" ? (
@@ -152,7 +153,7 @@ export default function Settings() {
                 </div>
               )}
               {editing !== key && (
-                <button className="btn" disabled={!authorization.can(configPermission)} style={{ fontSize: 12, padding: "1px 6px", opacity: authorization.can(configPermission) ? 0.6 : 0.35 }} onClick={() => startEdit(key)} title={authorization.can(configPermission) ? "Edit setting" : "Config write permission required — elevation or an admin role is required to edit system settings"}>edit</button>
+                <button className="btn" disabled={!authorization.can(configPermission)} style={{ fontSize: 12, padding: "1px 6px", opacity: authorization.can(configPermission) ? 0.6 : 0.35 }} onClick={() => startEdit(key)}>edit</button>
               )}
             </div>
           ))}

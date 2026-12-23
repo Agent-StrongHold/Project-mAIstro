@@ -179,60 +179,17 @@ VULNERABILITY_EXCEPTIONS: dict[tuple[str, str], Exception] = {
 # GuardDog scan set against the merged tree and reading the fired
 # (package, rule, version) triples out of the fresh reports. Each added
 # version is one the rule measurably fired on; the shape rationale is
-# unchanged (same package, same rule, patch/minor drift). The @types/react
-# tuple was extended the same way for #2686's 19.3.0 -> 19.3.3 dependabot
-# bump, against a fresh single-package scan (see that entry's comment).
-#
-# The vite 8.3.8 -> 8.4.0 bump (#2696) was read the same way, against
-# `guarddog npm scan vite -v 8.4.0 --no-sandbox --output-format json`, with the
-# report committed as tests/fixtures/guarddog/vite-8.4.0.json (8.3.8 alongside
-# it as the reviewed baseline). 8.4.0 fires the same six threat rules with the
-# same hit counts as 8.3.8 — filesystem-read (5), runtime-enumeration (3),
-# runtime-obfuscation-base64exec (1), runtime-obfuscation-steganography (1),
-# runtime-obfuscation-unicode (1), runtime-system-info (3) — all of them in
-# vite's own first-party dist bundle (package/dist/node/**), on the same
-# literals: the .env / process.env / import.meta.env define-normalization keys,
-# the WSL/container /proc probes, os.homedir()/os.release(), and plain `exec(`
-# call sites. Only line offsets and bundle renaming (fs -> fs$1) moved; the
-# base64exec/steganography hits relocated from the `net use` WSL helper to
-# vite's child_process `pipe()` wrapper in the same chunk, still the decode/exec
-# heuristic on vite's own build code. 8.4.0 does NOT fire
-# runtime-environment-read or risky_new_dependency, so those rows were left
-# alone — an approval without a firing is exactly what the binding test rejects.
-# The bump adds one new transitive package,
-# napi-windows-process-start-time@0.1.0 (optional, os=win32, dev=true, MIT, no
-# install scripts, published by the vite maintainer sapphi-red); GuardDog
-# reports bundled_binary on it, which the direct-dependency scan list never
-# reaches, and it cannot run on the Linux build or shipped image.
+# unchanged (same package, same rule, patch/minor drift).
 GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
     ("@types/react", "threat-npm-http-dependency"): Exception(
         reason=(
-            "The DefinitelyTyped stub's published package.json carries plain "
-            "non-TLS documentation links in its publisher template — the "
-            "measured match is a contributors[] entry, "
-            '"url": "www.assuresign.com" (plain-http scheme omitted here; '
-            "no TLS) at react/package.json:14 — "
-            "which the http-dependency heuristic reads as an installable "
-            "source. The manifest declares no http/git dependency (only "
-            "`csstype: ^3.2.2`) and empty `scripts`, so nothing is fetched "
-            "from it."
+            "The DefinitelyTyped stub's package.json carries the types "
+            "repository URL (a documentation link in the publisher's "
+            "template), which the http-dependency heuristic reads as an "
+            "installable source. No dependency is fetched from it."
         ),
         expires="2027-11-04",
-        # 19.3.3 re-reviewed for #2686 (Dependabot patch bump of the canvas
-        # frontend's devDependency). guarddog 3.2.0, `npm scan @types/react
-        # -v <version> --no-sandbox --output-format json`: 19.2.14, 19.3.0 and
-        # 19.3.3 each report issues=1, and the single finding is byte-identical
-        # across all three — same rule (threat-npm-http-dependency), same
-        # location (react/package.json:14), same match. No threat-*/metadata
-        # rule fires on 19.3.3, its dist.integrity matches the lockfile entry,
-        # and `scripts` stays empty (no new install hook). Same false-positive
-        # shape on patch drift, so the reviewed-version tuple is extended
-        # rather than a new exception opened.
-        #
-        # 19.3.3 re-reviewed in the #2688 bump: the types repository URL is
-        # still the same publisher-template documentation link; the lockfile
-        # integrity equals the registry digest for 19.3.3.
-        versions=("19.2.14", "19.3.0", "19.3.3"),
+        versions=("19.2.14", "19.3.0"),
     ),
     ("@types/react-dom", "threat-npm-http-dependency"): Exception(
         reason=(
@@ -287,20 +244,10 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
         reason=(
             "A test runner's job is reading the source tree it tests; the "
             "sensitive-file heuristic fires on test-file traversal. Dev-only "
-            "dependency, never shipped. 5.1.1 re-reviewed (patch release): "
-            "the rule fires on the same five benign literals as 5.1.0 — the "
-            "'.env' serve deny-list (VITE_DEFAULT_FS_DENY) and process.env define "
-            "normalization — not on new behavior. 5.1.2 re-reviewed (#2692 patch "
-            "bump): GuardDog 3.2.0 scans of 5.1.1 and 5.1.2 fire the identical "
-            "five literals with a byte-identical match set and no new rules — "
-            "the same deny-list/define-normalization shape, not new behavior. "
-            "Both reports are committed as "
-            "tests/fixtures/guarddog/vitest-5.1.1.json and vitest-5.1.2.json, "
-            "and TestGuardDogExceptionsBindToScanEvidence replays the gate over "
-            "them offline."
+            "dependency, never shipped."
         ),
         expires="2027-11-04",
-        versions=("5.0.5", "5.1.0", "5.1.1", "5.1.2"),
+        versions=("5.0.5", "5.1.0"),
     ),
     ("vite", "threat-filesystem-read"): Exception(
         reason=(
@@ -309,7 +256,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "Dev-only build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8", "8.4.0"),
+        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8"),
     ),
     ("vite", "threat-runtime-enumeration"): Exception(
         reason=(
@@ -318,7 +265,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8", "8.4.0"),
+        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8"),
     ),
     ("vite", "threat-runtime-environment-read"): Exception(
         reason=(
@@ -335,7 +282,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "the transform pipeline. Dev-only build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8", "8.4.0"),
+        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8"),
     ),
     ("vite", "threat-runtime-obfuscation-steganography"): Exception(
         reason=(
@@ -344,7 +291,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8", "8.4.0"),
+        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8"),
     ),
     ("vite", "threat-runtime-obfuscation-unicode"): Exception(
         reason=(
@@ -352,7 +299,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "heuristic flags. Dev-only build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.8", "8.4.0"),
+        versions=("7.3.7", "7.3.8", "8.3.8"),
     ),
     ("vite", "threat-runtime-system-info"): Exception(
         reason=(
@@ -360,7 +307,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "targeting and debugging output. Dev-only build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "8.3.4", "8.3.8", "8.4.0"),
+        versions=("7.3.7", "8.3.4", "8.3.8"),
     ),
     ("vite", "risky_new_dependency"): Exception(
         reason=(
@@ -503,16 +450,13 @@ LICENSE_EXCEPTIONS: dict[tuple[str, str], Exception] = {
         reason=(
             "Same license situation as axe-core itself, which this Playwright "
             "binding embeds: MPL-2.0 on the registry manifest at 4.10.2 (pre "
-            "-bump) exactly as at 4.14.0 and 4.14.1 — the #2445 bump only "
-            "made the lockfile record it, and the #2599 patch bump kept the "
-            "license unchanged (npm view re-checked at this triage, whose "
-            "dist.integrity equals the lockfile's sha512). File-level weak "
-            "copyleft consumed unmodified as non-shipped e2e test tooling; "
-            "no source obligation arises for this repo. Re-triage on expiry "
-            "or on the next lockfile bump."
+            "-bump) exactly as at 4.14.0 — the #2445 bump only made the "
+            "lockfile record it. File-level weak copyleft consumed unmodified "
+            "as non-shipped e2e test tooling; no source obligation arises for "
+            "this repo. Re-triage on expiry or on the next lockfile bump."
         ),
         expires="2027-11-21",
-        versions=("4.14.1",),
+        versions=("4.14.0",),
     ),
 }
 

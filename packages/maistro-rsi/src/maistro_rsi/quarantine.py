@@ -80,17 +80,6 @@ class QuarantineVerdict:
     diff_sha256: str | None = None
 
 
-def diff_sha256(diff: str) -> str:
-    """The diff's content digest — what a quarantine verdict is bound to.
-
-    One digest for every quarantine consumer: ``promotion_gate`` re-exports
-    this for its approval bindings, and the selfbranch shipping gate compares
-    it against the verdict's recorded digest, so "stale" and "mismatched"
-    have exactly one definition across the package.
-    """
-    return hashlib.sha256(diff.encode("utf-8")).hexdigest()
-
-
 def _touches_sensitive_surface(touched_paths: list[str]) -> list[str]:
     return [path for path in touched_paths if matches_sensitive_pattern(path)]
 

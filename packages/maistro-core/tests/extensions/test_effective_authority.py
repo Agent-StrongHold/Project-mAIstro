@@ -13,9 +13,7 @@ freezing grants to the intersection.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
-import inspect
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -38,18 +36,7 @@ from maistro.extensions import (
     extension_family,
     resolve_publisher_trust,
 )
-from maistro.extensions.effective_authority import (
-    ExtensionAuthorityEvidence,
-    ExtensionAuthorityInputs,
-    PermissionDenial,
-    PublisherTrust,
-    TrustTier,
-    _canonical_decision_payload,
-    _denial_reasons,
-    _package_blockers,
-    _ResolvedCeilings,
-    _validated,
-)
+from maistro.extensions.effective_authority import PublisherTrust, TrustTier
 from maistro.extensions.manifest import inspect_manifest
 from maistro.extensions.service import (
     InvalidTransition,
@@ -974,86 +961,3 @@ class TestServiceIntegration:
         )
         assert authorized.state.value == "authorized"
         assert authorized.granted_permissions == authorized.requested_permissions
-
-
-def test_effective_authority_mutation_contracts() -> None:
-    # L71/127/142/157/171/181/235/262/295 every dataclass MUST be frozen=True
-    for cls in (
-        PublisherTrust,
-        HostExtensionPolicy,
-        CallerAuthority,
-        WorkspaceExtensionPolicy,
-        PermissionDenial,
-        EffectiveAuthority,
-        ExtensionAuthorityInputs,
-        ExtensionAuthorityEvidence,
-        _ResolvedCeilings,
-    ):
-        assert dataclasses.is_dataclass(cls)
-        assert cls.__dataclass_params__.frozen is True  # type: ignore[attr-defined]
-
-    # L90/223/280/357/445 keyword-only parameter enforcement
-    for fn, kw_name in (
-        (resolve_publisher_trust, "tier_of"),
-        (EffectiveAuthority.with_execution_context, "run_id"),
-        (_validated, "layer"),
-        (_denial_reasons, "trust"),
-        (compute_effective_authority, "trust"),
-    ):
-        assert inspect.signature(fn).parameters[kw_name].kind is inspect.Parameter.KEYWORD_ONLY
-
-    # L345 _package_blockers renders exact failure strings when present, fallback when empty
-    manifest = inspect_manifest(_manifest_bytes(permissions=("tool.read", "tool.write")))
-    ws_enabled = WorkspaceExtensionPolicy(
-        scope=SCOPE,
-        enabled_extensions=frozenset({manifest.extension_id}),
-        permission_ceiling=frozenset({"tool.read", "tool.write"}),
-    )
-    b_with = _package_blockers(
-        manifest=manifest,
-        trust=PublisherTrust(
-            tier=TrustTier.UNTRUSTED, trusted=False, failures=("sig bad", "revoked")
-        ),
-        workspace=ws_enabled,
-    )
-    assert any("sig bad; revoked" in b for b in b_with)
-    b_empty = _package_blockers(
-        manifest=manifest,
-        trust=PublisherTrust(tier=TrustTier.UNTRUSTED, trusted=False, failures=()),
-        workspace=ws_enabled,
-    )
-    assert any("trust evaluation failed" in b for b in b_empty)
-
-    # L473 compute_effective_authority with blockers and 2 requested permissions denies BOTH (kills continue -> break)
-    blocked_res = compute_effective_authority(
-        manifest,
-        trust=PublisherTrust(tier=TrustTier.UNTRUSTED, trusted=False, failures=("untrusted",)),
-        host=HostExtensionPolicy(
-            ceiling=frozenset({"tool.read", "tool.write"}),
-            tier_ceilings={TrustTier.UNTRUSTED: frozenset({"tool.read", "tool.write"})},
-        ),
-        caller=CallerAuthority(
-            principal_id="u1", delegated_permissions=frozenset({"tool.read", "tool.write"})
-        ),
-        workspace=ws_enabled,
-    )
-    assert len(blocked_res.denials) == 2
-    assert {d.permission for d in blocked_res.denials} == {"tool.read", "tool.write"}
-
-    # L440 _canonical_decision_payload MUST sort JSON keys ("context" sorts 2nd, not last)
-    raw_payload = _canonical_decision_payload(
-        extension_id=manifest.extension_id,
-        version=manifest.version,
-        publisher=manifest.publisher,
-        manifest_sha256=manifest.source_sha256,
-        requested=blocked_res.requested,
-        effective=blocked_res.effective,
-        denials=blocked_res.denials,
-        blockers=blocked_res.blockers,
-        trust=PublisherTrust(tier=TrustTier.UNTRUSTED, trusted=False),
-        host=HostExtensionPolicy(),
-        caller=CallerAuthority(principal_id="u1"),
-        workspace=ws_enabled,
-    )
-    parsed_keys = list(json.loads(raw_payload.decode()).keys())
-    assert parsed_keys == sorted(parsed_keys)

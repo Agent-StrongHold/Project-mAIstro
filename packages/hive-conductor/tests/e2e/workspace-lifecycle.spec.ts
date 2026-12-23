@@ -36,36 +36,21 @@ test.afterAll(async () => {
   await context.close();
 });
 
-async function ensureSwitcherOpen(p: Page) {
-  const switcher = p.getByTestId("workspace-switcher-btn");
-  await expect(switcher).toBeVisible({ timeout: 15000 });
-  if ((await switcher.getAttribute("aria-expanded")) !== "true") {
-    await switcher.click();
-  }
-}
-
 test("creating a workspace confirms and selects it", async () => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await ensureSwitcherOpen(page);
   await page.getByRole("button", { name: "New workspace", exact: true }).click();
   await page.getByLabel("New workspace name", { exact: true }).fill(wsName);
-  // #2549: the standard workspace dialog no longer offers the pm_fleet
-  // preset (picker-gated behind the `pm_tooling` optional module), so this
-  // lifecycle fixture creates from the ungated shipped persona instead.
-  await page.getByRole("group", { name: "Persona" }).locator('input[value="content_creator"]').check();
+  await page.getByRole("group", { name: "Persona" }).locator('input[value="pm_fleet"]').check();
   await page.getByRole("button", { name: "Create", exact: true }).click();
 
   await expect(page.getByRole("status").filter({ hasText: `Created workspace "${wsName}"` }))
     .toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId("workspace-switcher-btn")).toContainText(wsName);
-  await ensureSwitcherOpen(page);
-  const tab = page.getByRole("tablist", { name: "Workspaces" }).getByRole("tab", { name: wsName, exact: true });
+  const tab = page.getByRole("tab", { name: wsName, exact: true });
   await expect(tab).toBeVisible();
   await expect(tab).toHaveAttribute("aria-selected", "true");
 });
 
 test("the tools panel shows unsaved edits, asks before discarding, and confirms a save", async () => {
-  await ensureSwitcherOpen(page);
   const toggle = page.getByRole("button", { name: /^Tools/ });
   await toggle.click();
   const extra = page.getByLabel(/^Additional tools for /).first();
@@ -90,7 +75,6 @@ test("the tools panel shows unsaved edits, asks before discarding, and confirms 
 });
 
 test("archive asks first, costs one request, and is reversible from the tab bar", async () => {
-  await ensureSwitcherOpen(page);
   await page.getByRole("button", { name: /^Share \(/ }).click();
   await page.getByRole("button", { name: "Archive workspace", exact: true }).click();
   await expect(page.getByText("Archive? It stays restorable from the tab bar.")).toBeVisible();
@@ -99,8 +83,7 @@ test("archive asks first, costs one request, and is reversible from the tab bar"
   await page.getByRole("button", { name: "Yes, archive", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: `Archived "${wsName}"` }))
     .toBeVisible({ timeout: 15000 });
-  await ensureSwitcherOpen(page);
-  await expect(page.getByRole("tablist", { name: "Workspaces" }).getByRole("tab", { name: wsName, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: wsName, exact: true })).toHaveCount(0);
 
   // One mutation, one request: the PATCH, and no refetch of the list.
   expect(requests.filter((r) => r.method === "PATCH")).toHaveLength(1);
@@ -111,8 +94,7 @@ test("archive asks first, costs one request, and is reversible from the tab bar"
   await page.getByRole("button", { name: `Restore ${wsName}`, exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: `Restored workspace "${wsName}"` }))
     .toBeVisible({ timeout: 15000 });
-  await ensureSwitcherOpen(page);
-  const tab = page.getByRole("tablist", { name: "Workspaces" }).getByRole("tab", { name: wsName, exact: true });
+  const tab = page.getByRole("tab", { name: wsName, exact: true });
   await expect(tab).toBeVisible();
   await expect(tab).toHaveAttribute("aria-selected", "true");
 });

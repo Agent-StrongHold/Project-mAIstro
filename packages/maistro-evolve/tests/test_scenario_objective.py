@@ -14,9 +14,6 @@ drift) cannot pass by dragging its own expectation along.
 
 from __future__ import annotations
 
-import hashlib
-import json
-
 import pytest
 from pydantic import ValidationError
 
@@ -25,7 +22,6 @@ from maistro_evolve.scenario_objective import (
     CorrectnessResult,
     ScenarioCriticality,
     ScenarioDefinition,
-    ScenarioEvaluation,
     ScenarioObjective,
     ScenarioStatus,
     evaluate_proven_scenarios,
@@ -412,81 +408,3 @@ class TestEvaluation:
         assert "regressed sec/data-exfiltration" in text
         assert "not_evaluated=cosmetic/typo" in text
         assert "digest=" in text
-
-
-def test_scenario_objective_mutation_contracts() -> None:
-    # L78/L79 CRITICALITY_WEIGHT_BANDS exact upper bounds
-    assert CRITICALITY_WEIGHT_BANDS[ScenarioCriticality.PRODUCT] == (2.0, 4.0)
-    assert CRITICALITY_WEIGHT_BANDS[ScenarioCriticality.SECURITY] == (4.0, 8.0)
-
-    # L94/L107 scenario_id min_length=1 & weight >= high (above upper bound, kills < high -> != high)
-    with pytest.raises(ValidationError):
-        ScenarioDefinition(
-            scenario_id="", title="t", criticality=ScenarioCriticality.COSMETIC, weight=1.0
-        )
-    with pytest.raises(ValidationError):
-        ScenarioDefinition(
-            scenario_id="s1", title="t", criticality=ScenarioCriticality.COSMETIC, weight=2.5
-        )
-
-    # L143/L144/L148 ScenarioObjective field bounds: version min_length=1, scenarios min_length=1, regression_tolerance [0.0, 1.0]
-    valid_def = ScenarioDefinition(
-        scenario_id="s1", title="t", criticality=ScenarioCriticality.COSMETIC, weight=1.0
-    )
-    with pytest.raises(ValidationError):
-        ScenarioObjective(version="", scenarios=(valid_def,))
-    with pytest.raises(ValidationError):
-        ScenarioObjective(version="v1", scenarios=())
-    with pytest.raises(ValidationError):
-        ScenarioObjective(version="v1", scenarios=(valid_def,), regression_tolerance=-0.1)
-    with pytest.raises(ValidationError):
-        ScenarioObjective(version="v1", scenarios=(valid_def,), regression_tolerance=1.5)
-
-    # L181 total_weight == 1.0 returns total / total_weight (kills > 0 -> > 1)
-    single_obj = ScenarioObjective(version="v1", scenarios=(valid_def,))
-    assert single_obj.weighted_score({"s1": 0.75}) == pytest.approx(0.75)
-
-    # L208/L209 digest() uses sort_keys=True & exact 16-char sha256 prefix
-    expected_payload = {
-        "version": single_obj.version,
-        "regression_tolerance": single_obj.regression_tolerance,
-        "scenarios": [
-            {
-                "scenario_id": "s1",
-                "title": "t",
-                "criticality": "cosmetic",
-                "weight": 1.0,
-            }
-        ],
-    }
-    expected_digest = hashlib.sha256(
-        json.dumps(expected_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:16]
-    assert single_obj.digest() == expected_digest
-    assert len(single_obj.digest()) == 16
-
-    # L220 CorrectnessResult frozen=True
-    cr = CorrectnessResult(passed=True)
-    with pytest.raises(ValidationError):
-        cr.passed = False  # type: ignore[misc]
-
-    # L273/L274/L295 ScenarioEvaluation defaults (False/False) and summary with vs without correctness failures
-    ev_clean = ScenarioEvaluation(
-        objective_version="v1",
-        objective_digest="0" * 16,
-        correctness_gate=CorrectnessResult(passed=True, failures=()),
-        raw_weighted_score=0.5,
-        objective_score=0.5,
-    )
-    assert ev_clean.regression_blocked is False
-    assert ev_clean.promotable is False
-    assert "correctness:" not in ev_clean.summary()
-
-    ev_fail = ScenarioEvaluation(
-        objective_version="v1",
-        objective_digest="0" * 16,
-        correctness_gate=CorrectnessResult(passed=False, failures=("unit-test-red",)),
-        raw_weighted_score=0.5,
-        objective_score=0.0,
-    )
-    assert "correctness: unit-test-red" in ev_fail.summary()

@@ -43,12 +43,10 @@ authority by misspelling.
 | Family | Contract anchor |
 |--------|-----------------|
 | `tool` | governed tool surface (ADR-082226-4478) |
-| `skill` | skills marketplace (ADR-083 Part A); entrypoint objects parsed by the landed skill contract (`maistro.extensions.tool_skill`) |
-| `mcp-gateway` | external MCP servers (ADR-083 Part B), bound to the connector SDK's source port (ADR-100526-be49) |
-| `capability-provider` | capability slots/providers (SPEC-184, ADR-081226-6b46, ADR-070426-f2a0), bound to the provider adapter SDK (ADR-105) |
+| `skill` | skills marketplace (ADR-083 Part A) |
+| `mcp-gateway` | external MCP servers (ADR-083 Part B) |
+| `capability-provider` | capability slots/providers (SPEC-184, ADR-081226-6b46, ADR-070426-f2a0) |
 | `renderer-plugin` | external renderers (ADR-070426-f2a0) |
-| `provider-adapter` | third-party model/provider packages (ADR-105, the M9-E1 provider adapter SDK) |
-| `connector-source` | third-party connector/source packages (ADR-100526-be49, the M9-E2 connector SDK) |
 
 **Capabilities** — `workspace.read`, `workspace.write`, `agent.read`,
 `run.read`, `memory.read`, `memory.write`, `tool.invoke`,
@@ -92,11 +90,6 @@ this is enforced structure, not advice:
   major boundary it already pinned as its ceiling.
 - Changes to product-private internals never require a contract bump (or any
   extension change at all) — only the public contract surfaces here.
-- **Bumping the version is a three-party edit.** The SDK, the host
-  (`maistro.extensions.compat`) and the conformance harness each state the
-  contract version as an independent literal, and they must remain equal —
-  see the [contract-version bump procedure](contract-version-bump-procedure.md),
-  which names the test that refuses a one-sided bump.
 
 The reference extension pins `>=1.0.0,<2.0.0`; its own tests assert the range
 pins exactly one major.

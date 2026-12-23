@@ -43,54 +43,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal
-
-
-class ActivationStatus(StrEnum):
-    """Post-promotion activation proof lifecycle (SPEC-121626-52fd @AC-15)."""
-
-    NOT_DECLARED = "not_declared"
-    CRITERIA_PENDING = "criteria_pending"
-    ACTIVATED_UNPROVEN = "activated_unproven"
-    VERIFIED = "verified"
-
-
-@dataclass(frozen=True)
-class ActivationReceipt:
-    """Append-only receipt proving one pre-declared activation criterion."""
-
-    criterion: str
-    outcome: Literal["pass", "fail"]
-    evidence: str
-    recorded_at: datetime
-    recorded_by: str
-
-    def __post_init__(self) -> None:
-        if not self.criterion.strip():
-            raise ValueError("an activation receipt must name its criterion")
-        if self.outcome not in ("pass", "fail"):
-            raise ValueError("an activation receipt outcome must be 'pass' or 'fail'")
-        if not self.evidence.strip():
-            raise ValueError("an activation receipt must cite evidence")
-        if not self.recorded_by.strip():
-            raise ValueError("an activation receipt must name recorded_by")
-
-
-def _derive_activation_status(
-    criteria: tuple[str, ...],
-    receipts: tuple[ActivationReceipt, ...],
-) -> ActivationStatus:
-    """Derive activation proof status honestly from declared criteria and receipts."""
-    if not criteria:
-        return ActivationStatus.NOT_DECLARED
-    if not receipts:
-        return ActivationStatus.CRITERIA_PENDING
-    latest_by_criterion: dict[str, Literal["pass", "fail"]] = {}
-    for receipt in receipts:
-        latest_by_criterion[receipt.criterion] = receipt.outcome
-    if all(latest_by_criterion.get(criterion) == "pass" for criterion in criteria):
-        return ActivationStatus.VERIFIED
-    return ActivationStatus.ACTIVATED_UNPROVEN
 
 
 class PromotionScope(StrEnum):
@@ -245,14 +197,6 @@ class CandidateChange:
     #: approves it.
     author: str
     evidence: EvaluationEvidence
-    #: How the candidate was produced, when the producing tool differs from
-    #: the authoring identity itself (e.g. "graph-editor:direct").
-    #: Descriptive only: the self-approval fence compares the authoring
-    #: identity, never this label, so a tooling prefix can never mask an
-    #: author approving their own work.
-    provenance: str = ""
-    #: Optional pre-declared post-promotion activation proof criteria.
-    activation_criteria: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.subject.strip():
@@ -263,8 +207,6 @@ class CandidateChange:
             raise ValueError("a candidate must name the path that authored it")
         if self.base_version < 0:
             raise ValueError("a candidate's base version must not be negative")
-        if any(not criterion.strip() for criterion in self.activation_criteria):
-            raise ValueError("activation_criteria entries must be non-empty strings")
 
 
 @dataclass(frozen=True)
@@ -309,13 +251,6 @@ class PromotionRecord:
     approval: PromotionApproval
     rollback: RollbackMetadata
     promoted_at: datetime
-    activation_criteria: tuple[str, ...] = ()
-    activation_receipts: tuple[ActivationReceipt, ...] = ()
-
-    @property
-    def activation_status(self) -> ActivationStatus:
-        """Derived activation proof status over declared criteria and receipts."""
-        return _derive_activation_status(self.activation_criteria, self.activation_receipts)
 
 
 @dataclass(frozen=True)
@@ -356,15 +291,6 @@ class PromotionTrace:
     record: PromotionRecord
     effects: tuple[EffectMeasurement, ...]
     reversals: tuple[ReversalEntry, ...]
-    activation_receipts: tuple[ActivationReceipt, ...] = ()
-
-    @property
-    def activation_status(self) -> ActivationStatus:
-        """Derived activation proof status across ledger receipts for this record."""
-        return _derive_activation_status(
-            self.record.activation_criteria,
-            self.activation_receipts,
-        )
 
 
 class PromotionRefused(ValueError):
@@ -431,7 +357,6 @@ class PromotionLedger:
         self._records: dict[str, PromotionRecord] = {}
         self._effects: dict[str, list[EffectMeasurement]] = {}
         self._reversals: dict[str, list[ReversalEntry]] = {}
-        self._activation_receipts: dict[str, list[ActivationReceipt]] = {}
 
     def latest_version(self, scope: PromotionScope, subject: str) -> int | None:
         """The newest version any record minted for this subject, if any."""
@@ -456,46 +381,6 @@ class PromotionLedger:
         self._records[record.record_id] = record
         self._effects.setdefault(record.record_id, [])
         self._reversals.setdefault(record.record_id, [])
-        self._activation_receipts.setdefault(record.record_id, list(record.activation_receipts))
-
-    def record_activation_receipt(
-        self,
-        record_id: str,
-        receipt: ActivationReceipt,
-    ) -> ActivationStatus:
-        """Append one post-promotion activation receipt without auto-promoting.
-
-        Returns the updated :class:`ActivationStatus` for *record_id*.
-        Refuses undeclared criteria so activation proof bars cannot drift after
-        promotion.
-        """
-        if record_id not in self._records:
-            raise UnknownPromotion(record_id)
-        record = self._records[record_id]
-        if receipt.criterion not in record.activation_criteria:
-            raise ValueError(
-                f"criterion {receipt.criterion!r} is not in declared activation_criteria "
-                f"for {record_id}"
-            )
-        receipts = self._activation_receipts[record_id]
-        receipts.append(receipt)
-        return _derive_activation_status(record.activation_criteria, tuple(receipts))
-
-    def activation_receipts(self, record_id: str) -> tuple[ActivationReceipt, ...]:
-        """Return append-only activation receipts recorded for *record_id*."""
-        if record_id not in self._records:
-            raise UnknownPromotion(record_id)
-        return tuple(self._activation_receipts[record_id])
-
-    def activation_status(self, record_id: str) -> ActivationStatus:
-        """Return derived :class:`ActivationStatus` for *record_id*."""
-        if record_id not in self._records:
-            raise UnknownPromotion(record_id)
-        record = self._records[record_id]
-        return _derive_activation_status(
-            record.activation_criteria,
-            tuple(self._activation_receipts[record_id]),
-        )
 
     def attach_effect(self, record_id: str, effect: EffectMeasurement) -> None:
         """Record a later effect measurement against a promoted version."""
@@ -582,7 +467,6 @@ class PromotionLedger:
                     record=record,
                     effects=tuple(self._effects[record.record_id]),
                     reversals=tuple(self._reversals[record.record_id]),
-                    activation_receipts=tuple(self._activation_receipts[record.record_id]),
                 )
         return None
 
@@ -736,7 +620,6 @@ class PromotionContract:
                 mechanism=REVERSAL_MECHANISM_BY_SCOPE[candidate.scope],
             ),
             promoted_at=datetime.now(UTC),
-            activation_criteria=candidate.activation_criteria,
         )
         self._refuse_contradicted_prior(record)
         return record
@@ -781,8 +664,6 @@ class PromotionContract:
 __all__ = [
     "DEFAULT_APPROVAL_POLICY",
     "REVERSAL_MECHANISM_BY_SCOPE",
-    "ActivationReceipt",
-    "ActivationStatus",
     "AlreadyReversed",
     "CandidateChange",
     "DuplicateEffect",

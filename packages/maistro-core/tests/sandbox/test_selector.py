@@ -14,11 +14,7 @@ from maistro.sandbox.policy import (
     tier_satisfies,
 )
 from maistro.sandbox.protocol import SandboxProtocol
-from maistro.sandbox.selector import (
-    NoSuitableBackendError,
-    SandboxSelector,
-    TierMismatchError,
-)
+from maistro.sandbox.selector import NoSuitableBackendError, SandboxSelector
 
 
 class _StubBackend(FakeSandboxBackend):

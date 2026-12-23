@@ -266,10 +266,12 @@ def test_an_unverifiable_delegation_envelope_is_refused(
     from fastapi import HTTPException
 
     from maistro_server.api.delegation import resolve_delegated_identity
-    from maistro_server.api.principal import Principal
+    from maistro_server.api.principal import AuthenticatedPrincipal
 
     monkeypatch.setenv("TASK_DELEGATION_KEY", DELEGATION_KEY)
-    principal = Principal(user_id="conductor", roles=frozenset({"user"}))
+    principal = AuthenticatedPrincipal(
+        user_id="conductor", token="service-secret", roles=frozenset({"user"})
+    )
 
     for envelope in (
         "not-an-envelope",

@@ -30,7 +30,6 @@ from maistro_rsi.promotion_review import (
     _resolve_verdict,
     _under_authorized_export_root,
     action_class_for,
-    classify_promotion,
     explain_prediction,
     extract_features,
     flag_for_review,

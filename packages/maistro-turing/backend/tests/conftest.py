@@ -39,25 +39,6 @@ os.environ.setdefault("TURING_SERVICE_KEY", "test-turing-service-key")
 
 
 @pytest.fixture(autouse=True)
-def _enabled_cognitive_surface(monkeypatch):
-    """Opt this suite in to the enabled cognitive surface, per request.
-
-    The #54 owner ruling (2026-12-01) leaves the Turing cognitive surface
-    dormant by default; this suite exercises the enabled surface — the same
-    routes the ruling keeps gated — so it opts in the way a governed
-    deployment would. The opt-in is a request-time seam, deliberately NOT an
-    import-time environment variable: monkeypatch restores it after every
-    test, so the flag cannot leak across tests (or fail to reach a test whose
-    module was imported before an import-time set), and the dormant default —
-    asserted by test_dormancy_gate.py, which deletes the variable per test —
-    stays the process's honest baseline between requests. The gate itself
-    reads the flag from the one explicit source (config.cognition_enabled())
-    at request time.
-    """
-    monkeypatch.setenv("TURING_COGNITION_ENABLED", "1")
-
-
-@pytest.fixture(autouse=True)
 def _reset_state():
     from ..execution import reset_execution_plane
     from ..main import app

@@ -81,14 +81,6 @@ PROTECTED_OPS: dict[str, dict[str, str]] = {
         # webhook is carved out in required_permission — it authenticates via
         # EXTERNAL_BUILD_CALLBACK_TOKEN, not projects.write.
         "/v1/projects": "projects.write",
-        # Referral credit settlement (#2723) is the engine-side commercial
-        # ledger adapter: POST /settle mints a reward and POST /reverse debits
-        # a settled balance from billing facts the caller posts, so only a
-        # trusted billing operator may drive either mutation. The balance and
-        # settlement-history GETs stay off this table and enforce owner-or-
-        # operator in-route (routes/referrals.py), so a referrer can read
-        # their own balance without holding billing.write.
-        "/v1/referrals": "billing.write",
     },
     "PUT": {
         "/v1/settings": "config.write",
@@ -120,81 +112,6 @@ SURFACE_POLICY: dict[str, dict[str, str | None]] = {
 }
 
 
-def _per_member_presentation_carveout(method: str, parts: list[str]) -> bool:
-    """Whether this request targets a per-member presentation surface.
-
-    Home (#1048) and Project composition (#2556) are presentation surfaces
-    whose routes re-resolve membership, the viewer write line and (for
-    Projects) the canonical scope themselves. The app-level workspaces.write
-    gate would refuse sessions that can already compose these surfaces and
-    would let an app-level permission override the member boundary the
-    services enforce, so both are carved out here — Attention dismiss (#1049)
-    for the same posture. Personal Eisenhower preference resets (DELETE on
-    ``/home/priorities/override`` and ``/home/priorities/snooze``) share the
-    exact same per-member authority as creating those preferences (#2807).
-    """
-    if len(parts) < 5 or parts[1] != "v1" or parts[2] != "workspaces":
-        return False
-    if method == "DELETE":
-        return (
-            len(parts) == 7
-            and parts[4] == "home"
-            and parts[5] == "priorities"
-            and parts[6] in {"override", "snooze"}
-        )
-    if method not in {"PUT", "POST"}:
-        return False
-    return parts[4] == "home" or (
-        len(parts) >= 7 and parts[4] == "projects" and parts[6] == "composition"
-    )
-
-
-def _interaction_remind_carveout(method: str, parts: list[str]) -> bool:
-    """Whether this POST targets the idempotent interaction-reminder door.
-
-    The route re-checks Workspace membership and Project `hitl.inspect`
-    authority and re-reads canonical pending state before writing evidence, so
-    the app-level workspaces.write gate would refuse sessions the interaction
-    contract already authorizes — the same posture as Attention dismiss. No
-    other interactions route is carved out: settlement/reassign/cancel stay
-    on their canonical doors.
-    """
-    return (
-        method == "POST"
-        and len(parts) >= 8
-        and parts[1] == "v1"
-        and parts[2] == "workspaces"
-        and parts[4] == "interactions"
-        and parts[7] == "remind"
-    )
-
-
-def _attention_dismiss_carveout(method: str, parts: list[str]) -> bool:
-    """Whether this POST/DELETE targets Attention's defer/dismiss preference."""
-    return (
-        method in {"POST", "DELETE"}
-        and len(parts) >= 6
-        and parts[1] == "v1"
-        and parts[2] == "workspaces"
-        and parts[4] == "attention"
-        and parts[5] == "dismiss"
-    )
-
-
-def _in_route_member_carveout(method: str, parts: list[str]) -> bool:
-    """POST carve-outs whose route re-checks membership/authority itself.
-
-    Attention dismiss (#1049) is preference evidence gated by live membership;
-    interaction reminders (#2722 A9) re-check Workspace membership and Project
-    `hitl.inspect` authority and re-read canonical pending state before writing
-    evidence. The app-level workspaces.write gate would refuse sessions those
-    in-route gates already authorize, so both ride this carve-out — and no
-    other interactions route does: settlement/reassign/cancel stay on their
-    canonical doors.
-    """
-    return _attention_dismiss_carveout(method, parts) or _interaction_remind_carveout(method, parts)
-
-
 def required_permission(method: str, path: str) -> str | None:
     """Return the permission enforced for an HTTP method/path pair."""
     method = method.upper()
@@ -207,13 +124,30 @@ def required_permission(method: str, path: str) -> str | None:
     # exceptions below; a path's spelling grants no authority.
     if path.endswith("/feedback"):
         return None
-    # Per-member presentation surfaces: Home (#1048), Project composition
-    # (#2556), and Attention dismiss (#1049) — see the helper. Attention
-    # dismiss additionally covers POST/DELETE on its dismiss suffix.
+    # Workspace Home (#1048): per-member presentation surface carve-out.
     _parts = path.split("/")
-    if _per_member_presentation_carveout(method, _parts):
+    if (
+        method in {"PUT", "POST"}
+        and len(_parts) >= 5
+        and _parts[1] == "v1"
+        and _parts[2] == "workspaces"
+        and _parts[4] == "home"
+    ):
         return None
-    if _in_route_member_carveout(method, _parts):
+    # Workspace Attention (#1049): defer/dismiss is preference evidence on
+    # the read projection — same posture as Home adaptive dismiss. Routes
+    # require dags.write (matching GET /attention and /v1/hitl) and
+    # membership themselves; a workspaces.write gate here would refuse
+    # sessions that can already read Attention and answer HITL, and would
+    # leave the route-level scope check unreachable.
+    if (
+        method in {"POST", "DELETE"}
+        and len(_parts) >= 6
+        and _parts[1] == "v1"
+        and _parts[2] == "workspaces"
+        and _parts[4] == "attention"
+        and _parts[5] == "dismiss"
+    ):
         return None
     if method == "GET" and (path == "/v1/dag-runs" or path.startswith("/v1/dag-runs/")):
         return None
@@ -229,28 +163,15 @@ def required_permission(method: str, path: str) -> str | None:
     return None
 
 
-def principal_has_permission(
-    user: Principal | Mapping[str, Any],
-    permission: str,
-    *,
-    task_id: str | None = None,
-) -> bool:
+def principal_has_permission(user: Principal | Mapping[str, Any], permission: str) -> bool:
     """Mirror the middleware's effective grant check for contract responses."""
     if isinstance(user, Principal):
-        return user.has_permission(permission, task_id=task_id)
+        return user.has_permission(permission)
     if user.get("role") == "admin":
         return True
     assigned = user.get("permissions", [])
-    if permission not in assigned:
-        return False
-    if task_id is not None:
-        normalized = task_id.strip()
-        if not normalized:
-            return False
-        task_grants = user.get("elevated_task_grants", {})
-        return isinstance(task_grants, Mapping) and permission in task_grants.get(normalized, ())
     elevated = user.get("elevated_permissions", [])
-    return permission in elevated
+    return permission in assigned and permission in elevated
 
 
 def capability_snapshot(user: dict[str, Any]) -> dict[str, Any]:
@@ -307,11 +228,6 @@ def capability_snapshot(user: dict[str, Any]) -> dict[str, Any]:
         "elevated_permissions": elevated,
         "effective_permissions": known if is_admin else sorted(set(assigned) & set(elevated)),
         "elevated_tasks": list(user.get("elevated_tasks", [])),
-        "elevated_task_grants": {
-            str(task_id): list(perms)
-            for task_id, perms in user.get("elevated_task_grants", {}).items()
-            if isinstance(perms, list)
-        },
         "elevated_task_expiries": dict(user.get("elevated_task_expiries", {})),
         "capabilities": capabilities,
         "surfaces": surfaces,

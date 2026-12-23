@@ -11,7 +11,6 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-from services.permission_policy import DAILY_USER_PERMISSIONS
 
 from maistro.config.first_run import (  # pyright: ignore[reportMissingImports]
     DEFAULT_ADMIN_USERNAME,
@@ -44,6 +43,21 @@ _SEED_VAULT_KEY = "CONDUCTOR_SEED_MNEMONIC"
 # assignment only makes that elevation possible. The shared policy inventory
 # owns this list so setup cannot silently strand an advertised UI mutation.
 _DEFAULT_DAILY_USER_PERMISSIONS = list(DAILY_USER_PERMISSIONS)
+
+
+class SetupRollbackError(RuntimeError):
+    """Setup could not safely release accounts after a later failure."""
+
+
+def _rollback_setup_accounts(accounts: list[Any]) -> None:
+    """Release setup accounts only through the canonical claim transaction."""
+    from services import username_registry
+
+    try:
+        username_registry.rollback_users(accounts)
+    except Exception as exc:
+        logger.error("setup account rollback failed; preserving the setup claim: %s", exc)
+        raise SetupRollbackError("setup accounts require operator reconciliation") from exc
 
 
 class SetupRollbackError(RuntimeError):

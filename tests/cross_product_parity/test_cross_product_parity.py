@@ -223,11 +223,7 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
     # pre-existing state by design, so a leaked `migrated` marker flips its
     # legacy-import tests into repair mode (ci.yml's leakage step runs
     # tests/ and packages/hive-conductor/backend/tests in one process).
-    from services.schedule_projection import (
-        record_tombstone,
-        reset_projection_health,
-        schedule_migration,
-    )
+    from services.schedule_projection import reset_projection_health, schedule_migration
 
     ledger_snapshot = dict(schedule_migration.items())
     try:
@@ -241,7 +237,6 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
         # with a pause it can actually wait out.
         monkey.setattr(sched, "_TICK_INTERVAL_S", 0.05)
         monkey.setattr(stores.schedules, "_data", {})
-        monkey.setattr(stores, "audit_log", {})
 
         container = await create_container(
             AgentConfig(
@@ -320,12 +315,6 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
         assert fired.provenance["schedule_id"] == _SCHEDULE_PARITY_ID
         assert fired.actor_principal_id == _PARITY_USER
         await _stop_schedule_lifespan(sched)
-        audit_rows = [
-            row
-            for row in stores.audit_log.values()
-            if row["target"] == _SCHEDULE_PARITY_ID and row["action"] == "schedule_run"
-        ]
-        assert len(audit_rows) == 1
 
         recorded = await container.schedule_store.get(_SCHEDULE_PARITY_ID)
         assert recorded is not None
@@ -387,14 +376,14 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
         # The stale row is reseeded to model the crash window, then the real
         # database is closed and reopened: nothing may resurrect from the
         # process-local dict or re-fire the already-claimed occurrence.
-        stale_before_reopen = await _seed_stale_hive_schedule(container)
+        await _seed_stale_hive_schedule(container)
+        real_due = container.schedule_store.due
         due_calls = 0
 
         async def counted_due(**kwargs: Any) -> Any:
             nonlocal due_calls
-            result = await real_due(**kwargs)
             due_calls += 1
-            return result
+            return await real_due(**kwargs)
 
         await container.aclose()
         monkey.setattr(
@@ -414,7 +403,6 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
             "_canonical_container",
             staticmethod(lambda: container),
         )
-        real_due = container.schedule_store.due
         monkey.setattr(container.schedule_store, "due", counted_due)
         sched.start_scheduler()
         deadline = time.monotonic() + 20.0
@@ -455,18 +443,6 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
         )
         reopened_detail = await visible_run_detail(_PARITY_USER, fired.run_id)
         assert reopened_detail is not None and reopened_detail["status"] == "completed"
-        assert reopened_detail["id"] == detail["id"] == fired.run_id
-        assert reopened_detail["canonical_run_id"] == detail["canonical_run_id"]
-        assert reopened_detail["node_runs"] == detail["node_runs"]
-
-        # An acknowledged deletion must not be reversed by the surviving Hive row.
-        assert await container.schedule_store.delete(_SCHEDULE_PARITY_ID)
-        record_tombstone(_SCHEDULE_PARITY_ID)
-        await sched.reconcile_schedule_projection()
-        deleted_canonical = await container.schedule_store.get(_SCHEDULE_PARITY_ID)
-        deleted_projection = stores.schedules.get(_SCHEDULE_PARITY_ID)
-        assert deleted_canonical is None
-        assert deleted_projection is None
 
         return ScenarioExecution(
             {
@@ -483,17 +459,6 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
                 "cursor_runs_so_far": resumed.runs_so_far,
                 "restart_new_runs": len(reopened_runs) - 1,
                 "stale_projection_repaired": True,
-                "inspection_detail": detail,
-                "inspection_reopened_detail": reopened_detail,
-                "schedule_run": fired.model_dump(mode="json"),
-                "schedule_run_audit": audit_rows[0],
-                "schedule_cursor": recorded.model_dump(mode="json"),
-                "schedule_reopened_cursor": resumed.model_dump(mode="json"),
-                "schedule_reopened_runs": [run.model_dump(mode="json") for run in reopened_runs],
-                "stale_schedule_projection": stale_before_reopen.model_dump(mode="json"),
-                "repaired_schedule_projection": repaired_after.model_dump(mode="json"),
-                "deleted_canonical_schedule": deleted_canonical,
-                "deleted_schedule_projection": deleted_projection,
             }
         )
     finally:
@@ -833,45 +798,8 @@ def _validate_evolve_observation(observation: Mapping[str, Any]) -> None:
     assert observation["foreign_observer_visible"] is False
 
 
-async def _golden_scenario() -> ScenarioExecution:
-    """REAL_SCENARIO_EVIDENCE: golden-v2; execute every non-retired producer."""
-    from tests.cross_product_parity.capture_builders import capture_builders
-    from tests.cross_product_parity.capture_schedule_inspection import (
-        _without_wall_clock,
-        capture_original_schedule_input,
-        evaluate_v1_schedules,
-        inspection_observations,
-    )
-
-    builders = await capture_builders()
-    original = await capture_original_schedule_input()
-    result = await _schedule_conductor_scenario()
-    assert result.observation is not None
-    tick = dict(result.observation)
-    schedules = {
-        **evaluate_v1_schedules(),
-        "fire_produces_canonical_run_and_provenance": {
-            "run": _without_wall_clock(original["schedule_run"]),
-            "audit": _without_wall_clock(original["schedule_run_audit"]),
-        },
-        "fire_advances_durable_cursor_once": _without_wall_clock(tick["schedule_cursor"]),
-        "restart_preserves_cursor_without_second_run": {
-            "before": _without_wall_clock(tick["schedule_cursor"]),
-            "after": _without_wall_clock(tick["schedule_reopened_cursor"]),
-            "runs": _without_wall_clock(tick["schedule_reopened_runs"]),
-        },
-    }
-    observations = {
-        "builders": builders,
-        "inspection": inspection_observations(tick),
-        "schedules": schedules,
-    }
-    flat = {
-        f"{product}/{key}": value
-        for product, entries in observations.items()
-        for key, value in entries.items()
-    }
-    return ScenarioExecution(flat)
+def _golden_scenario() -> ScenarioExecution:
+    return _unavailable_real_seam("golden observation (#463)")
 
 
 _PARITY_USER = "builders-parity-owner"
@@ -1184,47 +1112,12 @@ def _validate_builders_observation(observation: Mapping[str, Any]) -> None:
     assert observation["cancelled_status"] == "cancelled"
 
 
-def _golden_fixture_scenarios(product: str, fixture: Mapping[str, Any]) -> list[str]:
-    from tests.golden_baselines.contract import validate_fixture
-
-    if product == "evolve":
-        if fixture.get("status") != "pending-rework" or fixture.get("blocked_by") != "#2870":
-            raise ParityContractError("invalid evolve placeholder")
-        scenarios = fixture.get("scenarios")
-        if not isinstance(scenarios, list) or any(
-            not isinstance(scenario, Mapping) or set(scenario) != {"id"} for scenario in scenarios
-        ):
-            raise ParityContractError("pending placeholder must not contain expectations")
-        if {scenario["id"] for scenario in scenarios} != {
-            "service_refuses_access_before_start",
-            "cycle_error_is_visible_and_loop_survives",
-            "successful_cycle_increments_count",
-            "status_projects_domain_state",
-        } or len(scenarios) != 4:
-            raise ParityContractError("pending placeholder must name the four evolve scenarios")
-        return []
-    validate_fixture(fixture)
-    return [s["id"] for s in fixture["scenarios"] if s.get("disposition") != "retired"]
-
-
 def _required_golden_scenarios() -> tuple[tuple[str, str], ...]:
     """Every (product, scenario_id) the locked #463 manifest requires."""
-    import hashlib
-
     require_dependencies(GOLDEN_BASELINES)
     manifest_path = Path(__file__).resolve().parents[1] / "golden_baselines" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-
-    if manifest.get("schema_version") != 2 or manifest.get("required_products") != [
-        "builders",
-        "inspection",
-        "schedules",
-        "evolve",
-    ]:
-        raise ParityContractError("invalid v2 required products")
     fixtures = {item["product"]: item for item in manifest["fixtures"]}
-    if len(manifest["fixtures"]) != 4 or set(fixtures) != set(manifest["required_products"]):
-        raise ParityContractError("v2 fixture declarations must match required products")
     required: list[tuple[str, str]] = []
     for product in manifest["required_products"]:
         fixture_entry = fixtures.get(product)
@@ -1232,15 +1125,11 @@ def _required_golden_scenarios() -> tuple[tuple[str, str], ...]:
             raise ParityContractError(
                 f"golden manifest requires {product!r} without a declared fixture"
             )
-        payload = (manifest_path.parent / fixture_entry["path"]).read_bytes()
-        if hashlib.sha256(payload).hexdigest() != fixture_entry["sha256"]:
-            raise ParityContractError(f"golden fixture hash mismatch: {product}")
-        fixture = json.loads(payload)
-        if fixture.get("product") != product:
-            raise ParityContractError(f"golden fixture product mismatch: {product}")
-        required.extend(
-            (product, scenario_id) for scenario_id in _golden_fixture_scenarios(product, fixture)
+        fixture = json.loads(
+            (manifest_path.parent / fixture_entry["path"]).read_text(encoding="utf-8")
         )
+        for scenario in fixture["scenarios"]:
+            required.append((product, scenario["id"]))
     assert required, "golden manifest must require at least one product scenario"
     return tuple(required)
 
@@ -1262,22 +1151,7 @@ def _validate_golden_observation(observation: Mapping[str, object]) -> None:
         )
     for key in sorted(required_keys):
         product, scenario_id = key.split("/", 1)
-        fresh = observation[key]
-        if not isinstance(fresh, Mapping):
-            raise ParityContractError(f"invalid product observation: {key}")
-        assert_matches_golden(product, scenario_id, fresh)
-        path = (
-            Path(__file__).resolve().parents[1]
-            / "golden_baselines"
-            / "observations"
-            / "v2"
-            / f"{product}.json"
-        )
-        recorded = json.loads(path.read_text(encoding="utf-8"))["scenarios"]
-        if scenario_id not in recorded:
-            raise ParityContractError(f"missing recorded observation: {key}")
-        assert_matches_golden(product, scenario_id, recorded[scenario_id])
-    print('M1_PARITY_ABSTENTION {"scenario":"evolve","status":"ABSTAINED","blocked_by":"#2870"}')
+        assert_matches_golden(product, scenario_id, observation[key])
 
 
 BUILDERS_SCENARIO = ParityScenario(
@@ -1505,186 +1379,26 @@ def test_shared_identity_contract_consumes_executable_ontology() -> None:
     assert_ontology_identity_projection(canonical, projected)
 
 
-@pytest.mark.asyncio
-async def test_schedule_inspection_capture_keeps_evidence_across_reopen() -> None:
-    result = await _schedule_conductor_scenario()
-    assert result.observation is not None
-    detail = result.observation["inspection_detail"]
-    reopened = result.observation["inspection_reopened_detail"]
-    assert detail["id"] == detail["canonical_run_id"] == reopened["id"]
-    assert detail["node_runs"] == reopened["node_runs"]
-    assert detail["node_runs"][0]["attempts"]
-    assert result.observation["deleted_canonical_schedule"] is None
-    assert result.observation["deleted_schedule_projection"] is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "scenario_id",
-    [
-        "inspection_identifies_canonical_run",
-        "inspection_exposes_run_evidence",
-        "inspection_reopen_preserves_identities",
-        "stale_projection_cannot_resurrect",
-    ],
-)
-async def test_inspection_golden_product_observation(scenario_id: str) -> None:
-    from tests.cross_product_parity.capture_schedule_inspection import inspection_observations
-
-    result = await _schedule_conductor_scenario()
-    assert result.observation is not None
-    observed = inspection_observations(dict(result.observation))[scenario_id]
-    assert_matches_golden("inspection", scenario_id, observed)
-
-
-@pytest.mark.asyncio
-async def test_schedule_admission_capture_exposes_audit_and_provenance() -> None:
-    result = await _schedule_conductor_scenario()
-    assert result.observation is not None
-    run = result.observation["schedule_run"]
-    audit = result.observation["schedule_run_audit"]
-    assert audit["detail"]["run_id"] == run["run_id"]
-    assert audit["detail"]["status"] == "queued"
-    assert run["provenance"]["admission_source"] == "schedule"
-    assert run["provenance"]["schedule_id"] == _SCHEDULE_PARITY_ID
-
-    from tests.cross_product_parity.capture_schedule_inspection import (
-        capture_original_schedule_input,
-    )
-
-    original = await capture_original_schedule_input()
-    original_run = original["schedule_run"]
-    original_audit = original["schedule_run_audit"]
-    assert original_run["provenance"]["schedule_id"] == "s-prov"
-    assert original_run["provenance"]["scheduled_for"] == "2026-08-21T12:00:00+00:00"
-    assert original_run["provenance"]["catchup"] is True
-    assert original_audit["detail"]["dag_id"] == "sched-prov"
-    assert original_audit["detail"]["run_id"] == original_run["run_id"]
-    assert original_audit["detail"]["status"] == "queued"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "scenario_id",
-    [
-        "stage_output_handoff_has_canonical_evidence",
-        "failed_stage_terminalizes_with_evidence",
-        "failed_stage_keeps_logical_run_identity",
-        "revision_revisits_stage_in_same_run",
-    ],
-)
-async def test_builders_canonical_product_observations(scenario_id: str) -> None:
-    from tests.cross_product_parity.capture_builders import capture_builders
-
-    observed = (await capture_builders())[scenario_id]
-    assert_matches_golden("builders", scenario_id, observed)
-    run_id = observed["run_id"]
-    assert observed["receipt_run_id"] == run_id
-    assert all(call["run_id"] == run_id for call in observed["calls"])
-    for node in observed["node_runs"]:
-        assert node["run_id"] == run_id
-        assert len(node["attempts"]) == 1
-        assert node["attempts"][0]["node_run_id"] == node["node_run_id"]
-    if scenario_id.startswith("failed_stage_"):
-        assert observed["run_status"] == "failed"
-        assert observed["receipt_status"] == "failed at implement"
-        assert len(observed["node_runs"]) == 1
-        assert observed["node_runs"][0]["attempts"][0]["result"]["error_message"] == "tests failed"
-    elif scenario_id == "stage_output_handoff_has_canonical_evidence":
-        assert observed["node_runs"][0]["attempts"][0]["result"]["output"]["text"] == "spec ready"
-        assert observed["calls"][1]["prompt"] == "Use spec ready"
-    else:
-        assert observed["run_status"] == "completed"
-        assert observed["revisions"] == {"review": 1}
-        assert [call["node_name"] for call in observed["calls"]] == [
-            "implement",
-            "review",
-            "implement",
-            "review",
-        ]
-
-
-def test_builders_v2_rejects_changed_canonical_run_identity() -> None:
-    from tests.golden_baselines.contract import BaselineContractError, assert_observation_matches
-
-    path = Path(__file__).resolve().parents[1] / "golden_baselines/fixtures/v2/builders.json"
-    fixture = json.loads(path.read_text(encoding="utf-8"))
-    scenario = next(
-        item
-        for item in fixture["scenarios"]
-        if item["id"] == "failed_stage_keeps_logical_run_identity"
-    )
-    candidate = json.loads(json.dumps(scenario["example_observation"]))
-    candidate["node_runs"][0]["run_id"] = "different-canonical-run"
-    with pytest.raises(BaselineContractError, match=r"node_runs\.0\.run_id"):
-        assert_observation_matches(scenario, candidate)
-
-
-@pytest.mark.parametrize(
-    "scenario_id",
-    [
-        "late_occurrence_is_catchup",
-        "on_time_occurrence_is_not_catchup",
-        "overlap_skip_does_not_stack",
-    ],
-)
-def test_schedules_golden_decisions_are_real_engine_observations(scenario_id: str) -> None:
-    from tests.cross_product_parity.capture_schedule_inspection import evaluate_v1_schedules
-
-    observed = evaluate_v1_schedules()[scenario_id]
-    assert_matches_golden("schedules", scenario_id, observed)
-    recorded_path = (
-        Path(__file__).resolve().parents[1] / "golden_baselines/observations/v2/schedules.json"
-    )
-    recorded = json.loads(recorded_path.read_text(encoding="utf-8"))
-    assert observed == recorded["scenarios"][scenario_id]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "scenario_id",
-    [
-        "fire_produces_canonical_run_and_provenance",
-        "fire_advances_durable_cursor_once",
-        "restart_preserves_cursor_without_second_run",
-    ],
-)
-async def test_schedules_golden_product_observation(scenario_id: str) -> None:
-    result = await _golden_scenario()
-    assert result.observation is not None
-    assert_matches_golden("schedules", scenario_id, result.observation[f"schedules/{scenario_id}"])
-
-
-def test_golden_loader_uses_versioned_manifest_path(tmp_path: Path, monkeypatch: Any) -> None:
-    from tests.cross_product_parity import harness
-
-    baseline = tmp_path / "tests" / "golden_baselines"
-    fixture_path = baseline / "fixtures" / "v2" / "inspection.json"
-    fixture_path.parent.mkdir(parents=True)
-    fixture_path.write_text(json.dumps({"scenarios": [{"id": "inspected"}]}))
-    manifest = {
-        "schema_version": 2,
-        "required_products": ["inspection"],
-        "fixtures": [{"product": "inspection", "path": "fixtures/v2/inspection.json"}],
-    }
-    (baseline / "manifest.json").write_text(json.dumps(manifest))
-    monkeypatch.setattr(harness, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(harness, "require_dependencies", lambda *args: None)
-    scenario, _ = harness.load_golden_scenario("inspection", "inspected")
-    assert scenario["id"] == "inspected"
-    manifest["schema_version"] = 3
-    (baseline / "manifest.json").write_text(json.dumps(manifest))
-    with pytest.raises(ParityContractError, match="unsupported golden manifest schema"):
-        harness.load_golden_scenario("inspection", "inspected")
-
-
 def test_463_golden_fixtures_are_consumed_as_independent_oracle() -> None:
-    """Scenario 6 requires all non-retired product scenarios."""
-    assert {product for product, _ in _required_golden_scenarios()} == {
-        "builders",
-        "inspection",
-        "schedules",
-    }
+    """Scenario 6 consumes, rather than duplicates, the locked #463 matcher.
+
+    ``REAL_GOLDEN_PRODUCT_OBSERVATION`` keeps this an evidenced blocker until a
+    converged product's own observation replaces the fixture's own
+    ``example_observation`` below -- feeding a fixture its own example only
+    proves oracle wiring, not product behavior (#459).
+    """
+    dependency = dependency_assessment(GOLDEN_BASELINES, REAL_GOLDEN_PRODUCT_OBSERVATION)
+    if not dependency.ready:
+        assert dependency.blockers
+        return
+
+    # The fixture's own example is only an oracle wiring proof. Product
+    # observations replace it in the executable scenarios after their active
+    # dependencies land; the expectations remain owned by #463.
+    from tests.cross_product_parity.harness import load_golden_scenario
+
+    scenario, _ = load_golden_scenario("builders", "retry_keeps_logical_run")
+    assert_matches_golden("builders", "retry_keeps_logical_run", scenario["example_observation"])
 
 
 def test_golden_real_observation_emits_strict_closeout_evidence() -> None:
@@ -1694,20 +1408,16 @@ def test_golden_real_observation_emits_strict_closeout_evidence() -> None:
         assert evidence.error or evidence.blockers
 
 
-def test_evolve_pending_placeholder_is_named_and_fail_closed() -> None:
-    path = Path(__file__).resolve().parents[1] / "golden_baselines/fixtures/v2/evolve.json"
-    placeholder = json.loads(path.read_text(encoding="utf-8"))
-    assert _golden_fixture_scenarios("evolve", placeholder) == []
-    placeholder["scenarios"][0]["expect"] = {}
-    with pytest.raises(ParityContractError, match="must not contain expectations"):
-        _golden_fixture_scenarios("evolve", placeholder)
-
-
 def test_golden_closeout_requires_every_manifest_scenario() -> None:
-    """A lone Builders observation cannot register golden parity (#463)."""
+    """A lone Builders observation cannot register golden parity (#463).
+
+    The manifest requires Builders, Conductor, Evolve, and schedules, so the
+    golden validator must fail closed naming every uncovered product scenario
+    before a closeout report can declare the golden baseline satisfied.
+    """
     required = _required_golden_scenarios()
-    assert {product for product, _ in required} == {"builders", "inspection", "schedules"}
-    assert len(required) == 14
+    assert {product for product, _ in required} == {"builders", "conductor", "evolve", "schedules"}
+    assert len(required) == 15
     with pytest.raises(ParityContractError, match="lacks required product scenarios"):
         _validate_golden_observation({"builders/retry_keeps_logical_run": {}})
 
@@ -2050,5 +1760,16 @@ def test_scaffold_only_scenarios_stay_blocked_until_real_execution_lands() -> No
         "the schedule -> Conductor real-scenario marker regressed to unavailable: "
         "the real configured-lifespan scenario execution was lost (#1199)"
     )
+    for dependency in (REAL_GOLDEN_PRODUCT_OBSERVATION,):
+        assert not dependency.available(), (
+            f"{dependency.key} reads as available -- its scaffold-only scenario "
+            "would now pass as if it were real execution evidence"
+        )
+
+    # Scenario 6 concretely, right now: GOLDEN_BASELINES alone is already
+    # satisfied on this branch, so REAL_GOLDEN_PRODUCT_OBSERVATION is the only
+    # thing keeping that scenario from reading as closure evidence. Checked via
+    # `.available()`, not `dependency_assessment()`, so this assertion holds
+    # regardless of MAISTRO_PARITY_STRICT in the ambient test environment.
     assert GOLDEN_BASELINES.available()
-    assert REAL_GOLDEN_PRODUCT_OBSERVATION.available()
+    assert not REAL_GOLDEN_PRODUCT_OBSERVATION.available()

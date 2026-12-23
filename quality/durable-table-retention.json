@@ -367,32 +367,6 @@
       "notes": "Removed with its Workspace (purge_workspace_in in the Workspace delete transaction)."
     },
     {
-      "table": "canonical_event_projection_streams",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/events/processing.py",
-      "data_class": "runtime_state",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#325",
-      "notes": "One row per canonical Event stream (#2506); bounded by the stream count, not by time. Same shape as consumer_cursors: a replay-cursor resume point, never an occurrence record."
-    },
-    {
-      "table": "canonical_projection_failures",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/events/processing.py",
-      "data_class": "runtime_state",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#325",
-      "notes": "One row per canonical Event whose durable-log append failed (#2506); rows are deleted on success (forget) and bounded by the poison-event count. Dead-lettered rows carry the terminal disposition's failure evidence."
-    },
-    {
       "table": "canonical_projects",
       "backends": [
         "postgres",
@@ -611,30 +585,6 @@
       "deletion_path": null,
       "issue": "#325",
       "notes": "Book-maker POC schema. No DELETE anywhere in the tree; rows accumulate for the life of the deployment."
-    },
-    {
-      "table": "decision_stream_audit",
-      "backends": [
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/fleet_comms/decision_store.py",
-      "data_class": "audit",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#325",
-      "notes": "Append-only audit trail of the durable decision stream (#2828): one row per DECISION_RECORDED / APPROVAL_INVALIDATED event, written inside the same BEGIN IMMEDIATE transaction as the decision it describes. Created by SqliteDecisionStreamStore's guarded runtime DDL; no alembic revision creates it yet, so it is SQLite-only. INSERT is the only write -- nothing in the tree UPDATEs or DELETEs a row, and pruning one would break the restart replay the store exists to provide. Bounded by the decisions a deployment actually records; the retention horizon is the same open owner decision as decision_stream_records on #325."
-    },
-    {
-      "table": "decision_stream_records",
-      "backends": [
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/fleet_comms/decision_store.py",
-      "data_class": "audit",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#325",
-      "notes": "The durable decision stream itself (#2828): one row per (kind, subject, revision) ask, UNIQUE so the database -- not one process's dictionary -- decides which surface's decision wins. Created by SqliteDecisionStreamStore's guarded runtime DDL; no alembic revision creates it yet, so it is SQLite-only. Superseded approvals are stamped with invalidated_by_revision, never rewritten or deleted (history kept), so there is no DELETE anywhere in the tree and rows accumulate for the life of the deployment, bounded by the asks surfaces actually decide. A purge or PostgreSQL twin is the open owner decision on #325."
     },
     {
       "table": "design_artifact_locks",
@@ -1376,18 +1326,6 @@
       "notes": "Both backends purge rows past the store TTL inline on every append_messages that writes (a duplicate-turn retry returns before the purge): PgSessionStore (the store the PostgreSQL container wires) inside the append transaction via _purge_through, SqliteSessionStore.append_messages right after commit via purge_expired. Messages and turn markers are always deleted together. The purge is driven by chat traffic, not a timer: expired rows persist until the next append on any session. Test: packages/maistro-core/tests/persistence/test_session_ttl_purge.py."
     },
     {
-      "table": "shadow_samples",
-      "backends": [
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/governance/shadow.py",
-      "data_class": "event_history",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#325",
-      "notes": "Optional SQLite shadow-evaluation sample log for ShadowRecorder (SPEC-121626-52fd); stores hashed inputs, live/candidate JSON outputs, and agreement counts for offline cutover inspection. No automated retention sweep yet; tracked under #325."
-    },
-    {
       "table": "story_templates",
       "backends": [
         "postgres"
@@ -1490,7 +1428,6 @@
     {
       "table": "workspace_working_log",
       "backends": [
-        "postgres",
         "sqlite"
       ],
       "owner_module": "packages/maistro-core/src/maistro/memory/working/sqlite_store.py",
@@ -1498,12 +1435,11 @@
       "retention": "undecided",
       "deletion_path": "maistro.memory.working.sqlite_store:SqliteWorkspaceLogStore.purge_workspace",
       "issue": "#325",
-      "notes": "The lossless per-Workspace observation log (#301, M4-H). Simplification and hard resets APPEND SUMMARY/RESET markers rather than updating or deleting rows, so nothing in production edits an entry; the one driven deletion is purge_workspace when the Workspace itself is deleted -- the same explicit-delete-without-sweep shape as canonical_workspaces. SQLite bootstraps the table; Alembic 072 creates the PostgreSQL twin (PgWorkspaceLogStore, whose purge_workspace deletes the same rows on that backend). Losslessness is the feature, so the open decision is indefinite_by_decision versus a retention horizon for abandoned Workspaces."
+      "notes": "The lossless per-Workspace observation log (#301, M4-H). Simplification and hard resets APPEND SUMMARY/RESET markers rather than updating or deleting rows, so nothing in production edits an entry; the one driven deletion is purge_workspace when the Workspace itself is deleted -- the same explicit-delete-without-sweep shape as canonical_workspaces. Losslessness is the feature, so the open decision is indefinite_by_decision versus a retention horizon for abandoned Workspaces."
     },
     {
       "table": "workspace_working_results",
       "backends": [
-        "postgres",
         "sqlite"
       ],
       "owner_module": "packages/maistro-core/src/maistro/memory/working/sqlite_store.py",
@@ -1511,7 +1447,7 @@
       "retention": "undecided",
       "deletion_path": "maistro.memory.working.sqlite_store:SqliteWorkspaceLogStore.purge_workspace",
       "issue": "#325",
-      "notes": "Full payloads behind the log's result references (#301), content-addressed per Workspace and idempotently stored (SQLite: INSERT OR IGNORE on the content address; PostgreSQL: ON CONFLICT DO NOTHING). Deleted by the same purge_workspace that removes the log entries referencing them -- the PostgreSQL twin runs its two deletions in one transaction; the lifetime question is the log's."
+      "notes": "Full payloads behind the log's result references (#301), content-addressed per Workspace and idempotently stored (put_result is INSERT OR IGNORE on the content address). Deleted by the same purge_workspace that removes the log entries referencing them; the lifetime question is the log's."
     },
     {
       "table": "canonical_goals",
@@ -1683,147 +1619,6 @@
       "deletion_path": null,
       "issue": "#98",
       "notes": "One row per Workspace BacklogItem. No delete path yet, and Workspace deletion does not purge them; the PostgreSQL slice of #98 decides retention (likely bounded_by_parent on canonical_workspaces)."
-    },
-    {
-      "table": "canonical_workspace_deletions",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/workspaces/store.py",
-      "data_class": "audit",
-      "retention": "indefinite_by_decision",
-      "deletion_path": null,
-      "issue": "#37",
-      "notes": "One row per deleted Workspace id \u2014 the tombstone that keeps deletion true after the Workspace row is gone (#37). PgWorkspaceStore.delete writes it in the same transaction that removes the Workspace, and create on either backend refuses a tombstoned id, so a stale Hive mirror, a replayed import journal, or leftover configuration cannot resurrect deleted authority. Deleting a tombstone would be resurrecting the Workspace, so no purge path exists by design; the table grows by one row per Workspace deletion, which is bounded by the number of Workspaces ever deleted. Alembic 072 creates it on PostgreSQL; SqliteWorkspaceStore.ensure_schema creates the same definition on SQLite (guarded DDL)."
-    },
-    {
-      "table": "canonical_orphan_project_quarantine",
-      "backends": [
-        "postgres"
-      ],
-      "owner_module": "alembic/versions/073_workspace_tombstones_and_project_fk.py",
-      "data_class": "audit",
-      "retention": "indefinite_by_decision",
-      "deletion_path": null,
-      "issue": "#37",
-      "notes": "One row per historical Project whose Workspace id nothing canonical owned, copied here with its full payload and the reason it was held out before removal from the live tree (alembic 072, the approved non-destructive orphan disposition of #37). This is provenance evidence, not live scope: nothing references a quarantined Workspace id again, and create_root refuses the id via the tombstone. Rows are never auto-deleted \u2014 an operator may quarantine further leftover rows by hand and VALIDATE CONSTRAINT per the migration's runbook; a bounded purge decision has no owner today. SQLite carries no legacy orphan population (its schema is store-created), so the table is PostgreSQL-only."
-    },
-    {
-      "table": "entitlement_policies",
-      "backends": [
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/quota/sqlite_entitlements.py",
-      "data_class": "configuration",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#2715",
-      "notes": "Registered ratified trial/promotional policy parameterizations (#2715); identity is immutable, so rows are never rewritten. No DELETE path yet."
-    },
-    {
-      "table": "entitlement_grants",
-      "backends": [
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/quota/sqlite_entitlements.py",
-      "data_class": "accounting",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#2715",
-      "notes": "One allocation receipt per trial subject / promotional key; terminal states (expired/superseded/cancelled) are the audit record of who ended the entitlement. No DELETE path yet."
-    },
-    {
-      "table": "referral_attribution",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/workspaces/referral_attribution/sqlite_store.py",
-      "data_class": "audit",
-      "retention": "indefinite_by_decision",
-      "deletion_path": null,
-      "issue": "#2717",
-      "notes": "One row per customer with referral provenance; the unique index on (tenant_id, customer_id) enforces exactly one eligible attribution. Created by alembic 076 on PostgreSQL and by SqliteReferralAttributionStore.ensure_schema on SQLite. Stores only opaque identifiers (customer_id, referrer_id, referral_token) and policy metadata; no PII. Kept as durable evidence for downstream settlement (#2723); no purge path exists today."
-    },
-    {
-      "table": "workshop_widget_registrations",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
-      "data_class": "runtime_state",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#2861",
-      "notes": "One row per (widget_id, host) the host's registry governs, contributed by mounted package manifests. Rows are re-derived from manifests at mount time; no production-driven deletion path yet - the retirement seam follows the shell/host split (#2862)."
-    },
-    {
-      "table": "workshop_workspace_templates",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
-      "data_class": "user_content",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#2861",
-      "notes": "One row per (template_id, version) of a stored workspace template (a pattern). User-imported data; no production-driven deletion path yet - delete_template exists on the store, host wiring follows the shell split (#2862)."
-    },
-    {
-      "table": "workshop_compositions",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
-      "data_class": "user_content",
-      "retention": "undecided",
-      "deletion_path": null,
-      "issue": "#2861",
-      "notes": "One row per composition scope key (home:{workspace} or project:{workspace}:{project}) - the generalized durable layout boundary. Presentation state over canonical resources; no production-driven deletion path yet (#2862 owns the host wiring)."
-    },
-    {
-      "table": "canonical_workshop_agent_grants",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/sqlite_store.py",
-      "data_class": "security_evidence",
-      "retention": "bounded_by_parent",
-      "deletion_path": "maistro.workspaces.sqlite_store:SqliteWorkspaceStore.delete",
-      "issue": "#2882",
-      "parent": "canonical_workspaces",
-      "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 079 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
-    },
-    {
-      "table": "decision_preference_heads",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/decisions/preference_store.py",
-      "data_class": "memory",
-      "retention": "undecided",
-      "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
-      "issue": "#325",
-      "notes": "Per-user learned routing preference head (ADR-121626-ebe5): one row per user, overwritten in place under an optimistic version check, so it is bounded by the user population rather than by time. Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. Deleted only when the user resets their learned preferences (reset_user; PgPreferenceStore.reset_user does the same on the other backend) - an explicit delete, not a retention sweep, so a user who never resets keeps the row for the life of the deployment."
-    },
-    {
-      "table": "decision_feedback_events",
-      "backends": [
-        "postgres",
-        "sqlite"
-      ],
-      "owner_module": "packages/maistro-core/src/maistro/decisions/preference_store.py",
-      "data_class": "event_history",
-      "retention": "undecided",
-      "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
-      "issue": "#325",
-      "notes": "Append-only per-user routing feedback (override, pin, not-this, silent approval) with the propensity and features the preference refit replays (ADR-121626-ebe5). Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. The refit reads only the newest rows per user, but nothing prunes the older ones: the only DELETE is the user's own reset (reset_user on both backends), which removes that user's events with their head. No retention sweep, so rows accumulate until a horizon is decided on #325."
     }
   ]
 }

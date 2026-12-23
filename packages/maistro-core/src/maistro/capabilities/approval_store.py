@@ -17,14 +17,6 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from maistro.capabilities.authority import (
-    ApprovalEvidence,
-    Assurance,
-    approval_signing_secret,
-    assurance_satisfies,
-    parse_assurance,
-    verify_approval_evidence,
-)
 from maistro.capabilities.slots.approval import ApprovalRequest
 from maistro.security.secret_policy import is_secret_key_name
 from maistro.sqlite_schema import serialized_schema_upgrade
@@ -78,26 +70,6 @@ class ApprovalStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
     DENIED = "denied"
-
-
-#: How long a settled human decision may authorize its effect (#2712 AC-1
-#: "freshness"). A durable record by itself is not a safety property: #329 said
-#: so explicitly — without a window, a stale approval survives restarts forever.
-#: An admission may shorten it per verdict, never extend it past this ceiling.
-APPROVAL_DECISION_WINDOW = timedelta(hours=24)
-
-#: The longest window a policy may ask for. A verdict that asks for a year is a
-#: misconfiguration, not a policy, and must not outlive the operator's intent.
-MAX_APPROVAL_DECISION_WINDOW = timedelta(days=7)
-
-
-class ApprovalPolicyViolation(ValueError):
-    """A durable approval cannot carry the authority it is being used for.
-
-    Subclasses ``ValueError`` so every existing caller's refusal handling (the
-    HITL door maps store refusals to a client error) keeps working: a decision
-    that cannot be honored is a bad request, not a new failure class.
-    """
 
 
 #: The correlation fields an approval is looked up by; none may be blank.
@@ -154,8 +126,6 @@ class DurableApproval(BaseModel):
         if not self.request_digest:
             self.request_digest = self._derived_digest()
         self._require_resolution_consistency()
-        self._require_assurance_shape()
-        self._require_revocation_consistency()
         return self
 
     def _require_identity(self) -> None:
@@ -190,34 +160,6 @@ class DurableApproval(BaseModel):
         if not terminal and self.resolved_at is not None:
             raise ValueError("pending approval cannot have resolved_at")
 
-    def _require_assurance_shape(self) -> None:
-        """An assurance claim is either complete and named, or it is refused.
-
-        A floor nobody can rank (``required_assurance="email"``) would be
-        silently unsatisfiable, and a half-recorded claim (a level with no
-        signature, a signature with no level) proves nothing about anyone, so
-        both are rejected at the model boundary rather than decided by whoever
-        reads the row first (#2712 AC-3).
-        """
-
-        if self.required_assurance and parse_assurance(self.required_assurance) is None:
-            raise ValueError("required_assurance must name a known assurance level")
-        if self.assurance and parse_assurance(self.assurance) is None:
-            raise ValueError("assurance must name a known assurance level")
-        claimed = (
-            bool(self.assurance),
-            bool(self.evidence_id.strip()),
-            bool(self.evidence_signature.strip()),
-        )
-        if any(claimed) and not all(claimed):
-            raise ValueError("assurance evidence requires a level, an evidence id and a signature")
-
-    def _require_revocation_consistency(self) -> None:
-        """A withdrawal names who withdrew it; an anonymous one is unfalsifiable."""
-
-        if (self.revoked_at is None) != (not self.revoked_by.strip()):
-            raise ValueError("revocation requires both revoked_at and the revoking principal")
-
     @property
     def effect_identity(self) -> tuple[str, str, str, str]:
         return (
@@ -225,53 +167,6 @@ class DurableApproval(BaseModel):
             self.effect_scope or self.node_run_id,
             self.binding_id,
             self.effect_key,
-        )
-
-    @property
-    def decision_window(self) -> timedelta:
-        """How long a decision recorded on this row stays spendable.
-
-        The admission deadline is a *length*, and settlement re-bases it on the
-        decision (see :func:`_decision_deadline`): a human who answers late must
-        not inherit a clock nobody could meet, and a row that was admitted with no
-        deadline still gets the canonical window instead of an immortal one. A
-        non-positive or absent deadline is preserved as-is, so a zero-length window
-        stays expired rather than silently resetting to the default.
-        """
-
-        if self.expires_at is None:
-            return APPROVAL_DECISION_WINDOW
-        span = _aware(self.expires_at) - _aware(self.created_at)
-        return min(span, MAX_APPROVAL_DECISION_WINDOW)
-
-    @property
-    def decision_window_ends_at(self) -> datetime:
-        """The freshness deadline this record will be honored until.
-
-        Records admitted without an explicit deadline fall back to the canonical
-        window measured from admission, so an approval can never be immortal
-        merely because nothing thought about it (#329's durable-storage warning).
-        """
-
-        if self.expires_at is not None:
-            return _aware(self.expires_at)
-        return _aware(self.created_at) + APPROVAL_DECISION_WINDOW
-
-    def assurance_evidence(self) -> ApprovalEvidence:
-        """The recorded assurance claim, reconstructed for verification.
-
-        The digest and request id come from *this* row, so a claim minted for
-        another payload or another approval does not verify here even if it is
-        otherwise authentic.
-        """
-
-        return ApprovalEvidence(
-            principal=self.actor,
-            assurance=self.assurance,
-            request_id=self.request.request_id,
-            request_digest=self.request_digest,
-            evidence_id=self.evidence_id,
-            signature=self.evidence_signature,
         )
 
 
@@ -301,9 +196,6 @@ class ApprovalStore(Protocol):
         # that made it must not be able to settle one silently. Every caller
         # threads the actor explicitly.
         actor: str,
-        assurance: str = "",
-        evidence_id: str = "",
-        evidence_signature: str = "",
     ) -> DurableApproval: ...
 
     async def revoke(
@@ -625,6 +517,12 @@ def _revocation_update(*, actor: str, now: datetime) -> dict[str, Any]:
     return {"revoked_at": now, "revoked_by": actor}
 
 
+def _require_actor(actor: str) -> None:
+    """Reject decisions that cannot be attributed to a verified principal."""
+    if not isinstance(actor, str) or not actor.strip():
+        raise ValueError("actor must be a non-empty verified principal")
+
+
 class InMemoryApprovalStore:
     def __init__(self) -> None:
         self._items: dict[str, DurableApproval] = {}
@@ -669,9 +567,6 @@ class InMemoryApprovalStore:
         # Required, never defaulted (#329 / ADR-090726-9a4e) — matches the
         # ApprovalStore protocol.
         actor: str,
-        assurance: str = "",
-        evidence_id: str = "",
-        evidence_signature: str = "",
     ) -> DurableApproval:
         _require_actor(actor)
         async with self._lock:
@@ -693,20 +588,6 @@ class InMemoryApprovalStore:
             )
             self._items[request_id] = resolved
             return resolved.model_copy(deep=True)
-
-    async def revoke(self, request_id: str, *, actor: str) -> DurableApproval:
-        _require_actor(actor)
-        async with self._lock:
-            existing = self._items.get(request_id)
-            if existing is None:
-                raise KeyError(f"approval request {request_id!r} does not exist")
-            if existing.revoked_at is not None:
-                return existing.model_copy(deep=True)
-            revoked = existing.model_copy(
-                update=_revocation_update(actor=actor, now=datetime.now(UTC))
-            )
-            self._items[request_id] = revoked
-            return revoked.model_copy(deep=True)
 
 
 class SqliteApprovalStore:
@@ -822,9 +703,6 @@ CREATE TABLE IF NOT EXISTS capability_approvals (
         # Required, never defaulted (#329 / ADR-090726-9a4e) — matches the
         # ApprovalStore protocol.
         actor: str,
-        assurance: str = "",
-        evidence_id: str = "",
-        evidence_signature: str = "",
     ) -> DurableApproval:
         _require_actor(actor)
         async with self._lock:
@@ -1038,6 +916,122 @@ class PgApprovalStore:
                 request_id,
             )
             return revoked
+
+
+def _approval_from_payload(payload: Any) -> DurableApproval:
+    if isinstance(payload, str):
+        return DurableApproval.model_validate_json(payload)
+    return DurableApproval.model_validate(json.loads(json.dumps(payload)))
+
+
+class PgApprovalStore:
+    """PostgreSQL approval persistence with database-enforced effect identity."""
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    async def ensure_schema(self) -> None:
+        from maistro.capabilities.durable_schema import ensure_capability_schema
+
+        await ensure_capability_schema(self._pool)
+
+    async def create(self, approval: DurableApproval) -> DurableApproval:
+        row = await self._pool.fetchrow(
+            """INSERT INTO capability_approvals
+               (request_id, run_id, node_run_id, binding_id, effect_key, effect_scope, payload)
+               VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)
+               ON CONFLICT (run_id, effect_scope, binding_id, effect_key) DO NOTHING
+               RETURNING payload""",
+            approval.request.request_id,
+            approval.run_id,
+            approval.node_run_id,
+            approval.binding_id,
+            approval.effect_key,
+            approval.effect_scope,
+            approval.model_dump_json(),
+        )
+        if row is not None:
+            return approval.model_copy(deep=True)
+        existing = await self.find_effect(
+            run_id=approval.run_id,
+            node_run_id=approval.node_run_id,
+            binding_id=approval.binding_id,
+            effect_key=approval.effect_key,
+            effect_scope=approval.effect_scope or None,
+        )
+        if existing is not None:
+            return existing
+        raise ValueError(f"approval request {approval.request.request_id!r} already exists")
+
+    async def get(self, request_id: str) -> DurableApproval | None:
+        row = await self._pool.fetchrow(
+            "SELECT payload FROM capability_approvals WHERE request_id=$1", request_id
+        )
+        return _approval_from_payload(row["payload"]) if row is not None else None
+
+    async def find_effect(
+        self,
+        *,
+        run_id: str,
+        node_run_id: str,
+        binding_id: str,
+        effect_key: str,
+        effect_scope: str | None = None,
+    ) -> DurableApproval | None:
+        # Same contract as the SQLite store: a scope-less read is the physical
+        # visit; a scoped read is the logical effect identity the #1194 replay
+        # contract admits across NodeRuns.
+        if effect_scope is None:
+            row = await self._pool.fetchrow(
+                """SELECT payload FROM capability_approvals
+                   WHERE run_id=$1 AND node_run_id=$2 AND binding_id=$3 AND effect_key=$4""",
+                run_id,
+                node_run_id,
+                binding_id,
+                effect_key,
+            )
+        else:
+            row = await self._pool.fetchrow(
+                """SELECT payload FROM capability_approvals
+                   WHERE run_id=$1 AND effect_scope=$2 AND binding_id=$3 AND effect_key=$4""",
+                run_id,
+                effect_scope,
+                binding_id,
+                effect_key,
+            )
+        return _approval_from_payload(row["payload"]) if row is not None else None
+
+    async def resolve(
+        self,
+        request_id: str,
+        *,
+        approved: bool,
+        actor: str,
+    ) -> DurableApproval:
+        _require_actor(actor)
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT payload FROM capability_approvals WHERE request_id=$1 FOR UPDATE",
+                request_id,
+            )
+            if row is None:
+                raise KeyError(f"approval request {request_id!r} does not exist")
+            existing = _approval_from_payload(row["payload"])
+            if existing.status is not ApprovalStatus.PENDING:
+                return existing
+            resolved = existing.model_copy(
+                update={
+                    "status": ApprovalStatus.APPROVED if approved else ApprovalStatus.DENIED,
+                    "actor": actor,
+                    "resolved_at": datetime.now(UTC),
+                }
+            )
+            await conn.execute(
+                "UPDATE capability_approvals SET payload=$1::jsonb WHERE request_id=$2",
+                resolved.model_dump_json(),
+                request_id,
+            )
+            return resolved
 
 
 def _approval_from_payload(payload: Any) -> DurableApproval:

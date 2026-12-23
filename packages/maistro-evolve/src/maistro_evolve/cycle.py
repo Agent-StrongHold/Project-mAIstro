@@ -4,7 +4,6 @@ import logging
 import random
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -12,7 +11,6 @@ from pydantic import BaseModel, Field
 from .archive import CandidateArchive, apply_objective
 from .attribution import EvalContext, ProducerKind, ProducerLedger, producer_identity
 from .crossover import crossover_and_mutate
-from .evidence_manifest import build_evidence_manifest, publish_evidence_manifest
 from .fitness import compute_fitness, passes_hard_gate
 from .harness import EvalHarness, evidence_method
 from .hyper_mutator import entry_node, hyper_mutate, slot_lineage
@@ -36,7 +34,7 @@ from .retrodiction import (
     TraceLedger,
 )
 from .tournament import EloTournament
-from .types import EvalResult, FitnessComponents, PipelineGenome
+from .types import FitnessComponents, PipelineGenome
 
 logger = logging.getLogger("maistro_evolve.cycle")
 
@@ -141,12 +139,6 @@ class EvolutionConfig(BaseModel):
     # repeated independent evidence the promotion policy requires.
     reconfirm_per_cycle: int = Field(default=2, ge=0, le=MAX_EVAL_BATCH_SIZE)
 
-    # Where the run publishes its evidence manifest (results + metered
-    # cost/security tax/RHAE + verdict conformance + the ordered public
-    # trace). None ⇒ nothing is published: the manifest is an artifact an
-    # operator asks for, not a side effect every evolution run should have.
-    evidence_dir: str | None = None
-
 
 class FitnessEvidenceDriftError(RuntimeError):
     """A genome's fitness moved although its exact evidence did not (#853).
@@ -215,12 +207,6 @@ class EvolutionCycle:
         self.ledger = ledger or ProducerLedger()
         self._island_pop: IslandPopulation | None = None
         self._cycle_count: int = 0
-        # Monotonic per-evaluation ordinal (#104): one genome can be
-        # evaluated twice within a single cycle (first eval, then #854
-        # reconfirmation), and both runs share the genome id and cycle
-        # count. The published evidence needs its own identity so the
-        # second manifest cannot replace the first sample's.
-        self._evaluation_seq: int = 0
         # Prior-cycle trace evidence for the retrodiction prefilter (M4-A5).
         # The ledger deliberately outlives individual run_cycle() calls — the
         # point is replaying THIS cycle's candidates against traces recorded
@@ -344,7 +330,6 @@ class EvolutionCycle:
                 )
         self._stamp_evidence(genome, cfg)
         genome.updated_at = datetime.now(UTC).isoformat()
-        self._publish_evidence(genome, results, cfg)
         return results
 
     def _decide_batch(

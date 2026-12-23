@@ -41,8 +41,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from services.dag_execution_scope import DagExecutionScope
-from services.optimizer_candidates import snapshot_hash
-from services.safe_projection import public_failure, public_failure_text
 
 logger = logging.getLogger("hive.validation_gate")
 
@@ -203,18 +201,21 @@ async def validate_proposal(
     variant_b = copy.deepcopy(dag_data)
     _apply_mutation_to_dag(variant_b, proposal)
 
-    measured = await score_variant(variant_b, scope=scope)
-    if not measured.available:
-        logger.warning(
-            "validation_variant_unavailable proposal=%s reason=%s",
-            proposal.get("kind"),
-            measured.reason,
-        )
-        return {
-            **proposal,
-            "validated": False,
-            "reason": f"Variant B unmeasured: {measured.reason}",
-        }
+    # Run variant B
+    try:
+        result_b = await execute_dag(variant_b, scope=scope)
+    except Exception as e:
+        logger.warning("validation_run_failed proposal=%s error=%s", proposal.get("kind"), e)
+        return {**proposal, "validated": False, "reason": f"Variant B failed to run: {e}"}
+
+    # Score variant B
+    task = dag_data.get("description", dag_data.get("name", ""))
+    try:
+        score_b = await evaluate_dag_run(result_b, task)
+        total_b = score_b.get("total", 0)
+    except Exception as e:
+        logger.warning("validation_score_failed: %s", e)
+        return {**proposal, "validated": False, "reason": f"Scoring failed: {e}"}
 
     # Strict improvement gate
     total_b = float(measured.score or 0.0)
@@ -293,14 +294,15 @@ async def validate_proposals(
     *,
     scope: DagExecutionScope,
 ) -> list[dict[str, Any]]:
-    """Validate every proposal and return them all, annotated, in order.
-
-    Nothing is dropped (#2501): a proposal that did not improve stays visible
-    with its verdict, so the caller's response, the persisted rows and the
-    audit trail agree. Filtering the list here is what let an already-applied
-    proposal vanish from the response that reported it applied.
-    """
-    return [await validate_proposal(dag_data, p, baseline_score, scope=scope) for p in proposals]
+    """Validate all proposals, return only those that strictly improve."""
+    validated = []
+    for p in proposals:
+        result = await validate_proposal(dag_data, p, baseline_score, scope=scope)
+        if result.get("validated"):
+            validated.append(result)
+        else:
+            logger.info("proposal_rejected kind=%s reason=%s", p.get("kind"), result.get("reason"))
+    return validated
 
 
 # Models to test when hill-climbing
@@ -345,8 +347,16 @@ async def hill_climb_params(
         variant = copy.deepcopy(dag_data)
         for n in variant.get("nodes", []):
             n.setdefault("config", {})[param] = value
-        measured = await score_variant(variant, scope=scope)
-        if not measured.available:
+        try:
+            from services.benchmark_eval import evaluate_dag_run
+            from services.graph_runner import execute_dag
+
+            result = await execute_dag(variant, scope=scope)
+            task = dag_data.get("description", dag_data.get("name", ""))
+            score = await evaluate_dag_run(result, task)
+            total = float(score.get("total", 0))
+            improved = total > baseline_score
+            logger.info("param_test %s=%s: score=%s improved=%s", param, value, total, improved)
             return {
                 "validated": False,
                 "param_tested": f"{param}={value}",

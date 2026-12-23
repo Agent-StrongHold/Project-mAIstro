@@ -189,37 +189,6 @@ async def test_start_with_no_router_key_uses_stub_agent_port(
     assert type(svc._backend).__name__ == "MaistroServerTaskBackend"
 
 
-async def test_start_with_database_and_no_router_key_attempts_embedded_bridge(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    """Homelab compose: DATABASE_URL without MAISTRO_ROUTER_API_KEY still composes
-    the Container so ``goal_reader`` and canonical Workspaces are live."""
-    from adapters.maistro_core import MaistroCoreBridge
-    from config import Settings
-    from services.engine import _EMBEDDED_LOCAL_ROUTER_KEY, EngineService
-
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'hive.db'}")
-    seen: list[str] = []
-
-    async def _record_start(self: MaistroCoreBridge, settings: Any) -> None:
-        seen.append(settings.maistro_router_api_key or "")
-        self._container = SimpleNamespace(goal_reader=object(), capabilities=None)
-
-    monkeypatch.setattr(MaistroCoreBridge, "start", _record_start)
-
-    settings = Settings(
-        maistro_router_api_key="",
-        maistro_base_url="http://localhost:8000",
-        hive_mode="production",
-        hive_default_workspace_id="default",
-    )
-
-    svc = EngineService()
-    await svc.start(settings)
-    assert seen == [_EMBEDDED_LOCAL_ROUTER_KEY]
-    assert type(svc._agent_port).__name__ == "MaistroCoreBridge"
-
-
 async def test_bridge_start_degradation_keeps_evolve_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -286,11 +255,9 @@ async def test_start_in_demo_mode_uses_local_backend(
             *,
             admitter: Any = None,
             idempotency_store: Any = None,
-            acceptance_policy: Any = None,
         ) -> None:
             self.admitter = admitter
             queue_args["idempotency_store"] = idempotency_store
-            queue_args["acceptance_policy"] = acceptance_policy
 
     class _R:
         def __init__(self, q: Any, executor: Any, attempts: Any = None) -> None:
@@ -404,16 +371,9 @@ async def test_demo_mode_task_backend_executes_through_the_governed_egress(
     captured: dict[str, Any] = {}
 
     class _Q:
-        def __init__(
-            self,
-            *,
-            admitter: Any = None,
-            idempotency_store: Any = None,
-            acceptance_policy: Any = None,
-        ) -> None:
+        def __init__(self, *, admitter: Any = None, idempotency_store: Any = None) -> None:
             self.admitter = admitter
             captured["idempotency_store"] = idempotency_store
-            captured["acceptance_policy"] = acceptance_policy
 
     class _R:
         def __init__(self, q: Any, executor: Any, attempts: Any = None) -> None:

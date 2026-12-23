@@ -25,6 +25,14 @@ SANDBOX_MAX_OUTPUT = 100_000
 TOOL_ARGUMENT_MAX_BYTES = 100 * 1024
 TOOL_ARGUMENT_MAX_DEPTH = 32
 
+# Max task description length for prompt-stuffing prevention
+PERMISSION_MAX_INPUT = 50_000
+
+# Sentinel tool-argument resource floors. Deployments may tighten these freely;
+# raising them requires an explicit security configuration override.
+TOOL_ARGUMENT_MAX_BYTES = 100 * 1024
+TOOL_ARGUMENT_MAX_DEPTH = 32
+
 # Thumbs retention for the optimizer's user-satisfaction signal (#696).
 #
 # The reader these replace had no window and no bound at all: it walked

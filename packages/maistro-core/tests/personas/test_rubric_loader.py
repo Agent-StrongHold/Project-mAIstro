@@ -10,17 +10,12 @@ import pytest
 
 import maistro.personas.rubric as rubric_module
 from maistro.personas.rubric import (
-    DEFAULT_TEMPLATES_DIR,
     LEGACY_DEPARTMENT_YAML,
     PERSONA_TEMPLATE_YAML,
-    EvalResult,
-    RubricEval,
-    _source_format,
     load_evals,
     load_template,
     load_templates,
 )
-from maistro.personas.schema import CriterionSpec, EvalSpec, PersonaTemplateSource
 
 FIXTURES = Path(__file__).parent / "fixtures"
 LEGACY_DEPT_YAML = (

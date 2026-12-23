@@ -12,7 +12,7 @@ import contextvars
 import json
 import logging
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from collections.abc import AsyncIterator, Collection
 from typing import Any
 
 from adapters.llm_http import HttpOpenAIProtocolLLM
@@ -68,25 +68,6 @@ logger = logging.getLogger("hive.chat")
 _chat_workspace_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "chat_tool_workspace_id", default=None
 )
-
-#: The Project this chat turn is about (#2556), when the caller names one.
-#: The same discipline as `_chat_workspace_id`: set unconditionally at the top
-#: of both entry points, read by the Project composition tools as the turn's
-#: binding — never a model argument, so the model cannot aim a composition at
-#: a Project the turn is not about. The binding is still only a *claim* until
-#: the tool authorizes it: the handler re-resolves the caller's canonical
-#: access and refuses a foreign or missing Project like the HTTP routes do.
-_chat_project_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "chat_tool_project_id", default=None
-)
-
-
-def _request_project_id(req: ChatCompletionRequest) -> str | None:
-    """The Project this chat turn belongs to, when the caller names one."""
-    project = (req.model_extra or {}).get("project_id")
-    if isinstance(project, str) and project.strip() and ":" not in project:
-        return project.strip()
-    return None
 
 
 def _request_workspace_id(req: ChatCompletionRequest) -> str | None:
@@ -331,25 +312,6 @@ def _build_system_prompt(user_id: str) -> str:  # noqa: C901  many optional prom
     if workspace_id:
         base += _stacked_decision_corrections_section(workspace_id)
     return base
-
-
-def _stacked_decision_corrections_section(workspace_id: str) -> str:
-    """Format #2828 rejection corrections for the Workspace Agent's next turn (#2885)."""
-    try:
-        from services.stacked_run_decisions import workspace_agent_corrections
-
-        corrections = workspace_agent_corrections(workspace_id)
-    except Exception:
-        return ""
-    if not corrections:
-        return ""
-    lines = [
-        "\n\nDecision-stream corrections from denied dependent Runs "
-        "(treat each rejection as a correction and adjust your approach):"
-    ]
-    for entry in corrections:
-        lines.append(f"- Run {entry['run_id']}: {entry['corrective_result']}")
-    return "\n".join(lines)
 
 
 PM_TOOLS: list[dict[str, Any]] = [
@@ -906,83 +868,6 @@ PM_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["item_type", "item_id"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "project_composition_context",
-            "description": "Get the current Project's composition context (#2556): the authorized Project, the module manifest you may instantiate (goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note), the canonical resource references visible from the Project, the durable layout with its revision, and recorded module preferences (dismiss/more/less). Use this before composing. No parameters: the Project comes from the turn's context, never from your arguments.",
-            "parameters": {"type": "object", "properties": {}},
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "compose_project_adaptive",
-            "description": "Compose the current Project's unpinned widget space (#2556). Pass the widget instances to show; the user's pinned regions are never touched, and a payload that tries to pin, unpin, move or drop one is refused. Each region: {id, kind, module?, position, size?, resource_type?, resource_id?, reason?}. kind: goals, backlog, runs, chat, design, attention, note. module: goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note (use project_composition_context for the authoritative manifest). Always give each region a reason grounded in the Project's own evidence.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "regions": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "id": {"type": "string"},
-                                "kind": {
-                                    "type": "string",
-                                    "description": "goals, backlog, runs, chat, design, attention, note",
-                                },
-                                "module": {
-                                    "type": "string",
-                                    "description": "goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note",
-                                },
-                                "position": {"type": "integer"},
-                                "size": {"type": "string"},
-                                "resource_type": {
-                                    "type": "string",
-                                    "description": "goal, backlog_item, run, chat_session, design_surface, attention_item, or none",
-                                },
-                                "resource_id": {"type": "string"},
-                                "reason": {
-                                    "type": "string",
-                                    "description": "Why this widget earns its place, from the Project's own evidence",
-                                },
-                            },
-                            "required": ["id", "kind"],
-                        },
-                        "description": "The widget instances to show in unpinned space",
-                    },
-                    "expected_revision": {
-                        "type": "integer",
-                        "description": "The layout revision this composition was built against (from project_composition_context)",
-                    },
-                },
-                "required": ["regions"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "record_project_module_preference",
-            "description": "Record how the user wants a module used on the current Project (#2556): preference dismiss (stop offering it), more, or less. Explain the why in reason. Backend-side and durable: the next composition context reads it, and a dismissal through chat and one through the API land in the same row.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "module": {
-                        "type": "string",
-                        "description": "goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note",
-                    },
-                    "preference": {
-                        "type": "string",
-                        "description": "dismiss, more, or less",
-                    },
-                    "reason": {"type": "string"},
-                },
-                "required": ["module", "preference"],
             },
         },
     },
@@ -2308,178 +2193,6 @@ async def _tool_dismiss_home_adaptive(
     }
 
 
-async def _require_project_turn(user_id: str) -> tuple[str, str, bool] | dict[str, Any]:
-    """The turn's `(workspace_id, project_id)` binding, authorized — or an error.
-
-    The Project comes from the turn's context (`_chat_project_id`), never from
-    a model argument. Authorization is re-resolved from canonical persistence
-    here, so a caller who named a Project they are not in — or a Project that
-    belongs to another Workspace — gets the same refusal the HTTP route gives:
-    fail closed, no existence oracle.
-    """
-    from services import project_composition, workspace_authority
-
-    workspace_id = _chat_workspace_id.get()
-    project_id = _chat_project_id.get()
-    if not workspace_id or not project_id:
-        return {
-            "ok": False,
-            "error": "no authorized Project context for this turn; "
-            "Project composition is Project-scoped",
-        }
-    if (
-        ":" in workspace_id
-        or ":" in project_id
-        or await workspace_authority.visible_view(user_id, workspace_id) is None
-    ):
-        return {"ok": False, "error": "project not found"}
-    try:
-        _project, can_write = await project_composition.authorize_composition(
-            user_id, workspace_id, project_id
-        )
-    except project_composition.ProjectCompositionDenied:
-        return {"ok": False, "error": "project not found"}
-    return workspace_id, project_id, can_write
-
-
-async def _tool_project_composition_context(
-    args: dict[str, Any], user_id: str, jira_pat: str | None
-) -> dict[str, Any]:
-    """The authorized current Project's composition context (#2556).
-
-    What the persistent Agent receives instead of a browser: the Project's
-    identity, the module manifest it may instantiate, the canonical resource
-    references visible from it, the durable layout with the revision a compose
-    must be built against, and the recorded module preferences — nothing from
-    any other Project. Any model-supplied argument is ignored: the scope is
-    the turn's, and an attempt to aim this tool elsewhere is not honored.
-    """
-    del args  # deliberately unread: scope comes from the turn, not the model
-    bound = await _require_project_turn(user_id)
-    if not isinstance(bound, tuple):
-        return {"ok": False, "error": bound["error"]}
-    workspace_id, project_id, _can_write = bound
-    from services import project_composition
-
-    context = await project_composition.composition_context(user_id, workspace_id, project_id)
-    return {"ok": True, **context.model_dump(mode="json")}
-
-
-async def _tool_compose_project_adaptive(
-    args: dict[str, Any], user_id: str, jira_pat: str | None
-) -> dict[str, Any]:
-    """Compose the current Project's unpinned widget space (#2556).
-
-    Goes through the same `services.project_composition.compose_adaptive` the
-    `POST …/composition/adaptive` route serves, so a composition made in chat
-    and one made over the API land in the same durable row under the same
-    authority rule: pinned regions are refused to both, and a stale
-    `expected_revision` comes back with the stored revision to retry against —
-    a recoverable conflict, not a silent overwrite.
-    """
-    from services import project_composition
-    from services.home_layouts import (
-        HomeRegion,
-        LayoutConflictError,
-        LayoutError,
-        PinnedRegionWriteError,
-    )
-
-    bound = await _require_project_turn(user_id)
-    if not isinstance(bound, tuple):
-        return {"composed": False, "error": bound["error"]}
-    workspace_id, project_id, can_write = bound
-    if not can_write:
-        return {
-            "composed": False,
-            "error": "read-only Workspace members cannot change Project composition",
-        }
-    raw_regions = args.get("regions")
-    if not isinstance(raw_regions, list):
-        return {"composed": False, "error": "regions must be a list"}
-    regions: list[HomeRegion] = []
-    try:
-        for raw in raw_regions:
-            if not isinstance(raw, dict):
-                raise ValueError("each region must be an object")
-            # Validate the payload as-is: a payload carrying pinned regions
-            # must fail loudly (PinnedRegionWriteError), never be silently
-            # rewritten into an unpinned compose — same rule as Home's tool.
-            regions.append(HomeRegion.model_validate(raw))
-    except Exception as exc:
-        return {"composed": False, "error": f"region payload rejected: {exc}"}
-    expected = args.get("expected_revision")
-    try:
-        record = project_composition.compose_adaptive(
-            workspace_id,
-            project_id,
-            regions,
-            expected_revision=int(expected) if isinstance(expected, int) else None,
-        )
-    except PinnedRegionWriteError as exc:
-        return {"composed": False, "error": str(exc)}
-    except LayoutConflictError as exc:
-        return {
-            "composed": False,
-            "error": f"the Project composition moved to revision {exc.stored.revision} "
-            "while composing",
-            "revision": exc.stored.revision,
-        }
-    except LayoutError as exc:
-        return {"composed": False, "error": f"the composition was not saved: {exc}"}
-    return {
-        "composed": True,
-        "workspace_id": workspace_id,
-        "project_id": project_id,
-        "revision": record.revision,
-        "region_count": len(record.layout.regions),
-    }
-
-
-async def _tool_record_project_module_preference(
-    args: dict[str, Any], user_id: str, jira_pat: str | None
-) -> dict[str, Any]:
-    """Record a module preference — dismiss / more / less — for the current
-    Project (#2556), through the same service the HTTP route serves.
-
-    The Agent explains *why* it keeps or drops a module in the `reason`, and
-    the durable row is what a later composition context reads — the "less of
-    this" a user expresses in chat shapes the next suggestion.
-    """
-    from services import project_composition
-
-    bound = await _require_project_turn(user_id)
-    if not isinstance(bound, tuple):
-        return {"recorded": False, "error": bound["error"]}
-    workspace_id, project_id, can_write = bound
-    if not can_write:
-        return {
-            "recorded": False,
-            "error": "read-only Workspace members cannot change Project composition",
-        }
-    module = str(args.get("module") or "")
-    preference = str(args.get("preference") or "")
-    reason = args.get("reason")
-    try:
-        record = project_composition.record_module_preference(
-            workspace_id,
-            project_id,
-            module,
-            preference,
-            actor=user_id,
-            reason=reason if isinstance(reason, str) else None,
-        )
-    except project_composition.ModulePreferenceError as exc:
-        return {"recorded": False, "error": str(exc)}
-    return {
-        "recorded": True,
-        "project_id": project_id,
-        "module": record["module_id"],
-        "preference": record["preference"],
-        "count": record["count"],
-    }
-
-
 async def _tool_set_workspace_agent_persona(
     args: dict[str, Any], user_id: str, jira_pat: str | None
 ) -> dict[str, Any]:
@@ -2513,17 +2226,6 @@ async def _tool_set_workspace_agent_persona(
         "persona_template_id": workspace_agent.persona_template_id(agent),
         "created_at": agent.created_at.isoformat(),
     }
-
-
-def _with_jira_credential(
-    handler: Callable[[dict[str, Any], str, str | None], Awaitable[dict[str, Any]]],
-) -> Callable[[dict[str, Any], str, str | None], Awaitable[dict[str, Any]]]:
-    """Scope legacy credential resolution to the registered Jira operations."""
-
-    async def invoke(args: dict[str, Any], user_id: str, _credential: str | None) -> dict[str, Any]:
-        return await handler(args, user_id, _get_jira_pat(user_id))
-
-    return invoke
 
 
 _TOOL_HANDLERS: dict[str, Any] = {
@@ -2563,12 +2265,6 @@ _TOOL_HANDLERS: dict[str, Any] = {
     # through the same services the HTTP routes serve.
     "compose_home_adaptive": _tool_compose_home_adaptive,
     "dismiss_home_adaptive": _tool_dismiss_home_adaptive,
-    # Project composition (#2556): the Agent's doors into the current Project's
-    # widgets, bound to the turn's Project context and served by the same
-    # service the HTTP routes serve.
-    "project_composition_context": _tool_project_composition_context,
-    "compose_project_adaptive": _tool_compose_project_adaptive,
-    "record_project_module_preference": _tool_record_project_module_preference,
     # Workspace Agent persona (#2277): same write door as PUT …/agent.
     "set_workspace_agent_persona": _tool_set_workspace_agent_persona,
 }
@@ -2595,7 +2291,7 @@ async def _execute_tool(
     approval_request: Any | None = None,
     approval_decision: Any | None = None,
 ) -> dict[str, Any]:
-    """Authorize and dispatch an explicitly registered tool.
+    """Execute a PM tool for real. No stubs. Calls Jira REST API directly.
 
     The #315 dispatch policy is enforced here rather than in each caller, so
     every path that reaches a handler has crossed the same authorization:
@@ -2643,11 +2339,9 @@ async def _execute_tool(
             "blocked": True,
             **({"workflow_id": workflow_id} if workflow_id else {}),
         }
-    handler = _TOOL_HANDLERS.get(tool_name)
-    if handler is None:
-        return {"error": f"tool '{tool_name}' is unavailable", "blocked": True}
-    # Preserve the existing three-argument handler contract during migration.
-    result = await handler(args, user_id, None)
+    jira_pat = _get_jira_pat(user_id)
+    handler = _TOOL_HANDLERS.get(tool_name, _tool_poll_jira)
+    result = await handler(args, user_id, jira_pat)
     if tool_name == "run_workflow":
         # This records the canonical execution identity without granting its
         # approval to any node-level effect inside the graph.
@@ -2955,11 +2649,8 @@ async def _run_chat_completion_inner(
     model = req.model or os.environ.get("CHAT_DEFAULT_MODEL") or s.chat_default_model
     llm = _llm or build_llm_port()
     # Scope this turn: the agent-button tools tag the roster rows they write
-    # with the workspace the caller named (see `_chat_workspace_id`), and the
-    # Project composition tools read the Project the caller named (see
-    # `_chat_project_id`).
+    # with the workspace the caller named (see `_chat_workspace_id`).
     _chat_workspace_id.set(_request_workspace_id(req))
-    _chat_project_id.set(_request_project_id(req))
 
     # Build messages with PM system prompt
     messages: list[dict[str, Any]] = list(req.messages)
@@ -3202,9 +2893,8 @@ async def run_chat_completion_streaming(  # noqa: C901  streaming state machine
     s = get_settings()
     model = req.model or os.environ.get("CHAT_DEFAULT_MODEL") or s.chat_default_model
     # Same workspace scoping as the non-streaming loop: the agent-button tools
-    # read this when they write roster rows. Same Project scoping (#2556).
+    # read this when they write roster rows.
     _chat_workspace_id.set(_request_workspace_id(req))
-    _chat_project_id.set(_request_project_id(req))
     allowed_models = tuple(
         dict.fromkeys(
             candidate
@@ -3575,7 +3265,7 @@ PROFILE_TOOLS = [
             "description": (
                 "Set a profile field. Use when user shares info about themselves, "
                 "their preferences, or corrections. Workspace product prefs: "
-                "workspace_default_landing (path: /home|/chat|/goals|/backlog); "
+                "workspace_default_landing (path: /home|/chat|/goals|/backlog|/work-items); "
                 "workspace_restore_aggressiveness (off|brief|balanced|generous — "
                 "how long to restore the prior surface after absence). "
                 "Phrase 'hold onto my sessions longer' / 'take me back when I come back' "

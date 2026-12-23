@@ -35,7 +35,6 @@ from typing import Any
 
 import httpx
 
-from maistro.builders import repo_root as _repo_root
 from maistro.http import sync_client
 from maistro.security.outbound import configure_outbound_policy
 

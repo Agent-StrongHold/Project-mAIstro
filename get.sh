@@ -102,8 +102,7 @@ to install.sh (e.g. --answers-file, --skip-wizard, --no-start).
 Environment:
   MAISTRO_VERSION, MAISTRO_CHANNEL, MAISTRO_BRANCH, MAISTRO_REQUIRE_RELEASE,
   MAISTRO_REPO (default: Agent-StrongHold/Project-mAIstro), MAISTRO_DIR,
-  MAISTRO_SHA256SUMS_URL (override; a tagged install verifies install.sh
-    against the release's own SHA256SUMS by default),
+  MAISTRO_SHA256SUMS_URL,
   MAISTRO_GITHUB_TOKEN (only used to raise the GitHub API rate limit).
 EOF
 }

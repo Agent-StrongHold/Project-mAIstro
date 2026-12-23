@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import inspect
-
 from maistro.events.bus import EventBus
 from maistro.events.recipes import (
     BUILTIN_RECIPE_BUILDERS,
+    ha_device_triggers_conductor,
     install_builtin_recipes,
     turing_reflection_trigger,
 )
@@ -32,15 +31,3 @@ class TestInstallBuiltinRecipes:
         bus = EventBus()
         installed = install_builtin_recipes(bus, enabled=True)
         assert all(trigger.enabled for trigger in installed)
-
-    def test_builders_is_keyword_only(self) -> None:
-        assert (
-            inspect.signature(install_builtin_recipes).parameters["builders"].kind
-            is inspect.Parameter.KEYWORD_ONLY
-        )
-
-
-def test_catalog_only_uses_installed_action_types() -> None:
-    from maistro.events.handlers import BUILTIN_HANDLERS
-
-    assert {builder().action_type for builder in BUILTIN_RECIPE_BUILDERS} <= set(BUILTIN_HANDLERS)

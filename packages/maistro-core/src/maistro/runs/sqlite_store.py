@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from collections.abc import Mapping
@@ -83,11 +84,7 @@ from maistro.runs.store import (
     validate_eval_score_spine,
 )
 from maistro.runs.store_boundary import RunStoreBoundary, require_admitted_actor
-from maistro.sqlite_schema import (
-    connection_transaction_lock,
-    execute_schema_script,
-    serialized_schema_upgrade,
-)
+from maistro.sqlite_schema import execute_schema_script, serialized_schema_upgrade
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -467,13 +464,8 @@ class SqliteRunStore:
         # decorator's declared return type is `Coroutine`, which pyright does
         # not accept where the `RunStore` protocol asks for the `CoroutineType`
         # a plain `async def` produces — so the store silently stopped
-        # satisfying its own protocol. Keyed by the connection rather than
-        # minted per store (#38): the Project scope store on this same
-        # connection takes the identical lock for its `delete` ownership
-        # check, so a `create_run` committing between that check and the
-        # Project's DELETE -- the M1-A2 review's orphaned-Run interleaving --
-        # has no window left to commit through.
-        self._write_lock = connection_transaction_lock(conn)
+        # satisfying its own protocol.
+        self._write_lock = asyncio.Lock()
         # Staged payload updates, applied and committed together by
         # `_flush`. Only ever non-empty inside one `_write_lock` holder.
         self._pending: list[tuple[tuple[str, str], str, str, str]] = []
@@ -516,99 +508,82 @@ class SqliteRunStore:
             legacy_actor_principal_id=actor_principal_id,
         )
         async with self._write_lock:
-            # The write transaction opens *before* the scope validation read,
-            # not at the first INSERT -- #1147's rule, applied to the Run side
-            # of #38's delete race. `BEGIN IMMEDIATE` takes SQLite's write lock
-            # first, so a second process's Project delete either completes
-            # before this validation reads -- and this Run is refused for a
-            # Project that no longer exists -- or waits until after this
-            # commit, when the delete's own ownership check refuses it. Either
-            # order leaves the Run and the Project agreeing with each other.
-            # A sibling store's already-open transaction on this shared
-            # connection is joined rather than replaced (#1182): its writes are
-            # neither committed nor rolled back here, and the transaction it
-            # holds open is itself the cross-process fence this BEGIN would
-            # otherwise take.
-            sibling_transaction_open = self._conn.in_transaction
-            if not sibling_transaction_open:
-                await self._conn.execute("BEGIN IMMEDIATE")
-            try:
-                await self._validate_graph_scope(graph)
-                await self._validate_new_run_links(
-                    graph,
-                    parent_run_id=parent_run_id,
-                    parent_node_run_id=parent_node_run_id,
-                    allow_cross_project=allow_cross_project,
-                    child_provenance=provenance,
-                )
-                run = Run(
+            await self._validate_graph_scope(graph)
+            if parent_node_run_id is not None and parent_run_id is None:
+                raise RunIntegrityError("parent_node_run_id requires parent_run_id")
+            if parent_run_id is not None:
+                parent = await self._require_run(parent_run_id)
+                validate_child_scope(
+                    parent,
                     workspace_id=graph.workspace_id,
                     project_id=graph.project_id,
-                    graph=GraphSnapshot.from_graph(graph.model_copy(deep=True)),
-                    parent_run_id=parent_run_id,
-                    parent_node_run_id=parent_node_run_id,
-                    persona_id=persona_id,
-                    actor_principal_id=identities["actor_principal_id"],
-                    initiating_principal_id=identities["initiating_principal_id"],
-                    acting_principal_id=identities["acting_principal_id"],
-                    provenance=dict(provenance or {}),
-                    retention_expires_at=retention_expires_at,
-                    goal_id=goal_id,
-                    goal_revision=goal_revision,
+                    allow_cross_project=allow_cross_project,
                 )
-                # Before the insert, not after it: one commit, so there is no
-                # window in which a process death leaves a CREATED Run whose
-                # provenance names a receipt that was already queued.
-                run = admit_in_state(run, initial_status)
-                # A root may be refused by the active ceiling after its insert
-                # (#1182). The savepoint lets that refusal undo exactly this row:
-                # nested inside a sibling store's open transaction it leaves that
-                # transaction open and uncommitted, and on its own it opens (and on
-                # release ends) a transaction of its own. The commit below settles
-                # it either way, so a child Run, never refused, is unaffected.
-                await self._conn.execute(f"SAVEPOINT {_ROOT_ADMISSION_SAVEPOINT}")
-                try:
-                    await self._conn.execute(
-                        """INSERT INTO canonical_runs
-                           (run_id, workspace_id, project_id, parent_run_id,
-                            parent_node_run_id, status, payload)
-                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                        (
-                            run.run_id,
-                            run.workspace_id,
-                            run.project_id,
-                            run.parent_run_id,
-                            run.parent_node_run_id,
-                            run.status.value,
-                            json_of(run),
-                        ),
-                    )
-                except sqlite3.IntegrityError as exc:
-                    # A delegation-key conflict re-raises into
-                    # `_reserve_child`'s adopt-the-winner recovery, which must
-                    # not inherit the loser's open write transaction either --
-                    # the recovery's next write (or its uncertain-transport
-                    # pause) would otherwise hold the database write lock
-                    # indefinitely. The boundary below rolls back before any of
-                    # these raises.
-                    occurrence = occurrence_key(run.provenance)
-                    if occurrence is None or "idx_canonical_runs_occurrence" not in str(exc):
-                        raise
-                    raise DuplicateOccurrence(*occurrence) from exc
-                await self._admit_root(run, connection=self._conn)
-                if not sibling_transaction_open:
-                    await self._conn.commit()
-                return run
-            except BaseException:
-                # Rolled back before raising, whatever the conflict: this path
-                # opened the transaction, and leaving it for the next caller to
-                # inherit would make an unrelated write commit inside this one.
-                # A sibling store's open transaction is left exactly as it was
-                # found (#1182) -- its ceiling-refusal savepoint was already
-                # released above, and its writes are not ours to discard.
-                if not sibling_transaction_open:
-                    await self._conn.rollback()
-                raise
+                if parent_node_run_id is not None:
+                    parent_node_run = await self._require_node_run(parent_node_run_id)
+                    if parent_node_run.run_id != parent_run_id:
+                        raise RunIntegrityError(
+                            "parent_node_run_id does not belong to parent_run_id",
+                        )
+            run = Run(
+                workspace_id=graph.workspace_id,
+                project_id=graph.project_id,
+                graph=GraphSnapshot.from_graph(graph.model_copy(deep=True)),
+                parent_run_id=parent_run_id,
+                parent_node_run_id=parent_node_run_id,
+                persona_id=persona_id,
+                actor_principal_id=identities["actor_principal_id"],
+                initiating_principal_id=identities["initiating_principal_id"],
+                acting_principal_id=identities["acting_principal_id"],
+                provenance=dict(provenance or {}),
+                retention_expires_at=retention_expires_at,
+                goal_id=goal_id,
+                goal_revision=goal_revision,
+            )
+            # Before the insert, not after it: one commit, so there is no window
+            # in which a process death leaves a CREATED Run whose provenance
+            # names a receipt that was already queued.
+            run = admit_in_state(run, initial_status)
+            # A root may be refused by the active ceiling after its insert
+            # (#1182). The savepoint lets that refusal undo exactly this row:
+            # nested inside a sibling store's open transaction it leaves that
+            # transaction open and uncommitted, and on its own it opens (and on
+            # release ends) a transaction of its own. The commit below settles
+            # it either way, so a child Run, never refused, is unaffected.
+            await self._conn.execute(f"SAVEPOINT {_ROOT_ADMISSION_SAVEPOINT}")
+            try:
+                await self._conn.execute(
+                    """INSERT INTO canonical_runs
+                       (run_id, workspace_id, project_id, parent_run_id,
+                        parent_node_run_id, status, payload)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        run.run_id,
+                        run.workspace_id,
+                        run.project_id,
+                        run.parent_run_id,
+                        run.parent_node_run_id,
+                        run.status.value,
+                        json_of(run),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                # Rolled back before raising, whatever the conflict: the failed
+                # INSERT opened a transaction, and leaving it for the next
+                # caller to inherit would make an unrelated write commit inside
+                # this one. A delegation-key conflict re-raises into
+                # `_reserve_child`'s adopt-the-winner recovery, which must not
+                # inherit the loser's open write transaction either -- the
+                # recovery's next write (or its uncertain-transport pause)
+                # would otherwise hold the database write lock indefinitely.
+                await self._conn.rollback()
+                occurrence = occurrence_key(run.provenance)
+                if occurrence is None or "idx_canonical_runs_occurrence" not in str(exc):
+                    raise
+                raise DuplicateOccurrence(*occurrence) from exc
+            await self._admit_root(run, connection=self._conn)
+            await self._conn.commit()
+            return run
 
     async def _admit_root(self, run: Run, *, connection: aiosqlite.Connection) -> None:
         """Hold a just-inserted root Run to the active ceilings (#1182).
@@ -1296,18 +1271,6 @@ class SqliteRunStore:
             await self._run_boundary().require_run(run_id, principal_id=principal_id)
         async with self._write_lock:
             run, snapshot = await self._require_run_snapshot(run_id)
-            if target is RunStatus.COMPLETED:
-                children = await self._fetchone(
-                    "SELECT COUNT(*) FROM canonical_runs "
-                    "WHERE parent_run_id = ? AND status NOT IN "
-                    f"({_placeholders(len(_TERMINAL_STATUS_VALUES))})",
-                    (run_id, *_TERMINAL_STATUS_VALUES),
-                )
-                if children is not None and int(children[0]):
-                    raise RunIntegrityError(
-                        f"Run cannot complete while {int(children[0])} "
-                        "child Run(s) are non-terminal"
-                    )
             check_completion_is_earned(target, await self._node_runs_of(run_id))
             updated = transition_run(run, target, at=at, result=result, error=error)
             settled: list[NodeRun] = []
@@ -1466,22 +1429,6 @@ class SqliteRunStore:
         async with self._write_lock:
             node_run = await self._require_node_run(node_run_id)
             await self._refuse_under_terminal_run(node_run)
-            if expected_current_attempt_id is not None:
-                cursor = await self._conn.execute(
-                    """SELECT attempt_id FROM canonical_attempts
-                       WHERE node_run_id = ? ORDER BY ordinal DESC LIMIT 1""",
-                    (node_run_id,),
-                )
-                row = await cursor.fetchone()
-                current_attempt_id = row[0] if row is not None else None
-                if (
-                    current_attempt_id is not None
-                    and current_attempt_id != expected_current_attempt_id
-                ):
-                    raise RunIntegrityError(
-                        f"Attempt {expected_current_attempt_id!r} was superseded by "
-                        f"{current_attempt_id!r}"
-                    )
             if accepted_outcome is not None:
                 if accepted_outcome.node_run_id != node_run_id:
                     raise RunIntegrityError("accepted outcome belongs to a different NodeRun")
@@ -1929,40 +1876,6 @@ class SqliteRunStore:
             )
         if project.workspace_id != graph.workspace_id:
             raise RunIntegrityError("Graph Project does not belong to the Graph Workspace")
-
-    async def _validate_new_run_links(
-        self,
-        graph: Graph,
-        *,
-        parent_run_id: str | None,
-        parent_node_run_id: str | None,
-        allow_cross_project: bool,
-        child_provenance: dict[str, Any] | None,
-    ) -> None:
-        """Refuse a child Run whose parent links disagree with its scope.
-
-        Extracted from `create_run` unchanged. It runs inside the caller's
-        write transaction, so the parent rows it reads cannot change before
-        the INSERT that depends on them commits (#38's delete race).
-        """
-
-        if parent_node_run_id is not None and parent_run_id is None:
-            raise RunIntegrityError("parent_node_run_id requires parent_run_id")
-        if parent_run_id is not None:
-            parent = await self._require_run(parent_run_id)
-            validate_child_scope(
-                parent,
-                workspace_id=graph.workspace_id,
-                project_id=graph.project_id,
-                allow_cross_project=allow_cross_project,
-                child_provenance=child_provenance,
-            )
-            if parent_node_run_id is not None:
-                parent_node_run = await self._require_node_run(parent_node_run_id)
-                if parent_node_run.run_id != parent_run_id:
-                    raise RunIntegrityError(
-                        "parent_node_run_id does not belong to parent_run_id",
-                    )
 
     async def _require_run_snapshot(self, run_id: str) -> tuple[Run, str]:
         """Read a Run and its exact stored bytes for a conditional SQL write.

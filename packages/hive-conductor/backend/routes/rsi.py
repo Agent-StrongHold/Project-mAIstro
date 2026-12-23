@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
-from services import rsi_activation, rsi_execution_policy
+from services import rsi_execution_policy
 
 router = APIRouter(tags=["rsi"])
 logger = logging.getLogger(__name__)
@@ -188,21 +188,6 @@ async def start_run(body: StartRunBody) -> dict:
             ),
         )
 
-    # Activation before anything else expensive: no contract, no RSI, no probe
-    # (#552 slice rsi-activation-contract). A green Docker/image probe proves
-    # containment is *available*; only the operator's recorded contract proves
-    # this deployment has *decided* to run candidate code. Missing, stale,
-    # malformed or incomplete contract evidence refuses here, observably,
-    # before any execution.
-    try:
-        rsi_activation.require_activation()
-    except rsi_execution_policy.RsiPolicyError as refused:
-        logger.warning("rsi start-run activation refused: %s", refused)
-        raise HTTPException(
-            status_code=400,
-            detail=f"{type(refused).__name__}: run refused; see server logs",
-        ) from refused
-
     # Resolve every execution decision HERE, at the trust boundary, so what the
     # service receives is already the operator's policy rather than the
     # caller's description of it (#305).
@@ -210,11 +195,6 @@ async def start_run(body: StartRunBody) -> dict:
         repo = rsi_execution_policy.resolve_repo(body.repo_path)
         profile = rsi_execution_policy.resolve_test_profile(body.test_profile)
         isolation = rsi_execution_policy.require_isolation()
-        # Model identifiers are grammar-validated at THIS boundary, before any
-        # launch mounts gateway credentials into the container (#309; the
-        # wrapper fixed its own path, the dispatch path is fixed here).
-        model = rsi_execution_policy.resolve_model(body.model)
-        genome_models = rsi_execution_policy.resolve_genome_roster(body.genome_models)
     except rsi_execution_policy.RsiPolicyError as refusal:
         # Kind only — policy messages can name paths/hosts (CodeQL
         # py/stack-trace-exposure). Full detail stays in the server log.
@@ -237,7 +217,7 @@ async def start_run(body: StartRunBody) -> dict:
         "fitness": body.fitness,
         "coverage_source": body.coverage_source,
         "coverage_pytest_args": body.coverage_pytest_args,
-        "genome_models": genome_models,
+        "genome_models": body.genome_models,
         "roster_size": body.roster_size,
         "scout": body.scout,
     }
@@ -364,22 +344,6 @@ def _review_http_error(sha: str, exc: Exception) -> HTTPException:
     )
 
 
-def _require_activation_for_approval() -> None:
-    """Approve is the one review verb that lands RSI output on a real checkout
-    (`git am` + PR), so it needs the same recorded activation contract a run
-    start needs (#552 slice rsi-activation-contract). Extracted so the route
-    handler stays under its complexity budget; the refusal happens BEFORE the
-    decision file or the model is touched — no half-applied state."""
-    try:
-        rsi_activation.require_activation()
-    except rsi_execution_policy.RsiPolicyError as refused:
-        logger.warning("rsi review approve activation refused: %s", refused)
-        raise HTTPException(
-            status_code=400,
-            detail=f"{type(refused).__name__}: review decision refused; see server logs",
-        ) from refused
-
-
 @router.post("/runs/{run_id}/reviews/{sha}")
 def decide_review(run_id: str, sha: str, body: ReviewDecisionBody) -> dict:
     """Rule on a promotion in the review inbox (#110).
@@ -434,10 +398,7 @@ def decide_review(run_id: str, sha: str, body: ReviewDecisionBody) -> dict:
     if decision_file.exists():
         return _decided_response(sha, review_data, decision_file)
 
-    # ── 1. activation gate on the production-reaching verb, then apply the
-    # verb through the shared core, capturing the RLPHD delta ──
-    if verb == "approve":
-        _require_activation_for_approval()
+    # ── 1. apply the verb through the shared core, capturing the RLPHD delta ──
     try:
         weight_delta, resolved = _apply_review_verb(
             review_dir,

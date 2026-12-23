@@ -9,7 +9,7 @@ Invocation results; and secrets never enter Invocation or event persistence.
 from __future__ import annotations
 
 import json
-from dataclasses import FrozenInstanceError, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -17,7 +17,6 @@ import pytest
 from maistro.capabilities.binding import Binding, ResolvedBinding, ResolvedCapabilityProvider
 from maistro.capabilities.credential_routing import (
     CredentialBackedProvider,
-    CredentialConsumer,
     CredentialRouting,
 )
 from maistro.capabilities.effect_context import (
@@ -266,47 +265,6 @@ class TestScopedAuthorization:
 
         assert result == "bare:provider-bare"
 
-    async def test_anonymous_provider_bypasses_credential_acquisition(self):
-        """A provider that declares ``require_auth=False`` (anonymous SMTP relay)
-        is handed through unwrapped without touching the credential pool, so a
-        Binding with no credential refs still resolves and executes."""
-
-        context = new_in_memory_effect_context(policy_evaluator=binding_scope_policy)
-        routing = context.credential_routing()
-
-        @dataclass(frozen=True)
-        class _AnonymousProvider:
-            name: str = "provider-anon"
-            slot: str = CAPABILITY
-            trust_tier: str = "trusted"
-            credential_provider: str = CREDENTIAL_PROVIDER
-            require_auth: bool = False
-
-        async def anon_resolver(binding: Binding) -> ResolvedCapabilityProvider:
-            return _AnonymousProvider()
-
-        resolved = await routing.resolver(anon_resolver)(_binding(credential_refs=()))
-        assert isinstance(resolved, _AnonymousProvider)
-
-        seen: list[Any] = []
-
-        async def executor(provider: Any, request: Any) -> dict[str, Any]:
-            seen.append(provider)
-            return {"committed": True}
-
-        invocation = await context.invocations.invoke(
-            binding=_binding(credential_refs=()),
-            run_id="run-1",
-            node_run_id="node-run-1",
-            attempt_id="attempt-anon",
-            effect_key="ticket:anon:1",
-            request={"title": "ticket"},
-            resolver=routing.resolver(anon_resolver),
-            executor=routing.executor(executor),
-        )
-        assert invocation.status is InvocationStatus.COMPLETED
-        assert seen == [resolved]  # unwrapped, unauthenticated provider
-
     async def test_provider_without_credential_surface_is_unavailable(self):
         context = _context_with_pool()
 
@@ -416,23 +374,3 @@ class TestCompositionSurface:
         )
 
         assert acquired.key_id == "key-a"
-
-    def test_protocol_and_dataclasses_preserve_properties_and_immutability(self):
-        assert isinstance(CredentialConsumer.credential_provider, property)
-
-        class _AttributedProvider(_CredentialUsingProvider):
-            extension_attribution = "ext.pkg/1.0"
-
-        provider = CredentialBackedProvider(
-            base=_AttributedProvider(),
-            credential=_record("key-a"),
-            workspace_id=WS,
-            project_id=PROJECT,
-        )
-        assert provider.extension_attribution == "ext.pkg/1.0"
-        with pytest.raises(FrozenInstanceError):
-            provider.workspace_id = "other"  # type: ignore[misc]
-
-        routing = CredentialRouting(router=CredentialRouter())
-        with pytest.raises(FrozenInstanceError):
-            routing.router = CredentialRouter()  # type: ignore[misc]

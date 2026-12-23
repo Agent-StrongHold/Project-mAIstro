@@ -45,10 +45,8 @@ at every probe/instantiation), so a stored snapshot cannot be mutated away
 from the digest its provenance names. No pack can declare an executor, a
 store, or a Goal/Persona/Rubric
 authority — the schema has no such field, and instantiation persists nothing.
-The in-repo packs of `maistro_design.packs` — the founding product/game/book
-cohort (#793) plus the open-cohort extension packs `website`, `novel`,
-`training_program`, `interactive`, and `small_business` (#1614) — remain the
-shipped defaults; `maistro.extensions.packs` is the installable,
+The in-repo product/game/book packs of `maistro_design.packs` (#793) remain
+the shipped defaults; `maistro.extensions.packs` is the installable,
 out-of-tree generalization (M9-F1), whose Workspace-scoped activation
 lifecycle is M9-F3 (#968).
 
@@ -62,7 +60,6 @@ lifecycle is M9-F3 (#968).
 | [Capabilities](capabilities.md) | Worked examples for every capability, effect, and data scope — least authority by default. |
 | [Tool and Skill contracts](tool-skill-contracts.md) | How the host classifies `tool`/`skill` packages, who may call them, and the one governed path every call crosses (M9-E3). |
 | [Upgrade preflight](upgrade-preflight.md) | Evaluating installed extensions against a target host release before upgrading — compatible, deprecated, migration-required, or blocking. |
-| [Contract-version bump procedure](contract-version-bump-procedure.md) | Maintainers: the three contract-version literals (SDK, host, harness) move together — who bumps which, in which order, what else moves, and the test that refuses a one-sided bump. |
 
 The normative, machine-validatable manifest schema is the versioned extension
 SDK package itself (`maistro-ext-sdk`, M9-A1, #949); these guides explain how

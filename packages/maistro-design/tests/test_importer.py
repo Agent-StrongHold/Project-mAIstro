@@ -8,21 +8,11 @@ Contract x Scope axes per ADR-032:
 
 from __future__ import annotations
 
-import inspect
 import json
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
-from maistro_design.systems.importer import (
-    CatalogImportPolicyError,
-    _open_catalog_dir_fd,
-    _parse_system_texts,
-    import_from_catalog,
-    import_open_design_system,
-    scan_design_system_content,
-)
 
 
 def _write_catalog_system(directory):
@@ -865,51 +855,3 @@ class TestTheEngineExposesItsRegistry:
 
         assert engine.systems is registry
         assert engine.systems.get("default") is registry.get("default")
-
-
-def test_importer_mutation_contracts(tmp_path) -> None:
-    # L86, L115, L356 keyword-only parameter contracts
-    assert (
-        inspect.signature(scan_design_system_content).parameters["banish_list"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    assert (
-        inspect.signature(import_open_design_system).parameters["trust_tier"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    assert (
-        inspect.signature(import_from_catalog).parameters["trust_tier"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-    # L136/L138 token_type == "color" (vs <=) and == "dimension" (vs >=, <=); L141 slug fallback (vs and "unknown")
-    bridged = import_open_design_system(
-        manifest={"slug": "my-slug", "name": "My"},
-        design_md="# My",
-        tokens_css="",
-        design_tokens={
-            "tokens": [
-                {"name": "--space-a", "value": "x", "type": "aaa"},
-                {"name": "--space-z", "value": "y", "type": "zzz"},
-                {"name": "--c", "value": "#fff", "type": "color"},
-                {"name": "--space-1", "value": "4px", "type": "dimension"},
-            ]
-        },
-    )
-    assert bridged.slug == "my-slug"
-    assert [(c.name, c.value) for c in bridged.colors] == [("--c", "#fff")]
-    assert [(s.name, s.value) for s in bridged.spacing] == [("--space-1", "4px")]
-
-    # L202 design_tokens is not None vs is None
-    _, files_no_dt, dt_none = _parse_system_texts('{"id":"x"}', "# X", "", None)
-    assert "design-tokens.json" not in files_no_dt
-    assert dt_none is None
-    _, files_with_dt, dt_parsed = _parse_system_texts('{"id":"x"}', "# X", "", '{"tokens":[]}')
-    assert "design-tokens.json" in files_with_dt
-    assert dt_parsed == {"tokens": []}
-
-    # L228 _open_catalog_dir_fd on a regular file MUST raise CatalogImportPolicyError (requires O_DIRECTORY)
-    regular_file = tmp_path / "regular.txt"
-    regular_file.write_text("not a dir", encoding="utf-8")
-    with pytest.raises(CatalogImportPolicyError):
-        _open_catalog_dir_fd(regular_file)
