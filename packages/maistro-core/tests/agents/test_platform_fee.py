@@ -251,6 +251,64 @@ def _expected_fee(ledger: Any, leg: FeeLeg, amount: int) -> int:
     return quote.fee_sats
 
 
+async def _probe_collector_may_double_as_endpoint(ledger: Any) -> None:
+    """The collector principal is not forbidden from also being a transfer's
+    sender or receiver — nothing in validation or policy blocks that overlap —
+    so a conforming adapter must apply one aggregated net delta per principal.
+    An adapter that writes the collector leg as a separate balance update from
+    a pre-transfer snapshot clobbers the endpoint leg (the receiver's credit
+    collapses to just the fee, or the sender's debit vanishes) and breaks
+    ledger conservation."""
+    await _fund_maistro(ledger)
+    total_before = await _ledger_total(ledger)
+    maistro_before = await _balance(ledger, _MAISTRO)
+    collector_before = await _balance(ledger, _COLLECTOR)
+    sink_before = await _balance(ledger, WALLET_SINK_PRINCIPAL)
+
+    # Receiver doubles as collector: the endpoint credit and the fee credit
+    # land on the same principal in one movement, so its net change is the
+    # full gross amount — the cut it pays itself never leaves its balance.
+    fee_up = _expected_fee(ledger, FeeLeg.CONSOLIDATION, 1_000)
+    up = await ledger.transfer(
+        from_principal_id=_MAISTRO,
+        to_principal_id=_COLLECTOR,
+        amount_microchips=1_000,
+        charge_key="collector-as-receiver",
+        fee_leg=FeeLeg.CONSOLIDATION,
+    )
+    assert up["fee_sats"] == fee_up
+    assert await _balance(ledger, _MAISTRO) == maistro_before - 1_000
+    assert await _balance(ledger, _COLLECTOR) == collector_before + 1_000, (
+        "collector-may-double-as-endpoint: the receiver-as-collector did not "
+        "hold its full credit; an endpoint leg was clobbered by the collector leg"
+    )
+    assert up["to_balance_after_microchips"] == await _balance(ledger, _COLLECTOR)
+
+    # Sender doubles as collector: the gross debit and the fee credit land on
+    # the same principal in one movement, so its net change is exactly the
+    # fee it collected on its own outbound payment.
+    fee_out = _expected_fee(ledger, FeeLeg.PROVIDER_SPEND, 1_000)
+    out = await ledger.transfer(
+        from_principal_id=_COLLECTOR,
+        to_principal_id=WALLET_SINK_PRINCIPAL,
+        amount_microchips=1_000,
+        charge_key="collector-as-sender",
+        fee_leg=FeeLeg.PROVIDER_SPEND,
+    )
+    assert out["fee_sats"] == fee_out
+    assert await _balance(ledger, WALLET_SINK_PRINCIPAL) == sink_before + 1_000 - fee_out
+    assert await _balance(ledger, _COLLECTOR) == (collector_before + 1_000 - 1_000 + fee_out), (
+        "collector-may-double-as-endpoint: the sender-as-collector did not net "
+        "its debit against the fee it collected"
+    )
+    assert out["from_balance_after_microchips"] == await _balance(ledger, _COLLECTOR)
+
+    # Conservation: overlapping roles never create or destroy microchips.
+    assert await _ledger_total(ledger) == total_before, (
+        "collector-may-double-as-endpoint: overlapping roles broke ledger conservation"
+    )
+
+
 async def _probe_fee_atomic_with_operation(ledger: Any) -> None:
     await _fund_maistro(ledger)
     maistro_before = await _balance(ledger, _MAISTRO)
@@ -617,6 +675,7 @@ async def _probe_withdrawal_requires_admin(ledger: Any) -> None:
 
 #: Every rule a conforming adapter passes, with the probe that gives it teeth.
 CONFORMANCE_RULES: tuple[tuple[str, Callable[[Any], Awaitable[None]]], ...] = (
+    ("collector-may-double-as-endpoint", _probe_collector_may_double_as_endpoint),
     ("fee-atomic-with-operation", _probe_fee_atomic_with_operation),
     ("fees-accumulate-in-system-wallet", _probe_fees_accumulate_in_system_wallet),
     ("in-legs-stay-free-under-platform-policy", _probe_in_legs_stay_free_under_platform_policy),

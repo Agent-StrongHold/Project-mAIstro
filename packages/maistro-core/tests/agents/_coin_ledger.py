@@ -188,6 +188,55 @@ class MemoryCoinLedger:
         except KeyError:
             raise KeyError(f"unknown wallet principal: {principal_id!r}") from None
 
+    async def _refuse_overflow(
+        self,
+        deltas: dict[str, int],
+        *,
+        to_principal_id: str,
+        collector: PrincipalBalance | None,
+        fee: int,
+    ) -> None:
+        """Refuse the movement (`ValueError`) before any write when one
+        principal's aggregated net delta would overflow its row. Reads only —
+        nothing has moved yet, so this stays on the refusal side of the
+        `transfer-atomic` rule."""
+        for pid, change in deltas.items():
+            current = await self.get_balance(pid)
+            after = current.balance_microchips + change
+            if after <= MICROCHIP_MAX:
+                continue
+            if pid == to_principal_id:
+                detail = (
+                    f"recipient balance overflow: {pid!r} holds "
+                    f"{current.balance_microchips}, receiving would exceed {MICROCHIP_MAX}"
+                )
+            elif collector is not None and pid == collector.principal_id:
+                detail = (
+                    f"collector balance overflow: {pid!r} holds "
+                    f"{current.balance_microchips}, receiving {fee} would exceed {MICROCHIP_MAX}"
+                )
+            else:
+                detail = (
+                    f"balance overflow: {pid!r} holds {current.balance_microchips}, "
+                    f"net change {change} would exceed {MICROCHIP_MAX}"
+                )
+            raise ValueError(detail)
+
+    async def _write_deltas(self, deltas: dict[str, int]) -> None:
+        """The movement's writes: one fresh row per distinct principal, its
+        aggregated delta applied whole and the version bumped once. Reads
+        never suspend, so no row is observed half-moved."""
+        for pid, change in deltas.items():
+            prior = await self.get_balance(pid)
+            self.balances[pid] = replace(
+                prior,
+                balance_microchips=prior.balance_microchips + change,
+                version=prior.version + 1,
+            )
+
+    async def _append_transfer_row(self, row: dict[str, Any]) -> None:
+        self.transfer_rows.append(row)
+
     async def transfer(
         self,
         *,
@@ -220,56 +269,45 @@ class MemoryCoinLedger:
                 f"insufficient balance: {from_principal_id!r} holds "
                 f"{sender.balance_microchips}, transfer needs {amount_microchips}"
             )
-        recipient_after = recipient.balance_microchips + amount_microchips - fee
-        if recipient_after > MICROCHIP_MAX:
-            raise ValueError(
-                f"recipient balance overflow: {to_principal_id!r} holds "
-                f"{recipient.balance_microchips}, receiving {amount_microchips} "
-                f"would exceed {MICROCHIP_MAX}"
-            )
-        collector_after = (
-            collector.balance_microchips + fee if collector is not None and fee else None
+        # Aggregate the movement into per-principal net deltas before writing.
+        # The collector may be the sender or the receiver itself — nothing in
+        # validation or policy forbids that overlap — so three independent
+        # balance writes would clobber an endpoint with a stale snapshot.
+        # Summing deltas first keeps every overlapping role correct and the
+        # ledger total conserved (sender pays gross, receiver nets the cut,
+        # collector earns it, wherever those roles land).
+        deltas: dict[str, int] = {}
+
+        def _accrue(pid: str, change: int) -> None:
+            deltas[pid] = deltas.get(pid, 0) + change
+
+        _accrue(from_principal_id, -amount_microchips)
+        _accrue(to_principal_id, amount_microchips - fee)
+        if collector is not None and fee:
+            _accrue(collector.principal_id, fee)
+
+        await self._refuse_overflow(
+            deltas, to_principal_id=to_principal_id, collector=collector, fee=fee
         )
-        if (
-            collector is not None
-            and collector_after is not None
-            and collector_after > MICROCHIP_MAX
-        ):
-            raise ValueError(
-                f"collector balance overflow: {collector.principal_id!r} holds "
-                f"{collector.balance_microchips}, receiving {fee} would exceed {MICROCHIP_MAX}"
-            )
         receipt: dict[str, Any] = {
             "transferred_microchips": amount_microchips,
-            "from_balance_after_microchips": sender.balance_microchips - amount_microchips,
-            "to_balance_after_microchips": recipient_after,
+            "from_balance_after_microchips": sender.balance_microchips
+            + deltas.get(from_principal_id, 0),
+            "to_balance_after_microchips": recipient.balance_microchips
+            + deltas.get(to_principal_id, 0),
             "fee_sats": fee,
             "fee_leg": quote.leg.value if quote is not None else None,
             "fee_tier": quote.tier.value if quote is not None else None,
             "net_to_receiver_microchips": amount_microchips - fee,
             "collector_principal_id": (quote.collector_principal_id if quote is not None else None),
         }
-        # Atomic write: no await between the first row and the last. The
-        # sender pays the gross amount; the receiver nets the amount minus
-        # the cut; the collector is credited the cut in this same movement.
-        self.balances[from_principal_id] = replace(
-            sender,
-            balance_microchips=sender.balance_microchips - amount_microchips,
-            version=sender.version + 1,
-        )
-        self.balances[to_principal_id] = replace(
-            recipient,
-            balance_microchips=recipient_after,
-            version=recipient.version + 1,
-        )
-        if collector is not None and fee:
-            assert collector_after is not None
-            self.balances[collector.principal_id] = replace(
-                collector,
-                balance_microchips=collector_after,
-                version=collector.version + 1,
-            )
-        self.transfer_rows.append(
+        # Atomic write: no row is observed half-moved. Each distinct principal
+        # gets exactly one write applying its aggregated delta, so an endpoint
+        # that doubles as the collector keeps the full movement (gross minus
+        # nothing, cut included) instead of being clobbered by a stale
+        # snapshot.
+        await self._write_deltas(deltas)
+        await self._append_transfer_row(
             {
                 "charge_key": charge_key,
                 "from_principal_id": from_principal_id,

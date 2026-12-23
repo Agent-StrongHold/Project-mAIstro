@@ -12,8 +12,8 @@ in count and still pass.
 
 One new file, `test_platform_fee.py` (+36):
 
-- The platform-fee conformance (9 node IDs): the reference adapter passes all six named rules
-  (`fee-atomic-with-operation`, `fees-accumulate-in-system-wallet`,
+- The platform-fee conformance (9 node IDs): the reference adapter passes all seven named rules
+  (`collector-may-double-as-endpoint`, `fee-atomic-with-operation`, `fees-accumulate-in-system-wallet`,
   `in-legs-stay-free-under-platform-policy`, `policy-prices-every-priced-leg`,
   `revenue-reconciles-with-fee-rows`, `withdrawal-requires-admin`), proves it is one ledger across
   both `CoinLedger` and `PlatformFeeLedger` seams, and seven deliberately broken adapters each fail
@@ -37,3 +37,11 @@ The reference adapter the suite drives (`_coin_ledger.MemoryCoinLedger`) gained 
 `fee_policy`: with one, `transfer` takes the cut inside the same atomic movement, seeds the
 collector as a chain root and records one audit row per cut under the movement's key; without one
 it behaves exactly as before, which is why the slice-1 suites did not move.
+
+The `collector-may-double-as-endpoint` rule (added with no node-count change — rules are not
+parametrized as node IDs) pins how overlapping roles settle: nothing in validation or policy
+forbids the collector from also being a transfer's sender or receiver, so the adapter must
+aggregate per-principal net deltas before writing (sender −amount, receiver +(amount − fee),
+collector +fee, summed per principal) — three independent balance writes from stale snapshots
+clobber an endpoint leg and break ledger conservation. Against the pre-rule adapter the new probe
+fails exactly this rule and no other (verified against the committed adapter, loaded from git).
