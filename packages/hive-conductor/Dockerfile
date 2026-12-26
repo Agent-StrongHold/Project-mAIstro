@@ -23,7 +23,7 @@
 # ---- frontend build ----
 # Digest-pinned (#349); node:26.15.0-alpine index digest verified 2026-12-17 (#3092:
 # grype HIGH CVE-2026-143941 on 26.13.x/26.14.x frontend bases; fixed in 26.15.0).
-FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS frontend
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend
 WORKDIR /build
 COPY packages/hive-conductor/frontend/package.json packages/hive-conductor/frontend/package-lock.json ./
 # `--audit-level=high` as a flag, not `npm config set audit-level=high && npm ci`:
