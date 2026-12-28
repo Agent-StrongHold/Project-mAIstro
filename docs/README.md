@@ -14,9 +14,9 @@
 
 When documents disagree, resolve in this order:
 
-1. **[ROADMAP.md](../ROADMAP.md)** — release horizons and v1.0 contract
+1. **[ROADMAP.md](../ROADMAP.md)** — release horizons and v1.0 contract, including the [core, server and Workshop](architecture/CORE-SERVER-WORKSHOP.md) product direction
 2. **[BACKLOG.md](../BACKLOG.md)** — item-level work (`engine-NNN`, `conductor-NNN`, …)
-3. **[architecture/WORKSPACE-CUTOVER-PLAN.md](architecture/WORKSPACE-CUTOVER-PLAN.md)** — Workspaces replaces legacy Conductor UI (seam contracts; page-shape authority superseded by project-first composition below)
+3. **[architecture/WORKSPACE-CUTOVER-PLAN.md](architecture/WORKSPACE-CUTOVER-PLAN.md)** — cutover seam contracts, now met by the new stack (page-shape authority superseded by project-first composition below)
 4. **[architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md](architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md)** — canonical Projects tabs, Home scope, and module/widget composition (supersedes page-per-capability navigation in the cutover plan)
 5. **Accepted ADRs** in [adr/](adr/) — architectural decisions (front matter is canonical)
 6. **SPECs with AC Defined** in [specs/](specs/) — implementation contracts
@@ -51,7 +51,7 @@ Root guides: [WAYS-OF-WORKING.md](WAYS-OF-WORKING.md), [quality-gates.md](qualit
 
 ## Product naming
 
-**Workspaces** is the v1.0 product surface in `packages/hive-conductor`. **Hive Conductor** remains the internal name for the UI/BFF layer; see [product/TERMINOLOGY.md](product/TERMINOLOGY.md).
+**mAIstro's Workshop** is the product UI, built in `packages/maistro-workshop` over `maistro-server` and `maistro-core`. **Hive Conductor** (`packages/hive-conductor`) is the existing app and the checklist for that rebuild; see [architecture/CORE-SERVER-WORKSHOP.md](architecture/CORE-SERVER-WORKSHOP.md) and [product/TERMINOLOGY.md](product/TERMINOLOGY.md).
 
 ## Validation commands
 

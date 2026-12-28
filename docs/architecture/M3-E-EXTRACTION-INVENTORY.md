@@ -1,5 +1,7 @@
 # M3-E extraction inventory — shipped subsystem pages/functions (#2555)
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Use this inventory as checklist input rather than extracting code from these pages.
+
 **Status:** living scoping inventory — owned by [#2555](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2555) (epic [#1046](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1046), milestone [#7](https://github.com/Agent-StrongHold/Project-mAIstro/issues/7)).
 **Evidence commit:** `5d3ce4e6f` (worktree `auto-2555`, base = develop `5d3ce4e6f1eee425693ba0b1f2bb9a24365d3709`).
 **Re-verification:** every route/line citation, all 21 per-page read/write call counts, the KnowledgeBase direct-fetch list, `DeckBuilder.tsx:68` chat-complete call + sanitizer sinks, `rsi.ts:137/:178`, the gated nav entries (`schedules.write`/`containers.control`, Attention `dags.write` comment) and the zero-hit `ModuleRegistry`/`register_module` grep were independently re-run and confirmed at merged head `b724bad87` (develop `3caeb79dd` merged 2026-12-03). #2551–#2554 and draft PR #2558 remained open at capture time 2026-12-03T22:00:04Z; the sequencing claim below is current.

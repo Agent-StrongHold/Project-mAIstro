@@ -1,5 +1,7 @@
 # Conductor Persistence Map — durability and acknowledgement modes
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Use this map as checklist input.
+
 **Status:** living document. Structural counterpart: `docs/architecture/CONVERGENCE-MATRIX.md` (persistence *owners*); this map records the durability/ack *contract* per store family. Referenced by the persistence convergence effort (#1135) and owned by #333/#1179.
 **Scope:** every user-visible mutation surface in `packages/hive-conductor/backend` — the model stores, JSON stores, and record stores that HTTP routes write through — plus the one internal subsystem that has a persistence authority of its own (the Reactor, #1178).
 

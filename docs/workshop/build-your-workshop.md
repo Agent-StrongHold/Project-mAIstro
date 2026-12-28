@@ -1,5 +1,7 @@
 # Build Your Workshop
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. References to Hive Conductor code below are checklist input.
+
 Workshop is Maistro's composable 4-layer user interface over the single canonical execution spine (`Goal -> Graph -> Run -> NodeRun -> Attempt`). Every persona, layout, and domain workflow is an opt-in arrangement of shared modules over the same governed APIs and SSE run stream — never a forked runtime or a second store.
 
 ---

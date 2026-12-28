@@ -1,5 +1,7 @@
 # CLAUDE.md — maistro-core
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../../docs/architecture/CORE-SERVER-WORKSHOP.md) defines the product layers. `maistro-core` holds functionality a CLI or API can use, `maistro-server` holds the full API surface and UI-enabling functionality, and `packages/maistro-workshop` is the UI. Hive Conductor is the checklist of capabilities to reimplement.
+
 This file provides guidance to Claude Code (claude.ai/code) when working in `packages/maistro-core/`.
 See the repo-root CLAUDE.md for the full subsystem map; this file only adds the in-directory dev loop and conventions.
 

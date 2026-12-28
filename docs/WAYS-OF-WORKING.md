@@ -17,8 +17,8 @@ alone. The [Anti-patterns](#anti-patterns--what-not-to-do) section is the part t
 ## 1. The mental model
 
 `maistro-engine` is a **consolidation monorepo** that is both a **library** (`maistro-core`,
-imported by downstream products) and an **app host** (it ships the **Workspaces** product in
-`packages/hive-conductor` and the canvas ability). Downstream products — **Stronghold**
+imported by downstream products) and an **app host** (it builds **mAIstro's Workshop** in
+`packages/maistro-workshop` and holds the canvas ability). Downstream products — **Stronghold**
 (planned, engine v1.5) and **Fantasia** (enterprise distribution) — *import or track* the
 engine; they do not live here.
 
@@ -34,8 +34,8 @@ live in the importing product.
 | You are adding… | It goes in… | Notes |
 |-----------------|-------------|-------|
 | Shared runtime code | `packages/maistro-core/src/maistro/<subsystem>/` | The library. See subsystem map in [CLAUDE.md](../CLAUDE.md). |
-| HTTP API surface | `packages/maistro-server/src/maistro_server/` | Thin wrapper over core. Don't reintroduce a root `maistro.main`. |
-| Workspaces product | `packages/hive-conductor/` | v1.0 homelab/personal product; cutover: [WORKSPACE-CUTOVER-PLAN.md](architecture/WORKSPACE-CUTOVER-PLAN.md) |
+| HTTP API surface | `packages/maistro-server/src/maistro_server/` | Full API surface and UI-enabling functionality over core. Don't reintroduce a root `maistro.main`. |
+| Workshop UI | `packages/maistro-workshop/` | Built new. `packages/hive-conductor/` is the checklist only; see [CORE-SERVER-WORKSHOP.md](architecture/CORE-SERVER-WORKSHOP.md) |
 | Canvas ability | `packages/maistro-canvas/` | Standalone; needs no Workspaces shell. |
 | An architectural decision | `docs/adr/ADR-NNN-kebab-title.md` | Copy `ADR-000-template.md`. Front-matter per [ADR-031](adr/ADR-031-front-matter-and-registry.md). |
 | A spec (with acceptance criteria) | `docs/specs/SPEC-NNN-kebab-title.md` | Engine-level only. Product specs go *with the product*. |

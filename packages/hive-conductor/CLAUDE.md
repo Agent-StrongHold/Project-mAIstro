@@ -1,5 +1,7 @@
 # CLAUDE.md — hive-conductor
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../../docs/architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Do not add new product functionality here.
+
 This file provides guidance to Claude Code (claude.ai/code) when working in `packages/hive-conductor/`.
 
 The Agent Conductor app (household/personal): FastAPI backend + React SPA. Unlike the library packages, this is

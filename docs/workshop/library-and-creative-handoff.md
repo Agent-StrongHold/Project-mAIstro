@@ -1,5 +1,7 @@
 # Workshop Library and creative workflows: porting checklist
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. The destination is the new stack.
+
 This branch is a starting slice, not an end-to-end product release. Port its three features independently and exercise them on the destination branch's real Workshop host.
 
 ## Implemented boundaries

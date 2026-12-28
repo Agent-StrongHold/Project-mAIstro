@@ -1,5 +1,7 @@
 # Project-first module migration inventory
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Use this inventory as checklist input.
+
 **Status:** planning record owned by [#2555](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2555), under contract [#2551](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2551) / [ADR-120326-b51e](../adr/ADR-120326-b51e-project-first-workspace-composition.md).
 **Delete authority stays with** [WORKSPACE-RETIREMENT-DELETE-MAP.md](WORKSPACE-RETIREMENT-DELETE-MAP.md) and the shrink-only ledger `quality/workspace-retirement.json` (#2274). This inventory adds the Project-first module view; it deletes nothing and overrides nothing.
 

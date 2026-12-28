@@ -1,5 +1,7 @@
 # Contributing to maistro-engine
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](docs/architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement.
+
 Author-facing summary of the conventions you need to know to land changes here. Each rule has an ADR or spec — this page links to the source of truth, doesn't duplicate it.
 
 > **Docs map:** authority order and folder guide — [`docs/README.md`](docs/README.md). **Release / backlog:** [`ROADMAP.md`](ROADMAP.md), [`BACKLOG.md`](BACKLOG.md).

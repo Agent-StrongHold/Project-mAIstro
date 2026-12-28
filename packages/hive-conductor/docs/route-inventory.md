@@ -1,5 +1,7 @@
 # Route / entry-point inventory (#1417, Project-first rework by #2862)
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../../../docs/architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Use this inventory as checklist input.
+
 Reconciles the registered SPA route table with the entry points that reach
 each destination, per the clarified scope of
 [#1417](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1417).

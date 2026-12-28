@@ -44,6 +44,8 @@ owners:
 
 # ADR-121626-c306: Fleet and Factory integration into Maistro Builders and Composable Workshop modules
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) sets where this work lands. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Read `core.host` as `maistro-server` and `core.shell` as `packages/maistro-workshop`.
+
 ## Context
 
 The Maistro ecosystem accumulated operational capabilities across experimental prototypes (`fleet-ops`, `maistro-fleet-tooling`, and `mAIstro-factory`) — including read-only independent verification with tree-immutability tamper checks, attempt retrospectives with budgeted cross-attempt prompt injection, lock-free run evidence export, CodeSaber-class live event streams, scoped delegation grants, mandatory approval effects, resumable worktree quarantine salvage, one-hop fail-closed dispatch context, cross-lane CI failure fingerprinting, shadow pricing, quota pacing, and shadow-mode promotion activation.

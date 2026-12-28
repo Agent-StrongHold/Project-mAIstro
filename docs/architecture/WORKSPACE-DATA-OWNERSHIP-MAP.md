@@ -1,5 +1,7 @@
 # Workspace Data Ownership Map
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Use this map as checklist input.
+
 **Status:** living document · requested by #1419 ("Map the four named representations to their current owner, fields, read/write consumers, retention and migration/recovery purpose")
 **Authority spine:** [ADR-092326-97c4](../adr/ADR-092326-97c4-shared-postgres-workspace-owner.md) (Accepted) — shared PostgreSQL is the single owner of canonical Workspace identity · canonical-owner epic #37/#446
 **Companions:** [CONVERGENCE-MATRIX.md](CONVERGENCE-MATRIX.md) ("Workspace / Project scope" row) · [CONDUCTOR-PERSISTENCE-MAP.md](CONDUCTOR-PERSISTENCE-MAP.md) (durability/ack contract per store family)

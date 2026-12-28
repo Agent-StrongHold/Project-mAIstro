@@ -6,6 +6,17 @@ separate repository. [`BACKLOG.md`](BACKLOG.md) is the item-level companion; the
 substrate-vs-variant split is [`engine#ADR-019`](docs/adr/ADR-019-canonical-source-split.md).
 Navigation and authority order for all docs: [`docs/README.md`](docs/README.md).
 
+## Product direction (2026-12-28)
+
+The product is **mAIstro's Workshop**, rebuilt as three layers described in
+[`docs/architecture/CORE-SERVER-WORKSHOP.md`](docs/architecture/CORE-SERVER-WORKSHOP.md):
+`maistro-core` holds functionality a CLI or API can use, `maistro-server` holds the
+full API surface and UI-enabling functionality, and `packages/maistro-workshop` is
+the UI. `packages/hive-conductor` is the checklist of capabilities to reimplement.
+Where this roadmap places product work in Hive Conductor, that work now lands in
+those layers. The persistent-agent and Workshop rebuild is tracked in
+[#3220](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3220).
+
 ## Item ID convention (per [`engine#ADR-031`](docs/adr/ADR-031-front-matter-and-registry.md))
 
 Every roadmap and backlog item is tagged by the part of the product it belongs to:
@@ -44,13 +55,13 @@ Every roadmap and backlog item is tagged by the part of the product it belongs t
 | Part | Role | Dominant constraint |
 |---|---|---|
 | Substrate | Shared runtime, canonical ADRs, Copier templates, registry CI | n/a (it is the substrate) |
-| Conductor variant | Single-tenant secure multi-user deployment | **Ease of self-hosting** |
+| Conductor variant (now mAIstro's Workshop) | Single-tenant secure multi-user deployment | **Ease of self-hosting** |
 | Autonoetic variant | Continuity-of-self extensions | **Continuity of self** |
 | Multi-tenant variant | Enterprise deployment (planned downstream) | **Multi-tenant isolation** |
 
 ## Horizons
 
-- **v1.0** — Workspaces product replaces the legacy Conductor page tree; M1 run/invocation convergence; honest surfaces (no stub facades). Library + product ship together.
+- **v1.0** — mAIstro's Workshop replaces the legacy Conductor app; M1 run/invocation convergence; honest surfaces (no stub facades). Library + product ship together.
 - **v1.1** — Turing Workspace Agent variant, team memory scope, multi-replica task queue, RLPHD.
 - **v1.2** — Evolution UI returns; memory v2 if surfaced; tournament scaffolding.
 - **v1.5 (engine)** — Stronghold / hard multi-tenancy layer begins (downstream product, not in this repo yet).
@@ -60,7 +71,7 @@ Every roadmap and backlog item is tagged by the part of the product it belongs t
 
 ## v1.0 release contract (ratified 2026-10-01)
 
-Ship **maistro-engine v1.0.0** as a stable library **and** a **Workspaces** product (`packages/hive-conductor`) that **deletes** legacy Conductor routes — not a rebrand. Item detail: [`BACKLOG.md`](BACKLOG.md) `[conductor-402]`–`[conductor-413]`, `[engine-112]`–`[engine-115]`. Cutover seam contracts: [`docs/architecture/WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md). **Page-shape authority** (Projects-first tabs, Home scope, modules/widgets): [`docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md). Per-feature Workspace-UI/API/CLI availability and owned gaps: [`docs/architecture/FEATURE-PARITY-MATRIX.md`](docs/architecture/FEATURE-PARITY-MATRIX.md) (#1874) — no parity or gap-completion claim counts without its executable evidence.
+Ship **maistro-engine v1.0.0** as a stable library **and** the **mAIstro's Workshop** product (`packages/maistro-workshop` over `maistro-server` and `maistro-core`), rebuilt new and retiring Hive Conductor rather than rebranding it. Item detail: [`BACKLOG.md`](BACKLOG.md) `[conductor-402]`–`[conductor-413]`, `[engine-112]`–`[engine-115]`. Cutover seam contracts: [`docs/architecture/WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md). **Page-shape authority** (Projects-first tabs, Home scope, modules/widgets): [`docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md). Per-feature Workspace-UI/API/CLI availability and owned gaps: [`docs/architecture/FEATURE-PARITY-MATRIX.md`](docs/architecture/FEATURE-PARITY-MATRIX.md) (#1874) — no parity or gap-completion claim counts without its executable evidence.
 
 ### Release blockers
 
@@ -145,7 +156,7 @@ Each variant has its own v1.0 acceptance gate; item detail lives in [`BACKLOG.md
 
 #### Workspaces product v1.0 — replaces legacy Conductor page tree
 
-Dominant constraint: ease of self-hosting with an honest product surface. Ships as `packages/hive-conductor`. Phase 0 contract + M1 convergence gate UI work per [`WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md); shell composition per [`PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md).
+Dominant constraint: ease of self-hosting with an honest product surface. Ships as `packages/maistro-workshop` over `maistro-server` and `maistro-core`. Item statuses below record what the existing `packages/hive-conductor` app achieved. Phase 0 contract + M1 convergence gate UI work per [`WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md); shell composition per [`PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md).
 
 | Item | Status | Detail |
 |---|---|---|

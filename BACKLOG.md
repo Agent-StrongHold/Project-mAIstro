@@ -1,5 +1,7 @@
 # Backlog
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](docs/architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Open `conductor-NNN` items are delivered in those layers.
+
 Companion to [`ROADMAP.md`](ROADMAP.md). Items are tagged by the part of the product they belong to:
 
 - `engine-NNN` — shared substrate (runtime, ADRs, templates, registry)

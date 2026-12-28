@@ -11,13 +11,14 @@ container refuses at startup rather than failing later.
 
 ## Architecture
 
-Consolidation **monorepo** (single git repo, `uv` workspace) with 11 Python packages + the hive-conductor app. It is *not* just a library: it **contains** the **Workspaces** product (`packages/hive-conductor` — replacing the legacy Conductor page tree for v1.0) and the canvas ability (`maistro-canvas`), and exposes `maistro-core` for downstream products to import. (Was historically split across sibling repos.)
+Consolidation **monorepo** (single git repo, `uv` workspace) with 11 Python packages + the hive-conductor app. It is *not* just a library: it **contains** the product. The target is **mAIstro's Workshop** (`packages/maistro-workshop`) over `maistro-server` and `maistro-core`, rebuilt new with `packages/hive-conductor` as the checklist ([CORE-SERVER-WORKSHOP.md](docs/architecture/CORE-SERVER-WORKSHOP.md)). It also contains the existing `packages/hive-conductor` app and the canvas ability (`maistro-canvas`), and exposes `maistro-core` for downstream products to import. (Was historically split across sibling repos.)
 
 ```
 packages/
 ├── maistro-core/      # Shared library: pip install maistro-core
 ├── maistro-canvas/    # Canvas ability (engine + protocols); the book-maker frontend is a separate app
-├── maistro-server/    # FastAPI app (replaces conductor-router)
+├── maistro-server/    # FastAPI app: full API surface and UI-enabling functionality
+├── maistro-workshop/  # mAIstro's Workshop UI (planned; not yet created on develop)
 ├── maistro-turing/    # Autonoetic self-model extensions
 ├── maistro-evolve/    # Elo tournament optimizer for agent self-improvement
 ├── maistro-registry/  # ADR/spec registry CLI — walk, validate, lint, link-check for docs
@@ -25,7 +26,7 @@ packages/
 ├── maistro-design/    # Open Design integration (renderer registry, SSE ingest)
 ├── maistro-ext-sdk/   # Extension SDK: manifest schema, packaging helpers
 ├── maistro-ext-harness/ # Governed extension install/certification harness CLI
-├── hive-conductor/    # Agent Conductor app (FastAPI backend + React frontend)
+├── hive-conductor/    # Existing app; checklist for the rebuild
 └── maistro-bootstrap/ # Bootstrap installer and planner
 ```
 
@@ -34,8 +35,8 @@ packages/
 ```
 maistro-engine (this monorepo)
   │  contains
-  ├── Workspaces product (v1.0)             — packages/hive-conductor (consumes maistro-core)
-  │     replaces legacy Conductor UI; cutover: docs/architecture/WORKSPACE-CUTOVER-PLAN.md
+  ├── mAIstro's Workshop (target)           — packages/maistro-workshop over maistro-server + maistro-core
+  │     rebuilt new; packages/hive-conductor is the checklist: docs/architecture/CORE-SERVER-WORKSHOP.md
   └── canvas ability                        — packages/maistro-canvas
   │
   │  imported by downstream products
@@ -44,7 +45,7 @@ maistro-engine (this monorepo)
                                               stricter security, and disable homelab/personal features
 ```
 
-Workspaces ships **here** for v1.0; the Canvas book-maker and Stronghold are downstream products that **import** the engine (Stronghold target: engine v1.5, not yet started).
+mAIstro's Workshop is built **here**; the Canvas book-maker and Stronghold are downstream products that **import** the engine (Stronghold target: engine v1.5, not yet started).
 
 **ADR-019** defines the canonical source split: maistro-core = product-agnostic shared runtime; hard multi-tenancy lives in Stronghold (ADR-068 scope axes in core). Notable decisions: ADR-036 (ontology), ADR-038 (reliability), ADR-062 (graph execution protocol), ADR-057 (memory exposure mode).
 
@@ -188,7 +189,7 @@ print('OK')
 
 ## Key Design Decisions
 
-1. **Library-first, app is optional.** Core is a pure Python library. FastAPI app is a thin wrapper.
+1. **Library-first, app is optional.** Core is a pure Python library holding functionality a CLI or API can use. `maistro-server` carries the full API surface and UI-enabling functionality without duplicating core behavior.
 2. **Protocol-driven DI.** All business logic depends on protocols (abstract interfaces), never concrete implementations.
 3. **Agents are data.** An agent is rows in a store, prompts in YAML. The runtime is shared.
 4. **Scoring formula.** `quality^(qw*p) / (1 + normalized_cost)^cw` with scarcity-based cost (normalized against the realistic budget band) and task-type speed bonuses.
