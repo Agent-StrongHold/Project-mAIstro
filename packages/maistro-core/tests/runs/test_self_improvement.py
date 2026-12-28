@@ -59,8 +59,6 @@ from maistro.workspaces.self_improvement import SELF_IMPROVEMENT_FLAG, SelfImpro
 from maistro.workspaces.store import InMemoryWorkspaceStore
 
 pytestmark = pytest.mark.contract("behavioral")
-EVALUATION = pytest.mark.ac("ADR-122826-b452/AC-2")
-APPROVAL = pytest.mark.ac("ADR-122826-b452/AC-3")
 
 GOOD = {
     "score": 72,
@@ -224,7 +222,7 @@ async def _world(
     return world
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_flag_off_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     world = await _world(monkeypatch)
     run = await world.run()
@@ -236,7 +234,7 @@ async def test_flag_off_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     assert await world.effects.event_store.list_stream(f"workspace:{world.workspace_id}") == []
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_flag_on_evaluates_canonical_evidence_and_records_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -288,7 +286,7 @@ async def test_flag_on_evaluates_canonical_evidence_and_records_it(
     assert await world.runs.get_run(run.run_id) == run
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_revoking_the_flag_takes_effect_on_the_next_evaluation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -306,7 +304,7 @@ async def test_revoking_the_flag_takes_effect_on_the_next_evaluation(
     assert len(world.calls) == 1
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_revocation_while_gathering_evidence_stops_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -327,7 +325,7 @@ async def test_revocation_while_gathering_evidence_stops_dispatch(
     assert world.calls == []
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_owner_loss_stops_evaluation(monkeypatch: pytest.MonkeyPatch) -> None:
     world = await _world(monkeypatch)
     await world.workspaces.set_membership(
@@ -345,7 +343,7 @@ async def test_owner_loss_stops_evaluation(monkeypatch: pytest.MonkeyPatch) -> N
     assert world.calls == []
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_foreign_missing_and_unfinished_runs_are_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -367,7 +365,7 @@ async def test_foreign_missing_and_unfinished_runs_are_refused(
     assert world.calls == []
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 @pytest.mark.parametrize("binding_id", ["", "unregistered"])
 async def test_missing_evaluator_binding_is_unavailable(
     monkeypatch: pytest.MonkeyPatch, binding_id: str
@@ -388,7 +386,7 @@ async def test_missing_evaluator_binding_is_unavailable(
     assert world.calls == []
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 @pytest.mark.parametrize(
     "reply",
     [
@@ -429,7 +427,7 @@ async def test_malformed_judge_output_is_an_error(
     assert len(world.calls) == 1
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_unrecordable_output_is_malformed(monkeypatch: pytest.MonkeyPatch) -> None:
     world = await _world(monkeypatch)
     await world.enable()
@@ -441,7 +439,7 @@ async def test_unrecordable_output_is_malformed(monkeypatch: pytest.MonkeyPatch)
         await world.evaluator.evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_fenced_reply_without_suggestion_and_oversized_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -462,7 +460,7 @@ async def test_fenced_reply_without_suggestion_and_oversized_evidence(
     assert event.actor_id == "contributor"
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_repeated_and_concurrent_evaluations_bill_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -482,7 +480,7 @@ async def test_repeated_and_concurrent_evaluations_bill_once(
     assert world.evaluator._inflight == {}
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_retry_after_a_lost_record_replays_the_paid_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -508,7 +506,7 @@ async def test_retry_after_a_lost_record_replays_the_paid_call(
     assert len(world.calls) == 1
 
 
-@EVALUATION
+@pytest.mark.ac("ADR-122826-b452/AC-2")
 async def test_cancelled_evaluation_releases_its_slot(monkeypatch: pytest.MonkeyPatch) -> None:
     world = await _world(monkeypatch)
     await world.enable()
@@ -543,7 +541,7 @@ async def _run_scoped(world: _World, run_id: str, *, binding: Binding, effect_ke
         )
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_flag_approves_the_evaluation_effect_and_audits_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -567,7 +565,7 @@ async def test_flag_approves_the_evaluation_effect_and_audits_it(
     assert world.approvals._items == {}
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_flag_off_refuses_the_evaluation_effect(monkeypatch: pytest.MonkeyPatch) -> None:
     world = await _world(monkeypatch, _approval_policy())
     run = await world.run()
@@ -579,7 +577,7 @@ async def test_flag_off_refuses_the_evaluation_effect(monkeypatch: pytest.Monkey
     assert world.calls == []
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_owner_loss_withdraws_the_standing_approval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -598,7 +596,7 @@ async def test_owner_loss_withdraws_the_standing_approval(
     assert world.calls == []
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_deny_verdict_is_still_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     async def deny(*_args: Any) -> PolicyVerdict:
         return PolicyVerdict(Decision.DENY, reason="no", rule="deny")
@@ -612,7 +610,7 @@ async def test_deny_verdict_is_still_refused(monkeypatch: pytest.MonkeyPatch) ->
     assert world.calls == []
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 @pytest.mark.parametrize("second", ["deny", "require", "raise"])
 async def test_policy_must_accept_the_approved_effect(
     monkeypatch: pytest.MonkeyPatch, second: str
@@ -634,7 +632,7 @@ async def test_policy_must_accept_the_approved_effect(
     assert await world.events("capability.invocation.standing_approval_satisfied") == []
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 @pytest.mark.parametrize(
     "terms",
     [
@@ -656,7 +654,7 @@ async def test_verdicts_the_flag_cannot_satisfy_are_refused(
     assert world.calls == []
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_non_evaluation_run_scoped_effects_are_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -674,7 +672,7 @@ async def test_non_evaluation_run_scoped_effects_are_refused(
     assert world.calls == []
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_resolver_only_covers_finished_runs_in_the_binding_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -703,7 +701,7 @@ async def test_resolver_only_covers_finished_runs_in_the_binding_scope(
     assert await unconfigured(world.binding, run.run_id, EVALUATION_EFFECT_KEY) is None
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_resolver_outage_refuses_and_installed_resolver_is_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -728,7 +726,7 @@ async def test_resolver_outage_refuses_and_installed_resolver_is_kept(
     assert world.calls == []
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_node_bound_approval_is_unchanged_with_the_flag_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -749,7 +747,7 @@ async def test_node_bound_approval_is_unchanged_with_the_flag_on(
     assert world.calls == []
 
 
-@APPROVAL
+@pytest.mark.ac("ADR-122826-b452/AC-3")
 async def test_container_composes_the_evaluator_and_its_approval() -> None:
     plain = await create_container(AgentConfig(router_api_key="k", database_url="memory://"))
     try:

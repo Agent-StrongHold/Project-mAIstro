@@ -15,10 +15,7 @@ from maistro.workspaces.self_improvement import SELF_IMPROVEMENT_FLAG, SelfImpro
 from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
 from maistro.workspaces.store import InMemoryWorkspaceStore
 
-pytestmark = [
-    pytest.mark.contract("behavioral"),
-    pytest.mark.ac("ADR-122826-b452/AC-1"),
-]
+pytestmark = pytest.mark.contract("behavioral")
 
 
 async def _workspace() -> tuple[InMemoryWorkspaceStore, SelfImprovementSettings, str]:
@@ -30,6 +27,7 @@ async def _workspace() -> tuple[InMemoryWorkspaceStore, SelfImprovementSettings,
     return store, SelfImprovementSettings(store), workspace.workspace_id
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_flag_is_off_by_default_and_for_unknown_workspaces() -> None:
     _, settings, workspace_id = await _workspace()
 
@@ -40,6 +38,7 @@ async def test_flag_is_off_by_default_and_for_unknown_workspaces() -> None:
     assert (await settings.read("missing")).enabled is False
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_owner_enables_and_the_grant_names_who_and_when() -> None:
     store, settings, workspace_id = await _workspace()
 
@@ -57,6 +56,7 @@ async def test_owner_enables_and_the_grant_names_who_and_when() -> None:
     assert await settings.read(workspace_id) == flag
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_reenabling_keeps_the_original_grant() -> None:
     store, settings, workspace_id = await _workspace()
     await store.set_membership(workspace_id, user_id="second", role=WorkspaceRole.OWNER)
@@ -69,6 +69,7 @@ async def test_reenabling_keeps_the_original_grant() -> None:
 
 @pytest.mark.parametrize("principal", ["contributor", "outsider", ""])
 @pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_only_an_owner_can_change_the_flag(principal: str, enabled: bool) -> None:
     _, settings, workspace_id = await _workspace()
     await settings.set_enabled(workspace_id, enabled=not enabled, principal_id="owner")
@@ -79,6 +80,7 @@ async def test_only_an_owner_can_change_the_flag(principal: str, enabled: bool) 
     assert (await settings.read(workspace_id)).enabled is (not enabled)
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_disabling_preserves_other_metadata() -> None:
     store, settings, workspace_id = await _workspace()
     workspace = await store.get(workspace_id)
@@ -94,6 +96,7 @@ async def test_disabling_preserves_other_metadata() -> None:
     assert stored.metadata == {"theme": "dark"}
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_flag_stops_applying_when_its_enabler_loses_ownership() -> None:
     store, settings, workspace_id = await _workspace()
     await store.set_membership(workspace_id, user_id="second", role=WorkspaceRole.OWNER)
@@ -118,6 +121,7 @@ async def test_flag_stops_applying_when_its_enabler_loses_ownership() -> None:
         {"enabled_by": "owner", "enabled_at": "2026-12-28T00:00:00"},
     ],
 )
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_malformed_grant_reads_as_off(raw: Any) -> None:
     store, settings, workspace_id = await _workspace()
     workspace = await store.get(workspace_id)
@@ -127,6 +131,7 @@ async def test_malformed_grant_reads_as_off(raw: Any) -> None:
     assert (await settings.read(workspace_id)).enabled is False
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_workspace_deleted_during_a_change_is_not_found(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -140,6 +145,7 @@ async def test_workspace_deleted_during_a_change_is_not_found(
         await settings.set_enabled(workspace_id, enabled=True, principal_id="owner")
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-1")
 async def test_flag_survives_a_restart_on_sqlite(tmp_path: Path) -> None:
     path = tmp_path / "workspaces.db"
 

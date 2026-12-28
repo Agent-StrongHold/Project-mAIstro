@@ -47,10 +47,7 @@ from maistro_server.api.route_table import iter_effective_routes
 from maistro_server.main import app as server_app
 from maistro_server.main import lifespan
 
-pytestmark = [
-    pytest.mark.contract("behavioral"),
-    pytest.mark.ac("ADR-122826-b452/AC-4"),
-]
+pytestmark = pytest.mark.contract("behavioral")
 
 
 @pytest.fixture
@@ -166,6 +163,7 @@ def _enable(api: SimpleNamespace) -> None:
     assert response.status_code == 200, response.text
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_members_read_the_flag_and_outsiders_cannot(api: SimpleNamespace) -> None:
     url = f"{api.base}/self-improvement"
 
@@ -175,6 +173,7 @@ async def test_members_read_the_flag_and_outsiders_cannot(api: SimpleNamespace) 
     assert api.as_user("outsider").get(url).status_code == 404
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_only_an_owner_sets_the_flag(api: SimpleNamespace) -> None:
     url = f"{api.base}/self-improvement"
 
@@ -189,6 +188,7 @@ async def test_only_an_owner_sets_the_flag(api: SimpleNamespace) -> None:
     assert api.as_user("owner").put(url, json={"enabled": False}).json()["enabled"] is False
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_workspace_patch_cannot_write_the_flag(api: SimpleNamespace) -> None:
     response = api.as_user("owner").patch(
         api.base,
@@ -197,6 +197,7 @@ async def test_workspace_patch_cannot_write_the_flag(api: SimpleNamespace) -> No
     assert response.status_code == 422
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_contributor_triggers_and_member_reads_an_evaluation(api: SimpleNamespace) -> None:
     _enable(api)
     url = f"{api.base}/runs/{api.run_id}/evaluation"
@@ -215,6 +216,7 @@ async def test_contributor_triggers_and_member_reads_an_evaluation(api: SimpleNa
     assert api.state.calls == 1
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_runs_outside_the_workspace_are_not_found(api: SimpleNamespace) -> None:
     client = api.as_user("owner")
     client.put(f"{api.other}/self-improvement", json={"enabled": True})
@@ -228,6 +230,7 @@ async def test_runs_outside_the_workspace_are_not_found(api: SimpleNamespace) ->
     assert api.state.calls == 0
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_trigger_refusals_map_to_http_statuses(api: SimpleNamespace) -> None:
     client = api.as_user("owner")
     url = f"{api.base}/runs/{api.run_id}/evaluation"
@@ -252,6 +255,7 @@ async def test_trigger_refusals_map_to_http_statuses(api: SimpleNamespace) -> No
         (EffectNotApplied("failed"), 502),
     ],
 )
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_effect_failures_map_to_http_statuses(
     api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, error: Exception, code: int
 ) -> None:
@@ -263,6 +267,7 @@ async def test_effect_failures_map_to_http_statuses(
     assert response.status_code == code
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_run_vanishing_during_a_read_is_not_found(
     api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -274,6 +279,7 @@ async def test_run_vanishing_during_a_read_is_not_found(
     assert response.status_code == 404
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_unconfigured_routes_are_unavailable(api: SimpleNamespace) -> None:
     self_improvement_api.configure_self_improvement(None)
 
@@ -283,12 +289,14 @@ async def test_unconfigured_routes_are_unavailable(api: SimpleNamespace) -> None
     assert excinfo.value.status_code == 503
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 def test_routes_are_mounted_under_the_workspace_prefix() -> None:
     paths = {getattr(route, "path", "") for route in iter_effective_routes(server_app.routes)}
     assert "/v1/workspaces/{workspace_id}/self-improvement" in paths
     assert "/v1/workspaces/{workspace_id}/runs/{run_id}/evaluation" in paths
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 def test_all_covers_every_route_handler() -> None:
     source = Path(str(self_improvement_api.__file__)).read_text(encoding="utf-8")
     handlers = {
@@ -307,6 +315,7 @@ def test_all_covers_every_route_handler() -> None:
     assert handlers <= set(self_improvement_api.__all__)
 
 
+@pytest.mark.ac("ADR-122826-b452/AC-4")
 async def test_lifespan_wires_the_evaluator_to_the_server_egress(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
