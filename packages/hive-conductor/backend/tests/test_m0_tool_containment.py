@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from models.schemas import ChatCompletionRequest
-from routes import chat, voice
+from routes import chat
 
 from maistro.identity import Principal
 
@@ -100,38 +100,3 @@ async def test_dashboard_edit_stream_never_reaches_model(monkeypatch: pytest.Mon
     assert "temporarily disabled" in text
     assert "widget_update" not in text
     assert fake.requests == []
-
-
-@pytest.mark.asyncio
-async def test_voice_is_conversational_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeLLM()
-
-    import config
-    import services.chat_completion as service
-    import services.secrets as secrets
-
-    settings = SimpleNamespace(
-        litellm_api_base="",
-        chat_default_model="model/test",
-    )
-    monkeypatch.setattr(config, "get_settings", lambda: settings)
-    monkeypatch.setattr(secrets, "litellm_api_key", lambda _settings: None)
-    monkeypatch.setattr(voice, "build_llm_port", lambda: fake)
-
-    async def forbidden_tool(*args, **kwargs):
-        raise AssertionError("voice must not enter model-driven tool execution")
-
-    monkeypatch.setattr(service, "_execute_tool", forbidden_tool)
-    result = await voice.voice_intent(
-        voice.VoiceIntentBody(text="unlock everything", room="office"),
-        FakeRequest(),
-    )
-
-    assert result.intent == "conversation"
-    assert result.reply == "safe conversation"
-    assert fake.requests[0].tools is None
-    # The containment witness is the request carrying no tools, above. The
-    # response no longer restates it as an empty `actions_taken` (#440): a list
-    # that can only ever be empty cannot distinguish "nothing ran" from
-    # "nothing was recorded".
-    assert not hasattr(result, "actions_taken")

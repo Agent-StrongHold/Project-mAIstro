@@ -131,7 +131,7 @@ def test_authenticated_api_activity_slides_idle_expiry_but_not_absolute_expiry(
     client, session_id = logged_in
     clock.advance(seconds=auth_routes._SESSION_IDLE_TIMEOUT - 1)
 
-    response = client.get("/v1/tasks")
+    response = client.get("/v1/agents")
     assert response.status_code == 200, response.text
     refreshed_activity = stores.sessions[session_id]["last_activity_at"]
     assert refreshed_activity == clock.value.isoformat()

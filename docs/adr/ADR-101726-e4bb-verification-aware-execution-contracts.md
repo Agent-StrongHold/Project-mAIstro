@@ -3,11 +3,15 @@ id: ADR-101726-e4bb
 title: "Verification-aware execution and adaptive routing contracts"
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Accepted
 created: 2026-10-17
+accepted: 2026-12-21
 history:
   - status: Proposed
     date: 2026-10-17
+  - status: Accepted
+    date: 2026-12-21
+    reason: "Accepted by the project owner on 2026-12-21: the Persistent Agent specification (docs/architecture/persistent-agent.md, PR #3196) applies this work against this ADR; the owner ratified every ADR that specification binds to."
 substrate:
   - maistro-engine#ADR-097
 implements: []

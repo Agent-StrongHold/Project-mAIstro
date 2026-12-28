@@ -7,6 +7,7 @@ import inspect
 import time
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
+from typing import Any
 
 import aiosqlite
 import pytest
@@ -182,13 +183,19 @@ async def test_sqlite_sessions_mutation_contracts(monkeypatch: pytest.MonkeyPatc
             await store.append_messages("s-err", [{"role": "user", "content": "__boom__"}])
         assert conn.in_transaction is False
 
-        # L218 produced_runs returns run_id strings (kills row[1])
+        # L218 produced_runs returns run_id strings (kills row[1]). Sessions are
+        # owned: a raw-SQL insert needs its binding row, and the read is scoped
+        # to the caller's (owner, workspace) pair.
+        await conn.execute(
+            "INSERT INTO session_owners (session_id, owner_id, workspace_id, bound_at) "
+            "VALUES ('s-runs', '', '', 100.0)"
+        )
         await conn.execute(
             "INSERT INTO session_turns (session_id, turn_id, timestamp, run_id) "
             "VALUES ('s-runs', 't-a', 100.0, 'run-alpha')"
         )
         await conn.commit()
-        assert await store.produced_runs("s-runs") == ["run-alpha"]
+        assert await store.produced_runs("s-runs", owner_id="", workspace_id="") == ["run-alpha"]
 
         # L254/L269 purge_expired cutoff = time.time() - ttl (kills /, //, %) and exact rowcount (0, 1, and -1 -> 0)
         now = time.time()
@@ -197,6 +204,12 @@ async def test_sqlite_sessions_mutation_contracts(monkeypatch: pytest.MonkeyPatc
             "INSERT INTO sessions (session_id, seq, role, content, timestamp) VALUES "
             "('s-age', 0, 'user', 'expired', ?), ('s-age', 1, 'user', 'fresh', ?)",
             (now - 20.0, now - 2.0),
+        )
+        # The owned read needs the binding row for the anonymous pair.
+        await conn.execute(
+            "INSERT OR IGNORE INTO session_owners (session_id, owner_id, workspace_id, bound_at) "
+            "VALUES ('s-age', '', '', ?)",
+            (now,),
         )
         await conn.commit()
         assert await store.purge_expired(ttl_seconds=10) == 1
@@ -216,7 +229,7 @@ async def test_sqlite_sessions_mutation_contracts(monkeypatch: pytest.MonkeyPatc
         assert await neg_store.purge_expired(ttl_seconds=10) == 0
 
         # L281/L284/L286/L288 _publish_table_health respects probe_due, collects non-None samples for both tables, passes min_interval_s=0.0
-        published: list[tuple[object, ...]] = []
+        published: list[tuple[tuple[object, ...], dict[str, Any]]] = []
         monkeypatch.setattr(
             sqlite_sessions_mod,
             "publish_retention_table_health",

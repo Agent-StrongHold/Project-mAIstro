@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi.testclient import TestClient
 
 from maistro.observability.metrics import active_tasks
@@ -65,6 +66,7 @@ async def wired():
 
 @pytest.fixture
 def client() -> TestClient:
+    install_user_store(app)
     return TestClient(app)
 
 

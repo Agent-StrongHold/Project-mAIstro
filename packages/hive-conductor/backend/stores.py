@@ -169,7 +169,6 @@ _all_json_stores: list[JsonStore] = [
     brief_interviews,
     work_item_drafts,
     dags,
-    messages,
     audit_log,
     eval_verdicts,
     optimizer_proposals,
@@ -629,62 +628,8 @@ def _seed_dags() -> None:
 
 
 def _seed_messages() -> None:
-    """Fabricated inbox chatter -- demo mode only (#399).
-
-    One of these rows used to be a fabricated CRITICAL security finding
-    ("XSS in /v1/auth/callback" from "RedTeam"), so every fresh install
-    booted looking compromised and no reviewer could tell fiction from a
-    real finding. Production now seeds nothing here -- an empty inbox
-    renders as "no messages", the same honesty rule the audit log already
-    follows -- while the explicit demo mode (``hive_mode == "demo"``) keeps
-    the fixture, every row stamped machine-readably as synthetic and
-    carrying a deterministic ``msg-seed-*`` id so it is unmistakable and
-    trivially removable.
-    """
-    from config import get_settings
-
-    if get_settings().hive_mode != "demo":
-        return
-    if len(messages) == 0:
-        from routes.messages import Message
-
-        t = now()
-        messages["msg-seed-1"] = Message(
-            id="msg-seed-1",
-            from_agent="RedTeam",
-            to="admin",
-            subject="Vulnerability found in auth flow",
-            body="XSS in /v1/auth/callback",
-            priority="critical",
-            read=False,
-            category="security",
-            created_at=t,
-            synthetic=True,
-        ).model_dump(mode="json")
-        messages["msg-seed-2"] = Message(
-            id="msg-seed-2",
-            from_agent="DreamLoop",
-            to="all",
-            subject="DreamLoop cycle 47 complete",
-            body="Generated 12 new patterns from overnight analysis",
-            priority="info",
-            read=False,
-            category="mission",
-            created_at=t,
-            synthetic=True,
-        ).model_dump(mode="json")
-        messages["msg-seed-3"] = Message(
-            id="msg-seed-3",
-            from_agent="Conductor",
-            to="admin",
-            subject="Anthropic quota at 25%",
-            body="125K of 500K tokens used this billing cycle",
-            priority="warning",
-            read=True,
-            category="quota",
-            created_at=t,
-            synthetic=True,
-        ).model_dump(mode="json")
+    """Removed: routes/messages.py deleted (dead weight, absorbed by attention)."""
+    pass
 
 
 def _seed_memory_entries_b() -> None:

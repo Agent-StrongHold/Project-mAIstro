@@ -364,7 +364,11 @@ def _resolve_session(
             return None
         # Deactivation is revocation: remove the opaque session while the
         # account is inactive so reactivation cannot resurrect it.
-        user = stores.users.get(sess.get("user_id"))
+        user_id = sess.get("user_id")
+        if not isinstance(user_id, str):
+            stores.sessions.pop(session_id, None)
+            return None
+        user = stores.users.get(user_id)
         if user is None or not user.is_active:
             stores.sessions.pop(session_id, None)
             return None

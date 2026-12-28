@@ -36,7 +36,9 @@ async def store():
 
 async def _row_count(store: SqliteSessionStore) -> int:
     cursor = await store._conn.execute("SELECT COUNT(*) FROM sessions")
-    (n,) = await cursor.fetchone()
+    row = await cursor.fetchone()
+    assert row is not None
+    (n,) = row
     return int(n)
 
 
@@ -44,6 +46,13 @@ async def _insert_at(store: SqliteSessionStore, session_id: str, seq: int, ts: f
     await store._conn.execute(
         "INSERT INTO sessions (session_id, seq, role, content, timestamp) VALUES (?, ?, ?, ?, ?)",
         (session_id, seq, "user", "secret message", ts),
+    )
+    # Reads are owner-scoped: a raw insert needs its binding row so the
+    # anonymous caller the test acts as can see it.
+    await store._conn.execute(
+        "INSERT OR IGNORE INTO session_owners (session_id, owner_id, workspace_id, bound_at) "
+        "VALUES (?, '', '', ?)",
+        (session_id, ts),
     )
     await store._conn.commit()
 
@@ -232,6 +241,9 @@ class _HealthFakePool:
                 return _Acquire()
 
             async def fetchrow(self, query: str, *args: object) -> Any:
+                if "session_owners" in query:
+                    # _bind_owner's re-read: this fake always binds.
+                    return {"owner_id": "", "workspace_id": ""}
                 if "MAX(seq)" in query:
                     return {"next_seq": 0}
                 if "to_regclass" in query:

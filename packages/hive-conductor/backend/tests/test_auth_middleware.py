@@ -486,7 +486,7 @@ class TestMalformedAuthHeaders:
 
     def test_cookie_session_overrides_absent_header(self) -> None:
         c = _login()
-        r = c.get("/v1/tasks", headers={"Authorization": "Bearer not-a-real-session"})
+        r = c.get("/v1/agents", headers={"Authorization": "Bearer not-a-real-session"})
         # Cookie wins (checked first in _get_user); request still succeeds.
         assert r.status_code == 200
 
@@ -666,7 +666,7 @@ class TestAuthMiddlewareMutationHardening:
         assert origin_allowed("https://anything.example", "other.local") is True
 
     @pytest.mark.asyncio
-    async def test_persona_feedback_guard_voice_prefix_refresh_and_eligibility(
+    async def test_persona_feedback_guard_refresh_and_eligibility(
         self, monkeypatch: pytest.MonkeyPatch, temp_route
     ) -> None:
         temp_route(
@@ -674,7 +674,6 @@ class TestAuthMiddlewareMutationHardening:
             methods=("GET", "POST", "DELETE"),
         )
         temp_route("/v1/other/feedback", methods=("GET",))
-        temp_route("/v1/voice/ping", methods=("GET",))
 
         user_client = _user_client("mut-feedback-1", perms=[])
         assert user_client.get("/v1/workspaces/persona-templates/pm/feedback").status_code == 403
@@ -730,22 +729,3 @@ class TestAuthMiddlewareMutationHardening:
             auth_middleware.auth_routes, "refresh_session_activity", lambda _s: False
         )
         assert user_client.get("/v1/tasks").status_code == 401
-
-        # Voice device credential works ONLY on /v1/voice/* and skips session refresh
-        monkeypatch.setattr(
-            auth_middleware.voice_identity,
-            "principal_for",
-            lambda auth: (
-                {"id": "voice-u", "username": "voice-u", "role": "user", "permissions": []}
-                if auth == "Bearer voice-key"
-                else None
-            ),
-        )
-        anon = TestClient(app)
-        assert (
-            anon.get("/v1/voice/ping", headers={"Authorization": "Bearer voice-key"}).status_code
-            == 200
-        )
-        assert (
-            anon.get("/v1/tasks", headers={"Authorization": "Bearer voice-key"}).status_code == 401
-        )

@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -148,6 +149,7 @@ async def api(store: PgCanvasStore) -> AsyncIterator[AsyncClient]:
     from maistro_server.main import _wire_canvas_ability
 
     app = FastAPI()
+    install_user_store(app)
     app.include_router(canvas_router)
     assert _wire_canvas_ability(app, store._engine) is True
     transport = ASGITransport(app=app)
@@ -292,6 +294,7 @@ class TestCleanMigrationApiCrud:
         await store.create_canvas(name="alice's", width=8, height=8, org_id="alice")
 
         app = FastAPI()
+        install_user_store(app)
         app.include_router(canvas_router)
         assert _wire_canvas_ability(app, store._engine) is True
         transport = ASGITransport(app=app)
@@ -630,6 +633,7 @@ class TestGeneratedImageBytesAreAuthorizedAndBrowserResolvable:
         # A keyed deployment whose principal is not a Workspace member: the
         # blob reads as absent, exactly like a foreign design.
         foreign_app = FastAPI()
+        install_user_store(foreign_app)
         foreign_app.include_router(canvas_router)
         foreign_app.state.canvas_store = store
         foreign_app.dependency_overrides[get_settings] = lambda: Settings(

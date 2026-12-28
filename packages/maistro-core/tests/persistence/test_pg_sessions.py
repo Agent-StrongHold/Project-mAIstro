@@ -39,6 +39,7 @@ class FakeConnection:
         self.calls: list[Call] = []
         self._fetch_results: list[list[FakeRecord]] = []
         self._fetchrow_results: list[FakeRecord | None] = []
+        self._fetchval_results: list[Any] = []
         self.transaction_entries = 0
         self.transaction_exits = 0
 
@@ -47,6 +48,9 @@ class FakeConnection:
 
     def queue_fetchrow(self, row: dict[str, Any] | None) -> None:
         self._fetchrow_results.append(FakeRecord(row) if row is not None else None)
+
+    def queue_fetchval(self, value: Any) -> None:
+        self._fetchval_results.append(value)
 
     def transaction(self) -> _TransactionCtx:
         return _TransactionCtx(self)
@@ -58,6 +62,10 @@ class FakeConnection:
     async def fetchrow(self, query: str, *args: Any) -> FakeRecord | None:
         self.calls.append(Call("fetchrow", query, args))
         return self._fetchrow_results.pop(0) if self._fetchrow_results else None
+
+    async def fetchval(self, query: str, *args: Any) -> Any:
+        self.calls.append(Call("fetchval", query, args))
+        return self._fetchval_results.pop(0) if self._fetchval_results else None
 
     async def execute(self, query: str, *args: Any) -> str:
         self.calls.append(Call("execute", query, args))
@@ -90,7 +98,7 @@ def conn() -> FakeConnection:
 
 @pytest.fixture
 def store(conn: FakeConnection) -> PgSessionStore:
-    return PgSessionStore(FakePool(conn))
+    return PgSessionStore(FakePool(conn))  # type: ignore[arg-type]
 
 
 @pytest.mark.asyncio
@@ -111,7 +119,10 @@ async def test_get_history_uses_defaults_and_reverses_desc_rows(
     call = conn.calls[0]
     assert call.method == "fetch"
     assert call.args[0] == "s1"
-    assert call.args[2] == 20
+    # ($1 session, $2 cutoff, $3 owner, $4 workspace, $5 limit) — the owned
+    # read binds the caller's pair before the limit.
+    assert call.args[2] == ""
+    assert call.args[4] == 20
 
 
 @pytest.mark.asyncio
@@ -121,7 +132,7 @@ async def test_get_history_overrides_max_messages_and_ttl(
     conn.queue_fetch([])
     await store.get_history("s1", max_messages=5, ttl_seconds=60)
     call = conn.calls[0]
-    assert call.args[2] == 5
+    assert call.args[4] == 5
 
 
 @pytest.mark.asyncio
@@ -176,6 +187,9 @@ def _purged_table(query: str) -> str:
 async def test_append_messages_locks_and_inserts_one_atomic_batch(
     store: PgSessionStore, conn: FakeConnection
 ) -> None:
+    # The owner binding is re-read inside _bind_owner before the sequence
+    # read, so the anonymous-owner row is the first fetchrow the fake sees.
+    conn.queue_fetchrow({"owner_id": "", "workspace_id": ""})
     conn.queue_fetchrow({"next_seq": 3})
     await store.append_messages(
         "s1",
@@ -188,7 +202,11 @@ async def test_append_messages_locks_and_inserts_one_atomic_batch(
     assert conn.transaction_entries == 1
     assert conn.transaction_exits == 1
     lock_calls = [c for c in conn.calls if "pg_advisory_xact_lock" in c.query]
-    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    insert_calls = [
+        c
+        for c in conn.calls
+        if c.method == "execute" and "INSERT" in c.query and "session_owners" not in c.query
+    ]
     purge_calls = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
     assert len(lock_calls) == 1
     assert lock_calls[0].args == ("s1",)
@@ -208,6 +226,7 @@ async def test_append_messages_locks_and_inserts_one_atomic_batch(
 async def test_append_messages_drops_non_user_assistant_roles_without_consuming_seq(
     store: PgSessionStore, conn: FakeConnection
 ) -> None:
+    conn.queue_fetchrow({"owner_id": "", "workspace_id": ""})
     conn.queue_fetchrow({"next_seq": 0})
     await store.append_messages(
         "s1",
@@ -216,7 +235,11 @@ async def test_append_messages_drops_non_user_assistant_roles_without_consuming_
             {"role": "user", "content": "kept"},
         ],
     )
-    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    insert_calls = [
+        c
+        for c in conn.calls
+        if c.method == "execute" and "INSERT" in c.query and "session_owners" not in c.query
+    ]
     purge_calls = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
     assert [_purged_table(c.query) for c in purge_calls] == ["sessions", "session_turns"]
     assert len(insert_calls) == 1
@@ -227,9 +250,14 @@ async def test_append_messages_drops_non_user_assistant_roles_without_consuming_
 async def test_append_messages_defaults_missing_role_and_content_to_empty(
     store: PgSessionStore, conn: FakeConnection
 ) -> None:
+    conn.queue_fetchrow({"owner_id": "", "workspace_id": ""})
     conn.queue_fetchrow({"next_seq": 0})
     await store.append_messages("s1", [{}])
-    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    insert_calls = [
+        c
+        for c in conn.calls
+        if c.method == "execute" and "INSERT" in c.query and "session_owners" not in c.query
+    ]
     purge_calls = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
     assert [_purged_table(c.query) for c in purge_calls] == ["sessions", "session_turns"]
     assert insert_calls == []
@@ -239,9 +267,14 @@ async def test_append_messages_defaults_missing_role_and_content_to_empty(
 async def test_append_messages_no_existing_rows_starts_seq_at_default(
     store: PgSessionStore, conn: FakeConnection
 ) -> None:
+    conn.queue_fetchrow({"owner_id": "", "workspace_id": ""})
     conn.queue_fetchrow(None)
     await store.append_messages("s1", [{"role": "user", "content": "hi"}])
-    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    insert_calls = [
+        c
+        for c in conn.calls
+        if c.method == "execute" and "INSERT" in c.query and "session_owners" not in c.query
+    ]
     purge_calls = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
     assert [_purged_table(c.query) for c in purge_calls] == ["sessions", "session_turns"]
     assert insert_calls[0].args == ("s1", 0, "user", "hi")
@@ -251,6 +284,9 @@ async def test_append_messages_no_existing_rows_starts_seq_at_default(
 async def test_delete_session_uses_the_same_session_lock(
     store: PgSessionStore, conn: FakeConnection
 ) -> None:
+    # The owner-binding probe is a fetchval inside the delete transaction; a
+    # foreign (or absent) binding makes the delete a no-op.
+    conn.queue_fetchval(1)
     await store.delete_session("s1")
     assert conn.transaction_entries == 1
     assert conn.transaction_exits == 1
@@ -296,6 +332,7 @@ async def test_pg_sessions_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -
 
     # append_messages inline purge cutoff == 990.0
     c.calls.clear()
+    c.queue_fetchrow({"owner_id": "", "workspace_id": ""})
     c.queue_fetchrow({"next_seq": 0})
     await st.append_messages("s1", [{"role": "user", "content": "hi"}])
     del_calls = [x for x in c.calls if x.method == "execute" and "DELETE" in x.query]

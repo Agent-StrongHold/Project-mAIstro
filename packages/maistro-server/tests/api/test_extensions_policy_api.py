@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -178,6 +179,7 @@ async def harness() -> AsyncIterator[tuple[_Harness, InMemoryWorkspaceStore, Rec
     await workspaces.create(creator_user_id="operator-1", name="Extensions", workspace_id="ws-a")
     await workspaces.create(creator_user_id="operator-1", name="Extensions", workspace_id="ws-b")
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(
         ensure_extension_install_service=lambda: service,
         ensure_extension_policy_engine=lambda: engine,
@@ -602,6 +604,7 @@ class TestPolicyRoutesAreAuthenticated:
             policy_engine=engine,
         )
         app = FastAPI()
+        install_user_store(app)
         app.state.container = SimpleNamespace(
             ensure_extension_install_service=lambda: service,
             ensure_extension_policy_engine=lambda: engine,
@@ -666,6 +669,7 @@ class TestPolicyRoutesAreAuthenticated:
         """The dependency fails closed when no host wired a container at all:
         503, not an AttributeError."""
         app = FastAPI()
+        install_user_store(app)
         app.include_router(extensions_api.router)
         app.dependency_overrides[verify_api_key] = lambda: _principal("operator-1")
         client = TestClient(app)

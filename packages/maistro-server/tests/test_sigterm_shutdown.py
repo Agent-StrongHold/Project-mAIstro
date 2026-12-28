@@ -47,6 +47,11 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
+#: The API suite's shared identity test double lives here; the drain test's
+#: server driver imports it through a sys.path bootstrap (the subprocess runs
+#: from ``-c``, so the package's own conftest bootstrap does not apply).
+_IDENTITY_TEST_SUPPORT_DIR = Path(__file__).resolve().parent / "api"
+
 #: Generous exit deadline. After SIGTERM the server drains (bounded by
 #: SHUTDOWN_DRAIN_TIMEOUT, which the drain test shrinks via the driver), then
 #: runs sandbox cleanup — whose lazy `fastmcp` import alone can take tens of
@@ -331,6 +336,17 @@ class TestSigtermDrainsInflightTask:
 
             import maistro_server.main as main
             main.SHUTDOWN_DRAIN_TIMEOUT = {drain_timeout_s}
+
+            # #3196 canonical identity: verify_api_key resolves the API-key
+            # principal through app.state.user_store and fails closed with
+            # 503 when the store is absent, so the POST /v1/tasks that puts a
+            # task in flight needs the same User store the API suite's
+            # bare-app tests install — the shared double in
+            # tests/api/_identity_test_support.py, not a mock that bypasses
+            # ensure_canonical_user.
+            sys.path.insert(0, {str(_IDENTITY_TEST_SUPPORT_DIR)!r})
+            from _identity_test_support import install_user_store
+            install_user_store(main.app)
 
             import uvicorn
             config = uvicorn.Config(main.app, host="127.0.0.1", port={port}, log_level="info")

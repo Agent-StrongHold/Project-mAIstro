@@ -3,8 +3,9 @@ id: ADR-121426-1c9d
 title: "Run-scoped (unattended) effects are not approvable yet — durable approvals stay node-shaped until a real approver principal exists"
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Accepted
 created: 2026-12-14
+accepted: 2026-12-21
 substrate:
   - maistro-engine#ADR-081226-a66b
   - maistro-engine#ADR-083026-6c72
@@ -28,6 +29,9 @@ history:
   - status: Proposed
     date: 2026-12-14
     reason: Decision record for issue #2886 drafted against that issue's own recommendation and the supervisor's interim fail-closed call; ratification is the owner's, not the drafting lane's
+  - status: Accepted
+    date: 2026-12-21
+    reason: "Accepted by the project owner on 2026-12-21: the Persistent Agent specification (docs/architecture/persistent-agent.md, PR #3196) applies this work against this ADR; the owner ratified every ADR that specification binds to."
 ---
 
 # ADR-121426-1c9d: Run-scoped (unattended) effects are not approvable yet — durable approvals stay node-shaped until a real approver principal exists

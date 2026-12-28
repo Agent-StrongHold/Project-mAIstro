@@ -34,7 +34,6 @@ from routes import (
     credentials,
     dag_runs,
     dags,
-    dashboard_layout,
     decision_routing,
     discovery,
     eval_judge,
@@ -50,8 +49,6 @@ from routes import (
     interactions,
     mcp,
     memory,
-    messages,
-    missions,
     profile,
     program,
     project_widgets,
@@ -64,10 +61,7 @@ from routes import (
     setup,
     setup_checklist,
     skills,
-    topology,
-    voice,
     widgets,
-    work_items,
     workshop_stream,
     workspace_projects,
     workspaces,
@@ -422,7 +416,6 @@ def create_app() -> FastAPI:
     # carries (invitees hold no platform permission by design). Its POST is
     # named by its own scripts/check_enumerations.ROUTE_EXEMPT entry.
     app.include_router(interaction_access.router, prefix="/v1/auth/interaction-access")
-    app.include_router(missions.router, prefix="/v1/tasks")
     app.include_router(schedules.router, prefix="/v1/schedules")
     app.include_router(skills.router, prefix="/v1/skills")
     app.include_router(agents.router, prefix="/v1/agents")
@@ -431,7 +424,6 @@ def create_app() -> FastAPI:
     # maistro.projects Workspace/Project *scope* — see disposition
     # hive-project-onboarding. Router already declares prefix=/v1/projects.
     app.include_router(projects.router)
-    app.include_router(work_items.router, prefix="/v1/work-items")
     app.include_router(backlog.router)
     app.include_router(workspaces.router, prefix="/v1/workspaces")
     # Canonical Project tabs (#2553): the same /v1/workspaces prefix keeps the
@@ -476,13 +468,11 @@ def create_app() -> FastAPI:
     app.include_router(settings_r.router, prefix="/v1/settings")
     app.include_router(capabilities.router, prefix="/v1/capabilities")
     app.include_router(harness.router, prefix="/v1/harness")
-    app.include_router(voice.router, prefix="/v1/voice")
     app.include_router(ws.router, prefix="/v1/ws")
     app.include_router(setup.router, prefix="/v1/setup")
     app.include_router(setup_checklist.router, prefix="/v1/setup-checklist")
     app.include_router(widgets.router, prefix="/v1/widgets")
     app.include_router(dags.router, prefix="/v1/dags")
-    app.include_router(dashboard_layout.router)
     app.include_router(dag_runs.router, prefix="/v1/dag-runs")
     # M3 #65: the Goal-centric inspection layer, mounted under the already-
     # declared /v1/workspaces prefix (the Home #1048 / Attention #1049 mount)
@@ -506,14 +496,11 @@ def create_app() -> FastAPI:
     # surfaces for user accept/reject).
     app.include_router(optimizer_r.router, prefix="/v1/optimizer")
     # Phase 7 — topology variant comparison.
-    app.include_router(topology.router, prefix="/v1/topology")
-    app.include_router(messages.router, prefix="/v1/messages")
     # #1049 MERGE: Attention projects unread messages without gaining a
-    # retirement-ledger importer edge on routes.messages / stores.messages —
-    # main already imports both; wire the list door here.
+    # retirement-ledger importer edge on routes.messages / stores.messages.
     from services import attention as attention_service
 
-    attention_service.set_message_rows_provider(messages.list_messages)
+    attention_service.set_message_rows_provider(None)
     app.include_router(audit.router, prefix="/v1/audit")
     app.include_router(quotas.router, prefix="/v1/quotas")
     # Referral credit settlement — authoritative commercial ledger (#2723).

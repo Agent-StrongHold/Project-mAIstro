@@ -85,12 +85,6 @@
       "disposition": "permanent",
       "reason": "Creating, editing, and running DAGs executes graph nodes including harness kinds; POST/PUT/DELETE gate on dags.write."
     },
-    "/v1/dashboard": {
-      "exempt_reason": "authenticated-only",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "Personal UI layout and pinned views; reads and writes affect only the caller's dashboard configuration."
-    },
     "/v1/design": {
       "exempt_reason": "authenticated-only",
       "owner": "@BlakeMatthews-dev",
@@ -138,12 +132,6 @@
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
       "reason": "Personal memory surface; learnings and episodic reads/writes are scoped to the caller's agent/session axes with no cross-principal access."
-    },
-    "/v1/messages": {
-      "exempt_reason": "authenticated-only",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "Personal notification inbox; list and ack operations affect only the caller's own messages."
     },
     "/v1/optimizer": {
       "permission": "dags.write",
@@ -229,35 +217,11 @@
       "disposition": "permanent",
       "reason": "Skill registration and PATCH toggles change what future agent runs may do; POST/PATCH gate on skills.write and DELETE on skills.delete."
     },
-    "/v1/tasks": {
-      "exempt_reason": "authenticated-only",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "Personal missions and task queue scoped to the caller; no deployment-wide or cross-principal mutation."
-    },
-    "/v1/topology": {
-      "exempt_reason": "authenticated-only",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "Read-only topology inspection of agents and relationships visible to the caller's workspace membership."
-    },
-    "/v1/voice": {
-      "exempt_reason": "authenticated-only",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "Device-credential voice intent; authenticated by a per-device secret rather than a session cookie but still caller-scoped with no elevation boundary."
-    },
     "/v1/widgets": {
       "exempt_reason": "authenticated-only",
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
       "reason": "Dashboard widget configuration for the caller; reads and writes affect only the member's own widget layout."
-    },
-    "/v1/work-items": {
-      "exempt_reason": "authenticated-only",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "Personal work-item drafts scoped to the caller's workspace; no cross-principal or host-infrastructure mutation."
     },
     "/v1/workspaces": {
       "permission": "workspaces.write",

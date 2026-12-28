@@ -130,20 +130,3 @@ async def test_engine_stub_denial_reaches_the_queue_that_admits() -> None:
         await backend.submit(TaskCreate(description="ship it"), user_id="ops")
     assert raised.value.agent_name == "artificer"
     assert backend._queue._tasks == {}
-
-
-def test_a_policy_refused_mission_answers_403(admin_client, monkeypatch) -> None:
-    """The missions route translates the refusal, it does not 500."""
-    import routes.missions as missions_routes
-
-    class _Engine:
-        _backend = object()
-        is_configured = True
-
-        async def submit_task(self, *_a: Any, **_kw: Any) -> None:
-            raise TaskPolicyDenied("testadmin", "artificer")
-
-    monkeypatch.setattr(missions_routes, "get_engine", lambda: _Engine())
-
-    r = admin_client.post("/v1/tasks", json={"name": "m", "description": "d"})
-    assert r.status_code == 403

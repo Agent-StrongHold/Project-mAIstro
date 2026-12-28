@@ -11,7 +11,9 @@ import boundary, and its one governed call recorded canonically.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -515,7 +517,17 @@ def test_reference_extension_registers_and_runs_out_of_tree() -> None:
     """AC1 with the real out-of-tree package: manifest parsed from
     ``extensions/reference-greeter/extension.json``, handler loaded through
     the host import boundary, one governed call recorded."""
-    import reference_greeter.plugin as plugin_module
+    # The extension is deliberately not an installed package (its wheel is
+    # what the isolation fixture proves), so its plugin module is loaded
+    # straight from the out-of-tree source by path.
+    plugin_path = (
+        REPO_ROOT / "extensions" / "reference-greeter" / "src" / "reference_greeter" / "plugin.py"
+    )
+    plugin_spec = importlib.util.spec_from_file_location("reference_greeter.plugin", plugin_path)
+    assert plugin_spec and plugin_spec.loader
+    plugin_module = importlib.util.module_from_spec(plugin_spec)
+    sys.modules[plugin_spec.name] = plugin_module
+    plugin_spec.loader.exec_module(plugin_module)
 
     manifest_path = REPO_ROOT / "extensions" / "reference-greeter" / "extension.json"
     body = manifest_path.read_bytes()

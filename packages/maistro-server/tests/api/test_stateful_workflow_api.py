@@ -69,6 +69,7 @@ from typing import Any
 
 import pytest
 import schemathesis
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hypothesis import HealthCheck, Phase, settings
@@ -180,6 +181,7 @@ async def surface() -> AsyncIterator[_Surface]:
     for member in PRINCIPALS:
         await workspaces.set_membership("test-workspace", user_id=member, role=WorkspaceRole.MEMBER)
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(project_scope_store=projects)
     app.include_router(workspace_api.router)
     app.include_router(projects_router)

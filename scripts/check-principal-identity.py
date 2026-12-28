@@ -64,6 +64,11 @@ ALLOWED_PARALLEL_CLASS_FILES = frozenset(
         "packages/maistro-core/src/maistro/types/agent.py",
         "packages/maistro-core/src/maistro/security/_types.py",
         "packages/maistro-core/src/maistro/memory/episodic/sharing.py",
+        # The canonical durable identity owner (maistro.users) and the BFF
+        # local-login session projection — principal-shaped, not HTTP request
+        # principals (2026-12-20 canonical identity resolution).
+        "packages/maistro-core/src/maistro/users/model.py",
+        "packages/maistro-server/src/maistro_server/api/session_auth.py",
         "packages/hive-conductor/backend/services/governed_model.py",
     }
 )
@@ -281,9 +286,12 @@ def main() -> int:
         return 0
 
     current = {item.key() for item in violations}
-    candidate_payload = (
-        json.loads(BASELINE.read_text(encoding="utf-8")) if BASELINE.is_file() else {}
-    )
+    try:
+        candidate_payload = json.loads(BASELINE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # A missing or malformed baseline is an empty tolerance set: the gate
+        # then fails on the first violation, which is the safe direction.
+        candidate_payload = {}
     candidate = set(_tolerated(candidate_payload))
 
     prov = _provenance()

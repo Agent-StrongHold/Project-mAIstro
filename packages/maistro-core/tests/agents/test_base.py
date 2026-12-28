@@ -115,19 +115,42 @@ class _ToolReturningStrategy:
 
 
 class _FakeSessionStore:
+    """Stand-in for the SessionStore protocol: returns a fixed history and
+    records every append. Tracks the ``(owner_id, workspace_id)`` pair the
+    agent binds the session under, so a test can assert the owner actually
+    reaches the store (the whole point of the 2026-12-20 ownership fix)."""
+
     def __init__(self, history: list[dict[str, str]] | None = None) -> None:
         self._history = history or []
         self.appended: list[tuple[str, list[dict[str, str]]]] = []
         self.turn_ids: list[str | None] = []
+        self.owners: list[tuple[str | None, str | None]] = []
+        self.read_owners: list[tuple[str | None, str | None]] = []
 
-    async def get_history(self, _session_id: str) -> list[dict[str, str]]:
+    async def get_history(
+        self,
+        _session_id: str,
+        _max_messages: int | None = None,
+        _ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> list[dict[str, str]]:
+        self.read_owners.append((owner_id, workspace_id))
         return self._history
 
     async def append_messages(
-        self, session_id: str, messages: list[dict[str, str]], turn_id: str | None = None
+        self,
+        session_id: str,
+        messages: list[dict[str, str]],
+        turn_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> None:
         self.appended.append((session_id, messages))
         self.turn_ids.append(turn_id)
+        self.owners.append((owner_id, workspace_id))
 
 
 class _FakeOutcomeStore:
@@ -1566,7 +1589,9 @@ class TestHandlePersistence:
                 turn_id="run-1",
             )
 
-        assert await session_store.get_history("s1") == [
+        # Read as the bound owner (the authenticated principal); see
+        # test_two_turns_of_one_session_both_land for why the owner is named.
+        assert await session_store.get_history("s1", owner_id=_Auth.user_id) == [
             {"role": "user", "content": "hello"},
             {"role": "assistant", "content": "assistant reply"},
         ]
@@ -1588,7 +1613,12 @@ class TestHandlePersistence:
                 turn_id=turn,
             )
 
-        assert len(await session_store.get_history("s1")) == 4
+        # Read back as the owner the agent bound the session under (the
+        # authenticated principal): an owner-less read is correctly empty now
+        # that sessions are owned (2026-12-20).
+        assert len(await session_store.get_history("s1", owner_id=_Auth.user_id)) == 4
+        # And the binding is exactly the principal's: a stranger sees nothing.
+        assert await session_store.get_history("s1", owner_id="someone-else") == []
 
     async def test_no_response_skips_session_persistence(self) -> None:
         session_store = _FakeSessionStore()

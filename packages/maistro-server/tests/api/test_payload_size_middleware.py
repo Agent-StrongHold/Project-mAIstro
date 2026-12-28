@@ -12,6 +12,7 @@ settings on the shared app after the fact.
 
 from __future__ import annotations
 
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request as StarletteRequest
@@ -29,6 +30,7 @@ def _payload_app(max_bytes: int = 1000) -> FastAPI:
         return StarletteJSON({"size": len(body)})
 
     app = FastAPI(routes=[Route("/echo", echo, methods=["POST"])])
+    install_user_store(app)
     app.add_middleware(PayloadSizeLimitMiddleware, max_bytes=max_bytes)
     return app
 
@@ -96,6 +98,7 @@ class TestPayloadSizeLimitNoContentLength:
                 Route("/echo", lambda r: StarletteJSON({"ok": True}), methods=["POST"]),
             ]
         )
+        install_user_store(app)
         app.add_middleware(PayloadSizeLimitMiddleware, max_bytes=10)
         with TestClient(app) as client:
             resp = client.get("/health")

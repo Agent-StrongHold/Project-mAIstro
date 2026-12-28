@@ -3,8 +3,9 @@ id: ADR-120826-b7f4
 title: "One asynchronous interaction contract over canonical durable pauses; the pause tables stay the single classification authority"
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Accepted
 created: 2026-12-08
+accepted: 2026-12-21
 substrate:
   - maistro-engine#ADR-082926-d0dc
   - maistro-engine#ADR-081226-bb3a
@@ -29,6 +30,9 @@ history:
       records the contract #2705 (M3-A1) implements, including the reconciliation
       the implementation required in the pause-classification tables; proposed for
       owner ratification, not self-accepted.
+  - status: Accepted
+    date: 2026-12-21
+    reason: "Accepted by the project owner on 2026-12-21: the Persistent Agent specification (docs/architecture/persistent-agent.md, PR #3196) applies this work against this ADR; the owner ratified every ADR that specification binds to."
 ---
 
 # ADR-120826-b7f4: The canonical asynchronous interaction contract

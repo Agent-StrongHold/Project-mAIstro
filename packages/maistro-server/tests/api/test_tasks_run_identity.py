@@ -11,6 +11,7 @@ have changed what /tasks already did.
 from __future__ import annotations
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -52,6 +53,7 @@ async def wired():
 
 @pytest.fixture
 def client() -> TestClient:
+    install_user_store(app)
     return TestClient(app)
 
 
@@ -82,6 +84,7 @@ async def wired_bounded():
     idempotency = InMemoryTaskIdempotencyStore()
     queue = configure_task_queue(admitter=admitter, idempotency_store=idempotency)
     bounded_app = FastAPI()
+    install_user_store(bounded_app)
     bounded_app.include_router(tasks_router)
     try:
         yield queue, run_store, idempotency, bounded_app

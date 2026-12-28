@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/apmantza/pi-lens/master/docs/schema/pi-lens-config-v1.json",
+  "ignore": [
+    "packages/hive-conductor/backend/**",
+    "packages/maistro-workshop/frontend/dist/**",
+    "packages/maistro-workshop/frontend/node_modules/**"
+  ]
+}

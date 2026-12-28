@@ -323,7 +323,7 @@ def test_start_callback_protected_route_happy_path(oauth_harness: OAuthHarness) 
     assert callback.headers["referrer-policy"] == "no-referrer"
     assert callback.headers["x-frame-options"] == "DENY"
     assert callback.headers["x-content-type-options"] == "nosniff"
-    assert client.get("/v1/tasks").status_code == 200
+    assert client.get("/v1/agents").status_code == 200
     assert oauth_harness.secret_lookups == [_VAULT_KEY]
     assert oauth_harness.idp.token_forms[-1]["client_secret"] == _VAULT_VALUE
 

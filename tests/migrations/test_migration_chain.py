@@ -135,6 +135,11 @@ EXPECTED_TABLES = frozenset(
         # The live Persona beside that Workspace (#12, 064): one row per
         # Workspace, removed by the foreign key when the owner row goes.
         "canonical_personas",
+        # The canonical human principal (081, #3196): the row every per-person
+        # fact hangs off of — Workspace memberships, chat sessions, decision
+        # preferences, user-model memories — with case-insensitive username
+        # uniqueness owned by the database, not the store's callers.
+        "canonical_users",
         # NOTE: tables the runtime provisions at wire time (capability
         # approvals/bindings/invocation effects, canonical_workspace_lifecycle)
         # are deliberately absent: they are not chain-owned, and a clean
@@ -181,6 +186,12 @@ EXPECTED_TABLES = frozenset(
         "event_replay_cursors",
         "graph_continuations",
         "graph_templates",
+        # The persistent Agent's proposal history as data (082, #3196): the
+        # candidate definition, evidence, authority, and editor resolution
+        # for every Graph change it offered — durable beside the
+        # Continuation/Template state it proposed to change, where the
+        # retiring hive's JSON blob could not be audited or replayed.
+        "canonical_graph_proposals",
         "handler_invocations",
         "invocation_quota_allocations",
         "invocation_quota_budgets",
@@ -200,6 +211,12 @@ EXPECTED_TABLES = frozenset(
         # restart (#556).
         "node_templates",
         "outcomes",
+        # The persistent agent's durable identity (083, W1 #3231): the row
+        # that survives model changes, restarts and hibernation while
+        # AgentSessions (the interaction context) and runtime workers come
+        # and go. One personal agent per canonical user, enforced by a
+        # partial unique index rather than any store door's good behavior.
+        "persistent_agents",
         # The durable record that the installer-era `default` principal became
         # `conductor` (068, #1095). The chain asserts on the live catalog, so a
         # migration that leaves a table behind must see it named here — the
@@ -233,6 +250,12 @@ EXPECTED_TABLES = frozenset(
         "security_rate_limits",
         "security_strikes",
         "security_violations",
+        # Session ownership (081, #3196): one row per `sessions`
+        # conversation, written under the session lock on its first append
+        # and never rewritten, so a client-supplied session id cannot read
+        # anyone else's retained conversation — the IDOR `sessions` rows
+        # alone could not refuse, since they never carried an owner.
+        "session_owners",
         # A turn's at-most-once marker, a row of its own since 023: one turn
         # writes several messages, so the key that admits a turn once cannot
         # live on the message table (#327).

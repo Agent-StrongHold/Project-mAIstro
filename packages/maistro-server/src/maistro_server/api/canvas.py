@@ -58,8 +58,9 @@ soft-delete), after which GET returns 404.
 from __future__ import annotations
 
 import inspect
-from dataclasses import asdict, is_dataclass
-from typing import Any, Protocol, runtime_checkable
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, fields, is_dataclass
+from typing import Any, Protocol, cast, runtime_checkable
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
@@ -182,6 +183,19 @@ async def _require_design(store: Any, design_id: str, org_id: str) -> _DesignRec
 
 def _design_dict(record: _DesignRecord) -> dict[str, Any]:
     return record.to_dict()
+
+
+def _layer_dict(layer: Any) -> dict[str, Any] | None:
+    """Normalize the duck-typed layer shapes the canvas store may return."""
+    if layer is None or isinstance(layer, type):
+        return None
+    to_dict = getattr(layer, "to_dict", None)
+    if callable(to_dict):
+        value = to_dict()
+        return dict(value) if isinstance(value, Mapping) else None
+    if is_dataclass(layer) and not isinstance(layer, type):
+        return {field.name: getattr(layer, field.name) for field in fields(cast(Any, layer))}
+    return None
 
 
 def _layer_presentation(layer: dict[str, Any]) -> dict[str, Any]:
@@ -313,9 +327,9 @@ async def get_design(request: Request, design_id: str, auth: RequireAuth) -> JSO
     record = await _require_design(store, design_id, _owner_id(auth))
     body = _design_dict(record)
     body["layers"] = [
-        _layer_presentation(layer.to_dict() if hasattr(layer, "to_dict") else asdict(layer))
+        _layer_presentation(layer_dict)
         for layer in await store.list_layers(design_id, org_id=_owner_id(auth))
-        if hasattr(layer, "to_dict") or is_dataclass(layer)
+        if (layer_dict := _layer_dict(layer)) is not None
     ]
     return _json(request, body)
 
@@ -387,7 +401,13 @@ def _validate_format(exporter: Any, fmt: str) -> None:
     declared = getattr(exporter, "supported_formats", None)
     if declared is None:
         return
-    formats = declared() if callable(declared) else declared
+    raw_formats = declared() if callable(declared) else declared
+    if isinstance(raw_formats, str):
+        formats = [raw_formats]
+    elif isinstance(raw_formats, Iterable) and not isinstance(raw_formats, (bytes, bytearray)):
+        formats = [str(value) for value in raw_formats]
+    else:
+        formats = []
     if fmt not in formats:
         raise HTTPException(
             status_code=422,
@@ -458,7 +478,9 @@ async def _pinned_composite(request: Request, store: Any, design_id: str, org_id
         save = getattr(store, "save_composite", None)
         if callable(save):
             try:
-                await save(composite)
+                saved = save(composite)
+                if inspect.isawaitable(saved):
+                    await saved
             except Exception as exc:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
@@ -686,7 +708,7 @@ async def list_assets(request: Request, auth: RequireAuth, kind: str | None = No
             if is_dataclass(definition) and not isinstance(definition, type):
                 assets.append(asdict(definition))
             else:
-                assets.append(dict(definition))
+                assets.append(dict(cast(Mapping[str, Any], definition)))
     return _json(request, assets)
 
 

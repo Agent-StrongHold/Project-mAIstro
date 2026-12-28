@@ -14,7 +14,10 @@ cannot attach without surviving the server's CORS preflight.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
@@ -64,7 +67,12 @@ def _request(
         headers.append((CSRF_HEADER_NAME.lower().encode(), csrf.encode()))
     if origin:
         headers.append((b"origin", origin.encode()))
-    return Request({"type": "http", "method": method, "headers": headers})
+    scope = {"type": "http", "method": method, "headers": headers}
+    # The canonical identity owner rides the app scope in production; a
+    # fabricated attack request carries one too, so verify_api_key resolves
+    # principals the way a wired deployment would.
+    scope["app"] = install_user_store(SimpleNamespace(state=SimpleNamespace()))
+    return Request(scope)
 
 
 def _cookie_settings(**overrides: str) -> Settings:
@@ -204,6 +212,7 @@ def _probe_app(settings: Settings) -> TestClient:
     would traverse, and that the route never sees the refused request.
     """
     app = FastAPI()
+    install_user_store(app)
 
     @app.post("/v1/echo")
     async def echo(auth: RequireAuth) -> dict[str, str | None]:

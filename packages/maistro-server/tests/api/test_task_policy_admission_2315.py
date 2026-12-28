@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -27,6 +28,7 @@ def client() -> TestClient:
     policy.deny_agent("dev", "deploy-agent")
     queue = TaskQueue(acceptance_policy=policy)
     app = FastAPI()
+    install_user_store(app)
     app.include_router(tasks_router)
     app.dependency_overrides[get_settings] = lambda: Settings(require_auth=False)
     app.dependency_overrides[get_task_queue] = lambda: queue

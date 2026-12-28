@@ -23,6 +23,7 @@ from pathlib import Path
 
 import aiosqlite
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
@@ -66,6 +67,7 @@ async def wired() -> AsyncIterator[tuple[TaskQueue, object, FastAPI]]:
         admitter=admitter, idempotency_store=InMemoryTaskIdempotencyStore()
     )
     app = FastAPI()
+    install_user_store(app)
     app.include_router(tasks_router)
     try:
         yield queue, run_store, app
@@ -278,6 +280,7 @@ async def durable(tmp_path) -> AsyncIterator[tuple[AsyncClient, object, object, 
     ) = await wire_execution_spine(None, workspace_id="test-workspace")
     configure_task_queue(admitter=admitter, idempotency_store=store)
     app = FastAPI()
+    install_user_store(app)
     app.include_router(tasks_router)
     transport = ASGITransport(app=app)
     client = AsyncClient(transport=transport, base_url="http://testserver")
@@ -419,6 +422,7 @@ async def durable_spine(tmp_path) -> AsyncIterator[tuple[AsyncClient, Path]]:
     _runs_conn, _run_store, admitter = await _sqlite_spine(tmp_path)
     configure_task_queue(admitter=admitter, idempotency_store=claims)
     app = FastAPI()
+    install_user_store(app)
     app.include_router(tasks_router)
     client = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver")
     try:

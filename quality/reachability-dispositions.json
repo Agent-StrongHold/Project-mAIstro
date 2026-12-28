@@ -330,6 +330,60 @@
         "maistro.decisions.refit",
         "maistro.persistence.pg_decision_preferences"
       ]
+    },
+    {
+      "id": "agent-session-unwired",
+      "subsystem": "Sessions",
+      "disposition": "CONNECT",
+      "rationale": "The AgentSession family — the store Protocol with in-memory/SQLite/PG twins, the loop driver, and the GraphAuthoringService proposal pipeline (36fe3285d, this PR) — landed behind one conformance suite but no production entry point imports it yet: the container wiring of the persistent-agent loop is W1 #3231's scope (docs/architecture/persistent-agent.md, workstream W1). CONNECT rather than LIBRARY: this is owed wiring, not a published surface. The family is the M1 product-local projection of canonical Agent for conversation/loop state — identity is maistro.users, not these stores (see the class docstring projection markers) — so it is grouped under the Sessions row (conversation/loop state), its module home being maistro/agent_session per persistent-agent.md, not maistro.sessions.",
+      "root": "maistro.container wiring the persistent-agent loop's AgentSessionStore twins and GraphAuthoringService (W1 #3231, docs/architecture/persistent-agent.md workstream W1)",
+      "modules": [
+        "maistro.agent_session",
+        "maistro.agent_session.authoring",
+        "maistro.agent_session.loop",
+        "maistro.agent_session.model",
+        "maistro.agent_session.pg_store",
+        "maistro.agent_session.sqlite_store",
+        "maistro.agent_session.store"
+      ]
+    },
+    {
+      "id": "persistent-agent-identity-unwired",
+      "subsystem": "Agents",
+      "disposition": "CONNECT",
+      "rationale": "The PersistentAgent identity foundation (PR #3249, f5f9f3739) — model, PersistentAgentStore Protocol, in-memory/SQLite/PG twins with ensure_personal_agent idempotence, one conformance suite, and the wiring helper — has no importer from any process entry point: the persistent-agent loop that would construct it is the same W1 #3231 wiring as the session family above. CONNECT rather than LIBRARY: owed wiring, not a published surface. Module home is maistro/agents/persistent (persistent-agent.md: the durable agent identity, NOT the maistro/agents graph-node runtime, which the persistent agent uses), hence the Agents row.",
+      "root": "maistro.container wiring ensure_personal_agent and the PersistentAgentStore twins into the persistent-agent loop (W1 #3231; foundation landed as PR #3249)",
+      "modules": [
+        "maistro.agents.persistent",
+        "maistro.agents.persistent.model",
+        "maistro.agents.persistent.pg_store",
+        "maistro.agents.persistent.sqlite_store",
+        "maistro.agents.persistent.store",
+        "maistro.agents.persistent.wiring"
+      ]
+    },
+    {
+      "id": "graph-proposal-stores-unwired",
+      "subsystem": "Graph execution",
+      "disposition": "CONNECT",
+      "rationale": "The Graph Proposal persistence family (eadbf3068, this PR) — the ProposalStore protocol with its in-memory store, the PostgreSQL and SQLite twins held to schema agreement with alembic 082, and the wiring selector that constructs the durable twins — exists to serve the authoring pipeline; its only import chain roots in the unwired maistro.agent_session.authoring, so nothing reachable constructs the durable stores. CONNECT rather than LIBRARY: the proposal pipeline these stores implement is the governed Graph edit path (proposals, templates, promotion), and the wiring that reaches them is the same W1 #3231 container slice as the authoring service that drives them.",
+      "root": "the persistent-agent authoring pipeline's container wiring (W1 #3231): maistro.agent_session.authoring drives the proposal stores through proposal_wiring",
+      "modules": [
+        "maistro.graph.pg_proposals",
+        "maistro.graph.proposal_wiring",
+        "maistro.graph.proposals",
+        "maistro.graph.sqlite_proposals"
+      ]
+    },
+    {
+      "id": "hive-topology-compare-orphaned",
+      "subsystem": "Agent Conductor services",
+      "disposition": "RETIRE",
+      "rationale": "services.topology_compare (variant comparison over node metrics) was reachable only through routes/topology.py, one of the six dead-weight routes this PR deleted (e4b7f01d5: no UI consumer — the route was a redirect to /capabilities). With the route gone, no production path imports the service; its remaining importers are tests. RETIRE rather than CONNECT: the surface it served is superseded, not pending. Physical deletion waits on #35 behavioural parity, like the other retired hive services.",
+      "replaced_by": "the /capabilities surface — the /v1/topology route was already a redirect to it and was deleted as dead-weight with the other redirect/stub routes (e4b7f01d5, this PR)",
+      "modules": [
+        "@flat/hive-conductor/services.topology_compare"
+      ]
     }
   ]
 }

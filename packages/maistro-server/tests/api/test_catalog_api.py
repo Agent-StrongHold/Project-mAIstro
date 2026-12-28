@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -193,6 +194,7 @@ def published_store(
 def client(catalog_service: CatalogService, published_store: InMemoryCatalogStore) -> TestClient:
     """A FastAPI app exposing only the catalog router, auth overridden."""
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(ensure_catalog_service=lambda: catalog_service)
     app.include_router(catalog_api.router)
     app.dependency_overrides[verify_api_key] = lambda: _principal("test-user")
@@ -317,6 +319,7 @@ def test_catalog_endpoint_requires_auth(
 ):
     """With real auth and configured API keys, a credentialless caller fails."""
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(ensure_catalog_service=lambda: catalog_service)
     app.include_router(catalog_api.router)
     app.dependency_overrides[get_settings] = lambda: Settings(api_keys=["test:s3cret"])
@@ -341,6 +344,7 @@ def test_catalog_without_wired_service_is_503():
     so explicitly.
     """
     app = FastAPI()
+    install_user_store(app)
     app.include_router(catalog_api.router)
     app.dependency_overrides[verify_api_key] = lambda: _principal("test-user")
     client = TestClient(app)

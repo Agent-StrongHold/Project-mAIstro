@@ -125,6 +125,8 @@ from maistro.tasks.admission import WorkspaceRoutingAdmitter
 from maistro.tasks.idempotency import TaskIdempotencyStore, wire_task_idempotency
 from maistro.types.config import AgentConfig
 from maistro.types.errors import AgentError, ConfigError
+from maistro.users.store import UserStore
+from maistro.users.wiring import wire_user_store
 from maistro.workspaces.backlog.store import BacklogItemStore
 from maistro.workspaces.backlog.wiring import wire_backlog_store
 from maistro.workspaces.backlog_history.store import BacklogHistoryStore
@@ -312,6 +314,10 @@ class Container:
     #: it lives in the `goal_reader` seam below, over the canonical Workspace
     #: authorization path (#1150).
     goal_store: GoalStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Canonical human User store (`maistro.users`) on the deployment's selected
+    #: backend. Every per-person fact — Workspace memberships, conversation
+    #: sessions, decision preferences, user-model memories — names this id.
+    user_store: UserStore = None  # type: ignore[assignment]  # wired in create_container
     #: Durable referral provenance/attribution records (#2717, M7-B5), on the
     #: deployment's selected backend. Raw store on purpose: the acceptance
     #: rules (one attribution per customer, no self-referral, expiry) live in
@@ -964,6 +970,11 @@ class Container:
                 # Attempt under the same Run appends nothing rather than
                 # writing the user's message again (#327, ADR-083026-5fab).
                 turn_id=run.run_id,
+                # The Run also names the Workspace, which is the other half
+                # of the session's owner binding (2026-12-20): a session
+                # belongs to a principal *in a Workspace*, so history never
+                # leaks across the Workspace boundary.
+                workspace_id=run.workspace_id,
             )
             return dispatched
 
@@ -1036,7 +1047,9 @@ class Container:
             return await dispatch()
 
         try:
-            return await executor.execute(run.run_id, messages, _tracked)
+            return await executor.execute(  # pi-lens-ignore: python-sql-injection -- Python executor, not SQL
+                run.run_id, messages, _tracked
+            )
         except ChatDispatchUnrecorded:
             raise
         except Exception as exc:
@@ -2134,7 +2147,12 @@ class Container:
         if not executable_by_consumer(run):
             return None, None
         try:
-            return await executor.execute(run), None
+            return (
+                await executor.execute(  # pi-lens-ignore: python-sql-injection -- Python executor, not SQL
+                    run
+                ),
+                None,
+            )
         except ConsumerClaimLost:
             # Another tick won the atomic Run + NodeRun + Attempt claim — a
             # skip, not an attempt: this tick touched no state.
@@ -3100,6 +3118,10 @@ async def create_container(
         # #804 activation seam) so committed changes reach the reconciliation
         # control plane; the admitter below keeps the raw authority on purpose.
         goal_store = await wire_goal_store(db_pool, pg_pool=pg_pool)
+        # Users are the root identity every per-person fact names. Same backend
+        # decision as Goals: PostgreSQL when offered, SQLite when that is the
+        # deployment's database, memory only with a durability warning.
+        user_store = await wire_user_store(db_pool, pg_pool=pg_pool)
         # Referral attribution rides the same backend decision (#2717, M7-B5):
         # a PostgreSQL pool selects the durable PgReferralAttributionStore,
         # creating the migration-076 table at wiring when the chain has not
@@ -3563,6 +3585,7 @@ async def create_container(
             backlog_history_store=backlog_history_store,
             campaign_store=campaign_store,
             goal_store=goal_store,
+            user_store=user_store,
             referral_attribution_store=referral_attribution_store,
             working_log=working_log,
             run_store=run_store,

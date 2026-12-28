@@ -8,6 +8,7 @@ import pytest
 
 from maistro.observability.correlation import bind_execution_context
 from maistro.sessions.store import InMemorySessionStore
+from maistro.sessions.turns import SessionNotOwned
 from maistro.types.session import SessionConfig
 
 
@@ -144,6 +145,7 @@ class TestAppendMessages:
         await store.append_messages(
             "s1",
             [
+                # pi-lens-ignore: reportArgumentType
                 {"role": "user", "content": 123},
                 {"role": "user", "content": "ok"},
             ],
@@ -195,6 +197,116 @@ class TestDeleteSession:
 
         assert store._sessions == {}
         assert store._next_seq == {}
+
+
+class TestSessionOwnership:
+    """A session is owned: bound on first write to the (owner, workspace) pair,
+    readable only under that pair, and never re-bound.
+
+    Before 2026-12-20 ``get_history(session_id)`` took no caller and a client-
+    supplied id read anyone's retained conversation (the IDOR in
+    ``docs/architecture/DATA-OWNERSHIP-AND-LINKAGE.md`` §3). These cases are
+    what holds every twin to the fix.
+    """
+
+    async def test_owner_reads_own_history(self) -> None:
+        store = InMemorySessionStore()
+        await store.append_messages(
+            "s1", [{"role": "user", "content": "mine"}], owner_id="alice", workspace_id="ws"
+        )
+
+        history = await store.get_history("s1", owner_id="alice", workspace_id="ws")
+
+        assert history == [{"role": "user", "content": "mine"}]
+
+    async def test_foreign_owner_reads_nothing(self) -> None:
+        store = InMemorySessionStore()
+        await store.append_messages(
+            "s1", [{"role": "user", "content": "alice's secret"}], owner_id="alice"
+        )
+
+        # A different principal under the same id answers exactly like a
+        # missing session: empty, never an error, never a hint it exists.
+        assert await store.get_history("s1", owner_id="mallory") == []
+        assert await store.transcript("s1", owner_id="mallory") == []
+        assert await store.produced_runs("s1", owner_id="mallory") == []
+
+    async def test_same_owner_different_workspace_reads_nothing(self) -> None:
+        store = InMemorySessionStore()
+        await store.append_messages(
+            "s1", [{"role": "user", "content": "ws-a"}], owner_id="alice", workspace_id="ws-a"
+        )
+
+        # Owner decision 3B: a session belongs to a principal *in a Workspace*,
+        # so switching Workspaces never leaks a conversation across the line.
+        assert await store.get_history("s1", owner_id="alice", workspace_id="ws-b") == []
+
+    async def test_anonymous_cannot_read_a_named_owner(self) -> None:
+        store = InMemorySessionStore()
+        await store.append_messages("s1", [{"role": "user", "content": "x"}], owner_id="alice")
+
+        assert await store.get_history("s1") == []
+        assert await store.get_history("s1", owner_id=None, workspace_id=None) == []
+
+    async def test_write_under_a_different_owner_is_refused(self) -> None:
+        store = InMemorySessionStore()
+        await store.append_messages("s1", [{"role": "user", "content": "alice"}], owner_id="alice")
+
+        with pytest.raises(SessionNotOwned):
+            await store.append_messages(
+                "s1", [{"role": "user", "content": "injected"}], owner_id="mallory"
+            )
+
+        # Nothing was written and the binding did not move.
+        history = await store.get_history("s1", owner_id="alice")
+        assert [m["content"] for m in history] == ["alice"]
+        assert store._owners["s1"][0] == "alice"
+
+    async def test_refused_write_leaves_turn_marker_unspent(self) -> None:
+        store = InMemorySessionStore()
+        await store.append_messages(
+            "s1", [{"role": "user", "content": "alice"}], "turn-1", owner_id="alice"
+        )
+
+        with pytest.raises(SessionNotOwned):
+            await store.append_messages(
+                "s1", [{"role": "user", "content": "x"}], "turn-2", owner_id="mallory"
+            )
+
+        # The refused turn's identity was never recorded, so the real owner can
+        # still use it: the refusal happened before the marker was spent.
+        await store.append_messages(
+            "s1", [{"role": "user", "content": "second"}], "turn-2", owner_id="alice"
+        )
+        history = await store.get_history("s1", owner_id="alice")
+        assert [m["content"] for m in history] == ["alice", "second"]
+
+    async def test_none_and_empty_owner_are_one_anonymous_owner(self) -> None:
+        store = InMemorySessionStore()
+        await store.append_messages("s1", [{"role": "user", "content": "anon"}])
+
+        # ``None`` and ``""`` normalize to the same key; a store that treated them
+        # as two owners would make an anonymous session unreadable to the very
+        # caller that wrote it depending on which spelling the caller used.
+        assert await store.get_history("s1", owner_id=None) == [{"role": "user", "content": "anon"}]
+        assert await store.get_history("s1", owner_id="", workspace_id="") == [
+            {"role": "user", "content": "anon"}
+        ]
+
+    async def test_delete_is_owner_scoped_and_releases_binding(self) -> None:
+        store = InMemorySessionStore()
+        await store.append_messages("s1", [{"role": "user", "content": "x"}], owner_id="alice")
+
+        # A foreign delete is a no-op: nothing removed, nothing learned.
+        await store.delete_session("s1", owner_id="mallory")
+        assert await store.get_history("s1", owner_id="alice") != []
+
+        # The owner's delete removes the data and the binding, so the id is free.
+        await store.delete_session("s1", owner_id="alice")
+        assert await store.get_history("s1", owner_id="alice") == []
+        assert "s1" not in store._owners
+        await store.append_messages("s1", [{"role": "user", "content": "new"}], owner_id="bob")
+        assert await store.get_history("s1", owner_id="bob") == [{"role": "user", "content": "new"}]
 
 
 class TestSessionTurnsPurgeAndProvenance:

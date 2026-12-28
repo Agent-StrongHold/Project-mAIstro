@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
@@ -108,6 +109,7 @@ class TestStartupEndpoint:
     @staticmethod
     def _app() -> FastAPI:
         test_app = FastAPI()
+        install_user_store(test_app)
         test_app.include_router(health_router)
         return test_app
 
@@ -532,6 +534,7 @@ def _assert_health_readiness_and_circuit_contracts(monkeypatch: pytest.MonkeyPat
     )
 
     test_app = FastAPI(version="1.2.3")
+    install_user_store(test_app)
     test_app.include_router(health_router)
     test_app.dependency_overrides[get_settings] = lambda: Settings(
         require_auth=True,

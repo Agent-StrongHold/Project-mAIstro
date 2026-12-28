@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -105,6 +106,7 @@ class FakeCanvasStore:
 
 def _make_app(store: FakeCanvasStore, api_keys: list[str] | None = None) -> FastAPI:
     app = FastAPI()
+    install_user_store(app)
     app.include_router(canvas_router)
     app.state.canvas_store = store
     settings = Settings(api_keys=api_keys or [])
@@ -182,6 +184,7 @@ class TestDesignCrud:
 
     def test_store_missing_503(self) -> None:
         app = FastAPI()
+        install_user_store(app)
         app.include_router(canvas_router)
         app.dependency_overrides[get_settings] = lambda: Settings(api_keys=[])
         client = TestClient(app)

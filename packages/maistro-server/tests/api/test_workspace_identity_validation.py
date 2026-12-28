@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -15,6 +16,7 @@ from maistro_server.api.principal import Principal
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     app = FastAPI()
+    install_user_store(app)
     app.include_router(workspace_api.router)
     workspace_api.configure_workspace_store(InMemoryWorkspaceStore())
     principal = Principal(

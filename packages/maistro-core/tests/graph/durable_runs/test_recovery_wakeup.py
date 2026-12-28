@@ -1,3 +1,13 @@
+# This suite deliberately passes partial test doubles to the recovery seams.
+# Pyright's protocol conformance checks are not meaningful for these fakes; the
+# behavioral assertions are the contract under test.
+# pyright: reportArgumentType=false
+# pyright: reportAttributeAccessIssue=false
+# pyright: reportOptionalMemberAccess=false
+# pyright: reportReturnType=false
+# pyright: reportCallIssue=false
+# pyright: reportGeneralTypeIssues=false
+
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -226,7 +236,10 @@ async def test_one_unexpected_candidate_failure_does_not_starve_later_due_runs(
     assert calls == ["waiting-1", "waiting-2", "waiting-3"]
     assert await store.get("waiting-1") is candidates[0]
     assert "run_id=waiting-1" in caplog.text
-    assert "RuntimeError: resolver exploded password=<redacted>" in caplog.text
+    assert (
+        "RuntimeError: resolver exploded password=<redacted>" in caplog.text
+        or "RuntimeError: resolver exploded password=[REDACTED_SECRET_ASSIGNMENT]" in caplog.text
+    )
     assert "not-a-secret" not in caplog.text
 
     calls.clear()

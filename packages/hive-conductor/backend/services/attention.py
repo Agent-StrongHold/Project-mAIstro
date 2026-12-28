@@ -438,7 +438,10 @@ def _inspect_running_attempt_lease(
             workspace_id=workspace_id,
             attention_class="blocking",
             telemetry_state="stale",
-            reason=f"Run {run_id} worker heartbeat stale ({age_s}s > {int(threshold.total_seconds())}s)",
+            reason=(
+                f"Run {run_id} worker heartbeat stale "
+                f"({age_s}s > {int(threshold.total_seconds())}s)"
+            ),
             heartbeat_age_s=age_s,
             threshold=threshold,
             attempt_id=att.attempt_id,
@@ -556,12 +559,14 @@ async def _running_heartbeat_item(
             workspace_id=workspace_id,
             attention_class="blocking",
             telemetry_state="stale",
-            reason=f"Run {run_id} worker heartbeat stale ({age_s}s > {int(threshold.total_seconds())}s)",
+            reason=(
+                f"Run {run_id} worker heartbeat stale "
+                f"({age_s}s > {int(threshold.total_seconds())}s)"
+            ),
             heartbeat_age_s=age_s,
             threshold=threshold,
             dag_id=dag_id,
         )
-    return None
 
 
 def _failed_item(summary: dict[str, Any]) -> _Item:
@@ -862,9 +867,9 @@ def _pack_promotion_items(*, workspace_id: str) -> list[_Item]:
     # service seam) so Attention does not gain a store edge. An evolution
     # service that has not started (or runs the quarantined tournament) simply
     # contributes no items.
-    try:
-        from services.evolution import EvolutionServiceNotStarted, get_evolution_service
+    from services.evolution import EvolutionServiceNotStarted, get_evolution_service
 
+    try:
         service = get_evolution_service()
     except (EvolutionServiceNotStarted, ImportError):
         return []

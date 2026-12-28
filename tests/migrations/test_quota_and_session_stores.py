@@ -110,7 +110,14 @@ async def _recreate_scratch_database(url: str) -> None:
 #: `PgQuotaTracker` now also touches `quota_usage_events` (the durable event
 #: identities that make `record_usage` retries harmless), which 039 creates and
 #: 023 knows nothing about.
-_TARGET_REVISION = "039_quota_usage_event_identity"
+#:
+#: Moved 039 -> 081 by #3196: `PgSessionStore` now also touches
+#: `session_owners` (the one-row-per-session ownership binding that closes
+#: the conversation IDOR — every read is owner-scoped through it, and
+#: appends write it under the session lock), which 081 creates and 039
+#: knows nothing about. Unlike 039, whose revision id is its full slug,
+#: 081's id is the bare number — the name is still exact, not `head`.
+_TARGET_REVISION = "081"
 
 
 def test_the_pinned_revision_is_the_one_this_suite_covers() -> None:

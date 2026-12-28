@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from maistro.observability.correlation import observed_provenance
 from maistro.observability.metrics import (
@@ -12,7 +12,7 @@ from maistro.observability.metrics import (
     publish_retention_table_health,
     retention_health_probe_due,
 )
-from maistro.sessions.turns import reject_blank_turn_id
+from maistro.sessions.turns import SessionNotOwned, owner_key, reject_blank_turn_id
 
 if TYPE_CHECKING:
     import asyncpg
@@ -20,6 +20,29 @@ if TYPE_CHECKING:
 
 
 _SESSION_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+
+#: The owner binding (2026-12-20): one row per session, written on its first
+#: append and never rewritten. Mirrors alembic migration ``081_session_owners``;
+#: ``ensure_schema`` creates it for databases that never ran the chain, the
+#: same contract the Goal and event stores ship.
+_OWNERS_LOCK_KEY = 0x7365_7373  # "sess"
+
+_OWNERS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS session_owners (
+    session_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    bound_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+"""
+
+#: A read is scoped by requiring the binding row to match the caller's pair.
+#: A missing session and a foreign one both answer empty -- the same query
+#: shape for both, so timing cannot tell them apart either.
+_OWNED_SQL = """EXISTS (
+    SELECT 1 FROM session_owners o
+    WHERE o.session_id = $1 AND o.owner_id = $3 AND o.workspace_id = $4
+)"""
 
 
 async def _purge_through(
@@ -60,25 +83,46 @@ class PgSessionStore:
         self._max_messages = max_messages
         self._ttl_seconds = ttl_seconds
 
+    async def ensure_schema(self) -> None:
+        """Create the owner-binding table when the database does not have it.
+
+        Idempotent and safe to call concurrently (advisory-locked, released on
+        transaction end). Migration 081 is the managed path; this is what lets
+        a Container come up on a database that never ran the chain.
+        """
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", _OWNERS_LOCK_KEY)
+            await conn.execute(_OWNERS_SCHEMA)
+
     async def get_history(
         self,
         session_id: str,
         max_messages: int | None = None,
         ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
-        """Retrieve conversation history, pruning expired messages."""
+        """Retrieve conversation history, pruning expired messages.
+
+        Scoped to the caller's ``(owner, workspace)`` pair through the binding
+        row; a session the caller did not create reads as empty."""
         max_msg = max_messages or self._max_messages
         # `or` here would swallow an explicit 0; see purge_expired below.
         ttl = self._ttl_seconds if ttl_seconds is None else ttl_seconds
         cutoff = time.time() - ttl
+        owner, workspace = owner_key(owner_id, workspace_id)
 
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT role, content FROM sessions
+                f"""SELECT role, content FROM sessions
                    WHERE session_id = $1 AND timestamp > to_timestamp($2)
-                   ORDER BY seq DESC LIMIT $3""",
+                     AND {_OWNED_SQL}
+                   ORDER BY seq DESC LIMIT $5""",
                 session_id,
                 cutoff,
+                owner,
+                workspace,
                 max_msg,
             )
         rows = list(reversed(rows))
@@ -88,6 +132,9 @@ class PgSessionStore:
         self,
         session_id: str,
         ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
         """Return every retained message, oldest first.
 
@@ -97,14 +144,18 @@ class PgSessionStore:
         """
         ttl = self._ttl_seconds if ttl_seconds is None else ttl_seconds
         cutoff = time.time() - ttl
+        owner, workspace = owner_key(owner_id, workspace_id)
 
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT role, content FROM sessions
+                f"""SELECT role, content FROM sessions
                    WHERE session_id = $1 AND timestamp > to_timestamp($2)
+                     AND {_OWNED_SQL}
                    ORDER BY seq""",
                 session_id,
                 cutoff,
+                owner,
+                workspace,
             )
         return [{"role": r["role"], "content": r["content"]} for r in rows]
 
@@ -113,8 +164,17 @@ class PgSessionStore:
         session_id: str,
         messages: list[dict[str, str]],
         turn_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> None:
         """Append one complete message batch atomically, at most once.
+
+        Ownership is bound on the first append and refused on a later append
+        under a different ``(owner, workspace)`` pair (``SessionNotOwned``),
+        inside the same transaction and under the same session lock as the
+        messages, so binding and first write are atomic and two concurrent
+        first-writers leave exactly one owner.
 
         Sequence numbers are scoped to a session, so a transaction-scoped
         advisory lock on that identity is the narrowest database authority that
@@ -141,8 +201,10 @@ class PgSessionStore:
         Run ids because nothing else is ever written to them.
         """
         reject_blank_turn_id(turn_id)
+        owner, workspace = owner_key(owner_id, workspace_id)
         async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute(_SESSION_LOCK_SQL, session_id)
+            await self._bind_owner(conn, session_id, owner, workspace)
             if turn_id is not None and await conn.fetchval(
                 "SELECT 1 FROM session_turns WHERE session_id = $1 AND turn_id = $2",
                 session_id,
@@ -220,6 +282,28 @@ class PgSessionStore:
         except ValueError:  # pragma: no cover - defensive
             return 0
 
+    async def _bind_owner(self, conn: Any, session_id: str, owner: str, workspace: str) -> None:
+        """Bind a session to its first writer, or refuse a foreign write.
+
+        Under the session lock the SELECT and INSERT are one critical section,
+        so the only way two first-writers race is if one already committed.
+        ``ON CONFLICT DO NOTHING`` keeps the original binding authoritative;
+        the re-read afterwards decides whether this writer is that owner.
+        """
+        await conn.execute(
+            """INSERT INTO session_owners (session_id, owner_id, workspace_id)
+               VALUES ($1, $2, $3) ON CONFLICT (session_id) DO NOTHING""",
+            session_id,
+            owner,
+            workspace,
+        )
+        bound = await conn.fetchrow(
+            "SELECT owner_id, workspace_id FROM session_owners WHERE session_id = $1",
+            session_id,
+        )
+        if bound is not None and (bound["owner_id"], bound["workspace_id"]) != (owner, workspace):
+            raise SessionNotOwned(session_id, owner)
+
     async def _publish_table_health(self) -> None:
         """Publish the conversation tables' stored volume after a purge (#325).
 
@@ -245,29 +329,60 @@ class PgSessionStore:
                     samples.append(sample)
         publish_retention_table_health("sessions:postgres", "postgres", samples, min_interval_s=0.0)
 
-    async def produced_runs(self, session_id: str) -> list[str]:
+    async def produced_runs(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> list[str]:
         """The canonical Runs that produced this session's turns, oldest first.
 
         The session-to-Run direction, which until ADR-083026-56ee existed only
         as a coincidence of one call site passing a Run id as an opaque turn
         identity. Distinct, and never blank: a turn appended with no execution
-        in scope contributes nothing rather than an empty name.
+        in scope contributes nothing rather than an empty name. Scoped to the
+        owner pair: a foreign session has no runs the caller may see.
         """
+        owner, workspace = owner_key(owner_id, workspace_id)
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT run_id FROM session_turns
-                   WHERE session_id = $1 AND run_id IS NOT NULL
-                   GROUP BY run_id ORDER BY MIN(timestamp)""",
+                f"""SELECT t.run_id FROM session_turns t
+                   WHERE t.session_id = $1 AND t.run_id IS NOT NULL
+                     AND {_OWNED_SQL}
+                   GROUP BY t.run_id ORDER BY MIN(t.timestamp)""",
                 session_id,
+                owner,
+                workspace,
             )
         # `GROUP BY` rather than `DISTINCT ON`, which would have to lead its
         # sort with `run_id` and so could not also promise oldest-first.
         return [r["run_id"] for r in rows]
 
-    async def delete_session(self, session_id: str) -> None:
-        """Delete a session without interleaving with an append to that session."""
+    async def delete_session(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> None:
+        """Delete a session without interleaving with an append to it.
+
+        Scoped to the owner pair: a foreign session is a no-op (nothing is
+        deleted and the caller learns nothing about whether it existed).
+        """
+        owner, workspace = owner_key(owner_id, workspace_id)
         async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute(_SESSION_LOCK_SQL, session_id)
+            if not await conn.fetchval(
+                "SELECT 1 FROM session_owners WHERE session_id = $1 AND owner_id = $2 "
+                "AND workspace_id = $3",
+                session_id,
+                owner,
+                workspace,
+            ):
+                return
+            await conn.execute("DELETE FROM session_owners WHERE session_id = $1", session_id)
             await conn.execute(
                 "DELETE FROM sessions WHERE session_id = $1",
                 session_id,

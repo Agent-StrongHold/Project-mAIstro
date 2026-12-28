@@ -137,6 +137,7 @@ class Conduit:
         session_id: str | None = None,
         intent_hint: str = "",
         turn_id: str | None = None,
+        workspace_id: str | None = None,
         context_messages: Sequence[dict[str, Any]] = (),
     ) -> dict[str, Any]:
         """`context_messages` carries machine-generated trusted context — the
@@ -236,6 +237,9 @@ class Conduit:
                 # turn identity means; the agent is where the session is
                 # written, so it is where the identity has to arrive (#327).
                 turn_id=turn_id,
+                # The Workspace half of the session's owner binding, carried
+                # the same way: not interpreted here, bound at the session store.
+                workspace_id=workspace_id,
             )
         except Exception:
             # Logged and re-raised, not turned into an answer.

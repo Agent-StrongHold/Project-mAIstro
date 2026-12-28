@@ -57,11 +57,13 @@ from maistro_server.api import (
     catalog,
     chat_completions,
     extensions,
+    goals,
     health,
     interactions,
     metrics,
     models,
     runs,
+    session_auth,
     strikes,
     tasks,
     user_model,
@@ -743,6 +745,18 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # container to open a second one against the same server.
     container, governed_egress = await _build_container(settings, spine_pool)
     app.state.container = container
+    # The container's User store is the identity owner every principal is
+    # canonicalized against. Auth reads it as `app.state.user_store`
+    # (`auth._user_store_from_app`), session auth reads the same store through
+    # `app.state.container` — one store, two accessors. Bridge the container's
+    # selection to the attribute auth reads, wherever the container is set,
+    # so an authenticated request on the real app resolves its principal
+    # instead of 503-ing while a live store sits on the container (#3196).
+    # `wire_user_store` always selects a backend — memory is the no-database
+    # fallback — so this carries a real store; a construction path that ever
+    # left it unset would still fail closed at auth's 503, not silently
+    # authenticate an unowned identity.
+    app.state.user_store = container.user_store
     run_store = container.run_store
     if spine_pool is None:
         await logger.awarning(
@@ -785,6 +799,9 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # Goals ride the Container's authorized seam (goal_reader), so the route
+    # and every other in-process caller share one store and one authorizer.
+    goals.configure_goal_store(container.goal_reader)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -908,6 +925,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        goals.configure_goal_store(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1125,6 +1143,10 @@ _ = (
     adoption.post_decision,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
+# Workspace Goals, mounted under the same /v1/workspaces prefix so the
+# route-permissions ledger row stays authoritative (no new prefix). The
+# router declares /{workspace_id}/goals itself.
+app.include_router(goals.router, prefix="/v1/workspaces")
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
 app.include_router(extensions.router, prefix=API_V1_PREFIX)
@@ -1137,6 +1159,9 @@ app.include_router(user_model.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)
+# Session cookie auth for the BFF UI layer (login/logout/whoami/elevate).
+# Independent door from the bearer API-key auth; shares the /v1/auth prefix.
+app.include_router(session_auth.router, prefix="/v1/auth")
 
 # Post-settlement adoption surface (#2725): receipt + optional trial opt-in
 # for external participants, authenticated by receipt-token capability (no

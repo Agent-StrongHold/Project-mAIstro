@@ -35,16 +35,29 @@ from maistro_server.api.tasks import router as tasks_router
 
 
 def _bare_request() -> Request:
-    """A request with no headers, for direct verify_api_key calls."""
-    return Request({"type": "http", "headers": []})
+    """A request with no headers, wired to an in-memory User store.
+
+    Canonical identity resolution reads the container's User store off the
+    app state; the stub mirrors the production wiring.
+    """
+    from types import SimpleNamespace
+
+    from maistro.users.store import InMemoryUserStore
+
+    request = Request({"type": "http", "headers": []})
+    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(user_store=InMemoryUserStore()))
+    return request
 
 
 def _make_app(api_keys: list[str]) -> FastAPI:
     """Create a test app with specific API key configuration."""
+    from maistro.users.store import InMemoryUserStore
+
     settings = Settings(api_keys=api_keys)
     app = FastAPI()
     app.include_router(health_router)
     app.include_router(tasks_router)
+    app.state.user_store = InMemoryUserStore()
 
     # Override the get_settings dependency so auth actually uses our keys
     app.dependency_overrides[get_settings] = lambda: settings
