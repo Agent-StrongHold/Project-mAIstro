@@ -37,6 +37,11 @@ spine is in-process only, so admitted tasks are still lost on restart
 quarantine, checkpoint version gating) remains
 [ADR-056](docs/adr/ADR-056-task-crash-recovery.md)'s orchestrator path.
 
+Tracking: per-process dispatch and the no-database in-process spine stay
+deferred with no open owner issue (#91 and #1690 are closed) — row D1 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md).
+Do not describe dequeue by a peer replica as shipped until a test pins it.
+
 ### Canvas built-in worker — product E2E still pending
 
 The built-in Canvas worker described by SPEC-203 now ships: jobs admitted
@@ -82,18 +87,25 @@ yet. Until it does, canvas jobs as exercised by the shipped product surfaces
 cannot be described as end-to-end self-progressing.
 
 Tracking: close this entry after the #773 product E2E exercises the built-in
-worker durably.
+worker durably. #773 and #93 are open (reopened 2026-12-19) and own this entry
+(row D2 in [`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md)).
 
 ### Orphaned `character_references` table in deployed POC databases
 
 The retired legacy canvas tool (#2311) was the only in-repo creator of the
 `character_references` table — its DDL was dead code ("migration managed
 separately" never landed; no alembic revision creates it), so the durable
-table inventory no longer carries an entry for it. Deployed POC databases
-may still hold the table with rows of user content: it is now ownerless
-durable data pending #325's retention contract. Nothing in this repository
-reads or writes it; a future migration should either adopt it under an
-owner or drop it explicitly behind #325's decision — never by accident.
+table inventory (`quality/durable-table-retention.json`) carries no entry for
+it. Deployed POC databases may still hold the table with rows of user
+content: it is ownerless durable data. Nothing in this repository reads or
+writes it. #325's retention contract closed on 2026-11-04 with lawful-deletion
+and legal-hold semantics assigned to the importing product
+(`docs/adr/OUT-OF-SCOPE.md`), so adopting or dropping the table is a
+deployment-side migration decision that must be made deliberately, never by
+accident.
+
+Tracking: out of this repository — row D6 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md).
 
 ### Canvas publish and export
 
@@ -119,6 +131,8 @@ retires them.
 
 Tracking: close this entry fully when the supported paths pass product E2E
 under #773 (Design Studio cutover #95 wires the exporter in deployed stacks).
+#773, #94 and #95 are open (reopened 2026-12-19) and own this entry (row D3 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md)).
 
 ### Conductor degraded modes
 
@@ -144,7 +158,10 @@ restart, and an optional router recovers by the restart re-running its mount.
 
 Tracking: close this entry when the degraded-mode product E2E
 (`frontend/e2e/degraded-mode.spec.ts`, banner + `hctl status` halves) passes
-in a deployed stack under F3 (#302).
+in a deployed stack. No open issue owns that run: the earlier cite of #302
+pointed at "[M5-B] Require quarantine and signed approval before RSI
+promotion", an unrelated RSI issue (row D5 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md)).
 
 ### Design Studio production availability and Canvas boundary
 
@@ -157,21 +174,26 @@ as a compatibility redirect that browser E2E asserts. Backend capability APIs
 keep their `/v1/canvas/**` and `/v1/design/**` namespaces; product routing no
 longer borrows the Canvas tool's name. The shipped Design Studio currently
 supports resource discovery, artifact-mode selection, and prompt entry only.
-Visual generation is disabled and server-side artifact publish/export are not
-available; durable artifact state is browser-local rather than
-server-persisted. The product does
+Visual generation is disabled, the Studio does not yet call the governed
+`/v2/canvas` publish/export capability described above, and durable artifact
+state is browser-local rather than server-persisted. The product does
 not simulate those unavailable operations.
 
-The repository contains and mounts Canvas capability routes, but the default
-shipped `maistro-server` does not inject the required Canvas store into that
-router. The mounted Canvas data routes therefore return `503` in the shipped
-configuration. This is a separate limitation from Design Studio's product
-cutover: neither the currently mounted route surface nor the current Studio UI
-is yet the complete end-to-end production boundary.
+The repository contains and mounts Canvas capability routes, and since #851
+(closed 2026-10-25) the shipped `maistro-server` lifecycle binds the real
+`PgCanvasStore` to them whenever a PostgreSQL database is configured
+(`maistro_server/main.py::_wire_canvas_ability`, pinned by
+`packages/maistro-server/tests/api/test_canvas_supported_path.py`); only the
+no-database composition still answers `503`, which is the truthful answer.
+This is a separate limitation from Design Studio's product cutover: the
+mounted route surface is operable, but the current Studio UI is not yet the
+complete end-to-end production boundary.
 
-Tracking: complete #95 under the continuing #286 Design Studio product lane
-(the supported built-in Canvas worker from #93 has shipped; the Studio's
-cutover to it has not).
+Tracking: complete #95 — open, reopened 2026-12-19 — together with #773 (the
+supported built-in Canvas worker from #93 has shipped; the Studio's cutover to
+it has not). #286, the Design Studio product lane this entry used to cite,
+closed 2026-10-01 (row D4 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md)).
 [SPEC-070226-8239](docs/specs/SPEC-070226-8239-canvas-studio-cutover.md)
 remains the Proposed `maistro-server` Canvas capability boundary; its historical
 filename and legacy migration notes must not be read as a separate current
@@ -188,7 +210,9 @@ query parameter, or an `api_version` JSON body field; every response advertises
 `406`. Business routes remain on their stable `/v1` mounts — the ADR's stable
 resource mount with negotiated behavior — and the canvas
 `application/vnd.canvas+json;version=2` media-type check stays a canvas-local
-mechanism, distinct from the general scheme.
+mechanism, distinct from the general scheme. Pinned by
+`packages/hive-conductor/backend/tests/test_version_negotiation.py` and the
+`packages/maistro-core/tests/api_versioning/` suite.
 
 ### Recurring schedules created through the API survive a restart (was: did not)
 
@@ -223,14 +247,21 @@ projection, and the by-id routes repair the projection at read time — an
 update whose projection write fails after the canonical commit answers with
 an explicit degraded 503 instead of a silent rollback.
 
-Two smaller follow-ups from the same ADR remain: the Hive schedule row has no
-timezone column, so recurrence there is evaluated in UTC until one is added,
-and `maistro_schedule_fires_total` / the `schedule.fire` span are not emitted
-yet (Run identity is in the audit trail today).
+One follow-up from the same ADR remains: `maistro_schedule_fires_total` /
+the `schedule.fire` span are not emitted yet (Run identity is in the audit
+trail today). The timezone follow-up is closed: PR #266 made `/v1/schedules`
+rows carry `timezone` (`models/schemas.py` `Schedule.timezone`, validated by
+`routes/schedules.py::_check_timezone`, pinned by
+`packages/hive-conductor/backend/tests/test_scheduler.py`), so recurrence is
+read in the schedule's own zone. The implementation-status table in
+[ADR-082126-f69c](docs/adr/ADR-082126-f69c-recurrence-produces-runs.md) still
+prints that timezone row as "Not yet"; the row is stale, the code is not.
 
-Tracking: the "not yet" rows in
+Tracking: the "not yet" row for the fires metric/span in
 [ADR-082126-f69c](docs/adr/ADR-082126-f69c-recurrence-produces-runs.md)'s
-implementation-status table. ADR-046 and SPEC-080126-3a7c are superseded.
+implementation-status table; no open issue owns it (row D7 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md)).
+ADR-046 and SPEC-080126-3a7c are superseded.
 
 ### Trace export is build- and config-gated, and the default stack sends none
 
@@ -247,20 +278,28 @@ doc audit; see `packages/hive-conductor/backend/adapters/telemetry_langfuse.py`)
 
 Tracking: decide whether a compose profile should wire
 `OTEL_EXPORTER_OTLP_ENDPOINT` to the bundled Langfuse/Phoenix services when
-the image is built with the observability extra.
+the image is built with the observability extra. No open issue owns that
+decision (#63 and #668 are closed) — row D8 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md).
 
 ### Reliability signals declared without a producer
 
 ADR-038 declares that circuit state changes also emit a `circuit.state_change`
 event, and the resilience layer ships `context_probe`, `rate_coordination` and
-`retry_policy` primitives. The `maistro_circuit_state` metric is emitted by the
-real conductor circuit path, but the event and the three primitives have no
-production call path — their intended producer is the Invocation/provider
-effect path (#55/#56), which nothing constructs yet (see #63's audit and the
-`resilience-unwired` reachability disposition).
+`retry_policy` primitives. Since PR #2330 (#2318) the three primitives have
+production call paths: `capabilities/providers/llm_gateway.py` seeds and
+records the context probe and consults the rate-limit coordinator on every
+gateway call, and `graph/node.py` decides reads' retries through
+`resilience.retry_policy` (`should_retry` / `get_delay`), pinned by
+`packages/maistro-core/tests/capabilities/test_llm_gateway_resilience_connect.py`
+and `packages/maistro-core/tests/graph/test_node.py`. The `maistro_circuit_state`
+metric is emitted by the real conductor circuit path. What still has no
+producer is the event: no module declares or emits `circuit.state_change`, so
+the ADR-038 taxonomy names an event nothing raises.
 
-Tracking: wire reliability signals when #55 makes the Invocation the real
-effect path; do not invent a producer for them sooner.
+Tracking: the `circuit.state_change` emitter has no open owner issue — row D9
+in [`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md);
+do not invent a producer for it sooner.
 
 ### Memory write-authority enforcement (ADR-057) — wired at store boundaries, no reachable E2E yet
 
@@ -288,22 +327,43 @@ product-level E2E exercises a denied write yet.
 
 Tracking: close this entry when a product-reachable E2E proves a denied write
 and the read-path/event residuals above are decided (per-store follow-ups of
-SPEC-062126-6a31).
+SPEC-062126-6a31; #333's chain is closed and no open issue owns them — row D10
+in [`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md)).
 
 ### Security controls specified but not reachable
 
 Three controls have modules, tests, and specs, but no production call path.
 `COMPLIANCE.md` and `SECURITY.md` have been corrected to say so rather than
-citing the module paths as evidence the controls operate (#346):
+citing the module paths as evidence the controls operate:
 
-- **Signed code registry** (`code_registry/verify.py`) — `CodeRegistry.register()`
-  is never called; no code is signature-checked at load.
-- **Plan-approval gates** (`tools/approval/gate.py`) — the `ApprovalGate`
-  Protocol has no implementations.
-- **Elevation grants** — the store is wired into the container (#347), but no
-  surface issues grants, so no elevation can be requested or cleared.
+- **Signed code registry** (`code_registry/verify.py`, ADR-069) — the container
+  constructs `CodeRegistry()` with no verifier and `CodeInvoker` with no
+  runtime (`container.py`, the ADR's degraded-but-honest default), and
+  `CodeRegistry.register()` has no production caller, so no code is
+  signature-checked at load.
+- **Plan-approval gates** (SPEC-253 / ADR-051) — the `ApprovalGate` Protocol
+  lives in `tools/approval/protocols.py` and the decision core in
+  `tools/approval/gate.py`; the Protocol has no implementation, and its only
+  consumer, `GovernedToolExecutor` in `tools/contracts.py`, is never
+  constructed in production (only `tests/tools/test_governed_contracts.py`).
+  `memory/learnings/approval.py` `LearningApprovalGate` is a different,
+  learning-promotion gate.
+- **Elevation grants** (ADR-068 §D) — `ElevationStore` is wired into
+  `Sentinel` by the container, but `security/sentinel/elevation.py`
+  `request_self_elevation` / `request_scoped_2fa` have no production caller,
+  so no grant can be requested or cleared. The Conductor's task-scoped
+  session elevation (`hive-conductor/backend/routes/auth.py`) is a separate
+  mechanism that does not feed the store.
 
-Tracking: each needs a wiring design, not just a call site — see #346.
+The cross-reference these bullets used to carry, `#346`, is GitHub's "[M1
+closeout] Build and scan every shipped Docker image" and `#347` is the closed
+RSI quarantine spec reconciliation — neither owns these controls. The owner is
+epic #17 (M2-A, "Make existing security controls operative", open); its
+leaves #57, #59 and #60 closed without wiring them, and #2315 names other
+controls.
+
+Tracking: each needs a wiring design, not just a call site — epic #17 (rows
+D11–D13 in [`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md)).
 
 ### Generic Workspace backlog control plane (#82)
 
@@ -339,10 +399,12 @@ caller that turns a selection or a claim into canonical Runs, so work still
 starts through tasks, schedules, and agent/operator action. The control plane
 cannot launch work by itself.
 
-Tracking: finish under #82/#103 — a PostgreSQL BacklogItem backend and a
-designated production consumer for selection/claims that admits canonical
-Runs; do not add a background scheduler outside the canonical Run admission
-path.
+Tracking: #82 (closed 2026-12-15 as an empty epic) and #103 (closed
+2026-10-23) did not ship these two and no open issue owns them — row D14 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md).
+What is still needed: a PostgreSQL BacklogItem backend and a designated
+production consumer for selection/claims that admits canonical Runs; do not
+add a background scheduler outside the canonical Run admission path.
 
 ### Adaptive-Workspace user-model memory ships wired for owner control; the autonomous producer is deferred
 
@@ -362,8 +424,10 @@ Dreaming/consolidation cadence that would feed it eligible evidence
 (#1046) is not built yet — and no Agent-runtime path calls
 `recall_for_task`; retrieval today is owner-invoked over HTTP.
 
-Tracking: wire the Dreaming/consolidation producer (#1046) and the
-Workspace Agent's recall seam; do not invent a producer for it sooner.
+Tracking: wire the Dreaming/consolidation producer (#1046, open, M3-E) and the
+Workspace Agent's recall seam (row D15 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md));
+do not invent a producer for it sooner.
 
 ### Entra JIT provisioning gates admission only
 
@@ -372,13 +436,23 @@ path (see `services/entra_jit.py`): an unlinked identity is admitted only
 through explicitly configured eligible groups, decided on a fresh Graph
 membership read, and receives only the mapped permissions. What it does not
 do is reconcile: an already-provisioned account keeps its grants after group
-removal, because permission rows carry no provenance distinguishing
-SSO-managed grants from local/manual ones, and silent revocation could
-delete grants an operator made on purpose.
+removal, because the stored permission rows (`HiveAccount.permissions` in
+`models/schemas.py`) carry no provenance distinguishing SSO-managed grants
+from local/manual ones, and silent revocation could delete grants an operator
+made on purpose. The policy engine already does its half — the derived
+entitlement is separate SSO-managed state (`SSOManagedEntitlements` in
+`services/entra_entitlements.py`) and group removal revokes it on the next
+evaluation — as `test_entra_entitlements.py` pins
+(`test_managed_result_is_separate_from_manual_local_grants`,
+`test_group_removal_revokes_the_derived_managed_entitlement_on_next_evaluation`);
+the login transaction deliberately stops at admission (`entra_jit.py`: nothing
+revokes silently).
 
 Tracking: ship entitlement reconciliation that records SSO-managed
 provenance per permission and reconciles on login (`SSOManagedEntitlements`
-is the seam) before advertising group removal as revocation.
+is the seam) before advertising group removal as revocation. #492 closed on
+2026-09-03 as admission-only and no open issue owns the residual — row D16 in
+[`docs/planning/epic-20-m3-b-disposition.md`](docs/planning/epic-20-m3-b-disposition.md).
 
 ## Release-Notes Text
 
@@ -396,8 +470,8 @@ The following text is intended to be copied verbatim into the release notes.
 > Canvas publish/export is governed at `/v2/canvas` (png/webp/jpg/html/pptx
 > where configured; pdf/svg are explicitly unsupported), while print-on-demand
 > and external destinations are not implemented. The mounted Canvas data
-> routes are unconfigured in the default shipped service and return `503`.
-> Design Studio can discover resources and select artifact modes, but visual
+> routes answer with real data when a PostgreSQL database is configured and
+> return `503` truthfully without one. Design Studio can discover resources and select artifact modes, but visual
 > generation and editing/preview still need wired providers. Conductor can run
 > in degraded mode when optional services are unavailable. The generic Workspace
 > backlog control plane (#82) ships as durable state — BacklogItems with

@@ -272,7 +272,7 @@ missing; it was overtaken on *how* to provide them.
 | Hive runner evaluating through the engine | Shipped (`services/scheduler.py`); the live tick reads canonical `ScheduleStore.due()` |
 | Fires produce canonical Runs | Shipped — via `services/dag_agents.py` |
 | Postgres store implementation | Shipped (`scheduling/pg_store.py`) — wired by the execution spine when the deployment's PostgreSQL is migrated (`runs/wiring.py`), and held to the same tests as in-memory/SQLite: backend-parity admissions, the serialized `record_fire` concurrency test, and the real-alembic-schema tick legs in `test_scheduler_canonical_due.py` |
-| Hive `/v1/schedules` timezone column | **Not yet** — UTC until added |
+| Hive `/v1/schedules` timezone column | Shipped (PR #266) — `Schedule.timezone` on the durable row (`packages/hive-conductor/backend/models/schemas.py`), validated by `packages/hive-conductor/backend/routes/schedules.py` and pinned by `packages/hive-conductor/backend/tests/test_scheduler.py` |
 | `maistro_schedule_fires_total` + `schedule.fire` span | **Not yet** — declared by ADR-037's registry contract; the Run correlation exists in the audit trail today |
 
 ## References

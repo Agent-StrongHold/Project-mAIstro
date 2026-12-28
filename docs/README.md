@@ -44,7 +44,7 @@ Historical snapshots ([DECISION-BACKLOG.md](adr/DECISION-BACKLOG.md), folded slu
 | [fleet/](fleet/) | Fleet surface-cap policy |
 | [operations/](operations/) | Operational runbooks (e.g. PI foremen) |
 | [api/](api/) | HTTP route contract inventory |
-| [planning/](planning/) | Epic decision-gate docs (e.g. [`epic-2704-decision-gates.md`](planning/epic-2704-decision-gates.md)); slice work lives on GitHub — see [`epic-slice-issues-created.json`](planning/epic-slice-issues-created.json) (`tools/create_epic_slice_issues.py`) |
+| [planning/](planning/) | Epic lane docs (e.g. [`epic-2704-decision-gates.md`](planning/epic-2704-decision-gates.md), [`epic-20-m3-b-disposition.md`](planning/epic-20-m3-b-disposition.md)); slice work lives on GitHub — see [`epic-slice-issues-created.json`](planning/epic-slice-issues-created.json) (`tools/create_epic_slice_issues.py`) |
 | [coordination/](coordination/) | Cross-team coordination drafts |
 
 Root guides: [WAYS-OF-WORKING.md](WAYS-OF-WORKING.md), [quality-gates.md](quality-gates.md), [EXPLORATORY-TESTING.md](EXPLORATORY-TESTING.md).
