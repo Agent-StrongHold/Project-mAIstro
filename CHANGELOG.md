@@ -111,6 +111,10 @@ or placeholder-only section.
 
 ### Security
 
+- **Move the research image's Node driver donor to 26.15.1 (#3363).** Grype
+  flagged CVE-2026-143945 (CRITICAL) on the 26.15.0 Node binary overlaid onto
+  the patchright and playwright drivers in `Dockerfile.research`.
+
 - **Upgrade docutils and pypdf and triage Pillow CVE-2026-137940 (no linked issue: security gates failing on develop's lockfile).**
   docutils 0.23.1 fixes CVE-2026-144963 and CVE-2026-144966, and pypdf 7.2.0
   fixes CVE-2026-150312. Pillow has no
