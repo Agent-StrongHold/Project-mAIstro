@@ -2,18 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 from typing import Literal
 
-import httpx
-
 from .character import POSES, CharacterFeatures
+from .governed_llm import chat_completion
 
 logger = logging.getLogger(__name__)
 
-LITELLM_URL = "http://localhost:4000"  # DevSkim: ignore DS162092 until 2027-12-31
-LITELLM_KEY = os.environ.get("LITELLM_API_KEY", "")
 STORY_MODEL = "google-gemini-2.5-flash"
 
 AgeGroup = Literal["toddler", "early_reader", "reader"]
@@ -128,25 +124,16 @@ def generate_story(
         f"through creativity, kindness, or courage.\n"
     )
 
-    resp = httpx.post(
-        f"{LITELLM_URL}/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {LITELLM_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": model,
-            "messages": [
-                {"role": "system", "content": _system_prompt(age_group, word_range)},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": 0.7,
-            "max_tokens": 8000,
-        },
+    data = chat_completion(
+        [
+            {"role": "system", "content": _system_prompt(age_group, word_range)},
+            {"role": "user", "content": user_prompt},
+        ],
+        model,
+        temperature=0.7,
+        max_tokens=8000,
         timeout=120,
     )
-    resp.raise_for_status()
-    data = resp.json()
     text = data["choices"][0]["message"]["content"].strip()
 
     if text.startswith("```"):
@@ -372,25 +359,17 @@ def decompose_book(
         f"Remember: output structured scene data with type, pose, composition, props."
     )
 
-    resp = httpx.post(
-        f"{LITELLM_URL}/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {LITELLM_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system_msg},
-                {"role": "user", "content": user_msg},
-            ],
-            "temperature": 0.7,
-            "max_tokens": 16000,
-        },
+    data = chat_completion(
+        [
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": user_msg},
+        ],
+        model,
+        temperature=0.7,
+        max_tokens=16000,
         timeout=120,
     )
-    resp.raise_for_status()
-    text = resp.json()["choices"][0]["message"]["content"].strip()
+    text = data["choices"][0]["message"]["content"].strip()
 
     raw = _extract_json(text)
 

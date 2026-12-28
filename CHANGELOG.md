@@ -25,6 +25,15 @@ or placeholder-only section.
 
 ### Added
 
+- **Canvas chat and image generation run as graph hooks (#3127, #56).**
+  `canvas.chat` and `canvas.image` admit a canonical Run and cross the
+  governed Binding/Invocation boundary. `/v2/canvas/chat` and
+  `/v2/canvas/image` expose those hooks. The Canvas frontend forwards
+  `/api/llm/chat`, `/api/llm/image`, and `/api/llm/pipeline-image` to
+  maistro-server and no longer holds LiteLLM, Azure, or Gemini keys.
+  `/api/llm/image-edit` returns 501 because the governed image gateway has
+  no edit endpoint. Canvas MCP chat and image helpers call the same hooks.
+
 - **Graph hooks and the `canvas.export` hook (#94, #2628).**
   `maistro.graph.hooks.GraphHooks` binds a named hook to a versioned
   `GraphTemplate` per Workspace, runs it as a canonical Run for a user or a
