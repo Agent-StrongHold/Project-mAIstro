@@ -104,6 +104,15 @@ describe("standalone generation routes forward to maistro-server", () => {
     expect(await response.json()).toMatchObject({ outcome: "unknown", retry_safe: false });
   });
 
+  it("maps a draft pipeline tier onto the governed image size", async () => {
+    const { post, calls } = await fixture("success");
+    const response = await post("pipeline-image", { prompt: "fox", tier: "draft", quality: "low" });
+    expect(response.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/v2/canvas/image");
+    expect(JSON.parse(calls[0].body)).toEqual({ prompt: "fox", quality: "low", size: "512x512" });
+  });
+
   it("refuses image edit because the governed gateway has no edit endpoint", async () => {
     const { post, calls } = await fixture("success");
     const response = await post("image-edit", { prompt: "fox", images: [] });
