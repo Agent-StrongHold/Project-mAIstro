@@ -25,6 +25,12 @@ or placeholder-only section.
 
 ### Added
 
+- **Signed Workshop Agent delegation (#3242).** Delegated Run admission now
+  requires a single-use, signed capability proof bound to the live grant and
+  the exact admission request. Workspace owners grant, list and revoke their
+  Workspace Agent's access at `/{workspace_id}/workshop-agent-grants`.
+  Delegated admission stays refused until trusted user-root keys are wired.
+
 - **Turing cognitive persistence on the canonical Goal model (#27, slice 1).**
   The optional Turing extension gains a stateless persistence surface
   (`maistro_turing.goal_persistence`) over the canonical authorized
