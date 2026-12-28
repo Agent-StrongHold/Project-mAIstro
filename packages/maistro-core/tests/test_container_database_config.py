@@ -29,7 +29,8 @@ import logging
 
 import pytest
 
-from maistro.container import _redact_url, create_container
+from maistro.config.redaction import redact_url
+from maistro.container import create_container
 from maistro.types import AgentConfig
 from maistro.types.errors import ConfigError
 
@@ -54,7 +55,7 @@ async def test_a_database_that_cannot_be_wired_is_a_config_error(url: str) -> No
     with pytest.raises(ConfigError) as excinfo:
         await create_container(_config(url))
     message = str(excinfo.value)
-    assert _redact_url(url) in message, "the message must name the offending value"
+    assert redact_url(url) in message, "the message must name the offending value"
     for supported in ("postgresql://", "sqlite://", "memory://"):
         assert supported in message, "and the supported alternatives"
 
@@ -108,11 +109,12 @@ async def test_a_url_without_credentials_is_reported_intact(url: str) -> None:
 
 
 def test_redaction_strips_postgres_credentials() -> None:
-    """`postgresql://` no longer reaches the refusal above, but `_redact_url` is
-    the shared redactor and PostgreSQL is the scheme that carries `user:pass@`
-    as a matter of course. Keep it covered where the function is, so a later
-    caller that does interpolate a PG URL inherits a tested guarantee."""
-    redacted = _redact_url("postgresql://maistro:hunter2@db.internal:5432/maistro")
+    """`postgresql://` no longer reaches the refusal above, but `redact_url`
+    (`maistro.config.redaction`, shared with `maistro.config.database`) is the
+    redactor and PostgreSQL is the scheme that carries `user:pass@` as a matter
+    of course. Keep it covered where the function is, so a later caller that
+    does interpolate a PG URL inherits a tested guarantee."""
+    redacted = redact_url("postgresql://maistro:hunter2@db.internal:5432/maistro")
 
     assert "hunter2" not in redacted
     assert "***:***@" in redacted, "both halves of the userinfo, not just the password"
@@ -122,7 +124,7 @@ def test_redaction_strips_postgres_credentials() -> None:
 
 def test_an_unparseable_url_is_not_echoed() -> None:
     """A string urlsplit cannot read is a string this cannot promise to redact."""
-    redacted = _redact_url("postgresql://user:pw@[not-an-ipv6/db")
+    redacted = redact_url("postgresql://user:pw@[not-an-ipv6/db")
 
     assert "pw" not in redacted
     assert redacted.startswith("postgresql:")

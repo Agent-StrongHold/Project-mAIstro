@@ -210,7 +210,7 @@ class TestContainerSelectsPostgres:
     ) -> None:
         """A refused connection is a startup failure, not a reason to fall back.
 
-        The redaction is the second half and the reason `_redact_url` exists: a
+        The redaction is the second half and the reason `redact_url` exists: a
         PostgreSQL DSN carries `user:password@` as a matter of course, and this
         error lands in an uncaught startup traceback — process logs and whatever
         collects them.

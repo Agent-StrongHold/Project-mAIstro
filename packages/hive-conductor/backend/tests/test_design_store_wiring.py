@@ -193,7 +193,7 @@ class TestConfiguredButBrokenIsNeverAbsence:
 
     async def test_a_netloc_less_url_is_never_echoed(self, started, monkeypatch, caplog):
         """A `DATABASE_URL` missing the `//` (e.g. `postgresql:user:secret@host/db`)
-        defeats the shared `_redact_url` differently: `urlsplit` files the whole
+        defeats the shared `redact_url` differently: `urlsplit` files the whole
         credential-bearing tail under *path* and reports an empty netloc, so the
         helper returns its input unchanged instead of raising — the fallback for
         a raised ValueError never fires. Both consumers interpolate this result:
