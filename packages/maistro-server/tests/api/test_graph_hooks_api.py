@@ -301,3 +301,28 @@ async def test_stored_composite_is_only_a_fallback() -> None:
     app.state.canvas_compositor = SimpleNamespace(composite=AsyncMock(return_value=fresh))
     assert await canvas_api._pinned_composite(request, store, design.id, "alice") is fresh  # type: ignore[arg-type]
     store.save_composite.assert_awaited_once_with(fresh, org_id="alice")  # type: ignore[attr-defined]
+
+
+async def test_publish_route_respects_graph_defaults(api: Api) -> None:
+    hook = f"{api.base}/canvas.export"
+    bad = await api.client.post(
+        f"{hook}/candidates",
+        json={"nodes": [{"node_type": "design.export", "parameters": {"nope": 1}}]},
+    )
+    assert bad.status_code == 422
+    node = {
+        "node_id": "e",
+        "node_type": "design.export",
+        "parameters": {"quality": 55, "preprocessing": {"scale": 2}},
+    }
+    assert (await api.client.post(f"{hook}/candidates", json={"nodes": [node]})).status_code == 201
+    assert (await api.client.post(f"{hook}/candidates/2/promote", json={"reason": "ok"})).is_success
+    url = f"/v2/canvas/designs/{api.store.add().id}"
+    body = (await api.client.post(f"{url}/publish", json={"format": "webp"})).json()
+    assert body["options"]["quality"] == 55 and body["width"] == 40
+    explicit = (await api.client.post(f"{url}/publish", json={"quality": 90})).json()
+    assert explicit["options"]["quality"] == 90
+    exported = await api.client.get(f"{url}/export/webp")
+    history = (await api.client.get(f"{url}/exports")).json()
+    latest = next(v for v in history if v["export_id"] == exported.headers["x-maistro-export-id"])
+    assert latest["options"]["quality"] == 55

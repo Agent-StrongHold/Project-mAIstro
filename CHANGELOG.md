@@ -34,7 +34,9 @@ or placeholder-only section.
   export now run the `canvas.export` hook, which the maistro-server lifespan
   wires. Publish accepts preprocessing options, responses carry
   `X-Maistro-Run-Id`, and export history is stored in PostgreSQL by
-  migration 081. `ExportRunSpine` and the `canvas-export:` identity fallback
+  migration 081. Export steps accept validated default `quality` and
+  `preprocessing` parameters, which caller-supplied values override.
+  `ExportRunSpine` and the `canvas-export:` identity fallback
   are removed.
 - **Turing cognitive persistence on the canonical Goal model (#27, slice 1).**
   The optional Turing extension gains a stateless persistence surface

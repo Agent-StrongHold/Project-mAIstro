@@ -124,6 +124,15 @@ class HookNode(BaseNode[HookStepInput, HookStepOutput]):
     #: Capabilities this kind invokes; a hook must authorize each of them.
     hook_capabilities: ClassVar[frozenset[str]] = frozenset()
 
+    #: Schema for the node's tunable parameters. ``None`` leaves them unchecked.
+    parameter_model: ClassVar[type[BaseModel] | None] = None
+
+    @classmethod
+    def check_parameters(cls, parameters: Mapping[str, Any]) -> None:
+        """Raise ``ValueError`` when ``parameters`` are not valid for this kind."""
+        if cls.parameter_model is not None:
+            cls.parameter_model.model_validate(dict(parameters))
+
     def __init__(self, run_store: Any = None, hook_services: Any = None) -> None:
         self._run_store = run_store
         self._hook_services = hook_services

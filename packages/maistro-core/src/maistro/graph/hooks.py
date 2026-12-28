@@ -245,7 +245,15 @@ def _hook_node(definition: HookDefinition, node: Node) -> type[HookNode]:
     reserved = HOOK_RESERVED_KEYS & (node.parameters.keys() | node.inputs.keys())
     if reserved:
         raise HookCandidateInvalid(f"node {node.node_id!r} sets reserved inputs {sorted(reserved)}")
+    _check_parameters(node_cls, node)
     return node_cls
+
+
+def _check_parameters(node_cls: type[HookNode], node: Node) -> None:
+    try:
+        node_cls.check_parameters({**node.parameters, **node.inputs})
+    except ValueError as exc:
+        raise HookCandidateInvalid(f"invalid parameters for node {node.node_id!r}: {exc}") from exc
 
 
 def _binding_refs(node: Node) -> list[str]:

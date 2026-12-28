@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import itertools
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -17,9 +18,9 @@ from maistro.capabilities.binding import Binding
 from maistro.capabilities.binding_store import BindingNotFound
 from maistro.container import create_container
 from maistro.governance.promotion import PromotionApproval
-from maistro.graph.definitions import Node
+from maistro.graph.definitions import Edge, Node
 from maistro.graph.hook_nodes import HookStep
-from maistro.graph.hooks import GraphHooks, HookCandidateInvalid, HookInputInvalid
+from maistro.graph.hooks import GraphHooks, HookCandidateInvalid, HookInputInvalid, hook_template_id
 from maistro.graph.nodes import NodeContext
 from maistro.policy.types import Decision, PolicyVerdict
 from maistro.runs.model import RunStatus
@@ -434,3 +435,124 @@ async def test_vanished_version_is_a_failure(env: Env, monkeypatch: pytest.Monke
     monkeypatch.setattr(env.hook.export_store, "get", gone)
     with pytest.raises(ExportHookFailed, match="ended completed"):
         await env.export(env.store.add())
+
+
+async def _promote(env: Env, *nodes: Node) -> None:
+    edges = [Edge(from_node=a.node_id, to_node=b.node_id) for a, b in itertools.pairwise(nodes)]
+    hooks = env.hook.hooks
+    candidate = await hooks.propose_candidate(
+        CANVAS_EXPORT_HOOK,
+        workspace_id=env.ws,
+        nodes=nodes,
+        edges=edges,
+        actor_principal_id="alice",
+    )
+    await hooks.promote_candidate(
+        CANVAS_EXPORT_HOOK,
+        candidate.version,
+        workspace_id=env.ws,
+        approval=PromotionApproval(approver="alice", reason="tune"),
+    )
+
+
+def _pre(**parameters: Any) -> Node:
+    return Node(node_id="p", node_type="canvas.export.preprocess", parameters=parameters)
+
+
+def _out(**parameters: Any) -> Node:
+    return Node(node_id="e", node_type="design.export", parameters=parameters)
+
+
+async def test_graph_defaults_apply_and_caller_values_win(env: Env) -> None:
+    canvas = env.store.add()
+    await _promote(
+        env,
+        _pre(preprocessing={"scale": 2, "background": "#0000ff"}),
+        _out(quality=40),
+    )
+    tuned = (await env.export(canvas, format="jpg")).version
+    assert (tuned.width, tuned.height) == (80, 40)
+    assert tuned.options["quality"] == 40
+    assert tuned.options["scale"] == 2
+    assert tuned.options["background"] == "#0000ff"
+    store = env.container.capability_effects.invocation_store
+    invocation = await store.get(tuned.invocation_id)
+    assert invocation.request.quality == 40
+    assert invocation.request.preprocessing.scale == 2
+
+    overridden = (
+        await env.export(
+            canvas,
+            format="jpg",
+            quality=90,
+            preprocessing={"width": 20, "background": "#ff0000"},
+        )
+    ).version
+    assert (overridden.width, overridden.height) == (20, 10)
+    assert overridden.options["quality"] == 90
+    assert overridden.options["scale"] is None
+    assert overridden.options["background"] == "#ff0000"
+    other = await store.get(overridden.invocation_id)
+    assert other.effect_key != invocation.effect_key
+
+    partial = (await env.export(canvas, preprocessing={"background": "#00ff00"})).version
+    assert partial.width == 80
+    assert _image(partial.content).convert("RGB").getpixel((0, 0)) == (0, 255, 0)
+
+
+async def test_later_step_defaults_recomposite_the_pinned_state(env: Env) -> None:
+    canvas = env.store.add()
+    await _promote(
+        env,
+        _pre(quality=30, preprocessing={"scale": 2}),
+        _out(preprocessing={"scale": 0.5}),
+    )
+    version = (await env.export(canvas)).version
+    assert _image(version.content).size == (20, 10)
+    assert version.options["scale"] == 0.5
+    assert version.options["quality"] == 30
+
+
+async def test_one_step_graph_defaults(env: Env) -> None:
+    canvas = env.store.add()
+    await _promote(env, _out(preprocessing={"background": "transparent"}))
+    version = (await env.export(canvas)).version
+    assert _image(version.content).convert("RGBA").getpixel((0, 0))[3] == 0
+    assert version.options["quality"] == 90
+    with pytest.raises(ExportHookFailed, match="transparent"):
+        await env.export(canvas, format="jpg")
+
+
+@pytest.mark.parametrize("kind", ["canvas.export.preprocess", "design.export"])
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"unknown": 1},
+        {"quality": 0},
+        {"quality": "80"},
+        {"preprocessing": {"blur": 3}},
+        {"preprocessing": {"scale": 100}},
+        {"preprocessing": {"background": "red"}},
+        {"preprocessing": {"scale": 2, "height": 10}},
+    ],
+)
+async def test_invalid_step_parameters_are_refused(
+    env: Env, kind: str, parameters: dict[str, Any]
+) -> None:
+    nodes = [Node(node_id="x", node_type=kind, parameters=parameters)]
+    edges: list[Edge] = []
+    if kind != "design.export":
+        nodes.append(_out())
+        edges.append(Edge(from_node="x", to_node="e"))
+    with pytest.raises(HookCandidateInvalid, match="invalid parameters"):
+        await env.hook.hooks.propose_candidate(
+            CANVAS_EXPORT_HOOK,
+            workspace_id=env.ws,
+            nodes=nodes,
+            edges=edges,
+            actor_principal_id="alice",
+        )
+    assert (
+        await env.container.template_store.versions(hook_template_id(env.ws, CANVAS_EXPORT_HOOK))
+        == []
+    )

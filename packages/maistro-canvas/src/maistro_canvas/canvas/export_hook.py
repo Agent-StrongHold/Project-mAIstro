@@ -97,12 +97,70 @@ class CanvasExportInput(BaseModel):
 
     canvas_id: str = Field(min_length=1, max_length=200)
     format: str = Field(default="png", max_length=20)
-    quality: int = Field(default=90, ge=1, le=100)
+    #: ``None`` uses the graph's default quality, or 90.
+    quality: int | None = Field(default=None, ge=1, le=100)
     preprocessing: ExportPreprocessing = Field(default_factory=ExportPreprocessing)
     published: bool = False
     design_project_id: str = Field(default="", max_length=200)
     #: The accepted state to export. Filled in at admission when omitted.
     state_digest: str = Field(default="", max_length=64)
+
+
+DEFAULT_QUALITY = 90
+_DEFAULTS_KEY = "export_defaults"
+
+
+class ExportStepParameters(BaseModel):
+    """Default export options a ``canvas.export`` step can set in its graph."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    quality: int | None = Field(default=None, ge=1, le=100)
+    preprocessing: ExportPreprocessing = Field(default_factory=ExportPreprocessing)
+
+
+def _sized(options: ExportPreprocessing) -> bool:
+    return options.width is not None or options.height is not None
+
+
+def _check_sizing(options: ExportPreprocessing) -> None:
+    if options.scale is not None and _sized(options):
+        raise ValueError("use either scale or width/height, not both")
+
+
+def _check_options(fmt: str, options: ExportPreprocessing) -> None:
+    _check_sizing(options)
+    if options.background == "transparent" and fmt in _OPAQUE_FORMATS:
+        raise ValueError(f"format {fmt!r} cannot have a transparent background")
+
+
+def _overlay(base: ExportPreprocessing, top: ExportPreprocessing) -> ExportPreprocessing:
+    """``top``'s set options over ``base``'s. Sizing is replaced as one choice."""
+    merged = base.model_dump()
+    if top.scale is not None or _sized(top):
+        merged.update(scale=top.scale, width=top.width, height=top.height)
+    if top.background is not None:
+        merged["background"] = top.background
+    return ExportPreprocessing(**merged)
+
+
+def _graph_defaults(step: HookStep) -> ExportStepParameters:
+    earlier = ExportStepParameters.model_validate(step.state.get(_DEFAULTS_KEY) or {})
+    own = ExportStepParameters.model_validate(step.parameters)
+    return ExportStepParameters(
+        quality=own.quality if own.quality is not None else earlier.quality,
+        preprocessing=_overlay(earlier.preprocessing, own.preprocessing),
+    )
+
+
+def effective_request(
+    request: CanvasExportInput, defaults: ExportStepParameters
+) -> CanvasExportInput:
+    """Apply graph defaults beneath the options the caller supplied."""
+    options = _overlay(defaults.preprocessing, request.preprocessing)
+    _check_options(request.format, options)
+    quality = request.quality or defaults.quality or DEFAULT_QUALITY
+    return request.model_copy(update={"quality": quality, "preprocessing": options})
 
 
 def export_binding_id(workspace_id: str, project_id: str) -> str:
@@ -166,30 +224,31 @@ class CanvasExportRuntime:
     async def prepare(self, caller: HookCaller, request: CanvasExportInput) -> CanvasExportInput:
         if request.format not in SUPPORTED_EXPORT_FORMATS:
             raise ExportFormatUnsupported(request.format)
-        options = request.preprocessing
-        if options.scale is not None and (options.width is not None or options.height is not None):
-            raise HookInputInvalid("use either scale or width/height, not both")
-        if options.background == "transparent" and request.format in _OPAQUE_FORMATS:
-            raise HookInputInvalid(
-                f"format {request.format!r} cannot have a transparent background"
-            )
+        try:
+            _check_options(request.format, request.preprocessing)
+        except ValueError as exc:
+            raise HookInputInvalid(str(exc)) from exc
         canvas, layers = await self.load(
             request.canvas_id, caller.owner_principal_id, request.state_digest
         )
         return request.model_copy(update={"state_digest": canvas_state_digest(canvas, layers)})
 
     async def preprocess(self, step: HookStep, request: CanvasExportInput) -> dict[str, Any]:
+        defaults = _graph_defaults(step)
+        effective = effective_request(request, defaults)
         canvas, layers = await self.load(
             request.canvas_id, step.owner_principal_id, request.state_digest
         )
         composite = await self.compositor.composite(
-            canvas, layers, workspace_id=step.workspace_id, options=request.preprocessing
+            canvas, layers, workspace_id=step.workspace_id, options=effective.preprocessing
         )
         return {
             "composite_ref": await self.export_store.put_content(composite.image_bytes),
             "snapshot_ref": await self.export_store.put_content(_snapshot(canvas, layers)),
             "width": composite.width,
             "height": composite.height,
+            "preprocessing": effective.preprocessing.model_dump(mode="json"),
+            _DEFAULTS_KEY: defaults.model_dump(mode="json"),
         }
 
     async def _content(self, ref: object) -> bytes:
@@ -231,6 +290,7 @@ class CanvasExportRuntime:
         state = (
             step.state if "composite_ref" in step.state else await self.preprocess(step, request)
         )
+        request = effective_request(request, _graph_defaults(step))
         canvas, layers = _restore(await self._content(state.get("snapshot_ref")))
         if (
             canvas.id != request.canvas_id
@@ -244,6 +304,10 @@ class CanvasExportRuntime:
             width=int(state["width"]),
             height=int(state["height"]),
         )
+        if state.get("preprocessing") != request.preprocessing.model_dump(mode="json"):
+            composite = await self.compositor.composite(
+                canvas, layers, workspace_id=step.workspace_id, options=request.preprocessing
+            )
         exporter = GovernedCanvasExporter(
             provider=self.provider,
             invocation_service=self.effects.invocations,
@@ -259,7 +323,7 @@ class CanvasExportRuntime:
             run_id=step.ctx.run_id,
             node_run_id=step.ctx.node_run_id,
             attempt_id=step.ctx.attempt_id,
-            quality=request.quality,
+            quality=request.quality or DEFAULT_QUALITY,
             preprocessing=request.preprocessing,
             actor_principal_id=step.acting_principal_id,
             published=request.published,
@@ -271,15 +335,24 @@ def _runtime(node: HookNode) -> CanvasExportRuntime:
     return node.service(CANVAS_EXPORT_HOOK, CanvasExportRuntime)
 
 
+class _ExportStep(HookNode):
+    hook_names: ClassVar[frozenset[str]] = frozenset({CANVAS_EXPORT_HOOK})
+    parameter_model: ClassVar[type[BaseModel] | None] = ExportStepParameters
+
+    @classmethod
+    def check_parameters(cls, parameters: Mapping[str, Any]) -> None:
+        super().check_parameters(parameters)
+        _check_sizing(ExportStepParameters.model_validate(dict(parameters)).preprocessing)
+
+
 @register_node
-class CanvasExportPreprocessNode(HookNode):
+class CanvasExportPreprocessNode(_ExportStep):
     """Composite the pinned design and apply preprocessing options."""
 
     kind: ClassVar[str] = PREPROCESS_KIND
     kind_category: ClassVar[KindCategory] = "sync.tool"
     display_name: ClassVar[str] = "Canvas export preprocessing"
     description: ClassVar[str] = "Composites the pinned design and applies export options."
-    hook_names: ClassVar[frozenset[str]] = frozenset({CANVAS_EXPORT_HOOK})
 
     async def run_step(self, step: HookStep) -> HookStepResult:
         runtime = _runtime(self)
@@ -297,7 +370,7 @@ class CanvasExportOutput(HookStepOutput):
 
 
 @register_node
-class DesignExportNode(HookNode):
+class DesignExportNode(_ExportStep):
     """Produce the deliverable through the governed design.export capability."""
 
     kind: ClassVar[str] = EXPORT_KIND
@@ -306,7 +379,7 @@ class DesignExportNode(HookNode):
     replay_semantics: ClassVar[ReplaySemantics] = ReplaySemantics.EFFECT_KEY
     display_name: ClassVar[str] = "Design export"
     description: ClassVar[str] = "Exports the pinned design through design.export."
-    hook_names: ClassVar[frozenset[str]] = frozenset({CANVAS_EXPORT_HOOK})
+
     hook_capabilities: ClassVar[frozenset[str]] = frozenset({EXPORT_CAPABILITY})
 
     def logical_effect_key(self, inputs: HookStepInput, ctx: NodeContext) -> str | None:
@@ -408,6 +481,7 @@ class CanvasExportHook:
 
 __all__ = [
     "CANVAS_EXPORT_HOOK",
+    "DEFAULT_QUALITY",
     "EXPORT_CAPABILITY",
     "EXPORT_KIND",
     "PREPROCESS_KIND",
@@ -420,6 +494,8 @@ __all__ = [
     "DesignExportNode",
     "ExportHookFailed",
     "ExportStateChanged",
+    "ExportStepParameters",
     "canvas_export_hook",
+    "effective_request",
     "export_binding_id",
 ]

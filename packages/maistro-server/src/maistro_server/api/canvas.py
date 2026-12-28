@@ -380,7 +380,7 @@ class PublishDesignRequest(BaseModel):
     """
 
     format: str = Field(default="png", pattern="^[a-z0-9_]+$")
-    quality: int = Field(default=90, ge=1, le=100)
+    quality: int | None = Field(default=None, ge=1, le=100)
     design_project_id: str = Field(default="", max_length=200)
     preprocessing: ExportOptions = Field(default_factory=ExportOptions)
     #: The accepted state digest; the export is refused if the design changed.
@@ -655,7 +655,7 @@ async def publish_design(
                 layers,
                 composite,
                 fmt=body.format,
-                quality=body.quality,
+                quality=body.quality or 90,
                 actor_principal_id=_owner_id(auth),
                 published=True,
                 design_project_id=body.design_project_id,
@@ -689,7 +689,7 @@ async def export_design(
     auth: RequireAuth,
     workspace_id: Annotated[str | None, Query(min_length=1)] = None,
     project_id: Annotated[str | None, Query(min_length=1)] = None,
-    quality: Annotated[int, Query(ge=1, le=100)] = 90,
+    quality: Annotated[int | None, Query(ge=1, le=100)] = None,
 ) -> Response:
     """Export via the governed design.export capability (png/webp/jpg/jpeg/html/pptx).
 
@@ -719,7 +719,7 @@ async def export_design(
                 layers,
                 composite,
                 fmt=fmt,
-                quality=quality,
+                quality=quality or 90,
                 actor_principal_id=_owner_id(auth),
             )
         except Exception as exc:
