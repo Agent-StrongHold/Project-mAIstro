@@ -28,7 +28,7 @@ BROWSER_SECURITY_FLOORS = {
     "anyio": "4.14.2",
     "browser-use": "0.1.40",
     "pillow": "13.0.0",
-    "pypdf": "6.19.0",
+    "pypdf": "7.2.0",
 }
 
 

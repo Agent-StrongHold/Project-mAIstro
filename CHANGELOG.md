@@ -111,8 +111,9 @@ or placeholder-only section.
 
 ### Security
 
-- **Upgrade docutils to 0.23.1 and triage Pillow CVE-2026-137940 (no linked issue: security gates failing on develop's lockfile).**
-  docutils 0.23.1 fixes CVE-2026-144963 and CVE-2026-144966. Pillow has no
+- **Upgrade docutils and pypdf and triage Pillow CVE-2026-137940 (no linked issue: security gates failing on develop's lockfile).**
+  docutils 0.23.1 fixes CVE-2026-144963 and CVE-2026-144966, and pypdf 7.2.0
+  fixes CVE-2026-150312. Pillow has no
   fixed release, and nothing in the shipped code or installed dependencies
   uses the affected `PIL.ImageMath` module. A triaged advisory now blocks
   again as soon as a fixed version is published.
