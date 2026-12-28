@@ -25,6 +25,16 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace self-improvement flag and Run evaluation (#2886).** A Workspace owner
+  can turn on self-improvement through
+  `PUT /v1/workspaces/{workspace_id}/self-improvement`; members read it with `GET`.
+  While it is on, contributors and owners can evaluate a finished Run with
+  `POST /v1/workspaces/{workspace_id}/runs/{run_id}/evaluation` and members can read
+  the result with `GET`. Evaluation uses the configured `evaluator_binding`, records
+  a score, rationale and optional suggestion on the canonical event store, and treats
+  the flag as the approval when policy requires approval for that evaluation
+  (ADR-122826-b452).
+
 - **Turing cognitive persistence on the canonical Goal model (#27, slice 1).**
   The optional Turing extension gains a stateless persistence surface
   (`maistro_turing.goal_persistence`) over the canonical authorized

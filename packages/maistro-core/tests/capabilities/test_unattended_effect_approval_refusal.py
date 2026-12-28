@@ -1,4 +1,4 @@
-"""#2886 / ADR-121426-1c9d — unattended effects are not approvable; approvals stay node-shaped.
+"""#2886 / ADR-122826-b452 — effects without node identity park no approval; approvals stay node-shaped.
 
 A governed capability effect that requires approval must never be parked as a
 durable request when it carries no NodeRun/Attempt identity (a run-scoped,
@@ -30,8 +30,8 @@ from maistro.capabilities.slots.approval import ApprovalRequest
 from maistro.events.envelope import InMemoryEventStore
 from maistro.policy.types import Decision, PolicyVerdict
 
-# ADR-032 contract axis: this suite is the behavioral evidence ADR-121426-1c9d
-# cites for its fail-closed approval boundary.
+# ADR-032 contract axis: this suite is behavioral evidence for the
+# fail-closed approval boundary ADR-122826-b452 keeps for identity-less effects.
 pytestmark = pytest.mark.contract("behavioral")
 
 

@@ -3422,6 +3422,26 @@
       "production_enabled": true,
       "reason": "#2719: the only external write on the non-member surface. Requires the X-External-Request header, re-resolves the token through the gateway's full validation chain, derives the interaction id from the invite rather than the body, and records a use plus a settlement carrying the token's digest and never the token",
       "effect_owner": "maistro.interactions invite use counts + settlement records via ExternalInteractionGateway.settle"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/self_improvement.py",
+      "method": "PUT",
+      "route": "/self-improvement",
+      "handler": "set_self_improvement",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "#2886: turns the Workspace self-improvement flag on or off (owner-only), recording the enabling principal and time",
+      "effect_owner": "maistro.workspaces.self_improvement on the canonical WorkspaceStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/self_improvement.py",
+      "method": "POST",
+      "route": "/runs/{run_id}/evaluation",
+      "handler": "evaluate_run",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
+      "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
     }
   ],
   "frontend_surfaces": [
