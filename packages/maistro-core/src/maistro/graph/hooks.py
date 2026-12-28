@@ -289,7 +289,10 @@ def _check_topology(nodes: Sequence[Node], edges: Sequence[Edge]) -> list[Node]:
     roots = [node_id for node_id in outgoing if node_id not in targets]
     if len(roots) != 1:
         raise HookCandidateInvalid("a hook graph needs exactly one entry node")
-    _walk_acyclic(roots[0], outgoing, set(), set())
+    reachable: set[str] = set()
+    _walk_acyclic(roots[0], outgoing, set(), reachable)
+    if reachable != set(outgoing):
+        raise HookCandidateInvalid("every hook node must be reachable from the entry node")
     for node_id, leaving in outgoing.items():
         _require_fallback(node_id, leaving)
     return [node for node in nodes if not outgoing[node.node_id]]

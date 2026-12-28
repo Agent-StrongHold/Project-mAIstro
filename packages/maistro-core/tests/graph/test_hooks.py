@@ -385,6 +385,11 @@ _S = _node("s", "test.hook.step")
         ([_F], [_edge("f", "zz")], "missing node"),
         ([_F, _node("g")], [], "exactly one entry"),
         (
+            [_F, _node("a", "test.hook.step"), _node("b", "test.hook.step")],
+            [_edge("a", "b"), _edge("b", "a")],
+            "reachable",
+        ),
+        (
             [_S, _node("t", "test.hook.step"), _F],
             [_edge("s", "t"), _edge("t", "f"), _edge("f", "t")],
             "cycle",

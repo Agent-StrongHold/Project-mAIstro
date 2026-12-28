@@ -11,7 +11,7 @@ import contextlib
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Any, ClassVar
 
@@ -42,7 +42,7 @@ from maistro.graph.nodes import (
     invoke_capability_effect,
     register_node,
 )
-from maistro.graph.nodes.base import KindCategory, replay_effect_key
+from maistro.graph.nodes.base import KindCategory, replay_effect_key, resumed_pause
 from maistro.runs.model import RunStatus
 from maistro_canvas.canvas.export_compositor import ExportCompositor
 from maistro_canvas.canvas.publishing import (
@@ -108,6 +108,14 @@ class CanvasExportInput(BaseModel):
 
 DEFAULT_QUALITY = 90
 _DEFAULTS_KEY = "export_defaults"
+_PREPROCESS_STATE_KEYS = (
+    "composite_ref",
+    "snapshot_ref",
+    "width",
+    "height",
+    "preprocessing",
+    _DEFAULTS_KEY,
+)
 
 
 class ExportStepParameters(BaseModel):
@@ -335,6 +343,25 @@ def _runtime(node: HookNode) -> CanvasExportRuntime:
     return node.service(CANVAS_EXPORT_HOOK, CanvasExportRuntime)
 
 
+async def _pin_preprocess(
+    runtime: CanvasExportRuntime, step: HookStep, request: CanvasExportInput
+) -> HookStep:
+    """Keep the composite pinned before the governed export can pause.
+
+    A one-step graph preprocesses inside ``design.export``. Approval pauses
+    that step, and the live design may change before the answer arrives.
+    The continuation carries the stored refs so resume exports the pinned
+    pixels instead of compositing the edited design.
+    """
+    if "composite_ref" in step.state:
+        return step
+    carried = resumed_pause(step.ctx)
+    if "composite_ref" in carried and "snapshot_ref" in carried:
+        pinned = {key: carried[key] for key in _PREPROCESS_STATE_KEYS if key in carried}
+        return replace(step, state={**step.state, **pinned})
+    return replace(step, state={**step.state, **await runtime.preprocess(step, request)})
+
+
 class _ExportStep(HookNode):
     hook_names: ClassVar[frozenset[str]] = frozenset({CANVAS_EXPORT_HOOK})
     parameter_model: ClassVar[type[BaseModel] | None] = ExportStepParameters
@@ -388,9 +415,13 @@ class DesignExportNode(_ExportStep):
     async def run_step(self, step: HookStep) -> HookStepResult:
         runtime = _runtime(self)
         request = CanvasExportInput.model_validate(step.request)
+        step = await _pin_preprocess(runtime, step, request)
         version = await invoke_capability_effect(
             lambda: runtime.export(step, request),
             effect_key=replay_effect_key(step.ctx, EXPORT_KIND, step.request),
+            continuation_metadata={
+                key: step.state[key] for key in _PREPROCESS_STATE_KEYS if key in step.state
+            },
         )
         return HookStepResult(
             outputs={

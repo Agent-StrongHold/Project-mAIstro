@@ -315,6 +315,13 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Canvas export hooks keep pinned pixels and bounded history reads (#94).**
+  A hook candidate is refused when any node is unreachable from the entry
+  node. Export history lists metadata without loading artifact bytes.
+  A one-step `design.export` graph stores its preprocess refs on the
+  approval continuation, so an edit made while approval is pending does not
+  fail the approved export.
+
 - **Task-stream heartbeat bound re-calibrated to the runner noise floor (#2538 lane).**
   The stalled-ownership-probe event-loop test asserted a 0.25s heartbeat gap —
   below the scheduling noise a loaded CI runner registers on the same wall

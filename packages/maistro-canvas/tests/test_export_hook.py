@@ -19,6 +19,9 @@ from maistro.capabilities.binding_store import BindingNotFound
 from maistro.container import create_container
 from maistro.governance.promotion import PromotionApproval
 from maistro.graph.definitions import Edge, Node
+from maistro.graph.durable_runs import resume_durable_graph
+from maistro.graph.durable_runs.hitl import HitlAuthorization
+from maistro.graph.execution_state import thaw_json_value
 from maistro.graph.hook_nodes import HookStep
 from maistro.graph.hooks import GraphHooks, HookCandidateInvalid, HookInputInvalid, hook_template_id
 from maistro.graph.nodes import NodeContext
@@ -249,6 +252,78 @@ async def test_ownership_and_delegation(env: Env) -> None:
         outcome.version.invocation_id
     )
     assert invocation.actor_id == "bot"
+
+
+async def test_one_step_approval_keeps_pixels_pinned_across_an_edit(env: Env) -> None:
+    canvas = env.store.add()
+    pinned = canvas_state_digest(canvas, [])
+    hooks = env.hook.hooks
+    candidate = await hooks.propose_candidate(
+        CANVAS_EXPORT_HOOK,
+        workspace_id=env.ws,
+        nodes=[Node(node_id="e", node_type="design.export")],
+        actor_principal_id="alice",
+    )
+    await hooks.promote_candidate(
+        CANVAS_EXPORT_HOOK,
+        candidate.version,
+        workspace_id=env.ws,
+        approval=PromotionApproval(approver="alice", reason="one step"),
+    )
+
+    async def review(binding: Any, request: Any, context: Any) -> PolicyVerdict:
+        if context.approved:
+            return PolicyVerdict(Decision.ALLOW, reason="approved", rule="export-review")
+        return PolicyVerdict(Decision.REQUIRE_APPROVAL, reason="review", rule="export-review")
+
+    runtime = env.hook.runtime
+    runtime.effects = runtime.effects.with_policy_evaluator(review)
+    paused = await hooks.trigger(
+        CANVAS_EXPORT_HOOK,
+        workspace_id=env.ws,
+        inputs={"canvas_id": canvas.id},
+        actor_principal_id="alice",
+    )
+    assert paused.status is RunStatus.PAUSED
+    record = await env.container.graph_run_store.get(paused.run_id)
+    assert record is not None
+    pause = thaw_json_value(record.graph_state.metadata)["pause"]["metadata"]
+    assert pause["composite_ref"] and pause["snapshot_ref"]
+    paused_nodes = [node.node_id for node in record.node_runs if node.status is RunStatus.PAUSED]
+    assert len(paused_nodes) == 1
+    canvas.background_color = "#000000"
+
+    approvals = runtime.effects.approval_store
+    assert approvals is not None
+    await approvals.resolve(str(pause["approval_request_id"]), approved=True, actor="alice")
+
+    async def member(_principal: str, _workspace_id: str) -> bool:
+        return True
+
+    await env.container.graph_run_store.submit_hitl_answer(
+        paused.run_id,
+        paused_nodes[0],
+        {"answer": "approved"},
+        authorization=HitlAuthorization(
+            effective_principal="alice",
+            workspace_ids=frozenset({env.ws}),
+            membership_check=member,
+        ),
+        workspace_id=env.ws,
+    )
+    resumed = await resume_durable_graph(
+        paused.run_id,
+        store=env.container.graph_run_store,
+        node_resolver=env.container.node_resolver(),
+        run_store=env.container.run_store,
+    )
+    assert resumed.status is RunStatus.COMPLETED
+    version = await env.hook.export_store.get(
+        canvas.id, str(resumed.run.result["export_id"]), org_id="alice"
+    )
+    assert version is not None
+    assert version.state_digest == pinned
+    assert _image(version.content).convert("RGBA").getpixel((1, 1)) == (255, 255, 255, 255)
 
 
 async def test_stale_state_is_refused(env: Env) -> None:
