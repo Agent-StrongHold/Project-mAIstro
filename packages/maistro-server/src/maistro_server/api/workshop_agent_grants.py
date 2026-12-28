@@ -1,8 +1,9 @@
 """Workspace Workshop Agent delegation grants over HTTP (#2882).
 
 The routes write the **same durable records** the core contract defines:
-delegating a Workshop Agent principal to one Workspace and revoking that
-delegation. Nothing here admits a Run and nothing here impersonates an agent —
+delegating the Workspace's own Workshop Agent principal and revoking that
+delegation. The agent principal is derived from the Workspace id
+(ADR-092326-7ed7), so a caller cannot claim another Workspace's agent. Nothing here admits a Run and nothing here impersonates an agent —
 granting is a Workspace ADMINISTER action by the **authenticated** principal,
 admission under a grant is the canonical Run admission seam
 (``maistro.runs.store_boundary.RunStoreBoundary.create_run``), which re-decides
@@ -26,7 +27,7 @@ from __future__ import annotations
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from maistro.workspaces import WorkspaceStore
 from maistro.workspaces.agent_delegation import (
@@ -34,6 +35,7 @@ from maistro.workspaces.agent_delegation import (
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
     WorkshopAgentGrantStore,
+    workspace_agent_principal_id,
 )
 from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
 from maistro_server.api.auth import RequireAuth
@@ -44,6 +46,15 @@ from maistro_server.api.workspace_access import (
     user_id,
     workspace_denial,
 )
+
+# FastAPI registers handlers from their decorators, which static import
+# scanning cannot see; naming them here keeps them out of dead-code debt.
+__all__ = [
+    "grant_workshop_agent",
+    "list_workshop_agent_grants",
+    "revoke_workshop_agent",
+    "router",
+]
 
 router = APIRouter(prefix="/{workspace_id}/workshop-agent-grants", tags=["workshop-agent-grants"])
 
@@ -63,25 +74,25 @@ def get_workshop_agent_grant_store(request: Request) -> WorkshopAgentGrantStore:
 
 
 class GrantAgentBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """Empty on purpose: the server derives the agent from the Workspace."""
 
-    agent_principal_id: str = Field(min_length=1, pattern=r"\S")
+    model_config = ConfigDict(extra="forbid")
 
 
 @router.post("", response_model=WorkshopAgentGrant, status_code=status.HTTP_201_CREATED)
 async def grant_workshop_agent(
     workspace_id: str,
-    body: GrantAgentBody,
     auth: RequireAuth,
     workspace_store: Annotated[WorkspaceStore, Depends(get_workspace_store)],
     store: Annotated[WorkshopAgentGrantStore, Depends(get_workshop_agent_grant_store)],
+    body: GrantAgentBody | None = None,
 ) -> WorkshopAgentGrant:
     actor = user_id(auth)
     await require_workspace_owner(workspace_store, workspace_id, actor)
     try:
         return await store.grant(
             workspace_id=workspace_id,
-            agent_principal_id=body.agent_principal_id,
+            agent_principal_id=workspace_agent_principal_id(workspace_id),
             principal_id=actor,
             # Route-stamped provenance only: the caller cannot author its own
             # provenance, and the envelope payload already carries who,
@@ -99,9 +110,8 @@ async def grant_workshop_agent(
             detail=str(exc) or "agent already holds an active grant",
         ) from exc
     except ValueError as exc:
-        # validate_delegate_agent: blank id or the task-service principal.
-        # The service-identity refusal is public knowledge (the principal
-        # name is fixed), so its message discloses nothing.
+        # The grant model's own validation, e.g. a principal delegating to
+        # itself.
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),

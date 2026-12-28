@@ -227,11 +227,10 @@ async def _enforce_resumption_authority(
 ) -> None:
     """Refuse resuming a delegated Workshop Agent Run without live authority (#2882).
 
-    A revoked (or absent) grant refuses, and so does a live grant without the
-    acting agent's fresh authenticated capability chain (ADR-121426-c8e1):
-    the scheduler-driven due-resume passes no proof — it holds no agent key —
-    and therefore fails closed for delegated Runs, exactly as an unattended
-    resume without delegated authority must.
+    A revoked (or absent) grant refuses. Without a proof the runtime continues
+    the Run under the capability chain recorded at admission while that chain
+    is still valid (ADR-121426-c8e1), so due-resume and recovery need no agent
+    key.
     """
     from maistro.workspaces.agent_delegation.model import (
         GRANT_PROVENANCE_KEY,
@@ -263,11 +262,9 @@ async def resume_durable_graph(
 ) -> DurableRunRecord:
     """Claim and resume persisted Graph work through canonical physical evidence.
 
-    ``capability_proof`` is the acting Workshop Agent's re-presented signed
-    capability chain for delegated Runs (#2882, ADR-121426-c8e1): it threads
-    to the resumption authority check, and a delegated Run without it fails
-    closed — the unattended due-scan has no proof to give and must not
-    resume another principal's delegated work.
+    ``capability_proof`` optionally re-presents the acting Workshop Agent's
+    signed capability chain for a delegated Run (#2882, ADR-121426-c8e1).
+    Without it the resumption check uses the chain recorded at admission.
 
     ``now`` is the calling tick's moment: a recovery claim is live or expired
     by the same clock the due scan used, not by this process's wall clock

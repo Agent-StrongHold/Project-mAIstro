@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests/workspaces: +6
-  packages/maistro-server/tests/api: +6
+  packages/maistro-core/tests: +6
+  packages/maistro-server/tests: +6
 ---
 
 # Workshop Agent grant store is wired, selected by backend, and composed into production admission

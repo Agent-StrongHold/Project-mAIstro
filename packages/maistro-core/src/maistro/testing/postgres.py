@@ -13,6 +13,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 #: Environment variable naming a *migrated* PostgreSQL to test against. CI runs
@@ -44,9 +45,9 @@ async def temp_postgres_database(
     """
     import asyncpg
 
-    base, _, _ = dsn.rpartition("/")
-    if "://" not in base:
-        msg = f"temp_postgres_database needs a URL-shaped DSN, got {dsn!r}"
+    parsed = urlsplit(dsn)
+    if not parsed.scheme or not parsed.netloc:
+        msg = "temp_postgres_database needs a URL-shaped DSN"
         raise ValueError(msg)
     name = f"{name_hint}_{uuid4().hex[:10]}"
     admin = await asyncpg.connect(dsn)
@@ -55,7 +56,7 @@ async def temp_postgres_database(
     finally:
         await admin.close()
     try:
-        yield f"{base}/{name}"
+        yield urlunsplit(parsed._replace(path=f"/{name}"))
     finally:
         admin = await asyncpg.connect(dsn)
         try:

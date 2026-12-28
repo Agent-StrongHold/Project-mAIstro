@@ -15,7 +15,9 @@ parent's signature — never by registration in the trust resolver.
 
 from __future__ import annotations
 
+import json
 import time
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -32,18 +34,21 @@ from maistro.workspaces.agent_delegation.capability import (
     CapabilityProof,
     InMemoryTrustedUserRoots,
     SignedCapabilityLink,
-    build_capability_possession,
+    build_capability_proof,
     chain_provenance,
     issue_capability_link,
     possession_message,
     verify_capability_chain,
     verify_capability_possession,
+    verify_recorded_chain,
 )
 
 _ROOT_PATH = "m/44'/9000'/0'"
 _CHILD_PATH = "m/44'/9000'/1'"
 
+GRANT = "grant-1"
 WORKSPACE = "ws-1"
+DIGEST = "digest-1"
 PROJECT = "proj-1"
 AGENT = "agent-1"
 OWNER = "owner-1"
@@ -88,6 +93,7 @@ class _Chain:
         cap: set[str] | None = None,
         exp: int = EXP,
         workspace_id: str = WORKSPACE,
+        grant_id: str = GRANT,
     ) -> SignedCapabilityLink:
         if iss == self.root_hex():
             path = _ROOT_PATH
@@ -100,6 +106,7 @@ class _Chain:
             iss=iss,
             sub=sub,
             cap=cap if cap is not None else {CAP_RUN},
+            grant_id=grant_id,
             workspace_id=workspace_id,
             agent_principal_id=agent_principal_id,
             exp=exp,
@@ -129,29 +136,22 @@ class _Chain:
         run_id: str | None = None,
         chain: tuple[SignedCapabilityLink, ...] | None = None,
         now: int = NOW,
-        workspace_id: str = WORKSPACE,
-        project_id: str = PROJECT,
-        agent_principal_id: str = AGENT,
     ) -> CapabilityProof:
-        possession, issued_at = build_capability_possession(
+        return build_capability_proof(
             _agent_signer(self.agent_key),
+            chain if chain is not None else (self.root_link(),),
             action=action,
-            workspace_id=workspace_id,
-            project_id=project_id,
-            agent_principal_id=agent_principal_id,
+            project_id=PROJECT,
             run_id=run_id,
+            request_digest=DIGEST,
             now=now,
-        )
-        return CapabilityProof(
-            chain=chain if chain is not None else (self.root_link(),),
-            possession=possession,
-            possession_issued_at=issued_at,
         )
 
 
 def _verify(chain: tuple[SignedCapabilityLink, ...], chain_obj: _Chain, **overrides: Any) -> None:
     kwargs: dict[str, Any] = {
         "trusted_root_keys": chain_obj.trusted.trusted_root_keys(OWNER),
+        "grant_id": GRANT,
         "workspace_id": WORKSPACE,
         "agent_principal_id": AGENT,
         "now": NOW,
@@ -167,6 +167,7 @@ class TestChainVerification:
         terminal = verify_capability_chain(
             (chain.root_link(),),
             trusted_root_keys=chain.trusted.trusted_root_keys(OWNER),
+            grant_id=GRANT,
             workspace_id=WORKSPACE,
             agent_principal_id=AGENT,
             now=NOW,
@@ -183,6 +184,7 @@ class TestChainVerification:
             iss=_hex(chain.agent_key.verify_key),
             sub=_hex(chain.subagent_key.verify_key),
             cap={CAP_RUN},
+            grant_id=GRANT,
             workspace_id=WORKSPACE,
             agent_principal_id=AGENT,
             exp=EXP,
@@ -204,8 +206,6 @@ class TestChainVerification:
     def test_broken_signature_refused(self) -> None:
         chain = _Chain()
         link = chain.root_link()
-        from dataclasses import replace
-
         tampered = replace(link, signature=b"\x00" * 64)
         with pytest.raises(CapabilityChainRefused, match="signature did not verify"):
             _verify((tampered,), chain)
@@ -222,6 +222,7 @@ class TestChainVerification:
             iss=_hex(chain.agent_key.verify_key),
             sub=_hex(chain.subagent_key.verify_key),
             cap={CAP_RUN},
+            grant_id=GRANT,
             workspace_id=WORKSPACE,
             agent_principal_id=AGENT,
             exp=NOW,
@@ -235,6 +236,7 @@ class TestChainVerification:
         with pytest.raises(CapabilityChainRefused, match="exceed what this seam"):
             _verify((broad,), chain)
 
+    @pytest.mark.ac("ADR-121426-c8e1/AC-2")
     def test_child_link_exceeding_parent_refused(self) -> None:
         chain = _Chain()
         root = chain.root_link(cap={CAP_RUN})
@@ -243,6 +245,7 @@ class TestChainVerification:
             iss=_hex(chain.agent_key.verify_key),
             sub=_hex(chain.subagent_key.verify_key),
             cap={CAP_RUN, "read"},
+            grant_id=GRANT,
             workspace_id=WORKSPACE,
             agent_principal_id=AGENT,
             exp=EXP,
@@ -264,6 +267,7 @@ class TestChainVerification:
             iss=_hex(chain.agent_key.verify_key),
             sub=_hex(chain.subagent_key.verify_key),
             cap={CAP_RUN},
+            grant_id=GRANT,
             workspace_id=WORKSPACE,
             agent_principal_id=AGENT,
             exp=EXP,
@@ -282,6 +286,7 @@ class TestChainVerification:
             iss=_hex(other_agent.verify_key),
             sub=_hex(chain.subagent_key.verify_key),
             cap={CAP_RUN},
+            grant_id=GRANT,
             workspace_id=WORKSPACE,
             agent_principal_id=AGENT,
             exp=EXP,
@@ -303,8 +308,6 @@ class TestChainVerification:
 
     def test_malformed_keys_refused(self) -> None:
         chain = _Chain()
-        from dataclasses import replace
-
         not_hex = replace(chain.root_link(), iss="not-hex-at-all")
         with pytest.raises(CapabilityChainRefused, match="hex-encoded"):
             _verify((not_hex,), chain)
@@ -318,6 +321,31 @@ class TestChainVerification:
         with pytest.raises(CapabilityChainRefused, match="empty capability set"):
             _verify((empty_cap,), chain)
 
+    @pytest.mark.ac("ADR-121426-c8e1/AC-3")
+    def test_link_for_another_grant_refused(self) -> None:
+        chain = _Chain()
+        other = chain.link(
+            iss=chain.root_hex(), sub=_hex(chain.agent_key.verify_key), grant_id="grant-0"
+        )
+        with pytest.raises(CapabilityChainRefused, match="not bound to the live grant"):
+            _verify((other,), chain)
+
+    @pytest.mark.ac("ADR-121426-c8e1/AC-2")
+    def test_child_outliving_parent_refused(self) -> None:
+        chain = _Chain()
+        child = issue_capability_link(
+            _agent_signer(chain.agent_key),
+            iss=_hex(chain.agent_key.verify_key),
+            sub=_hex(chain.subagent_key.verify_key),
+            cap={CAP_RUN},
+            grant_id=GRANT,
+            workspace_id=WORKSPACE,
+            agent_principal_id=AGENT,
+            exp=EXP + 1,
+        )
+        with pytest.raises(CapabilityChainRefused, match="outlives its parent"):
+            _verify((chain.root_link(), child), chain)
+
 
 class TestPossessionVerification:
     def test_valid_possession_verifies_and_binds_the_request(self) -> None:
@@ -327,6 +355,8 @@ class TestPossessionVerification:
             proof,
             terminal_public_key=bytes(chain.agent_key.verify_key),
             action=ACTION_RESUME_RUN,
+            grant_id=GRANT,
+            request_digest=DIGEST,
             workspace_id=WORKSPACE,
             project_id=PROJECT,
             agent_principal_id=AGENT,
@@ -339,6 +369,8 @@ class TestPossessionVerification:
         proof = chain.proof(run_id="run-1", action=ACTION_RESUME_RUN)
         base = {
             "terminal_public_key": bytes(chain.agent_key.verify_key),
+            "grant_id": GRANT,
+            "request_digest": DIGEST,
             "workspace_id": WORKSPACE,
             "project_id": PROJECT,
             "agent_principal_id": AGENT,
@@ -360,6 +392,8 @@ class TestPossessionVerification:
                 proof,
                 terminal_public_key=bytes(other.verify_key),
                 action=ACTION_ADMIT_RUN,
+                grant_id=GRANT,
+                request_digest=DIGEST,
                 workspace_id=WORKSPACE,
                 project_id=PROJECT,
                 agent_principal_id=AGENT,
@@ -374,6 +408,8 @@ class TestPossessionVerification:
                 stale,
                 terminal_public_key=bytes(chain.agent_key.verify_key),
                 action=ACTION_ADMIT_RUN,
+                grant_id=GRANT,
+                request_digest=DIGEST,
                 workspace_id=WORKSPACE,
                 project_id=PROJECT,
                 agent_principal_id=AGENT,
@@ -385,11 +421,82 @@ class TestPossessionVerification:
                 future,
                 terminal_public_key=bytes(chain.agent_key.verify_key),
                 action=ACTION_ADMIT_RUN,
+                grant_id=GRANT,
+                request_digest=DIGEST,
                 workspace_id=WORKSPACE,
                 project_id=PROJECT,
                 agent_principal_id=AGENT,
                 now=NOW,
             )
+
+    def test_possession_for_another_request_or_without_nonce_refused(self) -> None:
+        chain = _Chain()
+        proof = chain.proof()
+        base: dict[str, Any] = {
+            "terminal_public_key": bytes(chain.agent_key.verify_key),
+            "action": ACTION_ADMIT_RUN,
+            "grant_id": GRANT,
+            "workspace_id": WORKSPACE,
+            "project_id": PROJECT,
+            "agent_principal_id": AGENT,
+            "request_digest": DIGEST,
+            "now": NOW,
+        }
+        with pytest.raises(CapabilityChainRefused, match="possession signature"):
+            verify_capability_possession(proof, **{**base, "request_digest": "digest-2"})
+        with pytest.raises(CapabilityChainRefused, match="no nonce"):
+            verify_capability_possession(replace(proof, nonce=""), **base)
+        first = verify_capability_possession(proof, **base)
+        assert verify_capability_possession(proof, **base) == first
+        assert verify_capability_possession(chain.proof(), **base) != first
+
+
+class TestRecordedChain:
+    def _check(self, chain: _Chain, record: object, **overrides: Any) -> None:
+        kwargs: dict[str, Any] = {
+            "trusted_root_keys": chain.trusted.trusted_root_keys(OWNER),
+            "grant_id": GRANT,
+            "workspace_id": WORKSPACE,
+            "agent_principal_id": AGENT,
+            "now": NOW,
+        }
+        kwargs.update(overrides)
+        verify_recorded_chain(record, **kwargs)
+
+    def test_recorded_chain_rechecks_root_grant_and_expiry(self) -> None:
+        chain = _Chain()
+        record = chain_provenance((chain.root_link(),))
+        self._check(chain, record)
+        with pytest.raises(CapabilityChainRefused, match="trusted user root"):
+            self._check(chain, record, trusted_root_keys=frozenset())
+        with pytest.raises(CapabilityChainRefused, match="live grant"):
+            self._check(chain, record, grant_id="grant-2")
+        with pytest.raises(CapabilityChainRefused, match="expired"):
+            self._check(chain, record, now=EXP)
+        with pytest.raises(CapabilityChainRefused, match="no capability chain"):
+            self._check(chain, [])
+
+    @pytest.mark.parametrize(
+        "mutate",
+        [
+            lambda e: None,
+            lambda e: "entry",
+            lambda e: {**e, "iss": 1},
+            lambda e: {**e, "cap": "run"},
+            lambda e: {**e, "cap": [1]},
+            lambda e: {**e, "exp": "soon"},
+            lambda e: {**e, "exp": True},
+        ],
+    )
+    def test_malformed_recorded_link_refused(self, mutate: Any) -> None:
+        chain = _Chain()
+        entry = chain.root_link().public_dict()
+        with pytest.raises(CapabilityChainRefused, match="malformed"):
+            self._check(chain, [mutate(entry)])
+
+    def test_missing_recorded_chain_refused(self) -> None:
+        with pytest.raises(CapabilityChainRefused, match="malformed"):
+            self._check(_Chain(), None)
 
 
 class TestProvenanceAndIssuance:
@@ -401,6 +508,7 @@ class TestProvenanceAndIssuance:
         assert entry["iss"] == chain.root_hex()
         assert entry["sub"] == _hex(chain.agent_key.verify_key)
         assert entry["cap"] == [CAP_RUN]
+        assert entry["grant_id"] == GRANT
         assert entry["workspace_id"] == WORKSPACE
         assert entry["agent_principal_id"] == AGENT
         assert entry["exp"] == EXP
@@ -409,35 +517,28 @@ class TestProvenanceAndIssuance:
         assert "signature" not in entry
 
     def test_possession_message_is_exact_and_deterministic(self) -> None:
-        message = possession_message(
-            action=ACTION_ADMIT_RUN,
-            workspace_id=WORKSPACE,
-            project_id=PROJECT,
-            agent_principal_id=AGENT,
-            run_id=None,
-            issued_at=NOW,
-        )
-        assert (
-            message
-            == (
-                f"maistro.capability.v1:{ACTION_ADMIT_RUN}:{WORKSPACE}:{PROJECT}:{AGENT}:-:{NOW}"
-            ).encode()
-        )
-        again = possession_message(
-            action=ACTION_RESUME_RUN,
-            workspace_id=WORKSPACE,
-            project_id=PROJECT,
-            agent_principal_id=AGENT,
-            run_id="run-9",
-            issued_at=NOW,
-        )
-        assert (
-            again
-            == (
-                f"maistro.capability.v1:{ACTION_RESUME_RUN}:{WORKSPACE}:{PROJECT}"
-                f":{AGENT}:run-9:{NOW}"
-            ).encode()
-        )
+        fields: dict[str, Any] = {
+            "action": ACTION_ADMIT_RUN,
+            "grant_id": GRANT,
+            "workspace_id": WORKSPACE,
+            "project_id": PROJECT,
+            "agent_principal_id": AGENT,
+            "run_id": None,
+            "request_digest": DIGEST,
+            "issued_at": NOW,
+            "nonce": "n1",
+        }
+        message = possession_message(**fields)
+        assert json.loads(message) == {
+            "domain": "maistro.capability.v2",
+            "kind": "possession",
+            **fields,
+        }
+        assert possession_message(**fields) == message
+        # Delimiters inside values cannot shift one field into the next.
+        left = possession_message(**{**fields, "workspace_id": "a:b", "project_id": "c"})
+        right = possession_message(**{**fields, "workspace_id": "a", "project_id": "b:c"})
+        assert left != right
 
     def test_root_capabilities_vocabulary_is_run_only(self) -> None:
         assert frozenset({CAP_RUN}) == ROOT_CAPABILITIES

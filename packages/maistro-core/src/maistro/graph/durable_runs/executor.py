@@ -313,9 +313,9 @@ async def resume_durable_graph(
 ) -> DurableRunRecord:
     """Resume through canonical Attempt recovery, never a second physical walker.
 
-    ``capability_proof`` carries the acting Workshop Agent's re-presented
-    signed chain to the resumption authority check for delegated Runs
-    (#2882); without it a delegated Run fails closed.
+    ``capability_proof`` optionally carries the acting Workshop Agent's
+    re-presented signed chain to the resumption authority check for delegated
+    Runs (#2882); without it the chain recorded at admission is re-checked.
     """
     from .attempt_executor import resume_durable_graph as resume
 

@@ -6,6 +6,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from maistro.workspaces.agent_delegation.model import (
+    CHAIN_PROVENANCE_KEY,
     GRANT_PROVENANCE_KEY,
     TASK_SERVICE_PRINCIPAL_ID,
     AgentAuthorityRefused,
@@ -181,10 +182,11 @@ class RunStoreBoundary:
 
         effective_status = initial_status if initial_status is not None else _RunStatus.CREATED
         if delegated_agent_principal_id is None:
-            if provenance is not None and GRANT_PROVENANCE_KEY in provenance:
-                raise ValueError(
-                    f"{GRANT_PROVENANCE_KEY!r} is reserved for delegated Workshop Agent admission"
-                )
+            for reserved in (GRANT_PROVENANCE_KEY, CHAIN_PROVENANCE_KEY):
+                if provenance is not None and reserved in provenance:
+                    raise ValueError(
+                        f"{reserved!r} is reserved for delegated Workshop Agent admission"
+                    )
             return await self._run_store.create_run(
                 graph,
                 parent_run_id=parent_run_id,
@@ -210,22 +212,36 @@ class RunStoreBoundary:
             agent_principal_id=delegated_agent_principal_id,
             cached_grant=cached_grant,
         )
-        from maistro.workspaces.agent_delegation.capability import ACTION_ADMIT_RUN
+        from maistro.workspaces.agent_delegation.capability import (
+            ACTION_ADMIT_RUN,
+            admission_digest,
+        )
 
-        chain_record = self._verify_agent_capability(
+        chain_record = await self._verify_agent_capability(
             grant,
             capability_proof=capability_proof,
             action=ACTION_ADMIT_RUN,
             workspace_id=graph.workspace_id,
             project_id=graph.project_id,
-            run_id=None,
+            request_digest=admission_digest(
+                graph,
+                parent_run_id=parent_run_id,
+                parent_node_run_id=parent_node_run_id,
+                allow_cross_project=allow_cross_project,
+                persona_id=persona_id,
+                provenance=provenance,
+                retention_expires_at=retention_expires_at,
+                initial_status=effective_status,
+                goal_id=goal_id,
+                goal_revision=goal_revision,
+            ),
         )
         admitted_provenance = {
             **(provenance or {}),
             GRANT_PROVENANCE_KEY: grant.grant_id,
             "workshop_agent_granted_by": grant.granted_by,
             "workshop_agent_workspace_id": grant.workspace_id,
-            "workshop_agent_chain": chain_record,
+            CHAIN_PROVENANCE_KEY: chain_record,
         }
         run = await self._run_store.create_run(
             graph,
@@ -260,12 +276,12 @@ class RunStoreBoundary:
 
         A Run already admitted under a revoked grant keeps its recorded actor
         and remains readable, but cannot be resumed under the revoked grant.
-        A live grant alone is no longer enough either: resuming a delegated
-        Run requires the acting agent's fresh authenticated capability chain
-        (``capability_proof``) re-verified against the live grant, workspace,
-        scope, expiry and possession — so an unattended scheduler that holds
-        no agent key fails closed, exactly as a stale or revoked grant does.
-        Manual Runs with no grant provenance are unaffected.
+        With a live grant, the runtime continues the Run under the chain
+        recorded at admission, re-checking its root, bindings and expiry, so
+        timers, recovery and human approvals need no agent key. A supplied
+        ``capability_proof`` is verified and spent instead, which lets the
+        agent present a renewed chain for the same grant. Manual Runs with no
+        grant provenance are unaffected.
         """
         from maistro.runs.scoped_reads import RunNotVisible
 
@@ -288,9 +304,12 @@ class RunStoreBoundary:
             agent_principal_id=actor,
             grant_id=grant_id,
         )
+        if capability_proof is None:
+            self._verify_recorded_capability(grant, run)
+            return run
         from maistro.workspaces.agent_delegation.capability import ACTION_RESUME_RUN
 
-        self._verify_agent_capability(
+        await self._verify_agent_capability(
             grant,
             capability_proof=capability_proof,
             action=ACTION_RESUME_RUN,
@@ -363,7 +382,35 @@ class RunStoreBoundary:
         except WorkspaceAuthorizationDenied:
             raise AgentAuthorityRefused("no agent authority") from None
 
-    def _verify_agent_capability(
+    def _trusted_roots_for(self, grant: WorkshopAgentGrant) -> frozenset[bytes]:
+        if self._trusted_user_roots is None:
+            raise AgentAuthorityRefused(
+                "no agent authority",
+                "no trusted user-root resolver is configured for delegated authority",
+            )
+        return self._trusted_user_roots.trusted_root_keys(grant.granted_by)
+
+    def _verify_recorded_capability(self, grant: WorkshopAgentGrant, run: Run) -> None:
+        """Fail closed unless the chain recorded at admission is still valid."""
+        from maistro.workspaces.agent_delegation.capability import (
+            CapabilityChainRefused,
+            verify_recorded_chain,
+        )
+
+        roots = self._trusted_roots_for(grant)
+        try:
+            verify_recorded_chain(
+                run.provenance.get(CHAIN_PROVENANCE_KEY),
+                trusted_root_keys=roots,
+                grant_id=grant.grant_id,
+                workspace_id=run.workspace_id,
+                agent_principal_id=grant.agent_principal_id,
+                now=int(time.time()),
+            )
+        except CapabilityChainRefused as exc:
+            raise AgentAuthorityRefused("no agent authority", str(exc)) from exc
+
+    async def _verify_agent_capability(
         self,
         grant: WorkshopAgentGrant,
         *,
@@ -371,35 +418,33 @@ class RunStoreBoundary:
         action: str,
         workspace_id: str,
         project_id: str,
-        run_id: str | None,
+        run_id: str | None = None,
+        request_digest: str | None = None,
     ) -> Sequence[dict[str, object]]:
         """Fail closed unless an authenticated signed chain ties the grant to this write.
 
-        Implements ADR-121426-c8e1 sections 1-2 at the Run write: the chain
-        must walk to a trusted user root for the granting principal — roots
-        come only from the resolver injected at wiring, never from the caller
-        — every link must be signed, unexpired, Workspace-bound and
+        Implements ADR-121426-c8e1 at the Run write: the chain must walk to a
+        trusted user root for the granting principal — roots come only from
+        the resolver injected at wiring, never from the caller — every link
+        must be signed, unexpired, bound to this grant and Workspace and
         attenuating, the terminal link must name the granted agent
-        principal, and the terminal key must have signed this exact action,
-        Workspace, Project, agent and (for resumption) Run right now. With
-        no resolver wired there is no trusted user root at all, so the whole
-        delegated path fails closed (the production key-custody gap, named
-        in ``maistro_server.main``'s boundary composition). Returns the
-        chain's public identity for provenance; never persists a signature
-        or private key.
+        principal, and the terminal key must have signed this exact request
+        right now. The proof is then spent in the grant store, so it works
+        once. With no resolver wired there is no trusted user root at all, so
+        the whole delegated path fails closed (the production key-custody
+        gap, named in ``maistro_server.main``'s boundary composition).
+        Returns the chain's public identity for provenance; never persists a
+        signature or private key.
         """
         from maistro.workspaces.agent_delegation.capability import (
+            POSSESSION_MAX_AGE_SECONDS,
             CapabilityChainRefused,
             chain_provenance,
             verify_capability_chain,
             verify_capability_possession,
         )
 
-        if self._trusted_user_roots is None:
-            raise AgentAuthorityRefused(
-                "no agent authority",
-                "no trusted user-root resolver is configured for delegated authority",
-            )
+        roots = self._trusted_roots_for(grant)
         if capability_proof is None:
             raise AgentAuthorityRefused(
                 "no agent authority",
@@ -409,23 +454,35 @@ class RunStoreBoundary:
         try:
             terminal_key = verify_capability_chain(
                 capability_proof.chain,
-                trusted_root_keys=self._trusted_user_roots.trusted_root_keys(grant.granted_by),
+                trusted_root_keys=roots,
+                grant_id=grant.grant_id,
                 workspace_id=workspace_id,
                 agent_principal_id=grant.agent_principal_id,
                 now=now,
             )
-            verify_capability_possession(
+            proof_id = verify_capability_possession(
                 capability_proof,
                 terminal_public_key=terminal_key,
                 action=action,
+                grant_id=grant.grant_id,
                 workspace_id=workspace_id,
                 project_id=project_id,
                 agent_principal_id=grant.agent_principal_id,
                 run_id=run_id,
+                request_digest=request_digest,
                 now=now,
             )
         except CapabilityChainRefused as exc:
             raise AgentAuthorityRefused("no agent authority", str(exc)) from exc
+        assert self._grant_store is not None
+        # Kept one extra window so a replica with a faster clock cannot prune
+        # a proof another replica would still accept.
+        await self._grant_store.consume_capability_proof(
+            grant,
+            proof_id,
+            expires_at=capability_proof.possession_issued_at + 2 * POSSESSION_MAX_AGE_SECONDS,
+            now=now,
+        )
         return chain_provenance(capability_proof.chain)
 
 

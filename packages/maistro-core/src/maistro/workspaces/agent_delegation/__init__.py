@@ -2,6 +2,7 @@
 
 from maistro.workspaces.agent_delegation.model import (
     ADMITTED_EVENT_TYPE,
+    CHAIN_PROVENANCE_KEY,
     GRANT_EVENT_TYPE,
     GRANT_PROVENANCE_KEY,
     GRANT_SCOPE,
@@ -11,6 +12,7 @@ from maistro.workspaces.agent_delegation.model import (
     AuthorityStatus,
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
+    workspace_agent_principal_id,
 )
 from maistro.workspaces.agent_delegation.pg_store import (
     POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA,
@@ -30,6 +32,7 @@ from maistro.workspaces.agent_delegation.wiring import wire_workshop_agent_grant
 
 __all__ = [
     "ADMITTED_EVENT_TYPE",
+    "CHAIN_PROVENANCE_KEY",
     "GRANT_EVENT_TYPE",
     "GRANT_PROVENANCE_KEY",
     "GRANT_SCOPE",
@@ -50,4 +53,5 @@ __all__ = [
     "revoke_event",
     "validate_delegate_agent",
     "wire_workshop_agent_grant_store",
+    "workspace_agent_principal_id",
 ]

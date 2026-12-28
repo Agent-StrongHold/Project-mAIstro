@@ -58,6 +58,7 @@ from maistro.security.warden.detector import (
     context_from_messages,
     message_to_scan_text,
 )
+from maistro.workspaces.agent_delegation.model import workspace_agent_principal_id
 
 from .model_store import register_pop_hook
 
@@ -472,7 +473,7 @@ def workspace_agent_id(workspace_id: str) -> str:
 
     Its own `workspace-agent:` namespace, so no other producer can mint it
     (#1037)."""
-    return f"workspace-agent:{workspace_id}"
+    return workspace_agent_principal_id(workspace_id)
 
 
 def slugify_agent_name(text: str, *, limit: int = 32) -> str:

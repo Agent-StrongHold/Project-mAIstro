@@ -19,6 +19,7 @@ substrate:
 implements: []
 related:
   - maistro-engine#ADR-121426-1c9d
+  - maistro-engine#ADR-092326-7ed7
 supersedes: []
 blocks: []
 blocked-by: []
@@ -28,6 +29,13 @@ tests:
   - packages/maistro-core/tests/workspaces/test_workshop_agent_delegation.py
   - packages/maistro-core/tests/workspaces/test_workshop_agent_capability.py
   - packages/maistro-server/tests/api/test_workshop_agent_grants_api.py
+ac-modules:
+  AC-1: maistro.runs.store_boundary
+  AC-2: maistro.workspaces.agent_delegation.capability
+  AC-3: maistro.workspaces.agent_delegation.capability
+  AC-4: maistro.runs.store_boundary
+  AC-5: maistro.runs.store_boundary
+  AC-6: maistro_server.api.workshop_agent_grants
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -56,33 +64,57 @@ autonomous actor acts under the owner's authority, bounded in what, where, and f
 
 ## Decision
 
-Delegated admission and resumption **MUST** require a signed capability chain bound to the live
-durable grant, in addition to the grant itself. Without a chain resolver or without a proof, the
-delegated path **MUST** fail closed (`no agent authority`). Manual actors are unchanged.
+Delegated admission **MUST** require a signed capability chain bound to the live durable grant,
+in addition to the grant itself. Without a chain resolver or without a proof, delegated admission
+**MUST** fail closed (`no agent authority`). Manual actors are unchanged.
 
 The chain (`maistro/workspaces/agent_delegation/capability.py`):
 
-- **Links** are signed `{iss}.{sub}.{cap}.{exp}` tuples: issuer, subject, capability set, expiry.
-  Each link **MAY** only attenuate — narrow the capability set, shorten the expiry — relative to
-  the link above it. A link that widens is invalid.
+- **Links** are signed tuples of issuer, subject, capability set, expiry, grant id, Workspace and
+  agent principal, encoded as canonical JSON. Each link **MAY** only attenuate — narrow the
+  capability set, shorten the expiry — relative to the link above it. A link that widens either is
+  invalid.
+- **Grant binding.** Every link names the `grant_id` of the durable grant it was issued for, and
+  verification requires that id to be the live grant's. A chain issued for a revoked grant never
+  authorizes a later grant to the same agent.
 - **Keys** are Ed25519, carried as hex. There is deliberately no DID, no Lightning identity, no
   prefix guard: the chain authenticates a key lineage, not an external naming system.
 - **Trust** is a user root, resolved through an injected `TrustedUserRoots` protocol. Trust is
   never caller-supplied; the production boundary ships fail-closed (`trusted_user_roots=None`) and
   names the custody gap rather than silently accepting roots.
-- **Possession proofs** are bound to the concrete action, Workspace, Project, agent and Run, with
-  a freshness window. A proof for one Run never authorizes another; a stale proof never authorizes
-  anything.
+- **Possession proofs** are bound to the concrete action, grant, Workspace, Project and agent, and
+  to either the digest of the admission request (the whole Graph and every admission parameter) or
+  the exact Run being resumed. Each proof carries a nonce and a freshness window, and the grant
+  store records a digest of it on first use, so the same proof is accepted once across replicas.
 - **Per-link checks** cover signature, expiry and attenuation at every verification.
 - **Provenance is public-identity-only.** No signatures and no private keys are persisted; what is
-  recorded is who delegated to whom, for what, until when.
+  recorded is who delegated to whom, for what, until when. Only the admission boundary writes it.
 - **Revocation rides the existing durable grant store.** Revoking the grant invalidates every chain
-  rooted in it; there is no second revocation surface to keep in sync.
+  bound to it; there is no second revocation surface to keep in sync.
 
-The proof is threaded through `RunStoreBoundary.create_run` and `require_run_resumption`
-(`capability_proof`), and through `durable_runs.run_durable_graph`, `resume_durable_graph` and
-`_enforce_resumption_authority`, so the proofless scheduler due-resume fails closed for delegated
-Runs.
+**Continuation.** Once a delegated Run is admitted, the runtime continues it — initial launch,
+timer wake-ups, recovery and human approvals — without a new agent signature. Each continuation
+re-checks that the same grant is live and that the chain recorded at admission still walks to a
+trusted root, is bound to that grant and Workspace, and has not expired. A caller may instead
+supply a fresh `capability_proof` for the same grant, which is verified and spent like an
+admission proof. Without a `RunStoreBoundary` or a trusted-root resolver, continuation fails
+closed.
+
+**Grant API.** `POST /{workspace_id}/workshop-agent-grants` takes no agent id. The server derives
+`workspace-agent:{workspace_id}`, the one Workspace Agent identity of ADR-092326-7ed7, and the
+grant store refuses that namespace for any other Workspace. A caller therefore cannot claim
+another Workspace's agent or learn whether an agent id is in use elsewhere.
+
+## Acceptance Criteria
+
+- [x] **AC-1**: Delegated admission without a proof, or without a trusted-root resolver, is
+  refused and creates no Run.
+- [x] **AC-2**: A chain link whose capability set or expiry exceeds its parent's is refused.
+- [x] **AC-3**: A chain issued for a revoked grant is refused after the same agent is granted again.
+- [x] **AC-4**: An admission proof is refused for a different request and is accepted only once.
+- [x] **AC-5**: Runtime recovery continues a delegated Run under its recorded chain while the grant
+  is live and the chain is valid, and refuses once either is not.
+- [x] **AC-6**: The grant API derives the agent from the Workspace and rejects a caller-chosen id.
 
 ## Alternatives considered
 
@@ -94,6 +126,10 @@ Runs.
   primitive; nothing here prevents a later resolver from mapping roots into such a system.
 - **Persisting signatures or private material for audit.** Rejected — provenance needs the public
   identity lineage, not the secrets; persisting them would make the audit trail a liability.
+- **A fresh agent signature on every continuation.** Rejected — timers, recovery and human
+  approvals hold no agent key, so every paused delegated Run would stall. Continuing the Run the
+  agent already authorized, under a re-checked grant and chain, keeps revocation and expiry in
+  force.
 - **A separate revocation table for chains.** Rejected — two revocation surfaces drift; the grant
   store already re-decides at every admission and resumption.
 

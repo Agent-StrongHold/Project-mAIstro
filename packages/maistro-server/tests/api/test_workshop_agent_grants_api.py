@@ -3,7 +3,7 @@
 The routes are the operator's write path for delegation authority, so these
 tests drive the real stores the Container pattern composes: an owner grants
 through ``POST``, a member reads through ``GET``, a second delegation answers
-409, the task-service principal answers 400, and a revocation answers the one
+409, and a revocation answers the one
 uniform 404 an absent grant gets — no existence oracle. The full round trip
 then proves the composition the production seam uses: a grant made over HTTP
 admits a canonical Run **as the agent** through ``RunStoreBoundary.create_run``
@@ -40,13 +40,15 @@ from maistro.workspaces.agent_delegation import (
     GRANT_PROVENANCE_KEY,
     AgentAuthorityRefused,
     InMemoryWorkshopAgentGrantStore,
+    workspace_agent_principal_id,
 )
 from maistro.workspaces.agent_delegation.capability import (
     ACTION_RESUME_RUN,
     CAP_RUN,
     CapabilityProof,
     InMemoryTrustedUserRoots,
-    build_capability_possession,
+    admission_digest,
+    build_capability_proof,
     issue_capability_link,
 )
 from maistro_server.api import workspaces as workspace_api
@@ -79,13 +81,12 @@ class _Custody:
 
     def proof(
         self,
-        owner: str,
-        agent_principal_id: str,
-        workspace_id: str,
+        grant: dict[str, Any],
         project_id: str,
         *,
         action: str = "admit-run",
         run_id: str | None = None,
+        graph: Graph | None = None,
     ) -> CapabilityProof:
         chain = (
             issue_capability_link(
@@ -93,23 +94,19 @@ class _Custody:
                 iss=self._seed.public_key(self._path).hex(),
                 sub=bytes(self._agent_key.verify_key).hex(),
                 cap={CAP_RUN},
-                workspace_id=workspace_id,
-                agent_principal_id=agent_principal_id,
+                grant_id=grant["grant_id"],
+                workspace_id=grant["workspace_id"],
+                agent_principal_id=grant["agent_principal_id"],
                 exp=int(time.time()) + 3600,
             ),
         )
-        possession, issued_at = build_capability_possession(
+        return build_capability_proof(
             self._agent_signer(),
+            chain,
             action=action,
-            workspace_id=workspace_id,
             project_id=project_id,
-            agent_principal_id=agent_principal_id,
             run_id=run_id,
-        )
-        return CapabilityProof(
-            chain=chain,
-            possession=possession,
-            possession_issued_at=issued_at,
+            request_digest=admission_digest(graph) if graph is not None else None,
         )
 
 
@@ -161,52 +158,39 @@ def _workspace(client: TestClient, name: str = "Alpha") -> str:
     return response.json()["workspace_id"]
 
 
-def _grant(client: TestClient, workspace_id: str, agent: str) -> dict:
-    response = client.post(
-        f"/workspaces/{workspace_id}/workshop-agent-grants",
-        json={"agent_principal_id": agent},
-    )
+def _grant(client: TestClient, workspace_id: str) -> dict:
+    response = client.post(f"/workspaces/{workspace_id}/workshop-agent-grants")
     assert response.status_code == 201, response.text
     return response.json()
 
 
-async def test_owner_grants_member_lists_duplicate_conflicts_service_identity_refused(
+async def test_owner_grants_member_lists_duplicate_conflicts(
     api,
 ) -> None:
     app, client, workspaces, _, grants, _events = api
     _as_user(app, "alice")
     workspace_id = _workspace(client)
+    agent = workspace_agent_principal_id(workspace_id)
     await workspaces.set_membership(workspace_id, user_id="bob", role=WorkspaceRole.MEMBER)
 
-    grant = _grant(client, workspace_id, "agent-1")
+    grant = _grant(client, workspace_id)
     assert grant["workspace_id"] == workspace_id
-    assert grant["agent_principal_id"] == "agent-1"
+    assert grant["agent_principal_id"] == agent
     assert grant["granted_by"] == "alice"
     assert grant["scope"] == "workspace"
     assert grant["revoked_at"] is None
     # The store the route wrote is the one the container handed the route.
-    assert (await grants.get_active(workspace_id, "agent-1")) is not None
+    assert (await grants.get_active(workspace_id, agent)) is not None
 
     # One active grant per agent: a second delegation conflicts.
-    again = client.post(
-        f"/workspaces/{workspace_id}/workshop-agent-grants",
-        json={"agent_principal_id": "agent-1"},
-    )
+    again = client.post(f"/workspaces/{workspace_id}/workshop-agent-grants")
     assert again.status_code == 409, again.text
-
-    # The task-service principal is a service identity, not a Workshop Agent.
-    service = client.post(
-        f"/workspaces/{workspace_id}/workshop-agent-grants",
-        json={"agent_principal_id": "conductor"},
-    )
-    assert service.status_code == 400, service.text
-    assert "task-service principal" in service.json()["detail"]
 
     # A member (VIEW) reads the Workspace's grants, revoked included.
     _as_user(app, "bob")
     listed = client.get(f"/workspaces/{workspace_id}/workshop-agent-grants")
     assert listed.status_code == 200, listed.text
-    assert [g["agent_principal_id"] for g in listed.json()] == ["agent-1"]
+    assert [g["agent_principal_id"] for g in listed.json()] == [agent]
 
 
 async def test_only_administer_may_grant_or_revoke_and_outsiders_get_uniform_404(api) -> None:
@@ -217,12 +201,11 @@ async def test_only_administer_may_grant_or_revoke_and_outsiders_get_uniform_404
 
     # A plain member holds VIEW, not ADMINISTER: steering is 403, reads pass.
     _as_user(app, "bob")
-    denied = client.post(
-        f"/workspaces/{workspace_id}/workshop-agent-grants",
-        json={"agent_principal_id": "agent-1"},
-    )
+    denied = client.post(f"/workspaces/{workspace_id}/workshop-agent-grants")
     assert denied.status_code == 403, denied.text
-    denied_revoke = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/agent-1")
+    denied_revoke = client.delete(
+        f"/workspaces/{workspace_id}/workshop-agent-grants/{workspace_agent_principal_id(workspace_id)}"
+    )
     assert denied_revoke.status_code == 403, denied_revoke.text
     assert client.get(f"/workspaces/{workspace_id}/workshop-agent-grants").status_code == 200
 
@@ -232,12 +215,13 @@ async def test_only_administer_may_grant_or_revoke_and_outsiders_get_uniform_404
     for method, path in (
         ("post", f"/workspaces/{workspace_id}/workshop-agent-grants"),
         ("get", f"/workspaces/{workspace_id}/workshop-agent-grants"),
-        ("delete", f"/workspaces/{workspace_id}/workshop-agent-grants/agent-1"),
+        (
+            "delete",
+            f"/workspaces/{workspace_id}/workshop-agent-grants/{workspace_agent_principal_id(workspace_id)}",
+        ),
     ):
         call = getattr(client, method)
-        response = (
-            call(path, json={"agent_principal_id": "agent-1"}) if method == "post" else call(path)
-        )
+        response = call(path)
         assert response.status_code == 404, response.text
 
 
@@ -245,14 +229,18 @@ async def test_revoke_answers_one_uniform_404_for_absent_and_revoked(api) -> Non
     app, client, _, _, _, _ = api
     _as_user(app, "alice")
     workspace_id = _workspace(client)
-    _grant(client, workspace_id, "agent-1")
+    _grant(client, workspace_id)
 
-    revoked = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/agent-1")
+    revoked = client.delete(
+        f"/workspaces/{workspace_id}/workshop-agent-grants/{workspace_agent_principal_id(workspace_id)}"
+    )
     assert revoked.status_code == 204, revoked.text
 
     # A revoked grant and a never-granted agent answer identically: the
     # refusal cannot disclose that a grant ever existed.
-    twice = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/agent-1")
+    twice = client.delete(
+        f"/workspaces/{workspace_id}/workshop-agent-grants/{workspace_agent_principal_id(workspace_id)}"
+    )
     never = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/agent-9")
     assert twice.status_code == 404, twice.text
     assert never.status_code == 404, never.text
@@ -265,11 +253,12 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
     app, client, workspaces, projects, grants, events = api
     _as_user(app, "alice")
     workspace_id = _workspace(client)
+    agent = workspace_agent_principal_id(workspace_id)
     root = await projects.root_for_workspace(workspace_id)
     custody = _Custody()
     custody.register_user("alice")
 
-    grant = _grant(client, workspace_id, "agent-1")
+    grant = _grant(client, workspace_id)
     # The production seam main.py composes: the boundary over the exact
     # stores the fixture wired, handed the container's grant store and a
     # trusted user-root resolver (in production today: none, which is the
@@ -287,23 +276,24 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
     with pytest.raises(AgentAuthorityRefused):
         await boundary.create_run(
             _graph(workspace_id, root.project_id),
-            delegated_agent_principal_id="agent-1",
+            delegated_agent_principal_id=agent,
         )
 
+    graph = _graph(workspace_id, root.project_id)
     run = await boundary.create_run(
-        _graph(workspace_id, root.project_id),
-        delegated_agent_principal_id="agent-1",
-        capability_proof=custody.proof("alice", "agent-1", workspace_id, root.project_id),
+        graph,
+        delegated_agent_principal_id=agent,
+        capability_proof=custody.proof(grant, root.project_id, graph=graph),
     )
     # The Run's actor is the agent, not the human who granted it.
-    assert run.actor_principal_id == "agent-1"
+    assert run.actor_principal_id == agent
     assert run.initiating_principal_id == "alice"
     assert run.provenance[GRANT_PROVENANCE_KEY] == grant["grant_id"]
     # The delegation chain is recorded as public identity only — never a
     # signature or private key.
     chain = run.provenance["workshop_agent_chain"]
     assert len(chain) == 1
-    assert chain[0]["agent_principal_id"] == "agent-1"
+    assert chain[0]["agent_principal_id"] == agent
     assert "signature" not in chain[0]
     # The admitted audit envelope landed on the event store the wiring owns.
     stream = await events.list_stream(f"workspace:{workspace_id}")
@@ -312,19 +302,21 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
     assert by_type.count(ADMITTED_EVENT_TYPE) == 1
     admitted = next(ev for ev in stream if ev.type == ADMITTED_EVENT_TYPE)
     assert admitted.run_id == run.run_id
-    assert admitted.actor_id == "agent-1"
+    assert admitted.actor_id == agent
     assert admitted.causation_id == grant["grant_id"]
 
-    revoked = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/agent-1")
+    revoked = client.delete(
+        f"/workspaces/{workspace_id}/workshop-agent-grants/{workspace_agent_principal_id(workspace_id)}"
+    )
     assert revoked.status_code == 204, revoked.text
 
     # Admission under the revoked grant is refused, exactly as an unknown
     # principal: no second Run exists.
     with pytest.raises(AgentAuthorityRefused):
         await boundary.create_run(
-            _graph(workspace_id, root.project_id),
-            delegated_agent_principal_id="agent-1",
-            capability_proof=custody.proof("alice", "agent-1", workspace_id, root.project_id),
+            graph,
+            delegated_agent_principal_id=agent,
+            capability_proof=custody.proof(grant, root.project_id, graph=graph),
         )
     # Resumption of the already-admitted Run is refused too — with or
     # without a valid fresh chain, because the grant is gone; the Run itself
@@ -335,24 +327,23 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
         await boundary.require_run_resumption(
             run.run_id,
             capability_proof=custody.proof(
-                "alice",
-                "agent-1",
-                workspace_id,
+                grant,
                 root.project_id,
                 action=ACTION_RESUME_RUN,
                 run_id=run.run_id,
             ),
         )
     readable = await boundary.require_run(run.run_id, principal_id="alice")
-    assert readable.actor_principal_id == "agent-1"
+    assert readable.actor_principal_id == agent
 
 
 async def test_missing_authority_fail_closed_without_a_grant_store(api) -> None:
     app, client, workspaces, projects, _, _ = api
     _as_user(app, "alice")
     workspace_id = _workspace(client)
+    agent = workspace_agent_principal_id(workspace_id)
     root = await projects.root_for_workspace(workspace_id)
-    _grant(client, workspace_id, "agent-1")
+    _grant(client, workspace_id)
 
     # A hand-built boundary without a grant store (the state before this
     # composition, or a deployment that wired none) refuses delegated
@@ -365,7 +356,7 @@ async def test_missing_authority_fail_closed_without_a_grant_store(api) -> None:
     with pytest.raises(AgentAuthorityRefused):
         await boundary.create_run(
             _graph(workspace_id, root.project_id),
-            delegated_agent_principal_id="agent-1",
+            delegated_agent_principal_id=agent,
         )
 
 
@@ -373,8 +364,36 @@ async def test_no_store_on_the_container_answers_503(api) -> None:
     app, client, _, _, _, _ = api
     _as_user(app, "alice")
     app.state.container = SimpleNamespace()  # no workshop_agent_grant_store
-    response = client.post(
-        "/workspaces/ws-without-store/workshop-agent-grants",
-        json={"agent_principal_id": "agent-1"},
-    )
+    response = client.post("/workspaces/ws-without-store/workshop-agent-grants")
     assert response.status_code == 503, response.text
+
+
+@pytest.mark.ac("ADR-121426-c8e1/AC-6")
+async def test_caller_cannot_choose_another_workspaces_agent(api) -> None:
+    app, client, _, _, grants, _ = api
+    _as_user(app, "alice")
+    victim = _workspace(client, "Victim")
+    _as_user(app, "mallory")
+    own = _workspace(client, "Mallory")
+    response = client.post(
+        f"/workspaces/{own}/workshop-agent-grants",
+        json={"agent_principal_id": workspace_agent_principal_id(victim)},
+    )
+    assert response.status_code == 422, response.text
+    assert _grant(client, own)["agent_principal_id"] == workspace_agent_principal_id(own)
+    assert await grants.get_active_for_agent(workspace_agent_principal_id(victim)) is None
+    _as_user(app, "alice")
+    assert _grant(client, victim)["granted_by"] == "alice"
+
+
+async def test_store_validation_refusal_answers_400(api) -> None:
+    app, client, _, _, grants, _ = api
+    _as_user(app, "alice")
+    workspace_id = _workspace(client)
+
+    async def refuse(**_: Any) -> None:
+        raise ValueError("refused by the grant model")
+
+    grants.grant = refuse
+    response = client.post(f"/workspaces/{workspace_id}/workshop-agent-grants")
+    assert response.status_code == 400, response.text

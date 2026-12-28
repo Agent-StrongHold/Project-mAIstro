@@ -18,6 +18,7 @@ from maistro.workspaces.agent_delegation.model import (
     WorkshopAgentGrant,
 )
 from maistro.workspaces.agent_delegation.store import (
+    PROOF_ALREADY_SPENT,
     admitted_event,
     grant_event,
     revoke_event,
@@ -60,6 +61,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_workshop_agent_grants_active_agent
 
 CREATE INDEX IF NOT EXISTS idx_workshop_agent_grants_workspace
     ON canonical_workshop_agent_grants (workspace_id, granted_at);
+
+CREATE TABLE IF NOT EXISTS workshop_agent_spent_proofs (
+    proof_id TEXT PRIMARY KEY,
+    grant_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    FOREIGN KEY (grant_id) REFERENCES canonical_workshop_agent_grants(grant_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_workshop_agent_spent_proofs_expiry
+    ON workshop_agent_spent_proofs (expires_at);
 """
 
 
@@ -104,7 +115,7 @@ class SqliteWorkshopAgentGrantStore:
         principal_id: str,
         provenance: Mapping[str, Any] | None = None,
     ) -> WorkshopAgentGrant:
-        cleaned_agent = validate_delegate_agent(agent_principal_id)
+        cleaned_agent = validate_delegate_agent(agent_principal_id, workspace_id)
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
         )
@@ -241,6 +252,39 @@ class SqliteWorkshopAgentGrantStore:
         return await self._event_store.append(
             admitted_event(grant, project_id=project_id, run_id=run_id)
         )
+
+    async def consume_capability_proof(
+        self,
+        grant: WorkshopAgentGrant,
+        proof_id: str,
+        *,
+        expires_at: int,
+        now: int,
+    ) -> None:
+        async with self._lock:
+            await self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                async with self._conn.execute(
+                    """SELECT 1 FROM canonical_workshop_agent_grants
+                       WHERE grant_id = ? AND revoked_at IS NULL""",
+                    (grant.grant_id,),
+                ) as cursor:
+                    if await cursor.fetchone() is None:
+                        raise AgentAuthorityRefused("no agent authority")
+                await self._conn.execute(
+                    "DELETE FROM workshop_agent_spent_proofs WHERE expires_at < ?", (now,)
+                )
+                cursor = await self._conn.execute(
+                    """INSERT OR IGNORE INTO workshop_agent_spent_proofs
+                       (proof_id, grant_id, expires_at) VALUES (?, ?, ?)""",
+                    (proof_id, grant.grant_id, expires_at),
+                )
+                if cursor.rowcount != 1:
+                    raise AgentAuthorityRefused("no agent authority", PROOF_ALREADY_SPENT)
+            except BaseException:
+                await self._conn.rollback()
+                raise
+            await self._conn.commit()
 
     async def _require_administer_in_tx(self, workspace_id: str, principal_id: str) -> None:
         async with self._conn.execute(

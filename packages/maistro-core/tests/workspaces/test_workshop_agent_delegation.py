@@ -53,6 +53,7 @@ from maistro.testing.postgres import postgres_dsn, temp_postgres_database
 from maistro.types.config import AgentConfig
 from maistro.workspaces.agent_delegation import (
     ADMITTED_EVENT_TYPE,
+    CHAIN_PROVENANCE_KEY,
     GRANT_EVENT_TYPE,
     GRANT_PROVENANCE_KEY,
     POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA,
@@ -66,6 +67,7 @@ from maistro.workspaces.agent_delegation import (
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
     wire_workshop_agent_grant_store,
+    workspace_agent_principal_id,
 )
 from maistro.workspaces.agent_delegation.capability import (
     ACTION_ADMIT_RUN,
@@ -74,8 +76,12 @@ from maistro.workspaces.agent_delegation.capability import (
     CapabilityProof,
     InMemoryTrustedUserRoots,
     SignedCapabilityLink,
-    build_capability_possession,
+    admission_digest,
+    build_capability_proof,
     issue_capability_link,
+)
+from maistro.workspaces.agent_delegation.pg_store import (
+    POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA,
 )
 from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
 from maistro.workspaces.model import WorkspaceRole
@@ -150,6 +156,10 @@ class _Custody:
         self._paths: dict[str, str] = {}
         self._agents: dict[str, SigningKey] = {}
         self.roots = InMemoryTrustedUserRoots()
+        self.grant_id = "unbound-grant"
+
+    def bind(self, grant: WorkshopAgentGrant) -> None:
+        self.grant_id = grant.grant_id
 
     def register_user(self, principal_id: str) -> None:
         path = f"m/44'/9000'/{self._next_index}'"
@@ -182,6 +192,7 @@ class _Custody:
             iss=self._seed.public_key(path).hex(),
             sub=bytes(self.agent_key(agent_principal_id).verify_key).hex(),
             cap=cap if cap is not None else {CAP_RUN},
+            grant_id=self.grant_id,
             workspace_id=workspace_id,
             agent_principal_id=agent_principal_id,
             exp=exp if exp is not None else int(time.time()) + 3600,
@@ -197,26 +208,23 @@ class _Custody:
         *,
         action: str = ACTION_ADMIT_RUN,
         run_id: str | None = None,
+        graph: Graph | None = None,
+        admission: dict[str, Any] | None = None,
         chain: tuple[SignedCapabilityLink, ...] | None = None,
         now: int | None = None,
     ) -> CapabilityProof:
-        agent_key = self.agent_key(agent_principal_id)
-        possession, issued_at = build_capability_possession(
-            _agent_signer(agent_key),
-            action=action,
-            workspace_id=workspace_id,
-            project_id=project_id,
-            agent_principal_id=agent_principal_id,
-            run_id=run_id,
-            now=now,
-        )
         effective = (
             chain if chain is not None else self.chain_for(owner, agent_principal_id, workspace_id)
         )
-        return CapabilityProof(
-            chain=effective,
-            possession=possession,
-            possession_issued_at=issued_at,
+        digest = admission_digest(graph, **(admission or {})) if graph is not None else None
+        return build_capability_proof(
+            _agent_signer(self.agent_key(agent_principal_id)),
+            effective,
+            action=action,
+            project_id=project_id,
+            run_id=run_id,
+            request_digest=digest,
+            now=now,
         )
 
 
@@ -357,6 +365,30 @@ async def _workspace_with_project(h: _Harness, owner: str, label: str) -> tuple[
     return ws, root, child
 
 
+async def _admit(
+    boundary: RunStoreBoundary,
+    custody: _Custody,
+    grant: WorkshopAgentGrant,
+    graph: Graph,
+    **admission: Any,
+) -> Any:
+    custody.bind(grant)
+    proof = custody.proof(
+        grant.granted_by,
+        grant.agent_principal_id,
+        grant.workspace_id,
+        graph.project_id,
+        graph=graph,
+        admission=admission,
+    )
+    return await boundary.create_run(
+        graph,
+        delegated_agent_principal_id=grant.agent_principal_id,
+        capability_proof=proof,
+        **admission,
+    )
+
+
 class TestWorkshopAgentGrantModel:
     @pytest.mark.parametrize("field_name", ["workspace_id", "agent_principal_id", "granted_by"])
     def test_blank_identity_fields_refused(self, field_name: str) -> None:
@@ -447,15 +479,17 @@ class TestWorkshopAgentDelegationConformance:
         assert await harness.grants.get_active(ws.workspace_id, agent) == grant
 
         boundary = harness.boundary(trusted_user_roots=custody.roots)
-        root_run = await boundary.create_run(
+        root_run = await _admit(
+            boundary,
+            custody,
+            grant,
             _graph(ws.workspace_id, root.project_id),
-            delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(owner, agent, ws.workspace_id, root.project_id),
         )
-        child_run = await boundary.create_run(
+        child_run = await _admit(
+            boundary,
+            custody,
+            grant,
             _graph(ws.workspace_id, child.project_id),
-            delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(owner, agent, ws.workspace_id, child.project_id),
             provenance={"caller_note": "ok"},
         )
         for run, expected_project in ((root_run, root.project_id), (child_run, child.project_id)):
@@ -739,19 +773,18 @@ class TestWorkshopAgentDelegationConformance:
         )
         boundary = harness.boundary(trusted_user_roots=custody.roots)
         graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
-        run = await boundary.create_run(
+        run = await _admit(
+            boundary,
+            custody,
+            grant,
             graph,
-            delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(owner, agent, ws.workspace_id, proj.project_id),
             provenance=durable_graph_launch_provenance(inputs={}),
             initial_status=RunStatus.QUEUED,
         )
 
-        # A live grant without the authenticated signed chain fails closed:
-        # delegated authority is the grant AND the chain, never the grant
-        # alone (ADR-121426-c8e1 s1-2).
+        # Without a trusted resolver, even an admitted Run cannot continue.
         with pytest.raises(AgentAuthorityRefused) as no_chain_exc:
-            await boundary.require_run_resumption(run.run_id)
+            await harness.boundary().require_run_resumption(run.run_id)
         assert no_chain_exc.value.status == "no agent authority"
 
         # Start durable graph under active grant -> parks WAITING on first visit
@@ -811,10 +844,11 @@ class TestWorkshopAgentDelegationConformance:
 
         # Resuming a second paused Run while the grant is STILL active succeeds
         active_graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
-        active_run = await boundary.create_run(
+        active_run = await _admit(
+            boundary,
+            custody,
+            grant,
             active_graph,
-            delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(owner, agent, ws.workspace_id, proj.project_id),
             provenance=durable_graph_launch_provenance(inputs={}),
             initial_status=RunStatus.QUEUED,
         )
@@ -858,16 +892,14 @@ class TestWorkshopAgentDelegationConformance:
         assert resumed_active.run.status is RunStatus.COMPLETED
         assert active_node.calls == 2
 
-        # The scheduler's unattended due-resume holds no agent key, so it
-        # passes no proof and fails closed even while the grant is live: the
-        # first, still-paused delegated Run refuses without executing the node.
+        # A root that is no longer trusted stops continuation of the Run.
         with pytest.raises(AgentAuthorityRefused) as scheduler_exc:
             await resume_durable_graph(
                 run.run_id,
                 store=durable_store,
                 node_resolver=lambda _node_id, _g: node,
                 run_store=harness.runs,
-                run_boundary=boundary,
+                run_boundary=harness.boundary(trusted_user_roots=InMemoryTrustedUserRoots()),
                 capability_proof=None,
             )
         assert scheduler_exc.value.status == "no agent authority"
@@ -1127,10 +1159,11 @@ class TestWorkshopAgentDelegationConformance:
         custody = _Custody()
         custody.register_user(owner)
         boundary = harness.boundary(grant_store=quiet, trusted_user_roots=custody.roots)
-        run = await boundary.create_run(
+        run = await _admit(
+            boundary,
+            custody,
+            grant,
             _graph(ws.workspace_id, proj.project_id),
-            delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(owner, agent, ws.workspace_id, proj.project_id),
         )
         assert run.actor_principal_id == agent
         revoked = await quiet.revoke(
@@ -1170,26 +1203,26 @@ class TestWorkshopAgentDelegationConformance:
         custody = _Custody()
         custody.register_user(owner)
         boundary = harness.boundary(trusted_user_roots=custody.roots)
-        run = await boundary.create_run(
+        run = await _admit(
+            boundary,
+            custody,
+            re_grant,
             _graph(ws_b.workspace_id, proj_b.project_id),
-            delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(owner, agent, ws_b.workspace_id, proj_b.project_id),
         )
         assert run.workspace_id == ws_b.workspace_id
         assert run.actor_principal_id == agent
 
-    async def test_background_recovery_fails_closed_for_delegated_runs_without_an_agent_proof(
+    @pytest.mark.ac("ADR-121426-c8e1/AC-5")
+    async def test_background_recovery_continues_delegated_runs_under_the_admitted_chain(
         self, harness: _Harness
     ) -> None:
-        """(#2882, ADR-121426-c8e1) The unattended recovery and due-resume scans
-        thread the RunStoreBoundary but hold no agent key, so a delegated Run
-        fails closed in the scan — with the boundary exactly as without it —
-        while the attended resume that re-presents the agent's proof completes
-        the Run, and a revoked grant refuses even a fresh proof."""
+        """(#2882, ADR-121426-c8e1) Recovery and due-resume continue a delegated
+        Run under the chain recorded at admission when given the boundary, and
+        refuse without it or once the grant is revoked."""
         owner = _uid("owner")
         agent = _uid("recovery-agent")
         ws, _, proj = await _workspace_with_project(harness, owner, "bg-recovery")
-        await harness.grants.grant(
+        grant = await harness.grants.grant(
             workspace_id=ws.workspace_id,
             agent_principal_id=agent,
             principal_id=owner,
@@ -1200,10 +1233,11 @@ class TestWorkshopAgentDelegationConformance:
 
         # 1. QUEUED delegated Run admitted with the agent's signed chain.
         queued_graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
-        queued_run = await boundary.create_run(
+        queued_run = await _admit(
+            boundary,
+            custody,
+            grant,
             queued_graph,
-            delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(owner, agent, ws.workspace_id, proj.project_id),
             provenance=durable_graph_launch_provenance(inputs={}),
             initial_status=RunStatus.QUEUED,
         )
@@ -1244,10 +1278,6 @@ class TestWorkshopAgentDelegationConformance:
         assert recovered_without_boundary == 0
         assert node.calls == 0
 
-        # The scan passes the boundary but no capability proof — the
-        # unattended scan holds no agent key — so even a live grant does not
-        # admit another principal's delegated work: the refusal is isolated
-        # per candidate, the Run stays QUEUED, and the node never runs.
         recovered_with_boundary = await recover_queued_graph_runs(
             store=durable_store,
             run_store=harness.runs,
@@ -1255,12 +1285,12 @@ class TestWorkshopAgentDelegationConformance:
             eligible=lambda r: r.run_id == queued_run.run_id,
             run_boundary=boundary,
         )
-        assert recovered_with_boundary == 0
-        assert node.calls == 0
-        still_queued = await durable_store.get(queued_run.run_id)
-        assert still_queued is not None and still_queued.run.status is RunStatus.QUEUED
+        assert recovered_with_boundary == 1
+        assert node.calls == 1
+        parked = await durable_store.get(queued_run.run_id)
+        assert parked is not None and parked.run.status is RunStatus.WAITING
 
-        # 2. WAITING due delegated Run: the due-resume scan equally fails closed
+        # 2. WAITING due delegated Run: the due-resume scan continues it.
         resumed_without_boundary = await resume_due_graph_runs(
             store=durable_store,
             run_store=harness.runs,
@@ -1269,7 +1299,7 @@ class TestWorkshopAgentDelegationConformance:
             now=datetime.now(UTC) + timedelta(seconds=5),
         )
         assert resumed_without_boundary == 0
-        assert node.calls == 0
+        assert node.calls == 1
 
         resumed_with_boundary = await resume_due_graph_runs(
             store=durable_store,
@@ -1279,55 +1309,20 @@ class TestWorkshopAgentDelegationConformance:
             run_boundary=boundary,
             now=datetime.now(UTC) + timedelta(seconds=5),
         )
-        assert resumed_with_boundary == 0
-        assert node.calls == 0
-
-        # The attended resume re-presents the agent's proof for this exact Run
-        # and executes the work both scans rightly refused: the first visit
-        # parks WAITING (the node's pause shape) and the second completes.
-        parked = await resume_durable_graph(
-            queued_run.run_id,
-            store=durable_store,
-            node_resolver=lambda _node_id, _g: node,
-            run_store=harness.runs,
-            run_boundary=boundary,
-            capability_proof=custody.proof(
-                owner,
-                agent,
-                ws.workspace_id,
-                proj.project_id,
-                action=ACTION_RESUME_RUN,
-                run_id=queued_run.run_id,
-            ),
-        )
-        assert parked.run.status is RunStatus.WAITING
-        assert node.calls == 1
-        completed = await resume_durable_graph(
-            queued_run.run_id,
-            store=durable_store,
-            node_resolver=lambda _node_id, _g: node,
-            run_store=harness.runs,
-            run_boundary=boundary,
-            capability_proof=custody.proof(
-                owner,
-                agent,
-                ws.workspace_id,
-                proj.project_id,
-                action=ACTION_RESUME_RUN,
-                run_id=queued_run.run_id,
-            ),
-        )
-        assert completed.run.status is RunStatus.COMPLETED
+        assert resumed_with_boundary == 1
         assert node.calls == 2
+        completed = await durable_store.get(queued_run.run_id)
+        assert completed is not None and completed.run.status is RunStatus.COMPLETED
 
         # 3. Once the grant is revoked, even the attended resume with a fresh
         # proof refuses: the durable grant — not the chain alone — is the
         # authority of record.
         revoked_graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
-        revoked_run = await boundary.create_run(
+        revoked_run = await _admit(
+            boundary,
+            custody,
+            grant,
             revoked_graph,
-            delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(owner, agent, ws.workspace_id, proj.project_id),
             provenance=durable_graph_launch_provenance(inputs={}),
             initial_status=RunStatus.QUEUED,
         )
@@ -1385,6 +1380,7 @@ class TestSignedCapabilityChain:
     user-root resolver wired). Manual request actors are the control group.
     """
 
+    @pytest.mark.ac("ADR-121426-c8e1/AC-1")
     async def test_live_grant_without_proof_fails_closed_with_zero_runs(
         self, harness: _Harness
     ) -> None:
@@ -1408,6 +1404,7 @@ class TestSignedCapabilityChain:
         assert exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
 
+    @pytest.mark.ac("ADR-121426-c8e1/AC-1")
     async def test_no_trusted_resolver_fails_closed(self, harness: _Harness) -> None:
         # The production wiring state: a durable grant store, but no user-root
         # custody behind a resolver — delegated authority refuses rather than
@@ -1417,16 +1414,18 @@ class TestSignedCapabilityChain:
         ws, _, proj = await _workspace_with_project(harness, owner, "gap")
         custody = _Custody()
         custody.register_user(owner)
-        await harness.grants.grant(
+        grant = await harness.grants.grant(
             workspace_id=ws.workspace_id,
             agent_principal_id=agent,
             principal_id=owner,
         )
+        custody.bind(grant)
+        graph = _graph(ws.workspace_id, proj.project_id)
         boundary = harness.boundary()  # no trusted_user_roots
-        proof = custody.proof(owner, agent, ws.workspace_id, proj.project_id)
+        proof = custody.proof(owner, agent, ws.workspace_id, proj.project_id, graph=graph)
         with pytest.raises(AgentAuthorityRefused) as exc:
             await boundary.create_run(
-                _graph(ws.workspace_id, proj.project_id),
+                graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=proof,
             )
@@ -1442,16 +1441,19 @@ class TestSignedCapabilityChain:
         custody = _Custody()  # owner NOT registered
         stranger = _Custody()
         stranger.register_user(owner)
-        await harness.grants.grant(
+        grant = await harness.grants.grant(
             workspace_id=ws.workspace_id,
             agent_principal_id=agent,
             principal_id=owner,
         )
+        custody.bind(grant)
+        graph = _graph(ws.workspace_id, proj.project_id)
         boundary = harness.boundary(trusted_user_roots=custody.roots)
-        forged = stranger.proof(owner, agent, ws.workspace_id, proj.project_id)
+        stranger.bind(grant)
+        forged = stranger.proof(owner, agent, ws.workspace_id, proj.project_id, graph=graph)
         with pytest.raises(AgentAuthorityRefused) as exc:
             await boundary.create_run(
-                _graph(ws.workspace_id, proj.project_id),
+                graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=forged,
             )
@@ -1464,22 +1466,25 @@ class TestSignedCapabilityChain:
         ws, _, proj = await _workspace_with_project(harness, owner, "expired")
         custody = _Custody()
         custody.register_user(owner)
-        await harness.grants.grant(
+        grant = await harness.grants.grant(
             workspace_id=ws.workspace_id,
             agent_principal_id=agent,
             principal_id=owner,
         )
+        custody.bind(grant)
+        graph = _graph(ws.workspace_id, proj.project_id)
         boundary = harness.boundary(trusted_user_roots=custody.roots)
         expired = custody.proof(
             owner,
             agent,
             ws.workspace_id,
             proj.project_id,
+            graph=graph,
             chain=custody.chain_for(owner, agent, ws.workspace_id, exp=int(time.time()) - 10),
         )
         with pytest.raises(AgentAuthorityRefused) as exc:
             await boundary.create_run(
-                _graph(ws.workspace_id, proj.project_id),
+                graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=expired,
             )
@@ -1494,22 +1499,25 @@ class TestSignedCapabilityChain:
         ws, _, proj = await _workspace_with_project(harness, owner, "attenuate")
         custody = _Custody()
         custody.register_user(owner)
-        await harness.grants.grant(
+        grant = await harness.grants.grant(
             workspace_id=ws.workspace_id,
             agent_principal_id=agent,
             principal_id=owner,
         )
+        custody.bind(grant)
+        graph = _graph(ws.workspace_id, proj.project_id)
         boundary = harness.boundary(trusted_user_roots=custody.roots)
         broad = custody.proof(
             owner,
             agent,
             ws.workspace_id,
             proj.project_id,
+            graph=graph,
             chain=custody.chain_for(owner, agent, ws.workspace_id, cap={CAP_RUN, "administer"}),
         )
         with pytest.raises(AgentAuthorityRefused) as exc:
             await boundary.create_run(
-                _graph(ws.workspace_id, proj.project_id),
+                graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=broad,
             )
@@ -1528,29 +1536,35 @@ class TestSignedCapabilityChain:
         custody = _Custody()
         custody.register_user(owner)
         custody.register_user(other_owner)
-        await harness.grants.grant(
+        grant = await harness.grants.grant(
             workspace_id=ws.workspace_id,
             agent_principal_id=agent,
             principal_id=owner,
         )
+        custody.bind(grant)
+        graph = _graph(ws.workspace_id, proj.project_id)
         boundary = harness.boundary(trusted_user_roots=custody.roots)
 
         # A valid chain issued by another Workspace's owner: the links are
         # signed and rooted, but they are not authority for this Workspace.
-        foreign_ws_proof = custody.proof(other_owner, agent, ws_other.workspace_id, proj.project_id)
+        foreign_ws_proof = custody.proof(
+            other_owner, agent, ws_other.workspace_id, proj.project_id, graph=graph
+        )
         with pytest.raises(AgentAuthorityRefused) as foreign_exc:
             await boundary.create_run(
-                _graph(ws.workspace_id, proj.project_id),
+                graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=foreign_ws_proof,
             )
         assert foreign_exc.value.status == "no agent authority"
 
         # A chain naming a different agent principal than the granted one.
-        other_agent_proof = custody.proof(owner, agent_other, ws.workspace_id, proj.project_id)
+        other_agent_proof = custody.proof(
+            owner, agent_other, ws.workspace_id, proj.project_id, graph=graph
+        )
         with pytest.raises(AgentAuthorityRefused) as other_exc:
             await boundary.create_run(
-                _graph(ws.workspace_id, proj.project_id),
+                graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=other_agent_proof,
             )
@@ -1563,11 +1577,13 @@ class TestSignedCapabilityChain:
         ws, _, proj = await _workspace_with_project(harness, owner, "stale")
         custody = _Custody()
         custody.register_user(owner)
-        await harness.grants.grant(
+        grant = await harness.grants.grant(
             workspace_id=ws.workspace_id,
             agent_principal_id=agent,
             principal_id=owner,
         )
+        custody.bind(grant)
+        graph = _graph(ws.workspace_id, proj.project_id)
         boundary = harness.boundary(trusted_user_roots=custody.roots)
 
         stale = custody.proof(
@@ -1575,11 +1591,12 @@ class TestSignedCapabilityChain:
             agent,
             ws.workspace_id,
             proj.project_id,
+            graph=graph,
             now=int(time.time()) - 3600,
         )
         with pytest.raises(AgentAuthorityRefused) as stale_exc:
             await boundary.create_run(
-                _graph(ws.workspace_id, proj.project_id),
+                graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=stale,
             )
@@ -1590,16 +1607,168 @@ class TestSignedCapabilityChain:
             agent,
             ws.workspace_id,
             proj.project_id,
+            graph=graph,
             now=int(time.time()) + 3600,
         )
         with pytest.raises(AgentAuthorityRefused) as future_exc:
             await boundary.create_run(
-                _graph(ws.workspace_id, proj.project_id),
+                graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=future,
             )
         assert future_exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
+
+    @pytest.mark.ac("ADR-121426-c8e1/AC-3")
+    async def test_chain_from_a_revoked_grant_does_not_survive_a_regrant(
+        self, harness: _Harness
+    ) -> None:
+        owner, agent = _uid("owner"), _uid("workshop-agent")
+        ws, _, proj = await _workspace_with_project(harness, owner, "regrant")
+        custody = _Custody()
+        custody.register_user(owner)
+        first = await harness.grants.grant(
+            workspace_id=ws.workspace_id, agent_principal_id=agent, principal_id=owner
+        )
+        custody.bind(first)
+        old_chain = custody.chain_for(owner, agent, ws.workspace_id)
+        await harness.grants.revoke(
+            workspace_id=ws.workspace_id, agent_principal_id=agent, principal_id=owner
+        )
+        second = await harness.grants.grant(
+            workspace_id=ws.workspace_id, agent_principal_id=agent, principal_id=owner
+        )
+        boundary = harness.boundary(trusted_user_roots=custody.roots)
+        graph = _graph(ws.workspace_id, proj.project_id)
+        with pytest.raises(AgentAuthorityRefused, match="live grant"):
+            await boundary.create_run(
+                graph,
+                delegated_agent_principal_id=agent,
+                capability_proof=custody.proof(
+                    owner, agent, ws.workspace_id, proj.project_id, graph=graph, chain=old_chain
+                ),
+            )
+        assert await harness.runs.list_recent_runs(ws.workspace_id) == []
+        run = await _admit(boundary, custody, second, graph)
+        assert run.provenance[GRANT_PROVENANCE_KEY] == second.grant_id
+
+    @pytest.mark.ac("ADR-121426-c8e1/AC-4")
+    async def test_admission_proof_is_bound_to_its_request_and_spent_once(
+        self, harness: _Harness
+    ) -> None:
+        owner, agent = _uid("owner"), _uid("workshop-agent")
+        ws, _, proj = await _workspace_with_project(harness, owner, "once")
+        custody = _Custody()
+        custody.register_user(owner)
+        grant = await harness.grants.grant(
+            workspace_id=ws.workspace_id, agent_principal_id=agent, principal_id=owner
+        )
+        custody.bind(grant)
+        boundary = harness.boundary(trusted_user_roots=custody.roots)
+        peer = harness.boundary(grant_store=harness.grants_peer, trusted_user_roots=custody.roots)
+        graph = _graph(ws.workspace_id, proj.project_id)
+        proof = custody.proof(owner, agent, ws.workspace_id, proj.project_id, graph=graph)
+
+        other_graph = _graph(ws.workspace_id, proj.project_id, node_type="other")
+        with pytest.raises(AgentAuthorityRefused, match="possession signature"):
+            await boundary.create_run(
+                other_graph, delegated_agent_principal_id=agent, capability_proof=proof
+            )
+        with pytest.raises(AgentAuthorityRefused, match="possession signature"):
+            await boundary.create_run(
+                graph,
+                delegated_agent_principal_id=agent,
+                capability_proof=proof,
+                provenance={"changed": True},
+            )
+
+        run = await boundary.create_run(
+            graph, delegated_agent_principal_id=agent, capability_proof=proof
+        )
+        with pytest.raises(AgentAuthorityRefused, match="already used"):
+            await peer.create_run(graph, delegated_agent_principal_id=agent, capability_proof=proof)
+        assert len(await harness.runs.list_recent_runs(ws.workspace_id)) == 1
+
+        resume = custody.proof(
+            owner,
+            agent,
+            ws.workspace_id,
+            proj.project_id,
+            action=ACTION_RESUME_RUN,
+            run_id=run.run_id,
+        )
+        await boundary.require_run_resumption(run.run_id, capability_proof=resume)
+        with pytest.raises(AgentAuthorityRefused, match="already used"):
+            await peer.require_run_resumption(run.run_id, capability_proof=resume)
+
+    async def test_spent_proofs_are_pruned_and_need_a_live_grant(self, harness: _Harness) -> None:
+        owner, agent = _uid("owner"), _uid("workshop-agent")
+        ws, _, _ = await _workspace_with_project(harness, owner, "prune")
+        grant = await harness.grants.grant(
+            workspace_id=ws.workspace_id, agent_principal_id=agent, principal_id=owner
+        )
+        proof_id = _uid("proof")
+        await harness.grants.consume_capability_proof(grant, proof_id, expires_at=100, now=50)
+        with pytest.raises(AgentAuthorityRefused, match="already used"):
+            await harness.grants.consume_capability_proof(grant, proof_id, expires_at=100, now=100)
+        await harness.grants.consume_capability_proof(grant, proof_id, expires_at=200, now=101)
+        await harness.grants.revoke(
+            workspace_id=ws.workspace_id, agent_principal_id=agent, principal_id=owner
+        )
+        with pytest.raises(AgentAuthorityRefused):
+            await harness.grants.consume_capability_proof(
+                grant, _uid("proof"), expires_at=200, now=101
+            )
+
+    @pytest.mark.ac("ADR-121426-c8e1/AC-5")
+    async def test_expired_recorded_chain_stops_continuation_until_renewed(
+        self, harness: _Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        owner, agent = _uid("owner"), _uid("workshop-agent")
+        ws, _, proj = await _workspace_with_project(harness, owner, "renew")
+        custody = _Custody()
+        custody.register_user(owner)
+        grant = await harness.grants.grant(
+            workspace_id=ws.workspace_id, agent_principal_id=agent, principal_id=owner
+        )
+        boundary = harness.boundary(trusted_user_roots=custody.roots)
+        run = await _admit(boundary, custody, grant, _graph(ws.workspace_id, proj.project_id))
+        assert (await boundary.require_run_resumption(run.run_id)).run_id == run.run_id
+
+        later = int(time.time()) + 7200
+        monkeypatch.setattr(time, "time", lambda: float(later))
+        with pytest.raises(AgentAuthorityRefused, match="expired"):
+            await boundary.require_run_resumption(run.run_id)
+        renewed = custody.proof(
+            owner,
+            agent,
+            ws.workspace_id,
+            proj.project_id,
+            action=ACTION_RESUME_RUN,
+            run_id=run.run_id,
+            chain=custody.chain_for(owner, agent, ws.workspace_id, exp=later + 600),
+            now=later,
+        )
+        resumed = await boundary.require_run_resumption(run.run_id, capability_proof=renewed)
+        assert resumed.run_id == run.run_id
+
+    async def test_workspace_agent_principal_belongs_to_its_own_workspace(
+        self, harness: _Harness
+    ) -> None:
+        owner = _uid("owner")
+        ws, _, _ = await _workspace_with_project(harness, owner, "own")
+        other, _, _ = await _workspace_with_project(harness, owner, "other")
+        with pytest.raises(ValueError, match="its own Workspace"):
+            await harness.grants.grant(
+                workspace_id=ws.workspace_id,
+                agent_principal_id=workspace_agent_principal_id(other.workspace_id),
+                principal_id=owner,
+            )
+        own = workspace_agent_principal_id(ws.workspace_id)
+        grant = await harness.grants.grant(
+            workspace_id=ws.workspace_id, agent_principal_id=own, principal_id=owner
+        )
+        assert grant.agent_principal_id == own
 
     async def test_manual_actors_unaffected_by_chain_requirements(self, harness: _Harness) -> None:
         # The control group: with a resolver configured and chains required,
@@ -1618,6 +1787,12 @@ class TestSignedCapabilityChain:
             await boundary.require_run_resumption(run.run_id, principal_id=owner)
         ).run_id == run.run_id
         assert "workshop_agent_chain" not in run.provenance
+        with pytest.raises(ValueError, match="reserved"):
+            await boundary.create_run(
+                _graph(ws.workspace_id, proj.project_id),
+                actor_principal_id=owner,
+                provenance={CHAIN_PROVENANCE_KEY: []},
+            )
 
 
 class _RecordingConnection:
@@ -1718,7 +1893,10 @@ class TestWorkshopAgentGrantWiring:
         assert isinstance(store, PgWorkshopAgentGrantStore)
         # ensure_schema ran at wiring on a bare pool (the probe found no
         # spine): exactly the self-provisioning grants DDL, nothing else.
-        assert pool.statements == [POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE]
+        assert pool.statements == [
+            POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE,
+            POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA,
+        ]
 
     async def test_a_supplied_pg_pool_wins_over_the_sqlite_conn(self) -> None:
         pool = _RecordingPool()
@@ -1728,7 +1906,10 @@ class TestWorkshopAgentGrantWiring:
             workspace_store=InMemoryWorkspaceStore(),
         )
         assert isinstance(store, PgWorkshopAgentGrantStore)
-        assert pool.statements == [POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE]
+        assert pool.statements == [
+            POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE,
+            POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA,
+        ]
 
     async def test_wire_grant_store_persistence_failure_is_never_downgraded_to_memory(
         self, tmp_path: Any
@@ -1877,6 +2058,44 @@ class TestPgGrantSchemaSelfProvisioning:
             finally:
                 await pool.close()
 
+    async def test_table_created_before_the_spine_gains_the_cascade_fk(self) -> None:
+        asyncpg = pytest.importorskip("asyncpg")
+        async with temp_postgres_database(
+            _require_pg_server(), name_hint="maistro_grants_late"
+        ) as bare_dsn:
+            pool = await asyncpg.create_pool(bare_dsn)
+            try:
+                store = PgWorkshopAgentGrantStore(pool, workspace_store=InMemoryWorkspaceStore())
+                await store.ensure_schema()
+                async with pool.acquire() as conn:
+                    assert await conn.fetchval(_PG_GRANTS_SPINE_FK) is None
+                    await conn.execute(
+                        "CREATE TABLE canonical_workspaces (workspace_id TEXT PRIMARY KEY)"
+                    )
+                    await conn.execute("INSERT INTO canonical_workspaces VALUES ('ws-live')")
+                    for grant_id, workspace_id in (("g-live", "ws-live"), ("g-gone", "ws-gone")):
+                        await conn.execute(
+                            "INSERT INTO canonical_workshop_agent_grants"
+                            " (grant_id, workspace_id, agent_principal_id, granted_by, scope,"
+                            " granted_at, payload)"
+                            " VALUES ($1, $2, $1, 'owner-1', 'workspace', now(), '{}'::jsonb)",
+                            grant_id,
+                            workspace_id,
+                        )
+                await store.ensure_schema()
+                await store.ensure_schema()
+                async with pool.acquire() as conn:
+                    assert await conn.fetchval(_PG_GRANTS_SPINE_FK) == b"c"
+                    rows = await conn.fetch("SELECT grant_id FROM canonical_workshop_agent_grants")
+                    assert [row["grant_id"] for row in rows] == ["g-live"]
+                    await conn.execute("DELETE FROM canonical_workspaces")
+                    assert (
+                        await conn.fetchval("SELECT count(*) FROM canonical_workshop_agent_grants")
+                        == 0
+                    )
+            finally:
+                await pool.close()
+
     def test_no_spine_ddl_differs_only_by_the_spine_references_clause(self) -> None:
         """Divergence guard: the two constants can never drift apart."""
         removed = POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA.replace(
@@ -1885,3 +2104,10 @@ class TestPgGrantSchemaSelfProvisioning:
             "workspace_id TEXT NOT NULL,",
         )
         assert removed == POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE
+
+
+@pytest.mark.parametrize("dsn", ["host=localhost dbname=x", "postgresql:///x"])
+async def test_temp_postgres_database_refuses_a_non_url_dsn(dsn: str) -> None:
+    with pytest.raises(ValueError, match="URL-shaped DSN"):
+        async with temp_postgres_database(dsn):
+            pytest.fail("a non-URL DSN must be refused")
