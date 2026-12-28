@@ -500,7 +500,7 @@
       "disposition": "disabled",
       "production_enabled": false,
       "owner_issue": 382,
-      "reason": "truthful refusal, not a canned suggestion: routes/containers.py:324 raises HTTPException 501 ('Dockerfile suggestion is not implemented') — the old hard-coded template is gone; pinned by backend/tests/test_containers_routes.py:531 test_suggest_dockerfile_is_explicitly_unsupported and the :541 parametrized refusal test (no Engine API call reaches a reachable daemon)"
+      "reason": "truthful refusal, not a canned suggestion: routes/containers.py:324 raises HTTPException 501 ('Dockerfile suggestion is not implemented') \u2014 the old hard-coded template is gone; pinned by backend/tests/test_containers_routes.py:531 test_suggest_dockerfile_is_explicitly_unsupported and the :541 parametrized refusal test (no Engine API call reaches a reachable daemon)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/containers.py",
@@ -910,7 +910,7 @@
       "handler": "remind_workspace_interaction",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "#2722 A9: records one idempotent reminder request for a live pending interaction; the path Workspace scopes the write and canonical pause state is re-read at write time — the door never touches the pause, deadline, or Run",
+      "reason": "#2722 A9: records one idempotent reminder request for a live pending interaction; the path Workspace scopes the write and canonical pause state is re-read at write time \u2014 the door never touches the pause, deadline, or Run",
       "effect_owner": "services.interactions interaction_reminders evidence store"
     },
     {
@@ -2735,6 +2735,26 @@
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
+      "method": "POST",
+      "route": "/chat",
+      "handler": "canvas_chat",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs the canvas.chat graph hook as a canonical Run and returns the governed chat result",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger + governed model.chat Invocation"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
+      "method": "POST",
+      "route": "/image",
+      "handler": "canvas_image",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs the canvas.image graph hook as a canonical Run and returns the governed image",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger + governed image.generate Invocation"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
       "method": "DELETE",
       "route": "/designs/{design_id}",
       "handler": "delete_design",
@@ -2758,10 +2778,40 @@
       "method": "POST",
       "route": "/designs/{design_id}/publish",
       "handler": "publish_design",
-      "disposition": "disabled",
-      "production_enabled": false,
-      "reason": "truthful 501 stub: no publish operation exists in the canvas ability (#286)",
-      "owner_issue": 286
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs the canvas.export graph hook as a canonical Run and records a governed export version (#94)",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger + governed design.export Invocation"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/candidates",
+      "handler": "propose_hook_candidate",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores a validated candidate GraphTemplate version for a hook; candidates do not run (#94)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/candidates/{version}/promote",
+      "handler": "promote_hook_candidate",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "promotes a hook candidate through the audited promotion gate (owner-only) (#94)",
+      "effect_owner": "maistro.graph.templates.promote_audited + canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/trigger",
+      "handler": "trigger_hook",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admits and executes a hook's active graph as a canonical Run (#94)",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
@@ -3619,46 +3669,6 @@
       "source": "packages/maistro-canvas/frontend/server.js",
       "signal": "mutating-api-call",
       "method": "POST",
-      "route": "${AZURE_ENDPOINT}/openai/deployments/${dep}/images/edits?api-version=${AZURE_API_VERSIONS[0]}",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image edit request",
-      "effect_owner": "Azure OpenAI image-edit upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "${AZURE_ENDPOINT}/openai/deployments/${dep}/images/generations?api-version=${apiVer}",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image generation request",
-      "effect_owner": "Azure OpenAI image-generation upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "${LITELLM_URL}/v1/chat/completions",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream chat completion request",
-      "effect_owner": "LiteLLM chat-completions upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "${LITELLM_URL}/v1/images/generations",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image generation request",
-      "effect_owner": "LiteLLM image-generation upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
       "route": "${LULU_SERVICE_URL}/order",
       "disposition": "canonical",
       "production_enabled": true,
@@ -3674,16 +3684,6 @@
       "production_enabled": true,
       "reason": "cancels a real print order through the lulu service",
       "effect_owner": "lulu service /orders/:id/cancel (cancel_print_job)"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${GEMINI_API_KEY}",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image generation request",
-      "effect_owner": "Google Gemini image-generation upstream call"
     },
     {
       "source": "packages/maistro-canvas/frontend/src/lib/characters.js",
@@ -3807,16 +3807,6 @@
     },
     {
       "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "${AZURE_ENDPOINT}/openai/deployments/${AZURE_DEPLOYMENT}/images/generations?api-version=2025-03-01-preview",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image-generation request",
-      "effect_owner": "Azure OpenAI image-generation upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
       "signal": "mutating-api-route",
       "method": "DELETE",
       "route": "/api/books",
@@ -3932,7 +3922,7 @@
       "route": "/api/llm/chat",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "Express handler performs the real Canvas server effect",
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
       "effect_owner": "server.js /api/llm/chat"
     },
     {
@@ -3942,7 +3932,7 @@
       "route": "/api/llm/image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "Express handler performs the real Canvas server effect",
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
       "effect_owner": "server.js /api/llm/image"
     },
     {
@@ -3950,10 +3940,11 @@
       "signal": "mutating-api-route",
       "method": "POST",
       "route": "/api/llm/image-edit",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "Express handler performs the real Canvas server effect",
-      "effect_owner": "server.js /api/llm/image-edit"
+      "disposition": "disabled",
+      "production_enabled": false,
+      "reason": "returns 501 because the governed image gateway has no edit endpoint",
+      "effect_owner": "server.js /api/llm/image-edit refusal",
+      "owner_issue": 56
     },
     {
       "source": "packages/maistro-canvas/frontend/server.js",
@@ -3962,7 +3953,7 @@
       "route": "/api/llm/pipeline-image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "Express handler performs the real Canvas server effect",
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
       "effect_owner": "server.js /api/llm/pipeline-image"
     },
     {
@@ -4002,8 +3993,8 @@
       "route": "/api/llm/chat",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "routes the browser request through the real Canvas server proxy",
-      "effect_owner": "server.js /api/llm/chat (provider proxy)"
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
+      "effect_owner": "server.js /api/llm/chat (maistro-server forward)"
     },
     {
       "source": "packages/maistro-canvas/frontend/src/lib/llmClient.js",
@@ -4012,18 +4003,19 @@
       "route": "/api/llm/image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "routes the browser request through the real Canvas server proxy",
-      "effect_owner": "server.js /api/llm/image (provider proxy)"
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
+      "effect_owner": "server.js /api/llm/image (maistro-server forward)"
     },
     {
       "source": "packages/maistro-canvas/frontend/src/lib/llmClient.js",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "/api/llm/image-edit",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "routes the browser request through the real Canvas server proxy",
-      "effect_owner": "server.js /api/llm/image-edit (provider proxy)"
+      "disposition": "disabled",
+      "production_enabled": false,
+      "reason": "returns 501 because the governed image gateway has no edit endpoint",
+      "effect_owner": "server.js /api/llm/image-edit refusal",
+      "owner_issue": 56
     },
     {
       "source": "packages/maistro-canvas/frontend/src/lib/llmClient.js",
@@ -4032,8 +4024,18 @@
       "route": "/api/llm/pipeline-image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "routes the browser request through the real Canvas server proxy",
-      "effect_owner": "server.js /api/llm/pipeline-image (provider proxy)"
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
+      "effect_owner": "server.js /api/llm/pipeline-image (maistro-server forward)"
+    },
+    {
+      "source": "packages/maistro-canvas/frontend/server.js",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "${MAISTRO_SERVER_URL}${path}",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "forwards Canvas chat and image requests to maistro-server hook Runs; this process holds no model-provider credentials",
+      "effect_owner": "maistro-server /v2/canvas/chat and /v2/canvas/image"
     }
   ]
 }

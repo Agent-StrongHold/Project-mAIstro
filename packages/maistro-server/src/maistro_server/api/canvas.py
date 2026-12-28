@@ -8,8 +8,9 @@ canonical HTTP boundary for Canvas Studio, wrapping the canvas ability's
 Publish/export (M3-B4, #94) is a **governed** capability on this boundary:
 ``POST /designs/{id}/publish`` and ``GET /designs/{id}/export/{format}`` cross
 the Capability -> Provider -> Binding -> Invocation seam via the injected
-``app.state.canvas_exporter`` (a
-``maistro_canvas.canvas.publishing.GovernedCanvasExporter`` or equivalent).
+``app.state.canvas_exporter``. The lifespan wires the ``canvas.export`` graph
+hook (``maistro_canvas.canvas.export_hook.CanvasExportHook``), which runs the
+export as a canonical Run and composites the exact state it pins.
 Routes never call a compositor/export provider directly. Each successful call
 appends an immutable ``ExportVersion`` — a canonical artifact version with
 provenance to the exact accepted canvas state, the producing Invocation, and
@@ -59,22 +60,26 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import asdict, is_dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import Annotated, Any, Protocol, runtime_checkable
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from maistro.capabilities.governed_invocation import (
     InvocationApprovalRequired,
     InvocationDenied,
 )
+from maistro.graph.hooks import HookError, HookInputInvalid, HookScopeDenied
+from maistro.runs.concurrency import RunConcurrencyExceeded
+from maistro.workspaces import WorkspaceAuthorizationDenied
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.principal import Principal
 from maistro_server.api.workspace_access import (
     get_workspace_store,
     require_workspace_membership,
     user_id,
+    workspace_denial,
 )
 
 router = APIRouter(prefix="/v2/canvas", tags=["canvas"])
@@ -85,6 +90,7 @@ router = APIRouter(prefix="/v2/canvas", tags=["canvas"])
 CANVAS_MEDIA_TYPE = "application/vnd.canvas+json"
 _SUPPORTED_VERSION = "2"
 _API_VERSION_HEADER = "Maistro-API-Version"
+_RUN_ID_HEADER = "X-Maistro-Run-Id"
 
 # Asset kinds per ADR-039 §1 (mirrors maistro_canvas.layers.LayerKind).
 _ASSET_KINDS = ("background", "structure", "vehicle", "prop", "character", "fx", "text")
@@ -351,6 +357,19 @@ async def delete_design(request: Request, design_id: str, auth: RequireAuth) -> 
 # ── Publish / export (governed, M3-B4 #94) ───────────────────────────
 
 
+class ExportOptions(BaseModel):
+    """Preprocessing options applied to the composited design."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scale: float | None = Field(default=None, gt=0, le=8)
+    width: int | None = Field(default=None, gt=0, le=16384)
+    height: int | None = Field(default=None, gt=0, le=16384)
+    background: str | None = Field(
+        default=None, pattern=r"^(transparent|#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}))$"
+    )
+
+
 class PublishDesignRequest(BaseModel):
     """Publish one accepted canvas state as a canonical deliverable version.
 
@@ -361,8 +380,13 @@ class PublishDesignRequest(BaseModel):
     """
 
     format: str = Field(default="png", pattern="^[a-z0-9_]+$")
-    quality: int = Field(default=90, ge=1, le=100)
+    quality: int | None = Field(default=None, ge=1, le=100)
     design_project_id: str = Field(default="", max_length=200)
+    preprocessing: ExportOptions = Field(default_factory=ExportOptions)
+    #: The accepted state digest; the export is refused if the design changed.
+    state_digest: str = Field(default="", max_length=64)
+    workspace_id: str | None = Field(default=None, min_length=1)
+    project_id: str | None = Field(default=None, min_length=1)
 
 
 def _exporter(request: Request) -> Any:
@@ -417,53 +441,54 @@ def _export_store(request: Request) -> Any:
 async def _pinned_composite(request: Request, store: Any, design_id: str, org_id: str) -> Any:
     """Acquire the composite that pins the exact exported pixels.
 
-    A stored composite is reused as-is; without one the configured compositor
-    produces it now (and is cached back when the store supports caching, so a
-    later export of the same state re-uses the same pixels). A compositor
+    Used only by an injected exporter that takes a composite. The configured
+    compositor renders the current state; a stored composite is used only when
+    no compositor is configured, because it may predate the latest edit. A compositor
     failure propagates as a truthful 502 — a configured provider failing is
     never converted into fake success.
     """
-    composite = await store.latest_composite(design_id, org_id=org_id)
-    if composite is None:
-        compositor = getattr(request.app.state, "canvas_compositor", None)
-        if compositor is None:
+    compositor = getattr(request.app.state, "canvas_compositor", None)
+    if compositor is None:
+        composite = await store.latest_composite(design_id, org_id=org_id)
+        if composite is None:
             raise HTTPException(
                 status_code=status.HTTP_501_NOT_IMPLEMENTED,
                 detail="Export is not available: no composite exists and no compositor "
                 "is configured (app.state.canvas_compositor missing).",
             )
+        return composite
+    try:
+        composite = await compositor.composite(
+            await _require_design(store, design_id, org_id),
+            await store.list_layers(design_id, org_id=org_id),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        typed_status = _COMPOSITOR_LIMIT_STATUS.get(code) if isinstance(code, str) else None
+        if typed_status is not None:
+            # A #393 image-limit rejection: the caller's payload violates
+            # a server-configured cap (422) or the bounded worker timed
+            # out (504) — not a downstream provider failure, so 502 would
+            # misreport it (and the retry it invites would never help).
+            raise HTTPException(
+                status_code=typed_status,
+                detail={"code": code, "reason": str(exc)},
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Composite failed: {exc}",
+        ) from exc
+    save = getattr(store, "save_composite", None)
+    if callable(save):
         try:
-            composite = await compositor.composite(
-                await _require_design(store, design_id, org_id),
-                await store.list_layers(design_id, org_id=org_id),
-            )
-        except HTTPException:
-            raise
+            await save(composite, org_id=org_id)
         except Exception as exc:
-            code = getattr(exc, "code", None)
-            typed_status = _COMPOSITOR_LIMIT_STATUS.get(code) if isinstance(code, str) else None
-            if typed_status is not None:
-                # A #393 image-limit rejection: the caller's payload violates
-                # a server-configured cap (422) or the bounded worker timed
-                # out (504) — not a downstream provider failure, so 502 would
-                # misreport it (and the retry it invites would never help).
-                raise HTTPException(
-                    status_code=typed_status,
-                    detail={"code": code, "reason": str(exc)},
-                ) from exc
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Composite failed: {exc}",
+                detail=f"Composite persistence failed: {exc}",
             ) from exc
-        save = getattr(store, "save_composite", None)
-        if callable(save):
-            try:
-                await save(composite)
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Composite persistence failed: {exc}",
-                ) from exc
     return composite
 
 
@@ -480,6 +505,23 @@ _COMPOSITOR_LIMIT_STATUS: dict[str, int] = {
     "LAYER_PIXEL_BUDGET_EXCEEDED": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "COMPOSITE_TIMEOUT": status.HTTP_504_GATEWAY_TIMEOUT,
 }
+
+
+_HOOK_EXPORT_STATUS: dict[str, int] = {
+    "CANVAS_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "EXPORT_STATE_CHANGED": status.HTTP_409_CONFLICT,
+    "LAYER_IMAGE_UNAVAILABLE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+}
+
+
+def _map_hook_export_error(exc: Exception) -> HTTPException:
+    if getattr(exc, "failure_kind", None) in ("InvocationDenied", "InvocationApprovalRequired"):
+        return HTTPException(status_code=403, detail=str(exc))
+    code = getattr(exc, "code", None)
+    mapped = _HOOK_EXPORT_STATUS.get(code) if isinstance(code, str) else None
+    if mapped is not None:
+        return HTTPException(status_code=mapped, detail={"code": code, "reason": str(exc)})
+    return _map_export_error(exc)
 
 
 def _map_export_error(exc: Exception) -> HTTPException:
@@ -522,6 +564,224 @@ def _map_export_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=502, detail=f"Export failed: {exc}")
 
 
+async def _export_workspace(request: Request, caller: str, workspace_id: str | None) -> str:
+    """The Workspace an export Run is admitted to."""
+    if workspace_id is not None:
+        return workspace_id
+    joined = [item.workspace_id for item in await get_workspace_store().list_for_user(caller)]
+    admitter = getattr(getattr(request.app.state, "container", None), "chat_admitter", None)
+    if admitter is not None:
+        default, _ = await admitter.admission_scope()
+        if default in joined:
+            return str(default)
+    if len(joined) == 1:
+        return joined[0]
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="workspace_id is required to admit the export Run",
+    )
+
+
+async def _run_export_hook(
+    request: Request,
+    exporter: Any,
+    design_id: str,
+    caller: str,
+    body: PublishDesignRequest,
+    *,
+    published: bool,
+) -> Any:
+    workspace_id = await _export_workspace(request, caller, body.workspace_id)
+    payload = {
+        "canvas_id": design_id,
+        "format": body.format,
+        "quality": body.quality,
+        "preprocessing": body.preprocessing.model_dump(),
+        "published": published,
+        "design_project_id": body.design_project_id,
+        "state_digest": body.state_digest,
+    }
+    try:
+        outcome = await exporter.run_export(
+            payload,
+            workspace_id=workspace_id,
+            project_id=body.project_id,
+            actor_principal_id=caller,
+        )
+    except WorkspaceAuthorizationDenied as exc:
+        raise workspace_denial(exc) from exc
+    except HookScopeDenied as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HookInputInvalid as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RunConcurrencyExceeded as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except HookError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        mapped = _map_hook_export_error(exc)
+        run_id = getattr(exc, "run_id", None)
+        if run_id:
+            mapped.headers = {_RUN_ID_HEADER: str(run_id)}
+        raise mapped from exc
+    return outcome.version
+
+
+class CanvasChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[dict[str, Any]] = Field(min_length=1, max_length=64)
+    model: str = Field(default="", max_length=200)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_tokens: int | None = Field(default=None, ge=1, le=32000)
+    workspace_id: str | None = Field(default=None, min_length=1)
+    project_id: str | None = Field(default=None, min_length=1)
+
+
+class CanvasImageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=1, max_length=8000)
+    model: str = Field(default="", max_length=200)
+    model_id: str = Field(default="", max_length=200)
+    size: str = Field(default="", max_length=20)
+    n: int = Field(default=1, ge=1, le=4)
+    quality: str | None = Field(default=None, max_length=20)
+    workspace_id: str | None = Field(default=None, min_length=1)
+    project_id: str | None = Field(default=None, min_length=1)
+
+
+def _generation_hooks(request: Request) -> Any:
+    hooks = getattr(request.app.state, "graph_hooks", None)
+    runtime = getattr(request.app.state, "canvas_generation", None)
+    if hooks is None or runtime is None:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Canvas chat and image generation are not configured",
+        )
+    return hooks, runtime
+
+
+async def _run_generation(
+    request: Request,
+    auth: Principal | None,
+    name: str,
+    inputs: dict[str, Any],
+    workspace_id: str | None,
+    project_id: str | None,
+) -> Any:
+    from maistro_canvas.canvas.generation_hook import GenerationHookFailed, trigger_generation
+
+    hooks, _runtime = _generation_hooks(request)
+    caller = _owner_id(auth)
+    admitted = await _export_workspace(request, caller, workspace_id)
+    try:
+        return await trigger_generation(
+            hooks,
+            name,
+            inputs,
+            workspace_id=admitted,
+            project_id=project_id,
+            actor_principal_id=caller,
+        )
+    except GenerationHookFailed as exc:
+        refused = exc.failure_kind in {"PromptRefused", "GenerationBindingMissing"}
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN if refused else status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "code": exc.failure_kind or exc.code,
+                "message": str(exc),
+                "run_id": exc.run_id,
+            },
+            headers={"X-Maistro-Run-Id": exc.run_id},
+        ) from exc
+    except WorkspaceAuthorizationDenied as exc:
+        raise workspace_denial(exc) from exc
+    except HookScopeDenied as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HookInputInvalid as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RunConcurrencyExceeded as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except HookError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/chat")
+async def canvas_chat(request: Request, body: CanvasChatRequest, auth: RequireAuth) -> JSONResponse:
+    """Run Canvas chat as a ``canvas.chat`` hook on a canonical Run."""
+    _store(request)
+    result = await _run_generation(
+        request,
+        auth,
+        "canvas.chat",
+        {
+            "messages": body.messages,
+            "model": body.model,
+            "temperature": body.temperature,
+            "max_tokens": body.max_tokens,
+        },
+        body.workspace_id,
+        body.project_id,
+    )
+    output = result.output or {}
+    raw_content = output.get("raw_content", output.get("content", ""))
+    return JSONResponse(
+        {
+            "choices": [{"message": {"role": "assistant", "content": raw_content}}],
+            "model": output.get("model", ""),
+            "run_id": result.run_id,
+            "invocation_id": output.get("invocation_id", ""),
+        },
+        headers={"X-Maistro-Run-Id": result.run_id},
+    )
+
+
+@router.post("/image")
+async def canvas_image(
+    request: Request, body: CanvasImageRequest, auth: RequireAuth
+) -> JSONResponse:
+    """Run Canvas image generation as a ``canvas.image`` hook on a canonical Run."""
+    _store(request)
+    from maistro_canvas.canvas.generation_hook import first_image_data_url, image_output_refs
+
+    model = body.model or body.model_id
+    result = await _run_generation(
+        request,
+        auth,
+        "canvas.image",
+        {
+            "prompt": body.prompt,
+            "model": model,
+            "size": body.size,
+            "n": body.n,
+            "quality": body.quality,
+        },
+        body.workspace_id,
+        body.project_id,
+    )
+    _hooks, runtime = _generation_hooks(request)
+    output = result.output or {}
+    blob_refs, media_types = image_output_refs(output)
+    image = await first_image_data_url(runtime.blobs, blob_refs)
+    if not image:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="generated image bytes are unavailable",
+            headers={"X-Maistro-Run-Id": result.run_id},
+        )
+    return JSONResponse(
+        {
+            "image": image,
+            "run_id": result.run_id,
+            "invocation_id": output.get("invocation_id", ""),
+            "blob_refs": blob_refs,
+            "media_types": media_types,
+        },
+        headers={"X-Maistro-Run-Id": result.run_id},
+    )
+
+
 @router.post("/designs/{design_id}/publish")
 async def publish_design(
     request: Request, design_id: str, body: PublishDesignRequest, auth: RequireAuth
@@ -537,21 +797,26 @@ async def publish_design(
     record = await _require_design(store, design_id, _owner_id(auth))
     exporter = _exporter(request)
     _validate_format(exporter, body.format)
-    composite = await _pinned_composite(request, store, design_id, _owner_id(auth))
-    layers = await store.list_layers(design_id, org_id=_owner_id(auth))
-    try:
-        version = await exporter.export_canvas(
-            record,
-            layers,
-            composite,
-            fmt=body.format,
-            quality=body.quality,
-            actor_principal_id=_owner_id(auth),
-            published=True,
-            design_project_id=body.design_project_id,
+    if callable(getattr(exporter, "run_export", None)):
+        version = await _run_export_hook(
+            request, exporter, design_id, _owner_id(auth), body, published=True
         )
-    except Exception as exc:
-        raise _map_export_error(exc) from exc
+    else:
+        composite = await _pinned_composite(request, store, design_id, _owner_id(auth))
+        layers = await store.list_layers(design_id, org_id=_owner_id(auth))
+        try:
+            version = await exporter.export_canvas(
+                record,
+                layers,
+                composite,
+                fmt=body.format,
+                quality=body.quality or 90,
+                actor_principal_id=_owner_id(auth),
+                published=True,
+                design_project_id=body.design_project_id,
+            )
+        except Exception as exc:
+            raise _map_export_error(exc) from exc
     await _emit(
         request,
         "design.published",
@@ -566,12 +831,20 @@ async def publish_design(
     )
     response = dict(version.to_dict())
     response["download_url"] = f"/v2/canvas/designs/{design_id}/exports/{version.export_id}"
-    return _json(request, response)
+    reply = _json(request, response)
+    reply.headers[_RUN_ID_HEADER] = version.run_id
+    return reply
 
 
 @router.get("/designs/{design_id}/export/{format}")
 async def export_design(
-    request: Request, design_id: str, format: str, auth: RequireAuth
+    request: Request,
+    design_id: str,
+    format: str,
+    auth: RequireAuth,
+    workspace_id: Annotated[str | None, Query(min_length=1)] = None,
+    project_id: Annotated[str | None, Query(min_length=1)] = None,
+    quality: Annotated[int | None, Query(ge=1, le=100)] = None,
 ) -> Response:
     """Export via the governed design.export capability (png/webp/jpg/jpeg/html/pptx).
 
@@ -585,18 +858,27 @@ async def export_design(
     exporter = _exporter(request)
     fmt = format.lower()
     _validate_format(exporter, fmt)
-    composite = await _pinned_composite(request, store, design_id, _owner_id(auth))
-    layers = await store.list_layers(design_id, org_id=_owner_id(auth))
-    try:
-        version = await exporter.export_canvas(
-            record,
-            layers,
-            composite,
-            fmt=fmt,
-            actor_principal_id=_owner_id(auth),
+    if callable(getattr(exporter, "run_export", None)):
+        options = PublishDesignRequest.model_construct(
+            format=fmt, quality=quality, workspace_id=workspace_id, project_id=project_id
         )
-    except Exception as exc:
-        raise _map_export_error(exc) from exc
+        version = await _run_export_hook(
+            request, exporter, design_id, _owner_id(auth), options, published=False
+        )
+    else:
+        composite = await _pinned_composite(request, store, design_id, _owner_id(auth))
+        layers = await store.list_layers(design_id, org_id=_owner_id(auth))
+        try:
+            version = await exporter.export_canvas(
+                record,
+                layers,
+                composite,
+                fmt=fmt,
+                quality=quality or 90,
+                actor_principal_id=_owner_id(auth),
+            )
+        except Exception as exc:
+            raise _map_export_error(exc) from exc
     await _emit(
         request,
         "design.exported",
@@ -618,6 +900,7 @@ async def export_design(
             "X-Maistro-Export-Id": version.export_id,
             "X-Maistro-Invocation-Id": version.invocation_id,
             "X-Maistro-State-Digest": version.state_digest,
+            _RUN_ID_HEADER: version.run_id,
         },
     )
 
@@ -657,6 +940,7 @@ async def get_design_export(
             "X-Maistro-Export-Id": version.export_id,
             "X-Maistro-Invocation-Id": version.invocation_id,
             "X-Maistro-State-Digest": version.state_digest,
+            _RUN_ID_HEADER: version.run_id,
         },
     )
 
@@ -698,6 +982,8 @@ async def list_assets(request: Request, auth: RequireAuth, kind: str | None = No
 # test_canvas_all_covers_every_route_handler), not silently re-enter the
 # dead-code ratchet as unbanked debt.
 __all__ = [
+    "canvas_chat",
+    "canvas_image",
     "create_design",
     "delete_design",
     "export_design",

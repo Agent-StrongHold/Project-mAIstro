@@ -399,6 +399,9 @@ class Container:
     #: fetch. A Container-owned field so the resolver hands the node the same
     #: instance every other authority comes from.
     discovery_context: Any = field(default_factory=lambda: None)
+    #: Domain services graph hook steps resolve (#94). Empty until the
+    #: composition root provides one; hook steps fail closed without theirs.
+    hook_services: Any = field(default_factory=lambda: _new_hook_services())
     #: Durable home for Schedule definitions and their fire cursors (#231).
     #: The live scheduler reads it, so an occurrence claim survives a restart
     #: and two replicas share one cursor instead of keeping private ones.
@@ -1518,6 +1521,7 @@ class Container:
             # registry the Container itself lazily boots.
             capability_registry=self.capabilities,
             graph_template_store=self.template_store,
+            hook_services=self.hook_services,
         )
 
     async def recover_abandoned_attempts(
@@ -4766,6 +4770,12 @@ def _wire_harness_adapters(
     return dict(overrides or {})
 
 
+def _new_hook_services() -> Any:
+    from maistro.graph.hook_nodes import HookServices
+
+    return HookServices()
+
+
 def build_node_resolver(
     *,
     harness_adapters: dict[str, HarnessAdapter] | None = None,
@@ -4782,6 +4792,7 @@ def build_node_resolver(
     discovery_context: Any | None = None,
     capability_registry: Any = None,
     graph_template_store: Any = None,
+    hook_services: Any = None,
 ) -> Callable[[str, Any], Any]:
     """Build the production durable-executor node resolver.
 
@@ -4880,5 +4891,6 @@ def build_node_resolver(
         # callers keep None and the node refuses template-driven lanes closed
         # rather than silently falling back to the minimal placeholder graph.
         "graph_template_store": graph_template_store,
+        "hook_services": hook_services,
     }
     return _resolver

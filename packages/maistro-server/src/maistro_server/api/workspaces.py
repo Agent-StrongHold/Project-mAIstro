@@ -20,7 +20,14 @@ from maistro.workspaces import (
     WorkspaceRole,
     WorkspaceStore,
 )
-from maistro_server.api import backlog, backlog_history, campaigns, projects, self_improvement
+from maistro_server.api import (
+    backlog,
+    backlog_history,
+    campaigns,
+    graph_hooks,
+    projects,
+    self_improvement,
+)
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
     authorized,
@@ -42,6 +49,8 @@ router.include_router(backlog_history.router)
 # the Workspace its operators steer, so its routes share this prefix and its
 # authorization boundary.
 router.include_router(campaigns.router)
+# Graph hooks (#94) under /{workspace_id}/hooks.
+router.include_router(graph_hooks.router)
 router.include_router(self_improvement.router)
 
 # Compatibility for callers/tests from the #37 slice. The implementation now

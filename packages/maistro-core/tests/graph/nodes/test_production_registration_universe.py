@@ -537,7 +537,13 @@ def test_a_fresh_core_only_load_fails_the_proof_for_reachable_design_registratio
         if module.startswith("maistro_design.")
         for reg in regs
     }
-    assert set(missing) == set(reachable_design), sorted(missing)
+    reachable_canvas = {
+        reg.kind: reg.module
+        for module, regs in _EXPECTED.items()
+        if module.startswith("maistro_canvas.")
+        for reg in regs
+    }
+    assert set(missing) == set(reachable_design) | set(reachable_canvas), sorted(missing)
     assert all(missing[kind].startswith(module) for kind, module in reachable_design.items()), (
         missing
     )

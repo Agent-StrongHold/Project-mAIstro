@@ -96,7 +96,7 @@ GOAL_REVISION = "063"
 #: revision above stays the installed-base
 #: identity this file protects; the head moves every time a reviewed revision
 #: lands after it.
-CHAIN_HEAD = "080"
+CHAIN_HEAD = "081"
 
 GOAL_TABLES = ("canonical_goals", "canonical_goal_revisions", "canonical_goal_transitions")
 USER_MODEL_TABLES = ("user_model_facts", "user_model_statement_keys")
@@ -494,7 +494,8 @@ class TestTheMergedIdentities:
         assert revisions["077"].down_revision == "076"
         assert revisions["078"].down_revision == "077"
         assert revisions["079"].down_revision == "078"
-        assert revisions[CHAIN_HEAD].down_revision == "079"
+        assert revisions["080"].down_revision == "079"
+        assert revisions[CHAIN_HEAD].down_revision == "080"
         assert script_directory.get_heads() == [CHAIN_HEAD]
         # The filenames carry the merged identities too — a renamed file
         # and a moved id are the same silent reassignment in two clothes.

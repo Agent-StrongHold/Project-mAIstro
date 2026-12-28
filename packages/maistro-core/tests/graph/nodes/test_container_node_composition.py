@@ -53,6 +53,7 @@ _CONTAINER_ATTRIBUTE = {
     # Graph template store (#2827): the Container-owned template store the
     # fusion.fan_out node resolves the pack-driven lane graph template from.
     "graph_template_store": "template_store",
+    "hook_services": "hook_services",
 }
 
 

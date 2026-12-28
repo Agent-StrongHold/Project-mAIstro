@@ -25,6 +25,28 @@ or placeholder-only section.
 
 ### Added
 
+- **Canvas chat and image generation run as graph hooks (#3127, #56).**
+  `canvas.chat` and `canvas.image` admit a canonical Run and cross the
+  governed Binding/Invocation boundary. `/v2/canvas/chat` and
+  `/v2/canvas/image` expose those hooks. The Canvas frontend forwards
+  `/api/llm/chat`, `/api/llm/image`, and `/api/llm/pipeline-image` to
+  maistro-server and no longer holds LiteLLM, Azure, or Gemini keys.
+  `/api/llm/image-edit` returns 501 because the governed image gateway has
+  no edit endpoint. Canvas MCP chat and image helpers call the same hooks.
+
+- **Graph hooks and the `canvas.export` hook (#94, #2628).**
+  `maistro.graph.hooks.GraphHooks` binds a named hook to a versioned
+  `GraphTemplate` per Workspace, runs it as a canonical Run for a user or a
+  delegated Workshop Agent, and accepts candidate graphs that only become
+  active through an audited promotion. `/workspaces/{workspace_id}/hooks`
+  lists, reads, triggers, proposes and promotes hooks. Canvas publish and
+  export now run the `canvas.export` hook, which the maistro-server lifespan
+  wires. Publish accepts preprocessing options, responses carry
+  `X-Maistro-Run-Id`, and export history is stored in PostgreSQL by
+  migration 081. Export steps accept validated default `quality` and
+  `preprocessing` parameters, which caller-supplied values override.
+  `ExportRunSpine` and the `canvas-export:` identity fallback
+  are removed.
 - **Workspace self-improvement flag and Run evaluation (#2886).** A Workspace owner
   can turn on self-improvement through
   `PUT /v1/workspaces/{workspace_id}/self-improvement`; members read it with `GET`.
@@ -314,6 +336,13 @@ or placeholder-only section.
   answer/defer/dismiss behavior is unchanged.
 
 ### Fixed
+
+- **Canvas export hooks keep pinned pixels and bounded history reads (#94).**
+  A hook candidate is refused when any node is unreachable from the entry
+  node. Export history lists metadata without loading artifact bytes.
+  A one-step `design.export` graph stores its preprocess refs on the
+  approval continuation, so an edit made while approval is pending does not
+  fail the approved export.
 
 - **Task-stream heartbeat bound re-calibrated to the runner noise floor (#2538 lane).**
   The stalled-ownership-probe event-loop test asserted a 0.25s heartbeat gap —

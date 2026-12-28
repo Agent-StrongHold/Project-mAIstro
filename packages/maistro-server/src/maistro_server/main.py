@@ -82,6 +82,7 @@ from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHe
 from maistro_server.api.rate_limit import RateLimitMiddleware
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
+from maistro_server.graph_hooks import unwire_graph_hooks, wire_graph_hooks
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
 
 if TYPE_CHECKING:
@@ -814,6 +815,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # which owns the Gate scan, the Run admission and the terminalization that
     # #150 had to build here for want of one.
     chat_completions.configure_container(container)
+    await wire_graph_hooks(app, container, engine)
 
     progress_wh: ProgressWebhookNotifier | None = None
     if settings.task_progress_webhook_url.strip():
@@ -895,6 +897,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # holds no provider calls while idle, and a stuck tick gets the same
         # bounded cancel-and-abandon ladder the composition seam uses.
         await _stop_canvas_job_runner(canvas_runner)
+        unwire_graph_hooks(app)
         container = getattr(app.state, "container", None)
         if container is not None:
             # Best-effort and bounded (#2249): a wedged usage-log flush or a

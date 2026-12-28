@@ -29,11 +29,12 @@ What this module provides:
   later edit produces a new digest, a new effect key, a new Invocation, and a
   new append-only :class:`ExportVersion` instead of overwriting history.
 
-- :class:`GovernedCanvasExporter` — the façade products call. Every export is
+- :class:`GovernedCanvasExporter` — the governed export step. Every export is
   one governed Invocation (policy decision, durable Invocation row with a
   :class:`~maistro.capabilities.binding.ResolvedBinding` snapshot, truthful
-  FAILED/UNKNOWN terminal states) under canonical ``Run -> NodeRun -> Attempt``
-  identity when a run spine is wired, or request-scoped identity otherwise.
+  FAILED/UNKNOWN terminal states) under the canonical ``Run -> NodeRun ->
+  Attempt`` identity of the ``canvas.export`` graph hook that runs it
+  (:mod:`maistro_canvas.canvas.export_hook`).
 
 Failures are truthful: a compositor/encoder error surfaces as a FAILED or
 UNKNOWN Invocation plus :class:`ExportFailed` — never as synthesized bytes.
@@ -44,13 +45,13 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import json
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from maistro.capabilities.binding import Binding, ResolvedCapabilityProvider
 from maistro.capabilities.governed_invocation import (
@@ -198,6 +199,21 @@ def _sha256(data: bytes) -> str:
 # ── Invocation request/result payloads ───────────────────────────────────
 
 
+class ExportPreprocessing(BaseModel):
+    """Options the preprocessing step applies to the pinned composite."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scale: float | None = Field(default=None, gt=0, le=8)
+    width: int | None = Field(default=None, gt=0, le=16384)
+    height: int | None = Field(default=None, gt=0, le=16384)
+    #: ``None`` keeps the canvas background. ``transparent`` drops it. A hex
+    #: colour flattens the composite onto that colour.
+    background: str | None = Field(
+        default=None, pattern=r"^(transparent|#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}))$"
+    )
+
+
 class ExportRequest(BaseModel):
     """The governed Invocation request. Digest-stable for approvals/dedup."""
 
@@ -208,6 +224,7 @@ class ExportRequest(BaseModel):
     quality: int = 90
     state_digest: str
     composite_digest: str = ""
+    preprocessing: ExportPreprocessing = Field(default_factory=ExportPreprocessing)
 
 
 class ExportResult(BaseModel):
@@ -230,6 +247,22 @@ class ExportResult(BaseModel):
     @property
     def byte_size(self) -> int:
         return len(self.content)
+
+
+class ExportReceipt(BaseModel):
+    """What the Invocation records: a reference to durably stored export bytes."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    format: str
+    media_type: str
+    content_ref: str
+    sha256: str
+    byte_size: int
+    state_digest: str
+    composite_digest: str
+    width: int
+    height: int
 
 
 # ── Provider ─────────────────────────────────────────────────────────────
@@ -280,8 +313,8 @@ class DesignExportProvider:
         base = {
             "state_digest": request.state_digest,
             "composite_digest": composite_digest,
-            "width": canvas.width,
-            "height": canvas.height,
+            "width": getattr(composite, "width", 0) or canvas.width,
+            "height": getattr(composite, "height", 0) or canvas.height,
         }
 
         if fmt in IMAGE_FORMATS:
@@ -290,6 +323,7 @@ class DesignExportProvider:
                 format=fmt, media_type=IMAGE_MEDIA_TYPES[fmt], content=content, **base
             )
         page = _page_from(canvas, layers, composite.image_bytes)
+        page = _resized_page(page, int(base["width"]), int(base["height"]), request.preprocessing)
         if fmt == HTML_FORMAT:
             return ExportResult(
                 format=HTML_FORMAT,
@@ -319,6 +353,30 @@ class DesignExportProvider:
             )
         encoded: bytes = await encode(png_bytes, fmt=fmt, quality=quality)
         return encoded
+
+
+def _resized_page(
+    page: ExportPage, width: int, height: int, options: ExportPreprocessing
+) -> ExportPage:
+    """Carry preprocessing options into the fixed-page formats."""
+    if options == ExportPreprocessing():
+        return page
+    sx, sy = width / page.width, height / page.height
+    layers = [
+        replace(
+            layer,
+            x=layer.x * sx,
+            y=layer.y * sy,
+            text=None
+            if layer.text is None
+            else replace(layer.text, size=max(1, round(layer.text.size * min(sx, sy)))),
+        )
+        for layer in page.layers
+    ]
+    background = options.background or page.background_color
+    if len(background) == 4 and background.startswith("#"):
+        background = "#" + "".join(c * 2 for c in background[1:])
+    return replace(page, width=width, height=height, background_color=background, layers=layers)
 
 
 def _page_from(canvas: CanvasRecord, layers: list[LayerRecord], composite_png: bytes) -> ExportPage:
@@ -403,6 +461,9 @@ class ExportVersion:
     design_project_id: str = ""
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     content: bytes = b""
+    workspace_id: str = ""
+    project_id: str = ""
+    options: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self, *, include_content: bool = False) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -425,6 +486,9 @@ class ExportVersion:
             "published": self.published,
             "design_project_id": self.design_project_id,
             "created_at": self.created_at.isoformat(),
+            "workspace_id": self.workspace_id,
+            "project_id": self.project_id,
+            "options": dict(self.options),
         }
         if include_content:
             body["content"] = self.content.decode("utf-8", errors="replace")
@@ -443,6 +507,12 @@ class ExportStore(Protocol):
 
     async def find_by_invocation(self, invocation_id: str) -> ExportVersion | None: ...
 
+    async def put_content(self, data: bytes) -> str:
+        """Durably store bytes and return their content reference."""
+        ...
+
+    async def get_content(self, ref: str) -> bytes | None: ...
+
 
 class InMemoryExportStore:
     """Append-only in-memory ExportStore (tests / unwired local runs).
@@ -453,6 +523,15 @@ class InMemoryExportStore:
 
     def __init__(self) -> None:
         self._versions: dict[str, ExportVersion] = {}
+        self._content: dict[str, bytes] = {}
+
+    async def put_content(self, data: bytes) -> str:
+        ref = _sha256(data)
+        self._content[ref] = bytes(data)
+        return ref
+
+    async def get_content(self, ref: str) -> bytes | None:
+        return self._content.get(ref)
 
     async def save(self, version: ExportVersion) -> ExportVersion:
         if version.export_id in self._versions:
@@ -481,57 +560,30 @@ class InMemoryExportStore:
         return None
 
 
-# ── Run spine (canonical Run -> NodeRun -> Attempt) ──────────────────────
-
-
-@runtime_checkable
-class ExportRunSpine(Protocol):
-    """Admission + physical-execution recording on the canonical run spine.
-
-    The intended production adapter is one over
-    ``maistro.runs.service.RunExecutionService`` bound to one authorized
-    Workspace/Project, mirroring ``CanvasCanonicalExecution`` for generation
-    jobs. Export never creates a competing lifecycle: it is one Run with a
-    single ``design.export`` node whose Attempt carries the governed
-    Invocation.
-
-    Disposition (#2628): no ``RunExecutionService`` adapter is wired yet —
-    this Protocol is currently unimplemented outside tests. The shipped
-    export path passes ``run_spine=None`` and takes the request-scoped
-    identity fallback in :meth:`GovernedCanvasExporter.export_canvas`, whose
-    ids are truthfully labelled ``canvas-export:…`` and whose governed
-    Invocation still records the real provider work with effect-key
-    idempotency. Wiring the adapter is the remaining work; until then the
-    seam stays dormant rather than pretending a Run exists.
-    """
-
-    async def execute_export(
-        self,
-        *,
-        canvas_id: str,
-        actor_principal_id: str | None,
-        executor: Callable[[str, str, str], Awaitable[tuple[Invocation, ExportResult]]],
-    ) -> tuple[str, str, str]:
-        """Run the export node; return (run_id, node_run_id, attempt_id).
-
-        ``executor`` performs the governed Invocation under the ids the spine
-        allocated and returns the terminal Invocation plus the physical
-        export result; the spine records both on the Attempt.
-        """
-
-
 # ── Governed façade ──────────────────────────────────────────────────────
+
+
+def export_effect_key(request: ExportRequest) -> str:
+    """Effect identity covering the pinned state and every format option."""
+    options = json.dumps(
+        {"quality": request.quality, **request.preprocessing.model_dump(mode="json")},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return (
+        f"design-export:{request.canvas_id}:{request.format}:{request.state_digest}:"
+        f"{_sha256(options)[:16]}"
+    )
 
 
 class GovernedCanvasExporter:
     """The only sanctioned way product code produces a Canvas export.
 
-    Sequence per export: pin the accepted state (digest) -> resolve the
-    composite for exactly that state -> one governed Invocation under the
-    caller's Binding -> append-only :class:`ExportVersion` carrying full
-    provenance. Same-state re-export replays the completed Invocation and
-    returns the same version; a later edit (new state digest) creates a new
-    version. Provider failures surface as FAILED/UNKNOWN Invocations plus
+    Sequence per export: pin the accepted state (digest) -> one governed
+    Invocation under the caller's Binding and canonical Run/NodeRun/Attempt ->
+    append-only :class:`ExportVersion` carrying full provenance. A retry of the
+    same effect replays the completed Invocation and returns the same version.
+    Provider failures surface as FAILED/UNKNOWN Invocations plus
     :class:`ExportFailed` — never as fake bytes.
     """
 
@@ -543,14 +595,12 @@ class GovernedCanvasExporter:
         export_store: ExportStore,
         binding: Binding,
         resolver: ProviderResolver,
-        run_spine: ExportRunSpine | None = None,
     ) -> None:
         self._provider = provider
         self._invocations = invocation_service
         self._store = export_store
         self._binding = binding
         self._resolver = resolver
-        self._run_spine = run_spine
         # Per-export canvas context so the slot-specific executor below can
         # reach the state this export pinned, without widening the generic
         # ProviderExecutor signature the invocation service uses.
@@ -578,7 +628,11 @@ class GovernedCanvasExporter:
         composite: CompositeResult,
         *,
         fmt: str,
+        run_id: str,
+        node_run_id: str,
+        attempt_id: str,
         quality: int = 90,
+        preprocessing: ExportPreprocessing | None = None,
         actor_principal_id: str | None = None,
         published: bool = False,
         design_project_id: str = "",
@@ -586,32 +640,25 @@ class GovernedCanvasExporter:
         """Export one accepted canvas state through the governed boundary."""
         if fmt in UNSUPPORTED_FORMATS or fmt not in SUPPORTED_EXPORT_FORMATS:
             raise ExportFormatUnsupported(fmt)
+        if not (run_id and node_run_id and attempt_id):
+            raise ExportError("export requires a canonical Run, NodeRun and Attempt")
 
-        state_digest = canvas_state_digest(canvas, layers)
         request = ExportRequest(
             canvas_id=canvas.id,
             format=fmt,
             quality=quality,
-            state_digest=state_digest,
+            state_digest=canvas_state_digest(canvas, layers),
             composite_digest=_sha256(composite.image_bytes),
+            preprocessing=preprocessing or ExportPreprocessing(),
         )
-        effect_key = f"design-export:{canvas.id}:{fmt}:{state_digest}"
-        self._context.set((canvas, layers, composite))
-
-        # The terminal Invocation of this export, captured by dispatch(). With
-        # a spine, the ids come from the canonical Attempt; the Invocation
-        # object itself is still produced by the dispatch closure under them.
-        terminal: list[Invocation] = []
-
-        async def dispatch(
-            run_id: str, node_run_id: str, attempt_id: str
-        ) -> tuple[Invocation, ExportResult]:
+        token = self._context.set((canvas, layers, composite))
+        try:
             invocation = await self._invocations.invoke(
                 binding=self._binding,
                 run_id=run_id,
                 node_run_id=node_run_id,
                 attempt_id=attempt_id,
-                effect_key=effect_key,
+                effect_key=export_effect_key(request),
                 request=request,
                 resolver=self._resolver,
                 executor=self._execute_with_provider,
@@ -621,42 +668,20 @@ class GovernedCanvasExporter:
                 # (#2712 AC-1), so the effect was attributed to nobody.
                 actor_id=actor_principal_id or "",
             )
-            terminal.append(invocation)
-            return invocation, self._result_from(invocation)
-
-        if self._run_spine is not None:
-            run_id, node_run_id, attempt_id = await self._run_spine.execute_export(
-                canvas_id=canvas.id,
-                actor_principal_id=actor_principal_id,
-                executor=dispatch,
-            )
-        else:
-            # Request-scoped identity is deterministic per (org, canvas,
-            # format, state): a same-state re-export resolves the same
-            # canonical effect scope, so the invocation service's completed
-            # effect replay makes it idempotent. An edit changes the state
-            # digest and therefore the whole identity — a genuinely new
-            # export, never a mutation of the old one.
-            pin = f"{canvas.org_id}:{canvas.id}:{state_digest[:16]}"
-            run_id = f"canvas-export:{pin}"
-            node_run_id = f"canvas-export:{pin}:{fmt}"
-            attempt_id = f"canvas-export-attempt:{uuid4().hex[:16]}"
-            await dispatch(run_id, node_run_id, attempt_id)
-
+        finally:
+            self._context.reset(token)
         return await self._persist_version(
             canvas=canvas,
             fmt=fmt,
-            run_id=run_id,
-            node_run_id=node_run_id,
-            attempt_id=attempt_id,
-            invocation=terminal[-1] if terminal else None,
+            invocation=invocation,
             published=published,
             design_project_id=design_project_id,
+            options={"quality": quality, **request.preprocessing.model_dump(mode="json")},
         )
 
     async def _execute_with_provider(
         self, provider: ResolvedCapabilityProvider, request: Any
-    ) -> ExportResult:
+    ) -> dict[str, Any]:
         """Slot-specific ProviderExecutor: dispatch onto the resolved provider."""
         context = self._context.get()
         if context is None:
@@ -668,58 +693,56 @@ class GovernedCanvasExporter:
                 f"resolved provider {provider.name!r} does not implement design.export"
             )
         exported: ExportResult = await export(request, canvas, layers, composite)
-        return exported
+        ref = await self._store.put_content(exported.content)
+        return ExportReceipt(
+            format=exported.format,
+            media_type=exported.media_type,
+            content_ref=ref,
+            sha256=exported.sha256,
+            byte_size=exported.byte_size,
+            state_digest=exported.state_digest,
+            composite_digest=exported.composite_digest,
+            width=exported.width,
+            height=exported.height,
+        ).model_dump(mode="json")
 
-    def _result_from(self, invocation: Invocation) -> ExportResult:
-        result = invocation.result
-        if invocation.status is not InvocationStatus.COMPLETED or not isinstance(
-            result, ExportResult
+    def _result_from(self, invocation: Invocation) -> ExportReceipt:
+        status = invocation.status.value
+        if invocation.status is InvocationStatus.COMPLETED and isinstance(
+            invocation.result, Mapping
         ):
-            status = invocation.status.value
-            error = invocation.error or "no export result recorded"
-            raise ExportFailed(
-                f"export invocation {invocation.invocation_id} ended {status}: {error}",
-                invocation_id=invocation.invocation_id,
-                status=status,
-            )
-        return result
+            try:
+                return ExportReceipt.model_validate(dict(invocation.result))
+            except ValidationError:
+                pass
+        error = invocation.error or "no export result recorded"
+        raise ExportFailed(
+            f"export invocation {invocation.invocation_id} ended {status}: {error}",
+            invocation_id=invocation.invocation_id,
+            status=status,
+        )
 
     async def _persist_version(
         self,
         *,
         canvas: CanvasRecord,
         fmt: str,
-        run_id: str,
-        node_run_id: str,
-        attempt_id: str,
-        invocation: Invocation | None,
+        invocation: Invocation,
         published: bool,
         design_project_id: str,
+        options: dict[str, Any] | None = None,
     ) -> ExportVersion:
-        invocation_id = invocation.invocation_id if invocation is not None else ""
-
-        # Idempotent replay: the same accepted state maps to the same effect
-        # key; return the existing version instead of appending a duplicate.
-        if invocation_id:
-            existing = await self._store.find_by_invocation(invocation_id)
-            if existing is not None:
-                return existing
-
-        # The completed Invocation is the authority for the physical bytes.
-        if invocation is None or invocation.status is not InvocationStatus.COMPLETED:
+        result = self._result_from(invocation)
+        existing = await self._store.find_by_invocation(invocation.invocation_id)
+        if existing is not None:
+            return existing
+        content = await self._store.get_content(result.content_ref)
+        if content is None or _sha256(content) != result.sha256:
             raise ExportFailed(
-                f"export invocation {invocation_id!r} is not completed",
-                invocation_id=invocation_id,
-                status=invocation.status.value if invocation is not None else "unknown",
-            )
-        result = invocation.result
-        if not isinstance(result, ExportResult):  # pragma: no cover - defensive
-            raise ExportFailed(
-                f"export invocation {invocation_id!r} recorded no export result",
-                invocation_id=invocation_id,
+                f"export invocation {invocation.invocation_id} names missing or altered content",
+                invocation_id=invocation.invocation_id,
                 status=invocation.status.value,
             )
-
         version = ExportVersion(
             export_id=uuid4().hex,
             canvas_id=canvas.id,
@@ -732,14 +755,17 @@ class GovernedCanvasExporter:
             composite_digest=result.composite_digest,
             width=result.width,
             height=result.height,
-            run_id=run_id,
-            node_run_id=node_run_id,
-            attempt_id=attempt_id,
+            run_id=invocation.run_id,
+            node_run_id=invocation.node_run_id or "",
+            attempt_id=invocation.attempt_id or "",
             invocation_id=invocation.invocation_id,
             binding_id=self._binding.binding_id,
             published=published,
             design_project_id=design_project_id,
-            content=result.content,
+            content=content,
+            workspace_id=self._binding.workspace_id,
+            project_id=self._binding.project_id,
+            options=dict(options or {}),
         )
         return await self._store.save(version)
 
@@ -771,14 +797,16 @@ __all__ = [
     "ExportError",
     "ExportFailed",
     "ExportFormatUnsupported",
+    "ExportPreprocessing",
+    "ExportReceipt",
     "ExportRequest",
     "ExportResult",
-    "ExportRunSpine",
     "ExportStore",
     "ExportVersion",
     "ExportVersionExistsError",
     "GovernedCanvasExporter",
     "InMemoryExportStore",
     "canvas_state_digest",
+    "export_effect_key",
     "export_media_type",
 ]

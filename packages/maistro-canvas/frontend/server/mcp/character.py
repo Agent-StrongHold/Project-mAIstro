@@ -4,18 +4,16 @@ import base64
 import io
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import httpx
 from PIL import Image, ImageDraw
+
+from .governed_llm import chat_completion
 
 logger = logging.getLogger(__name__)
 
 CONDUCTOR_URL = "http://localhost:8100"  # DevSkim: ignore DS162092 until 2027-12-31
-LITELLM_URL = "http://localhost:4000"  # DevSkim: ignore DS162092 until 2027-12-31
-LITELLM_KEY = os.environ.get("LITELLM_API_KEY", "")
 
 VISION_MODEL = "google-gemini-2.5-flash"
 IMAGE_MODEL = "google-gemini-2.5-flash-image"
@@ -221,25 +219,16 @@ def analyze_photo(
         {"type": "image_url", "image_url": {"url": image_url}},
     ]
 
-    resp = httpx.post(
-        f"{LITELLM_URL}/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {LITELLM_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": VISION_MODEL,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
-            "temperature": 0.3,
-            "max_tokens": 1000,
-        },
+    data = chat_completion(
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        VISION_MODEL,
+        temperature=0.3,
+        max_tokens=1000,
         timeout=60,
     )
-    resp.raise_for_status()
-    data = resp.json()
     text = data["choices"][0]["message"]["content"].strip()
     text = _extract_json_object(text)
 
@@ -465,24 +454,22 @@ def generate_character_sheet(
         },
     ]
 
-    resp = httpx.post(
-        f"{LITELLM_URL}/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {LITELLM_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": image_model,
-            "messages": messages,
-            "temperature": 0.4,
-            "max_tokens": 4096,
-        },
+    data = chat_completion(
+        messages,
+        image_model,
+        temperature=0.4,
+        max_tokens=4096,
         timeout=180,
     )
-    resp.raise_for_status()
-    data = resp.json()
 
     content = data["choices"][0]["message"]["content"]
+    if isinstance(content, str):
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            content = parsed
 
     sheet_image = _image_from_content(content)
     if sheet_image is None:
