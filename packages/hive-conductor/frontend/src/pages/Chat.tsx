@@ -4,10 +4,13 @@ import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { ChatApiMessage, ChatSessionDetail, ChatSessionSummary } from "../lib/chatSessions";
 import {
+  applyChatStreamFrame,
   fetchModelsCatalog,
+  initialChatStreamAccumulator,
   openChatStream,
   sessionPath,
   sessionsListPath,
+  settleChatStream,
 } from "../lib/chatSessions";
 import type {
   BriefField,
@@ -17,6 +20,7 @@ import type {
   Session,
   ToolStep,
 } from "../lib/chatUi";
+import { chatTerminalNotice } from "../lib/chatUi";
 import { useWorkspaces } from "../context/WorkspaceContext";
 
 const SOURCE_LABEL: Record<BriefField["source"], string> = {
@@ -504,8 +508,11 @@ export default function ChatPage() {
         timestamp: new Date(),
       };
 
+      // Only completed answers are history (#3144): a failed, cancelled,
+      // still-open or interrupted turn's partial output is not something the
+      // model said.
       const prior = (sessions.find((s) => s.id === sessionId)?.messages ?? [])
-        .filter((m) => m.content)
+        .filter((m) => m.content && !m.terminal && !m.interrupted)
         .map((m) => ({ role: m.role, content: m.content }));
       const outbound = [...prior, { role: "user", content: text.trim() }].slice(-HISTORY_LIMIT);
 
@@ -545,8 +552,10 @@ export default function ChatPage() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        let gotContent = false;
-        let streamed = false; // any content tokens arrived via `delta`
+        // #3144: the stream's frames fold into a typed accumulator. Only a
+        // `completed` terminal frame is an answer; a failed, cancelled or
+        // still-open Run and a transport EOF each render their own truth.
+        let streamAcc = initialChatStreamAccumulator();
 
         for (;;) {
           const { value, done } = await reader.read();
@@ -576,8 +585,8 @@ export default function ChatPage() {
             } else if (evt.type === "status") {
               patchAssistant((m) => ({ ...m, status: evt.message }));
             } else if (evt.type === "delta") {
+              streamAcc = applyChatStreamFrame(streamAcc, evt);
               if (evt.content) {
-                streamed = true;
                 patchAssistant((m) => ({ ...m, status: undefined, content: m.content + evt.content }));
               }
             } else if (evt.type === "thinking") {
@@ -602,20 +611,29 @@ export default function ChatPage() {
                 return { ...m, steps };
               });
             } else if (evt.type === "done") {
-              gotContent = true;
-              // Tokens already appended via `delta`; done.content is a fallback only
-              // (non-streaming backend, or no deltas received).
+              streamAcc = applyChatStreamFrame(streamAcc, evt);
+              // Tokens already appended via `delta`; a completed frame's
+              // content is the fallback only (non-streaming backend, or no
+              // deltas received). Any other typed status keeps the partial
+              // output and marks the turn with what the Run recorded — a
+              // `done` frame's arrival is transport, never success (#3144).
+              const settled = settleChatStream(streamAcc);
               patchAssistant((m) => ({
                 ...m,
                 status: undefined,
-                content: streamed ? m.content : evt.content || m.content || "",
+                content: settled.kind === "completed" ? settled.content : m.content,
+                terminal: settled.kind === "completed" ? undefined : settled.kind,
+                failure: settled.error,
               }));
             }
           }
         }
 
-        if (!gotContent) {
-          patchAssistant((m) => ({ ...m, content: m.content || "(no response)", status: undefined }));
+        if (streamAcc.terminal === null) {
+          // Transport ended with no stated terminal status (#3144): the turn's
+          // fate is unknown — never "(no response)" painted as a finished
+          // answer. Partial output stays; reopen the session for truth.
+          patchAssistant((m) => ({ ...m, status: undefined, terminal: "interrupted" }));
         }
       } catch (e: unknown) {
         if (abort.signal.aborted || (e instanceof DOMException && e.name === "AbortError")) {
@@ -907,6 +925,15 @@ export default function ChatPage() {
                     data-testid="chat-interrupted"
                   >
                     Interrupted — reopen the session for persisted truth
+                  </div>
+                )}
+                {msg.terminal && !msg.status && (
+                  <div
+                    className="chat-status"
+                    aria-label="Turn status"
+                    data-testid={`chat-terminal-${msg.terminal}`}
+                  >
+                    {chatTerminalNotice(msg.terminal, msg.failure)}
                   </div>
                 )}
                 {msg.content && (

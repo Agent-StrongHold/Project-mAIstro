@@ -4,6 +4,7 @@ import { AGENT_PROMPT_EVENT } from "../lib/addonLibrary";
 import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { Message } from "../lib/chatUi";
+import { chatTerminalNotice } from "../lib/chatUi";
 import type {
   ChatSessionDetail,
   ChatSessionKind,
@@ -11,9 +12,12 @@ import type {
   ChatStreamFrame,
 } from "../lib/chatSessions";
 import {
+  applyChatStreamFrame,
   fetchModelsCatalog,
+  initialChatStreamAccumulator,
   openChatStream,
   sessionsListPath,
+  settleChatStream,
 } from "../lib/chatSessions";
 import { regionTitle } from "../lib/composition";
 import { fetchDecisionStaging, type DecisionStagingSnapshot } from "../lib/decisionRouting";
@@ -255,8 +259,11 @@ function WorkspaceAgentConversation({
         timestamp: new Date(),
       };
 
+      // Only completed answers are history (#3144): a failed, cancelled,
+      // still-open or interrupted turn's partial output is not something the
+      // model said.
       const prior = turns
-        .filter((m) => m.content)
+        .filter((m) => m.content && !m.terminal && !m.interrupted)
         .map((m) => ({ role: m.role, content: m.content }));
       const outbound = [...prior, { role: "user" as const, content: trimmed }].slice(
         -HISTORY_LIMIT,
@@ -317,8 +324,10 @@ function WorkspaceAgentConversation({
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        let gotContent = false;
-        let streamed = false;
+        // #3144: the stream's frames fold into a typed accumulator. Only a
+        // `completed` terminal frame is an answer; a failed, cancelled or
+        // still-open Run and a transport EOF each render their own truth.
+        let streamAcc = initialChatStreamAccumulator();
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -359,8 +368,8 @@ function WorkspaceAgentConversation({
             if (evt.type === "status") {
               patchAssistant((m) => ({ ...m, status: evt.message }));
             } else if (evt.type === "delta") {
+              streamAcc = applyChatStreamFrame(streamAcc, evt);
               if (evt.content) {
-                streamed = true;
                 patchAssistant((m) => ({
                   ...m,
                   status: undefined,
@@ -388,22 +397,29 @@ function WorkspaceAgentConversation({
                 return { ...m, steps };
               });
             } else if (evt.type === "done") {
-              gotContent = true;
-              setPinnedText("");
+              streamAcc = applyChatStreamFrame(streamAcc, evt);
+              // Tokens already appended via `delta`; a completed frame's
+              // content is the fallback only. Any other typed status keeps
+              // the partial output and marks the turn with what the Run
+              // recorded — a `done` frame's arrival is transport, never
+              // success (#3144).
+              const settled = settleChatStream(streamAcc);
+              if (settled.kind === "completed") setPinnedText("");
               patchAssistant((m) => ({
                 ...m,
                 status: undefined,
-                content: streamed ? m.content : evt.content || m.content || "",
+                content: settled.kind === "completed" ? settled.content : m.content,
+                terminal: settled.kind === "completed" ? undefined : settled.kind,
+                failure: settled.error,
               }));
             }
           }
         }
-        if (!gotContent) {
-          patchAssistant((m) => ({
-            ...m,
-            content: m.content || "(no response)",
-            status: undefined,
-          }));
+        if (streamAcc.terminal === null) {
+          // Transport ended with no stated terminal status (#3144): the turn's
+          // fate is unknown — never "(no response)" painted as a finished
+          // answer. Partial output stays; check the Run before retrying.
+          patchAssistant((m) => ({ ...m, status: undefined, terminal: "interrupted" }));
         }
       } catch (e: unknown) {
         if (abort.signal.aborted || (e instanceof DOMException && e.name === "AbortError")) {
@@ -500,6 +516,15 @@ function WorkspaceAgentConversation({
                 )}
                 {turn.status && (
                   <div className="agent-dock-status" role="status">{turn.status}</div>
+                )}
+                {turn.terminal && !turn.status && (
+                  <div
+                    className="agent-dock-status"
+                    role="status"
+                    data-testid={`agent-dock-terminal-${turn.terminal}`}
+                  >
+                    {chatTerminalNotice(turn.terminal, turn.failure)}
+                  </div>
                 )}
                 {turn.content && (
                   <div className="agent-dock-bubble" style={{ whiteSpace: "pre-wrap" }}>

@@ -1100,7 +1100,9 @@ export interface paths {
          * @description Check one client turn/request ID's server status before retrying (#2809 AC2).
          *
          *     Scoped strictly to the authenticated actor: unknown or foreign turn IDs
-         *     return 404 (no existence oracle).
+         *     return 404 (no existence oracle). The reported status is the canonical
+         *     Run's recorded fate, re-read from the spine — the receipt ring is the
+         *     handle, not the authority (#3144).
          */
         get: operations["get_chat_turn_status_v1_chat_turns__turn_id__get"];
         put?: never;

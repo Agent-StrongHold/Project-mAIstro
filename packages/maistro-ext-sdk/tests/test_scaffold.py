@@ -22,6 +22,8 @@ sample tests, run conformance and certification against it — is the gate
 from __future__ import annotations
 
 import ast
+import asyncio
+import importlib.util
 import inspect
 import json
 import sys
@@ -44,7 +46,33 @@ from maistro_ext_sdk.scaffold import (
     scaffold_extension,
 )
 
-FAMILIES = ["tool", "skill", "mcp-gateway", "capability-provider", "renderer-plugin"]
+#: The scaffold's offerings ARE the manifest contract's closed family
+#: vocabulary (sorted), including the two M9-E package families added by the
+#: scaffold-templates slice (#3034): provider-adapter (ADR-105) and
+#: connector-source (ADR-100526-be49).
+EXPECTED_FAMILIES = (
+    "capability-provider",
+    "connector-source",
+    "mcp-gateway",
+    "provider-adapter",
+    "renderer-plugin",
+    "skill",
+    "tool",
+)
+FAMILIES = list(EXPECTED_FAMILIES)
+
+
+def test_scaffold_offers_exactly_the_closed_family_vocabulary() -> None:
+    """The scaffold's --family choices are the manifest vocabulary, restated.
+
+    Pinned as an exact tuple (not a set) so a family cannot silently vanish
+    from the scaffold while the vocabulary keeps it: the epic's provider and
+    connector packages (#942) must stay startable from ``new``.
+    """
+    assert SCAFFOLD_FAMILIES == EXPECTED_FAMILIES
+    from maistro_ext_sdk.manifest import EXTENSION_FAMILIES
+
+    assert set(SCAFFOLD_FAMILIES) == set(EXTENSION_FAMILIES)
 
 
 def _scaffold(tmp_path: Path, family: str = "tool", **kwargs: object) -> Path:
@@ -94,9 +122,10 @@ class TestScaffoldValidates:
     def test_only_the_tool_template_claims_the_pinned_handler_protocol(
         self, tmp_path: Path
     ) -> None:
-        """The tool family's handler protocol is pinned by the merged
+        """The tool family's greet-handler protocol is pinned by the merged
         contract (the reference extension's shape); no other template may
-        invent a pinned-looking protocol the contract does not state."""
+        emit that exact data-only shape. Every other family emits its own
+        landed shape — pinned in detail by the shape tests below."""
         for family in FAMILIES:
             root = _scaffold(tmp_path / family, family)
             manifest = json.loads((root / "extension.json").read_text(encoding="utf-8"))
@@ -104,10 +133,89 @@ class TestScaffoldValidates:
             plugin_path = plugin_path.with_suffix(".py")
             plugin = plugin_path.read_text(encoding="utf-8")
             if family == "tool":
-                assert "handler" in plugin
+                assert 'handler": "greet"' in plugin
                 assert "HANDLERS" in plugin
             else:
-                assert "HANDLERS" not in plugin
+                assert 'handler": "greet"' not in plugin
+
+    def test_landed_protocol_shapes_are_family_pinned(self, tmp_path: Path) -> None:
+        """Each template emits the landed protocol its family binds (#3034).
+
+        The scaffold's placeholder era is over: skill emits the
+        ``SkillEntrypoint`` shape (composed tools + handler),
+        capability-provider/provider-adapter emit the provider SDK's
+        ``ProviderAdapterSpec`` data plus pure hooks, mcp-gateway/connector-
+        source emit the connector SDK's ``ConnectorDescriptor`` declaration
+        plus a structural source, and renderer-plugin stays the data-only
+        object its own contract defines.
+        """
+        sources: dict[str, str] = {}
+        for family in FAMILIES:
+            root = _scaffold(tmp_path / family, family)
+            manifest = json.loads((root / "extension.json").read_text(encoding="utf-8"))
+            plugin_path = root / manifest["entrypoint"]["module"].replace(".", "/")
+            sources[family] = plugin_path.with_suffix(".py").read_text(encoding="utf-8")
+        # Skill: composed tools + handler (SkillEntrypoint fields).
+        assert '"tools"' in sources["skill"] and '"handler"' in sources["skill"]
+        # Provider families: SPEC data + the five adapter hooks.
+        for family in ("capability-provider", "provider-adapter"):
+            for hook in (
+                "normalize_request",
+                "normalize_response",
+                "usage_from",
+                "error_kind_for",
+                "health_from",
+            ):
+                assert f"def {hook}(" in sources[family], family
+            assert '"spec": SPEC' in sources[family], family
+        # Connector families: declared descriptor + a buildable source.
+        for family in ("connector-source", "mcp-gateway"):
+            assert '"descriptor": DESCRIPTOR' in sources[family], family
+            assert "def build_source()" in sources[family], family
+        # Renderer-plugin stays data-only by its own contract.
+        assert "HANDLERS" not in sources["renderer-plugin"]
+        assert "def " not in sources["renderer-plugin"]
+
+    def test_every_family_declares_only_authority_its_sample_uses(self, tmp_path: Path) -> None:
+        """Least authority both ways: a family that ships outbound/secret
+        sample behavior declares the capability and its concrete scope; a
+        family whose sample is pure declares none."""
+        expected: dict[str, dict[str, object]] = {
+            "tool": {"capabilities": [], "effects": ["read-only"]},
+            "skill": {"capabilities": ["tool.invoke"], "effects": ["mutating"]},
+            "mcp-gateway": {
+                "capabilities": ["network.outbound", "secrets.read"],
+                "effects": ["external-side-effect"],
+            },
+            "capability-provider": {
+                "capabilities": ["network.outbound"],
+                "effects": ["external-side-effect"],
+            },
+            "renderer-plugin": {"capabilities": [], "effects": ["read-only"]},
+            "provider-adapter": {
+                "capabilities": ["network.outbound"],
+                "effects": ["external-side-effect"],
+            },
+            "connector-source": {
+                "capabilities": ["network.outbound", "secrets.read"],
+                "effects": ["external-side-effect"],
+            },
+        }
+        for family in FAMILIES:
+            root = _scaffold(tmp_path / family, family)
+            manifest = json.loads((root / "extension.json").read_text(encoding="utf-8"))
+            assert manifest["capabilities"] == expected[family]["capabilities"], family
+            assert manifest["effects"] == expected[family]["effects"], family
+            network = manifest.get("network")
+            if "network.outbound" in manifest["capabilities"]:
+                assert network and network["allow"], family
+            else:
+                assert network is None, family
+            secrets = manifest.get("secrets")
+            if "secrets.read" in manifest["capabilities"]:
+                assert secrets and all(set(entry) == {"name"} for entry in secrets), family
+            else:
+                assert secrets is None, family
 
     def test_generated_contract_range_pins_exactly_the_published_major(
         self, tmp_path: Path
@@ -178,6 +286,174 @@ class TestGeneratedImportsStayPublic:
         report = run_conformance(RunRequest(subject=root))
         assert report.failed == [], [f"{case.case_id}: {case.detail}" for case in report.failed]
         assert report.passed_count > 0
+
+    def test_scaffolded_projects_of_every_family_run_harness_conformance(
+        self, tmp_path: Path
+    ) -> None:
+        """The cross-tooling anchor, per family (#3034): a scaffolded project
+        of every family — including the two M9-E package families — passes
+        the harness's conformance suite unmodified. The harness registers a
+        plug-in per family in its own closed vocabulary; a family the
+        harness refuses would fail here, not in CI first."""
+        from maistro_ext_harness.runner import RunRequest, run_conformance
+
+        for family in FAMILIES:
+            root = _scaffold(tmp_path / family, family)
+            report = run_conformance(RunRequest(subject=root))
+            assert report.failed == [], [
+                f"{family}/{case.case_id}: {case.detail}" for case in report.failed
+            ]
+
+
+class TestScaffoldedPackagesBindTheLandedSDKs:
+    """Acceptance #3034: every scaffolded family template produces a package
+
+    whose entrypoint object is accepted by the corresponding platform-side
+    SDK/conformance suite — not merely inspectable data. These proofs run
+    the platform suites the way a host would: the manifest/object through
+    the contract parser, the spec through ``ProviderAdapterSpec`` plus the
+    shared adapter suite, the source through the shared connector suite.
+
+    The renderer-plugin family has no platform-side SDK yet (ADR-070426-f2a0
+    defines the family's contract AS the data-only object), so its shape is
+    pinned data-only in the structural tests instead.
+    """
+
+    def _scaffolded_module(self, tmp_path: Path, family: str) -> tuple[Path, dict, object]:
+        """Scaffold one family and load its entrypoint module by path."""
+        root = _scaffold(tmp_path, family)
+        manifest = json.loads((root / "extension.json").read_text(encoding="utf-8"))
+        plugin_path = root / (manifest["entrypoint"]["module"].replace(".", "/") + ".py")
+        spec = importlib.util.spec_from_file_location(f"scaffolded_{family}", plugin_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return root, manifest, module
+
+    def test_tool_entrypoint_object_is_accepted_by_the_tool_contract(self, tmp_path: Path) -> None:
+        from maistro.extensions.tool_skill.contracts import ExtensionContract, ToolEntrypoint
+
+        _, manifest, module = self._scaffolded_module(tmp_path, "tool")
+        contract = ExtensionContract.from_manifest(manifest)
+        entry = ToolEntrypoint.from_object(module.PLUGIN, contract)
+        assert entry.handler == "greet"
+        assert callable(getattr(module, entry.handler))
+
+    def test_skill_entrypoint_object_is_accepted_by_the_skill_contract(
+        self, tmp_path: Path
+    ) -> None:
+        from maistro.extensions.tool_skill.contracts import ExtensionContract, SkillEntrypoint
+
+        _, manifest, module = self._scaffolded_module(tmp_path, "skill")
+        contract = ExtensionContract.from_manifest(manifest)
+        entry = SkillEntrypoint.from_object(module.SKILL, contract)
+        assert entry.tools == ("example.sample-tool",)
+        assert entry.handler == "run_skill"
+        assert callable(getattr(module, entry.handler))
+
+    @staticmethod
+    def _host_adapter(spec: object, module: object) -> object:
+        """The host's binding of the scaffold's data + hooks, gallery-style:
+        every ``ProviderAdapter`` hook delegates to the shipped function."""
+        from maistro.capabilities.provider_adapters import ReferenceChatAdapter
+
+        class _HostAdapter(ReferenceChatAdapter):
+            def __init__(self) -> None:
+                super().__init__(spec)  # type: ignore[arg-type]
+
+            def normalize_request(self, model: str, request: object) -> dict[str, object]:
+                return dict(module.normalize_request(model, request))  # type: ignore[attr-defined]
+
+            def normalize_response(self, payload: object) -> dict[str, object]:
+                return dict(module.normalize_response(payload))  # type: ignore[attr-defined]
+
+            def usage_from(self, payload: object) -> tuple[int, int] | None:
+                return module.usage_from(payload)  # type: ignore[attr-defined]
+
+            def error_kind_for(self, status: int) -> str:
+                return module.error_kind_for(status)  # type: ignore[attr-defined]
+
+            def health_from(self, payload: object) -> bool:
+                return bool(module.health_from(payload))  # type: ignore[attr-defined]
+
+        return _HostAdapter()
+
+    @pytest.mark.parametrize("family", ["capability-provider", "provider-adapter"])
+    def test_provider_specs_pass_the_shared_adapter_conformance_suite(
+        self, tmp_path: Path, family: str
+    ) -> None:
+        from maistro.capabilities.provider_adapters import (
+            ProviderAdapterSpec,
+            run_adapter_conformance,
+        )
+
+        _, _, module = self._scaffolded_module(tmp_path, family)
+        spec = ProviderAdapterSpec.model_validate(module.SPEC)
+        report = run_adapter_conformance(self._host_adapter(spec, module))
+        assert report.ok, [(c.name, c.detail) for c in report.failures]
+
+    @pytest.mark.parametrize("family", ["connector-source", "mcp-gateway"])
+    def test_connector_sources_pass_the_shared_connector_conformance_suite(
+        self, tmp_path: Path, family: str
+    ) -> None:
+        from maistro.connectors import StaticSecretAuthority, run_connector_conformance
+
+        _, manifest, module = self._scaffolded_module(tmp_path, family)
+        source = module.build_source()
+        secret_name = manifest["secrets"][0]["name"]
+        violations = asyncio.run(
+            run_connector_conformance(
+                source,
+                secrets=StaticSecretAuthority({("default", secret_name): "sample-value"}),
+            )
+        )
+        assert violations == (), violations
+
+    def test_connector_descriptors_carry_documented_secret_references_only(
+        self, tmp_path: Path
+    ) -> None:
+        """Declaration-only secrets: the connector families' descriptors name
+        their requirements with descriptions (conformance refuses an
+        undocumented ref) and never carry material."""
+        for family in ("connector-source", "mcp-gateway"):
+            _, manifest, module = self._scaffolded_module(tmp_path / family, family)
+            descriptor = module.DESCRIPTOR
+            refs = descriptor["secret_refs"]
+            assert isinstance(refs, list) and refs, family
+            for ref in refs:
+                assert set(ref) == {"name", "description"}, family
+                assert ref["description"], family
+            # The manifest declares the same names (the SDK validator paired
+            # them with secrets.read at scaffold time).
+            declared = {entry["name"] for entry in manifest["secrets"]}
+            assert declared == {ref["name"] for ref in refs}, family
+
+    def test_no_template_instructs_secret_material_into_package_config(
+        self, tmp_path: Path
+    ) -> None:
+        """Acceptance #3034, secrets leg: no scaffolded file carries secret
+        MATERIAL or instructs putting one in package config. Named
+        references (manifest ``secrets`` entries, descriptor refs, the
+        adapter spec's ``credential_ref``) are the declaration surface; a
+        module-level assignment whose NAME looks like secret storage is a
+        violation."""
+        forbidden_suffixes = ("_KEY", "_SECRET", "_TOKEN", "_PASSWORD", "API_KEY")
+        for family in FAMILIES:
+            root = _scaffold(tmp_path / family, family)
+            for path in root.rglob("*.py"):
+                tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                for node in ast.walk(tree):
+                    targets: list[str] = []
+                    if isinstance(node, ast.Assign):
+                        targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                        targets = [node.target.id]
+                    for target in targets:
+                        assert not any(target.endswith(s) for s in forbidden_suffixes), (
+                            f"{family}: {path.name} assigns {target!r} — secret material "
+                            "is provisioned through the host's secret authority, never "
+                            "package config"
+                        )
 
 
 class TestInputValidation:
@@ -346,19 +622,29 @@ class TestCliNewCommand:
 def test_scaffold_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Exact contracts for template dataclass, signatures, bounds, contract cap, indent, and TOML guard."""
     tpl = _FamilyTemplate(
-        family="".join(["t", "o", "o", "l"]), object_name="PLUGIN", kind="tool", blurb="b"
+        family="".join(["t", "o", "o", "l"]),
+        object_name="PLUGIN",
+        kind="tool",
+        blurb="b",
+        shape="tool",
     )
     with pytest.raises(FrozenInstanceError):
         tpl.family = "other"  # type: ignore[misc]
-    assert "def greet(" in tpl.entrypoint_source(ext_id="acme.t", version="0.1.0", package="acme_t")
+    assert "def greet(" in tpl.entrypoint_source(
+        ext_id="acme.t", version="0.1.0", package="acme_t", host="acme-t.invalid"
+    )
 
-    tpl_z = _FamilyTemplate(family="zzz", object_name="PLUGIN", kind="zzz", blurb="b")
+    tpl_z = _FamilyTemplate(family="zzz", object_name="PLUGIN", kind="zzz", blurb="b", shape="data")
     assert "def greet(" not in tpl_z.entrypoint_source(
-        ext_id="acme.z", version="0.1.0", package="acme_z"
+        ext_id="acme.z", version="0.1.0", package="acme_z", host="acme-z.invalid"
     )
 
     kw = inspect.Parameter.KEYWORD_ONLY
-    assert inspect.signature(_FamilyTemplate.entrypoint_source).parameters["ext_id"].kind is kw
+    entrypoint_params = inspect.signature(_FamilyTemplate.entrypoint_source).parameters
+    assert entrypoint_params["ext_id"].kind is kw
+    assert entrypoint_params["version"].kind is kw
+    assert entrypoint_params["package"].kind is kw
+    assert entrypoint_params["host"].kind is kw
     assert inspect.signature(_validate_free_text).parameters["max_length"].kind is kw
 
     # Exact max_length boundary accepted (L248 > vs >=)
@@ -373,6 +659,8 @@ def test_scaffold_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyP
         title="W",
         description="Desc",
         family="tool",
+        template=tpl,
+        host="acme-w.invalid",
     )
     assert m["contract"] == ">=2.0.0,<3.0.0"
     monkeypatch.undo()

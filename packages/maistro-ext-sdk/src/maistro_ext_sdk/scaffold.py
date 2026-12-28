@@ -12,9 +12,17 @@ process — writes a complete, valid, buildable extension project:
 - a ``src/<publisher>_<name>/`` entrypoint module shaped for the chosen
   family — structurally distinct per family where the contract distinguishes
   them: ``tool`` carries the pinned handler protocol (the reference
-  extension's shape); the other families are declarative data-only objects
-  whose pinned protocols arrive with their SDK slices and plug into the
-  harness through ``register_family``;
+  extension's shape); ``skill`` emits the landed skill contract's
+  ``SkillEntrypoint`` shape (composed tools plus the handler the host loads);
+  ``capability-provider`` and ``provider-adapter`` carry the provider adapter
+  SDK's declarative ``ProviderAdapterSpec`` plus pure normalization hooks the
+  host binds into its ``ProviderAdapter``; ``mcp-gateway`` and
+  ``connector-source`` carry the connector SDK's ``ConnectorSource``
+  declaration plus a minimal source implementation the host drives only
+  through ``SyncEngine``; ``renderer-plugin`` stays the declarative data-only
+  object its contract defines. None of the generated code imports a product
+  module: the canonical types live in the host, which binds the generated
+  data and functions at load time;
 - sample tests that import only the installed package, the public SDK, and
   pytest — never a repo-relative or product-private module;
 - a README stating the out-of-tree flow: build → validate → conformance →
@@ -99,64 +107,490 @@ class _FamilyTemplate:
     kind: str
     #: One-paragraph statement of what the family's entrypoint carries.
     blurb: str
+    #: Which landed protocol shape the entrypoint module emits. One of:
+    #: ``tool`` (pinned handler protocol), ``skill`` (``SkillEntrypoint``
+    #: shape), ``provider-adapter`` (``ProviderAdapterSpec`` data plus pure
+    #: normalization hooks), ``connector-source`` (``ConnectorDescriptor``
+    #: declaration plus a minimal structural ``ConnectorSource``), ``data``
+    #: (the declarative data-only object, per that family's own contract).
+    shape: str
+    #: Authority the generated manifest declares (least authority: the sample
+    #: code uses nothing the manifest does not declare, and declares nothing
+    #: it does not use). Empty capabilities keep the minimal manifest.
+    capabilities: tuple[str, ...] = ()
+    effects: tuple[str, ...] = ("read-only",)
+    #: Outbound hosts the manifest allows (requires ``network.outbound``).
+    network_allow: tuple[str, ...] = ()
+    #: Named secret references the manifest declares (requires
+    #: ``secrets.read``). References only: secret material is provisioned
+    #: through the host's canonical secret authority, never package config.
+    secrets: tuple[str, ...] = ()
 
-    def entrypoint_source(self, *, ext_id: str, version: str, package: str) -> str:
-        """The family's entrypoint module source.
+    def entrypoint_source(self, *, ext_id: str, version: str, package: str, host: str) -> str:
+        """The family's entrypoint module source, dispatched on its shape.
 
-        Only ``tool`` carries the handler protocol the merged contract pins
-        (the reference extension's data-only ``PLUGIN`` plus a named
-        handler); the other families are honest data-only declarations — a
-        pinned protocol invented here would be a second contract authority,
-        which the SDK refuses to be.
+        Every generated module imports only the standard library: the
+        canonical types each family's protocol speaks live in the host, which
+        binds the generated data and functions at load time. Restating a
+        pinned protocol here as an import would be a second contract
+        authority, which the SDK refuses to be.
         """
-        title = self.kind.replace("-", " ")
-        header = f'"""The {ext_id!r} {title} entrypoint.\n\n{self.blurb}\n"""\n\n'
-        if self.family == "tool":
-            return (
-                header
-                + "PLUGIN: dict[str, object] = {\n"
-                + f'    "kind": "{self.kind}",\n'
-                + f'    "name": "{ext_id}",\n'
-                + f'    "version": "{version}",\n'
-                + '    "capabilities": [],\n'
-                + '    "handler": "greet",\n'
-                + "}\n"
-                + "\n"
-                + "\n"
-                + 'def greet(target: str = "world") -> str:\n'
-                + '    """Return a greeting for ``target``.\n'
-                + "\n"
-                + "    Pure on purpose: the manifest declares the ``read-only``\n"
-                + "    effect and nothing else, and the implementation keeps that\n"
-                + "    promise. An extension that needs the network declares\n"
-                + "    ``network.outbound`` in ``extension.json`` first.\n"
-                + '    """\n'
-                + '    return f"Hello, {target}!"\n'
-                + "\n"
-                + "\n"
-                + 'HANDLERS: dict[str, object] = {"greet": greet}\n'
+        if self.shape == "tool":
+            return _tool_entrypoint_source(self, ext_id=ext_id, version=version)
+        if self.shape == "skill":
+            return _skill_entrypoint_source(self, ext_id=ext_id, version=version)
+        if self.shape == "provider-adapter":
+            return _provider_adapter_entrypoint_source(
+                self, ext_id=ext_id, version=version, publisher_host=host
             )
-        # Declarative families: a data-only object, the shape the harness's
-        # shared conformance suite loads and inspects without invoking.
+        if self.shape == "connector-source":
+            return _connector_source_entrypoint_source(
+                self, ext_id=ext_id, version=version, publisher_host=host
+            )
+        return _data_entrypoint_source(self, ext_id=ext_id, version=version)
+
+
+def _header(template: _FamilyTemplate, ext_id: str) -> str:
+    title = template.kind.replace("-", " ")
+    return f'"""The {ext_id!r} {title} entrypoint.\n\n{template.blurb}\n"""\n\n'
+
+
+def _identity_block(template: _FamilyTemplate, ext_id: str, version: str) -> str:
+    """The entrypoint object's identity fields, shared by every shape."""
+    return (
+        f"{template.object_name}: dict[str, object] = {{\n"
+        f'    "kind": "{template.kind}",\n'
+        f'    "name": "{ext_id}",\n'
+        f'    "version": "{version}",\n'
+    )
+
+
+def _capabilities_line(template: _FamilyTemplate) -> str:
+    caps = ", ".join(f'"{cap}"' for cap in template.capabilities)
+    return f'    "capabilities": [{caps}],\n'
+
+
+def _tool_entrypoint_source(template: _FamilyTemplate, *, ext_id: str, version: str) -> str:
+    """The pinned tool handler protocol (the reference extension's shape)."""
+    return (
+        _header(template, ext_id)
+        + _identity_block(template, ext_id, version)
+        + _capabilities_line(template)
+        + '    "handler": "greet",\n'
+        + "}\n"
+        + "\n"
+        + "\n"
+        + 'def greet(target: str = "world") -> str:\n'
+        + '    """Return a greeting for ``target``.\n'
+        + "\n"
+        + "    Pure on purpose: the manifest declares the ``read-only``\n"
+        + "    effect and nothing else, and the implementation keeps that\n"
+        + "    promise. An extension that needs the network declares\n"
+        + "    ``network.outbound`` in ``extension.json`` first.\n"
+        + '    """\n'
+        + '    return f"Hello, {target}!"\n'
+        + "\n"
+        + "\n"
+        + 'HANDLERS: dict[str, object] = {"greet": greet}\n'
+    )
+
+
+def _skill_entrypoint_source(template: _FamilyTemplate, *, ext_id: str, version: str) -> str:
+    """The landed skill contract's ``SkillEntrypoint`` shape.
+
+    The object carries the composed canonical tool names (``tools``) and the
+    ``handler`` the host loads, exactly the fields
+    ``maistro.extensions.tool_skill`` parses and registers. Composition
+    authority is granted at registration, never by this object.
+    """
+    return (
+        _header(template, ext_id)
+        + "from collections.abc import Callable\n"
+        + "\n"
+        + _identity_block(template, ext_id, version)
+        + _capabilities_line(template)
+        + '    "tools": ["example.sample-tool"],\n'
+        + '    "handler": "run_skill",\n'
+        + "}\n"
+        + "\n"
+        + "\n"
+        + "def run_skill(payload: dict[str, object]) -> dict[str, object]:\n"
+        + '    """Compose the skill\'s answer from what the host passes.\n'
+        + "\n"
+        + '    A Skill composes canonical tools — the names in ``SKILL["tools"]``\n'
+        + "    — rather than owning effects of its own: the host executes each\n"
+        + "    composed call under its own governed Binding, and this handler\n"
+        + "    only reshapes what those calls returned. Replace the sample tool\n"
+        + "    name with the canonical tools this skill actually composes; every\n"
+        + "    composed name is checked against the Workspace/Agent allowlist at\n"
+        + "    registration. Pure on purpose: data in, data out, no I/O.\n"
+        + '    """\n'
+        + '    notes = payload.get("notes")\n'
+        + "    if not isinstance(notes, list):\n"
+        + '        return {"summary": "", "count": 0}\n'
+        + "    texts = [str(note) for note in notes]\n"
+        + '    return {"summary": " ".join(texts), "count": len(texts)}\n'
+        + "\n"
+        + "\n"
+        + 'HANDLERS: dict[str, Callable[..., object]] = {"run_skill": run_skill}\n'
+    )
+
+
+def _provider_adapter_entrypoint_source(
+    template: _FamilyTemplate, *, ext_id: str, version: str, publisher_host: str
+) -> str:
+    """The provider adapter SDK's binding, as data plus pure hooks.
+
+    ``SPEC`` is exactly the field set ``ProviderAdapterSpec`` (``extra=
+    "forbid"``) accepts — it names *how* the resolved credential is
+    presented, and has no field that could carry one. The hooks implement
+    the ``ProviderAdapter`` normalization contract as pure functions; the
+    host validates the spec, binds them into its own adapter object, and
+    runs the shared ``run_adapter_conformance`` suite at registration.
+    """
+    publisher = ext_id.split(".")[0]
+    name = ext_id.split(".")[1]
+    return f'''{_header(template, ext_id)}from collections.abc import Callable, Mapping
+from typing import Any
+
+#: Error-kind constants, mirrored from the SDK's ``AdapterErrorKind``. String
+#: constants on purpose: the adapter stays dependency-free and the taxonomy
+#: comparison stays a string equality either side of the seam.
+AUTH = "auth"
+RATE_LIMITED = "rate_limited"
+RETRYABLE = "retryable"
+PERMANENT = "permanent"
+
+#: The adapter's declarative spec, exactly the fields
+#: ``ProviderAdapterSpec`` (``extra="forbid"``) accepts. No secret-shaped key
+#: exists in it and none may be added: credential material is resolved per
+#: call by the host's scoped credential pool, and the spec only declares
+#: *how* the resolved secret is presented (``auth_style``). The version/
+#: publisher/digest attribution fields stay undeclared: that identity is the
+#: HOST's snapshot of the install record (M9-I1, #976), not package config.
+SPEC: dict[str, object] = {{
+    "adapter_id": "{ext_id}",
+    "display_name": "{ext_id} provider adapter",
+    "base_url": "https://{publisher_host}/v1",
+    "protocol": "openai-chat-completions",
+    "auth_style": "bearer",
+    "credential_provider": "{publisher}",
+    "credential_ref": "{publisher}-primary",
+    "timeout_s": 30.0,
+    "capabilities": {{"streaming": False, "tools": True, "structured_output": False}},
+    "models": [
+        {{
+            "name": "{name}-chat",
+            "cost_per_1k_input": 0.1,
+            "cost_per_1k_output": 0.4,
+            "latency_p50_ms": 600,
+            "tier": "fast",
+        }},
+    ],
+    "health_path": "/health",
+}}
+
+#: The object the manifest's entry point names.
+{template.object_name}: dict[str, object] = {{
+    "kind": "{template.kind}",
+    "name": "{ext_id}",
+    "version": "{version}",
+    "capabilities": [{", ".join(f'"{cap}"' for cap in template.capabilities)}],
+    "spec": SPEC,
+    "handlers": [
+        "normalize_request",
+        "normalize_response",
+        "usage_from",
+        "error_kind_for",
+        "health_from",
+    ],
+}}
+
+
+def normalize_request(model: str, request: Any) -> dict[str, object]:
+    """Canonical chat request -> this provider's JSON payload.
+
+    ``request`` is the host's canonical request value (attributes ``model``,
+    ``messages``, ``temperature``, ``max_tokens``, ``tools``,
+    ``tool_choice``, ``response_format``). ``None`` sampling fields stay
+    absent, preserving callers that intentionally leave sampling to the
+    provider. Pure: the payload is data, the transport is the host's.
+    """
+    payload: dict[str, object] = {{
+        "model": model,
+        "messages": [dict(message) for message in request.messages],
+        "stream": False,
+    }}
+    if request.temperature is not None:
+        payload["temperature"] = request.temperature
+    if request.max_tokens is not None:
+        payload["max_tokens"] = request.max_tokens
+    if request.tools:
+        payload["tools"] = [dict(tool) for tool in request.tools]
+    if request.tool_choice:
+        payload["tool_choice"] = request.tool_choice
+    if request.response_format is not None:
+        payload["response_format"] = dict(request.response_format)
+    return payload
+
+
+def normalize_response(payload: Mapping[str, object]) -> dict[str, object]:
+    """Provider response body -> the canonical chat-completions body.
+
+    The upstream speaks the canonical shape already, so normalization is a
+    copy — the honest behavior for an OpenAI-compatible provider, and the
+    same shape the built-in reference adapter normalizes to.
+    """
+    return dict(payload)
+
+
+def usage_from(payload: Mapping[str, object]) -> tuple[int, int] | None:
+    """(input_tokens, output_tokens) the provider reported, or ``None``."""
+    usage = payload.get("usage")
+    if not isinstance(usage, Mapping):
+        return None
+    try:
         return (
-            header
-            + f"{self.object_name}: dict[str, object] = {{\n"
-            + f'    "kind": "{self.kind}",\n'
-            + f'    "name": "{ext_id}",\n'
-            + f'    "version": "{version}",\n'
-            + '    "capabilities": [],\n'
-            + "}\n"
+            int(usage.get("prompt_tokens", 0) or 0),
+            int(usage.get("completion_tokens", 0) or 0),
         )
+    except (TypeError, ValueError):
+        return None
+
+
+def error_kind_for(status: int) -> str:
+    """Map one HTTP status into the canonical error taxonomy.
+
+    Pinned to the classification the platform's resilience layer infers from
+    the same status: 401/403 auth, 429 rate-limited, 5xx retryable, other
+    4xx permanent. An adapter that contradicted the canonical reading of a
+    status would be refused at registration.
+    """
+    if status in (401, 403):
+        return AUTH
+    if status == 429:
+        return RATE_LIMITED
+    if status >= 500:
+        return RETRYABLE
+    return PERMANENT
+
+
+def health_from(payload: Mapping[str, object]) -> bool:
+    """Whether an (unauthenticated, by declaration) health probe reports healthy."""
+    return payload.get("status") in (None, "ok", "healthy")
+
+
+#: Exported for hosts that enumerate what an entry point object offers.
+HANDLERS: dict[str, Callable[..., object]] = {{
+    "normalize_request": normalize_request,
+    "normalize_response": normalize_response,
+    "usage_from": usage_from,
+    "error_kind_for": error_kind_for,
+    "health_from": health_from,
+}}
+'''
+
+
+def _connector_source_entrypoint_source(
+    template: _FamilyTemplate, *, ext_id: str, version: str, publisher_host: str
+) -> str:
+    """The connector SDK's binding: a declared descriptor plus a source.
+
+    ``DESCRIPTOR`` is exactly the field set the connector SDK's
+    ``ConnectorDescriptor`` carries — identity, capabilities, and named
+    secret references (references only: the material is resolved per call
+    through the host's canonical secret authority). ``SampleSource``
+    implements the ``ConnectorSource`` protocol structurally; the host
+    binds the class as-is and drives it only through ``SyncEngine``.
+    """
+    if template.family == "mcp-gateway":
+        imports_block = "import json\n"
+        records_block = f'''#: The upstream MCP servers the gateway surfaces, one sample upstream.
+#: Reaching an upstream is the host's approved transport under the declared
+#: network authority (``network.outbound`` + ``network.allow``); the sync
+#: engine stamps provenance onto whatever the source yields.
+_SOURCE_RECORDS: tuple[dict[str, object], ...] = (
+    {{
+        "name": "docs-server",
+        "transport": "streamable-http",
+        "host": "{publisher_host}",
+        "port": 443,
+    }},
+)'''
+        records_doc = """            upstream = self._records[index]
+            item = _Item(
+                source_id=str(DESCRIPTOR["connector_id"]),
+                external_id=str(upstream["name"]),
+                content=json.dumps(upstream, sort_keys=True),
+                version="v1",
+            )"""
+    else:
+        imports_block = ""
+        records_block = """#: The sample records the source yields. Replace these with the real
+#: upstream reads, which belong to the declared network authority
+#: (``network.outbound`` + ``network.allow``) — the sync engine stamps
+#: provenance onto whatever the source yields.
+_SOURCE_RECORDS: tuple[dict[str, str], ...] = (
+    {"external_id": "record-1", "content": "first sample record", "version": "v1"},
+    {"external_id": "record-2", "content": "second sample record", "version": "v1"},
+)"""
+        records_doc = """            record = self._records[index]
+            item = _Item(
+                source_id=str(DESCRIPTOR["connector_id"]),
+                external_id=record["external_id"],
+                content=record["content"],
+                version=record["version"],
+            )"""
+    return f'''{_header(template, ext_id)}{imports_block}from dataclasses import dataclass
+from typing import Any
+
+#: The connector's declaration, exactly the fields the connector SDK's
+#: ``ConnectorDescriptor`` carries: a namespaced ``connector_id``, a version
+#: stamped into every ingested record's provenance, the capabilities the
+#: engine may drive (list/query/fetch), and the named secret references the
+#: host must provision. Names only — the material itself is resolved per
+#: call through the host's canonical secret authority, never package config.
+DESCRIPTOR: dict[str, object] = {{
+    "connector_id": "{ext_id}",
+    "version": "{version}",
+    "capabilities": ["list"],
+    "secret_refs": [
+        {{
+            "name": "{template.secrets[0]}",
+            "description": "Credential the upstream source requires for listing.",
+        }},
+    ],
+}}
+
+#: The object the manifest's entry point names.
+{template.object_name}: dict[str, object] = {{
+    "kind": "{template.kind}",
+    "name": "{ext_id}",
+    "version": "{version}",
+    "capabilities": [{", ".join(f'"{cap}"' for cap in template.capabilities)}],
+    "descriptor": DESCRIPTOR,
+    "source": "build_source",
+}}
+
+{records_block}
+
+
+@dataclass(frozen=True)
+class _SecretRef:
+    """The canonical ``SecretRef`` fields, declared locally (stdlib only)."""
+
+    name: str
+    description: str
+
+
+@dataclass(frozen=True)
+class _Descriptor:
+    """The canonical ``ConnectorDescriptor`` fields, declared locally."""
+
+    connector_id: str
+    version: str
+    capabilities: frozenset[str]
+    secret_refs: tuple[_SecretRef, ...]
+
+
+@dataclass(frozen=True)
+class _Item:
+    """The canonical ``SourceItem`` fields: identity, content, freshness."""
+
+    source_id: str
+    external_id: str
+    content: str
+    version: str
+    deleted: bool = False
+    updated_at: str | None = None
+
+
+@dataclass(frozen=True)
+class _Page:
+    """The canonical ``SyncPage`` fields: items plus the resume cursor."""
+
+    items: tuple[_Item, ...]
+    next_cursor: str | None = None
+
+
+class SampleSource:
+    """A minimal ``ConnectorSource`` implementation (the sample LIST source).
+
+    Implements the connector SDK's one port structurally: the canonical
+    protocol and the data shapes it exchanges live in the host
+    (``maistro.connectors``), so this module stays dependency-free and a
+    host binds the class as-is — the shared conformance suite
+    (``run_connector_conformance``) accepts it unchanged. The host drives it
+    only through ``SyncEngine``: provenance stamping, checkpoint scoping,
+    and secret gating are the engine's, never the connector's.
+    """
+
+    def __init__(self) -> None:
+        self._records = _SOURCE_RECORDS
+
+    @property
+    def descriptor(self) -> _Descriptor:
+        """The declared descriptor — built from DECLARATION, never restated."""
+        capabilities = DESCRIPTOR["capabilities"]
+        refs = DESCRIPTOR["secret_refs"]
+        if not isinstance(capabilities, list) or not isinstance(refs, list):
+            raise TypeError("DESCRIPTOR must declare 'capabilities' and 'secret_refs' lists")
+        return _Descriptor(
+            connector_id=str(DESCRIPTOR["connector_id"]),
+            version=str(DESCRIPTOR["version"]),
+            capabilities=frozenset(str(capability) for capability in capabilities),
+            secret_refs=tuple(
+                _SecretRef(name=str(ref["name"]), description=str(ref["description"]))
+                for ref in refs
+                if isinstance(ref, dict)
+            ),
+        )
+
+    async def list_items(self, ctx: Any) -> _Page:
+        """Return one deterministic page, resuming from ``ctx.cursor``.
+
+        Deterministic on purpose: the engine replays the final cursor after
+        a crash, and replay is only safe when a page is a pure function of
+        its cursor. The resolved name is the declared secret reference —
+        resolution refuses every name the descriptor does not declare.
+        """
+        await ctx.session.resolve_secret("{template.secrets[0]}")
+        items: list[_Item] = []
+        for index in range(len(self._records)):
+{records_doc}
+            items.append(item)
+        return _Page(items=tuple(items), next_cursor=None)
+
+
+def build_source() -> SampleSource:
+    """Build the source the way a host binds an installed connector package."""
+    return SampleSource()
+'''
+
+
+def _data_entrypoint_source(template: _FamilyTemplate, *, ext_id: str, version: str) -> str:
+    """The declarative data-only object, per that family's own contract."""
+    return (
+        _header(template, ext_id)
+        + _identity_block(template, ext_id, version)
+        + _capabilities_line(template)
+        + "}\n"
+    )
 
 
 #: One template per manifest family, keyed by family. The object names and
 #: kinds differ on purpose: two families sharing an entrypoint shape would
-#: make a manifest's family claim unenforceable at load time.
+#: make a manifest's family claim unenforceable at load time. Every family's
+#: ``shape`` names the landed protocol its entrypoint emits; ``network_allow``
+#'s ``{host}`` placeholder is substituted with the scaffold-derived sample
+#: host (``<publisher>-<name>.invalid``, unresolvable by construction) at
+#: generation time.
 _FAMILY_TEMPLATES: dict[str, _FamilyTemplate] = {
     "tool": _FamilyTemplate(
         family="tool",
         object_name="PLUGIN",
         kind="tool",
+        shape="tool",
         blurb=(
             "A tool family extension: the entrypoint object names a handler\n"
             "the host may call after the manifest is accepted — the pinned\n"
@@ -168,41 +602,99 @@ _FAMILY_TEMPLATES: dict[str, _FamilyTemplate] = {
         family="skill",
         object_name="SKILL",
         kind="skill",
+        shape="skill",
+        capabilities=("tool.invoke",),
+        effects=("mutating",),
         blurb=(
-            "A skill family extension: a declarative object describing the\n"
-            "skill. The pinned skill protocol arrives with the skill SDK\n"
-            "slice; until then this object is data the host can inspect\n"
-            "without executing."
+            "A skill family extension: the entrypoint object is the landed\n"
+            "skill contract's ``SkillEntrypoint`` shape — it declares the\n"
+            "canonical tools the skill composes (``tools``) and the\n"
+            "``handler`` the host loads. Composition authority is checked\n"
+            "against the Workspace/Agent allowlists at registration, never\n"
+            "granted by this object."
         ),
     ),
     "mcp-gateway": _FamilyTemplate(
         family="mcp-gateway",
         object_name="GATEWAY",
         kind="mcp-gateway",
+        shape="connector-source",
+        capabilities=("network.outbound", "secrets.read"),
+        effects=("external-side-effect",),
+        network_allow=("{host}",),
+        secrets=("SOURCE_TOKEN",),
         blurb=(
-            "An MCP-gateway family extension: a declarative object naming\n"
-            "the gateway. The gateway transport protocol arrives with the\n"
-            "connector SDK slice; this object is inspectable data until then."
+            "An MCP-gateway family extension: the entrypoint carries the\n"
+            "connector SDK's ``ConnectorSource`` declaration — a\n"
+            "``ConnectorDescriptor``-shaped ``descriptor`` naming the\n"
+            "gateway's identity, capabilities and secret references — plus a\n"
+            "minimal source implementation the host binds and drives only\n"
+            "through ``SyncEngine``. Reaching the upstream MCP servers is the\n"
+            "host's approved transport under the declared network authority."
         ),
     ),
     "capability-provider": _FamilyTemplate(
         family="capability-provider",
         object_name="PROVIDER",
         kind="capability-provider",
+        shape="provider-adapter",
+        capabilities=("network.outbound",),
+        effects=("external-side-effect",),
+        network_allow=("{host}",),
         blurb=(
-            "A capability-provider family extension: a declarative object\n"
-            "naming the provider. The binding protocol (ADR-081226-6b46)\n"
-            "arrives with the provider SDK slice; this object is inspectable\n"
-            "data until then."
+            "A capability-provider family extension: the entrypoint carries\n"
+            "the provider adapter SDK's declarative ``ProviderAdapterSpec``\n"
+            "(as ``spec``) plus pure normalization hooks implementing the\n"
+            "``ProviderAdapter`` contract. The host validates the spec, binds\n"
+            "the hooks, and runs the shared ``run_adapter_conformance``\n"
+            "suite at registration. The adapter never owns a transport and\n"
+            "never holds a credential."
         ),
     ),
     "renderer-plugin": _FamilyTemplate(
         family="renderer-plugin",
         object_name="RENDERER",
         kind="renderer-plugin",
+        shape="data",
         blurb=(
             "A renderer-plugin family extension: a declarative object the\n"
             "host inspects to learn what renders. Data-only by contract."
+        ),
+    ),
+    "provider-adapter": _FamilyTemplate(
+        family="provider-adapter",
+        object_name="ADAPTER",
+        kind="provider-adapter",
+        shape="provider-adapter",
+        capabilities=("network.outbound",),
+        effects=("external-side-effect",),
+        network_allow=("{host}",),
+        blurb=(
+            "A provider-adapter family extension (ADR-105, the third-party\n"
+            "provider SDK): ``ProviderAdapterSpec`` data plus pure\n"
+            "normalization hooks — the package shape a third-party model\n"
+            "provider registers through ``register_adapter_models``, the one\n"
+            "seam that joins canonical routing. Registration runs the shared\n"
+            "conformance suite and refuses a malformed adapter at wiring\n"
+            "time, never mid-call."
+        ),
+    ),
+    "connector-source": _FamilyTemplate(
+        family="connector-source",
+        object_name="SOURCE",
+        kind="connector-source",
+        shape="connector-source",
+        capabilities=("network.outbound", "secrets.read"),
+        effects=("external-side-effect",),
+        network_allow=("{host}",),
+        secrets=("SOURCE_TOKEN",),
+        blurb=(
+            "A connector-source family extension (ADR-100526-be49, the\n"
+            "connector SDK): a ``ConnectorDescriptor``-shaped declaration\n"
+            "plus a minimal ``ConnectorSource`` implementation. The host\n"
+            "drives it only through ``SyncEngine``; every ingested record\n"
+            "carries canonical provenance, and the shared conformance suite\n"
+            "accepts the skeleton unchanged."
         ),
     ),
 }
@@ -270,9 +762,11 @@ def _manifest_dict(
     title: str,
     description: str,
     family: str,
+    template: _FamilyTemplate,
+    host: str,
 ) -> dict[str, Any]:
     contract = parse_contract_version(EXTENSION_CONTRACT_VERSION)
-    return {
+    manifest: dict[str, Any] = {
         "id": ext_id,
         "publisher": publisher,
         "version": version,
@@ -280,11 +774,27 @@ def _manifest_dict(
         "description": description,
         "contract": f">={EXTENSION_CONTRACT_VERSION},<{contract.major + 1}.0.0",
         "family": family,
-        "capabilities": [],
-        "effects": ["read-only"],
+        "capabilities": list(template.capabilities),
+        "effects": list(template.effects),
         "data": {"scopes": []},
         "entrypoint": {"module": None, "object": None},  # filled below
     }
+    if template.network_allow:
+        # Authority with its concrete scope, and nothing more (least
+        # authority both ways): the sample host is this scaffold's derived
+        # unresolvable ``.invalid`` name — replace it with the real
+        # upstream's host when the sample becomes real.
+        manifest["network"] = {
+            "allow": [allow.replace("{host}", host) for allow in template.network_allow],
+            "allowed_ports": [443],
+        }
+    if template.secrets:
+        # Named references only — the SDK's validator pairs them with the
+        # ``secrets.read`` capability, and no secret VALUE appears anywhere:
+        # material is provisioned through the host's canonical secret
+        # authority, never package config.
+        manifest["secrets"] = [{"name": name} for name in template.secrets]
+    return manifest
 
 
 def _toml_basic_string(value: str) -> str:
@@ -502,6 +1012,11 @@ def scaffold_extension(
     dist_name = f"{publisher}-{name}"
     package = _package_segment(publisher, name)
     module = f"{package}.plugin"
+    # The sample outbound host: the extension's own id as an unresolvable
+    # RFC 2606 ``.invalid`` name (publisher/name are validated slugs, so the
+    # derived host is a well-formed DNS label). Samples declare it, samples
+    # name it, and no sample traffic can ever resolve.
+    host = f"{dist_name}.invalid"
     title = title or f"{name.replace('-', ' ').title()} ({family} extension)"
     description = description or (
         f"{title} scaffolded by maistro-ext-sdk new against extension "
@@ -527,6 +1042,8 @@ def scaffold_extension(
         title=title,
         description=description,
         family=family,
+        template=template,
+        host=host,
     )
     manifest["entrypoint"] = {"module": module, "object": template.object_name}
 
@@ -555,7 +1072,7 @@ def scaffold_extension(
     )
     (pkg / "__init__.py").write_text(_init_source(package, ext_id, version), encoding="utf-8")
     (pkg / "plugin.py").write_text(
-        template.entrypoint_source(ext_id=ext_id, version=version, package=package),
+        template.entrypoint_source(ext_id=ext_id, version=version, package=package, host=host),
         encoding="utf-8",
     )
     (tests / f"test_{package}.py").write_text(

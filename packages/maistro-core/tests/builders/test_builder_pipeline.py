@@ -17,6 +17,16 @@ from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
     InMemoryGraphContinuationStore,
 )
+from maistro.projects import (
+    CheckoutBinding,
+    Project,
+    ProjectRepoLinkSource,
+    ProviderInstanceBinding,
+    RepoResourceBinding,
+    TrackerBinding,
+    TrackerKind,
+    VcsKind,
+)
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.model import RunStatus as CanonicalRunStatus
 from maistro.runs.store import InMemoryRunStore
@@ -281,3 +291,137 @@ async def test_runtime_dispatcher_surfaces_failure() -> None:
 
     assert not result.ok
     assert result.error == "exploded"
+
+
+# ── Provider-resolved prompt links (issue #3134, ADR-121926-e83d) ────────────
+
+
+def _bound_project(**bindings: object) -> Project:
+    """A Project whose repo bindings are passed straight through."""
+    return Project(
+        id="p-links",
+        owner_user_id="alice",
+        name="Bound",
+        repo_bindings=list(bindings.values()),  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.asyncio
+async def test_prompts_render_links_from_the_bound_provider_instance() -> None:
+    """decompose/implement prompts carry the bound instance's canonical URLs —
+    never a hardcoded github.com (issue #3134)."""
+    dispatcher = ScriptedDispatcher(
+        {"decompose": "sub-issues", "scaffold": "ok", "implement": "approved"}
+    )
+    project = _bound_project(
+        bound=RepoResourceBinding(
+            host="github_enterprise",
+            owner="acme",
+            name="widget",
+            provider_instance=ProviderInstanceBinding(
+                provider_id="github_enterprise",
+                base_url="https://git.acme.example",
+                namespace="acme",
+            ),
+            tracker=TrackerBinding(kind=TrackerKind.FORGE_NATIVE),
+        )
+    )
+    pipeline = BuilderPipeline(dispatcher, repo_link_source=ProjectRepoLinkSource(project))
+
+    await pipeline.execute(
+        issue_number=42, title="Add caching", repo="acme/widget", skip_decompose=False
+    )
+
+    decompose_prompt = dispatcher.prompts["decompose"][0]
+    implement_prompt = dispatcher.prompts["implement"][0]
+    assert "Issue: https://git.acme.example/acme/widget/issues/42" in decompose_prompt
+    assert "https://github.com" not in decompose_prompt
+    assert "Repository: https://git.acme.example/acme/widget" in implement_prompt
+    assert "https://github.com" not in implement_prompt
+
+
+@pytest.mark.asyncio
+async def test_prompts_without_a_link_source_never_select_an_ambient_provider() -> None:
+    """The historical behavior hardcoded github.com into every prompt; now an
+    unconfigured source renders a typed-gap marker naming the repository."""
+    dispatcher = ScriptedDispatcher({"scaffold": "ok", "implement": "approved"})
+    pipeline = BuilderPipeline(dispatcher)
+
+    await pipeline.execute(issue_number=7, title="Fix bug", repo="acme/widget", skip_decompose=True)
+
+    implement_prompt = dispatcher.prompts["implement"][0]
+    assert "(link unavailable: unbound_repo;" in implement_prompt
+    assert "acme/widget" in implement_prompt
+    assert "https://github.com" not in implement_prompt
+
+
+@pytest.mark.asyncio
+async def test_prompts_report_local_only_and_ambiguous_repositories() -> None:
+    """Local-only work and same-slug-two-instances projects both render honest
+    markers instead of picking an ambient provider or an instance at random."""
+    dispatcher = ScriptedDispatcher({"scaffold": "ok", "implement": "approved"})
+    project = _bound_project(
+        local_only=RepoResourceBinding(
+            host="", owner="solo", name="widget", checkout=CheckoutBinding(vcs=VcsKind.JUJUTSU)
+        ),
+        copy_a=RepoResourceBinding(
+            owner="team",
+            name="svc",
+            provider_instance=ProviderInstanceBinding(
+                provider_id="gitea", base_url="https://code.acme.example"
+            ),
+        ),
+        copy_b=RepoResourceBinding(
+            owner="team",
+            name="svc",
+            provider_instance=ProviderInstanceBinding(
+                provider_id="github_enterprise", base_url="https://git.acme.example"
+            ),
+        ),
+    )
+    pipeline = BuilderPipeline(dispatcher, repo_link_source=ProjectRepoLinkSource(project))
+
+    await pipeline.execute(
+        issue_number=3, title="Local work", repo="solo/widget", skip_decompose=True
+    )
+    local_prompt = dispatcher.prompts["implement"][0]
+    assert "(link unavailable: local_only;" in local_prompt
+    assert "jj" in local_prompt
+
+    dispatcher2 = ScriptedDispatcher({"scaffold": "ok", "implement": "approved"})
+    pipeline2 = BuilderPipeline(dispatcher2, repo_link_source=ProjectRepoLinkSource(project))
+    await pipeline2.execute(issue_number=4, title="Ambiguous", repo="team/svc", skip_decompose=True)
+    ambiguous_prompt = dispatcher2.prompts["implement"][0]
+    assert "(link unavailable: ambiguous_binding;" in ambiguous_prompt
+    assert "code.acme.example" in ambiguous_prompt
+    assert "git.acme.example" in ambiguous_prompt
+
+
+@pytest.mark.asyncio
+async def test_prompts_report_an_unbound_tracker_on_a_bound_repository() -> None:
+    """A bound provider instance without a tracker still renders the
+    repository link while the issue link carries the typed gap."""
+    dispatcher = ScriptedDispatcher(
+        {"decompose": "sub-issues", "scaffold": "ok", "implement": "approved"}
+    )
+    project = _bound_project(
+        bound=RepoResourceBinding(
+            owner="acme",
+            name="widget",
+            provider_instance=ProviderInstanceBinding(
+                provider_id="github_enterprise",
+                base_url="https://git.acme.example",
+                namespace="acme",
+            ),
+        )
+    )
+    pipeline = BuilderPipeline(dispatcher, repo_link_source=ProjectRepoLinkSource(project))
+
+    await pipeline.execute(
+        issue_number=8, title="No tracker", repo="acme/widget", skip_decompose=False
+    )
+
+    decompose_prompt = dispatcher.prompts["decompose"][0]
+    implement_prompt = dispatcher.prompts["implement"][0]
+    assert "(link unavailable: tracker_not_bound;" in decompose_prompt
+    assert "Repository: https://git.acme.example/acme/widget" in implement_prompt

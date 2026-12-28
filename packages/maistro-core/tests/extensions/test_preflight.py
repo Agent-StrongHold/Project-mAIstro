@@ -44,7 +44,9 @@ from maistro.extensions.preflight import (
     ExtensionPreflightRow,
     ExtensionStatus,
     ManifestContractError,
+    ParsedManifest,
     PreflightPolicy,
+    PreflightReport,
     SemanticVersion,
     TargetHostContract,
     VersionRange,
@@ -224,6 +226,52 @@ def test_evaluation_never_touches_the_target_release() -> None:
     new_modules = set(sys.modules) - before
     assert report.can_proceed is True
     assert not any(name.startswith(("ext_a", "no.such")) for name in new_modules)
+
+
+# ---------------------------------------------------------------------------
+# AC: the models the decision runs on expose no import surface (#3028).
+# ---------------------------------------------------------------------------
+
+
+def test_preflight_models_expose_no_import_surface() -> None:
+    """Structural complement to the namespace gate: metadata-only, by shape.
+
+    The import gate (``scripts/check-extension-imports.py``) keeps extensions
+    off product-private imports; this is the host-side half of the same
+    boundary (epic #940, slice ``m9c-private-import-boundary-proof``, #3028):
+    the models compatibility is computed from must not carry a module path, an
+    entrypoint, or any importable name — a field that could name code would
+    let compatibility depend on private implementation details the gate
+    forbids reaching. The manifest carries an entrypoint, and the record below
+    is built from one; the preflight's parsed view deliberately drops it (the
+    install record pins the manifest bytes by digest, so deciding needs no
+    module name), and the wire format must never grow a way to carry it.
+    """
+    parsed = {f.name for f in ParsedManifest.__dataclass_fields__.values()}
+    assert parsed == {"contract_range", "capabilities", "dependencies"}
+    target = {f.name for f in TargetHostContract.__dataclass_fields__.values()}
+    assert target == {
+        "host_version",
+        "contract_version",
+        "capabilities",
+        "deprecated",
+        "removed",
+    }
+    for model in (ExtensionPreflightRow, PreflightReport):
+        fields = {f.name for f in model.__dataclass_fields__.values()}
+        named = [
+            name
+            for name in fields
+            if any(fragment in name for fragment in ("module", "entry", "import", "path"))
+        ]
+        assert named == [], f"{model.__name__} grew an import-shaped field: {named}"
+    # The wire format of a report built from an entrypoint-bearing manifest
+    # still carries no module name, no file path, no import vocabulary.
+    report = run_preflight([make_record(name="ext-a")], base_target())
+    wire = report.canonical_json()
+    assert "maistro." not in wire
+    assert ".py" not in wire
+    assert "import" not in wire
 
 
 # ---------------------------------------------------------------------------

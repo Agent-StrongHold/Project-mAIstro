@@ -173,7 +173,7 @@ def test_done_frames_carry_the_turns_project_binding() -> None:
     from routes.chat import _done_event_data
 
     without = _done_event_data("done", "run-1", None)
-    assert without == {"type": "done", "content": "done", "run_id": "run-1"}
+    assert without == {"type": "done", "status": "completed", "content": "done", "run_id": "run-1"}
     with_project = _done_event_data("done", "run-1", "proj-1")
     assert with_project["project_id"] == "proj-1"
 

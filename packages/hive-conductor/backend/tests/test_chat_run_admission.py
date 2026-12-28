@@ -392,7 +392,10 @@ def test_model_failure_on_stream_fails_the_run_and_reports_an_error(
     events = _stream(authed_client)
 
     (done,) = [e for e in events if e.get("type") == "done"]
-    assert done["content"].startswith("Error:")
+    # #3144: the failure is the frame's typed status — never a fabricated
+    # answer riding a success-shaped frame.
+    assert done["status"] == "failed"
+    assert not done.get("content")
     run, _node_runs, attempts = _evidence(container, done["run_id"])
     assert run.status is RunStatus.FAILED
     assert run.result is None
