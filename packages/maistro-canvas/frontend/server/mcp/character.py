@@ -463,6 +463,13 @@ def generate_character_sheet(
     )
 
     content = data["choices"][0]["message"]["content"]
+    if isinstance(content, str):
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            content = parsed
 
     sheet_image = _image_from_content(content)
     if sheet_image is None:

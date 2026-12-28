@@ -84,7 +84,14 @@ def _wire_generation(app: Any, container: Any, hooks: GraphHooks, store: Any) ->
         return
     chat = container.model_chat_egress
     config = getattr(container, "config", None)
-    if chat is None or config is None or not str(getattr(config, "litellm_url", "")).strip():
+    base_url = getattr(config, "litellm_url", None)
+    api_key = getattr(config, "litellm_key", None)
+    if (
+        chat is None
+        or not isinstance(base_url, str)
+        or not base_url.strip()
+        or not isinstance(api_key, str)
+    ):
         logger.info(
             "canvas_generation_unavailable", detail="governed model egress is not configured"
         )
@@ -111,13 +118,18 @@ def _wire_generation(app: Any, container: Any, hooks: GraphHooks, store: Any) ->
     blobs = _ScopedCanvasBlobs(store)
     images = ImageGenerationEgress(
         container.capability_effects,
-        endpoint=GatewayEndpoint(base_url=config.litellm_url, api_key=config.litellm_key),
+        endpoint=GatewayEndpoint(base_url=base_url, api_key=api_key),
         blobs=blobs,
     )
-    bindings = tuple(declared.binding_id for declared in config.model_bindings)
+    declared_bindings = getattr(config, "model_bindings", ())
+    bindings = tuple(
+        declared.binding_id
+        for declared in declared_bindings
+        if isinstance(getattr(declared, "binding_id", None), str)
+    )
 
     def ensure_credentials(workspace_id: str, project_id: str) -> None:
-        if not config.litellm_key:
+        if not api_key:
             return
         container.capability_effects.credentials.add(
             workspace_id=workspace_id,
@@ -125,7 +137,7 @@ def _wire_generation(app: Any, container: Any, hooks: GraphHooks, store: Any) ->
             record=CredentialRecord(
                 key_id=DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
                 provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
-                api_key=config.litellm_key,
+                api_key=api_key,
             ),
         )
 

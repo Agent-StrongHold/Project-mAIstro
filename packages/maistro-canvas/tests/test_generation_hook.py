@@ -235,6 +235,23 @@ async def test_warden_refuses_before_the_provider(env: Env) -> None:
     assert run is not None and run.status is RunStatus.FAILED
 
 
+async def test_disabled_chat_binding_is_ignored(env: Env) -> None:
+    await env.container.capability_effects.bindings.put(
+        Binding(
+            binding_id="canvas-chat-disabled",
+            workspace_id=env.ws,
+            project_id=env.project,
+            capability=MODEL_CHAT_CAPABILITY,
+            credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
+            disabled=True,
+        )
+    )
+    runtime = env.container.hook_services.require(CANVAS_CHAT_HOOK, CanvasGenerationRuntime)
+    runtime.chat_binding_ids = ("canvas-chat", "canvas-chat-disabled")
+    result = await env.chat(model="fast-model")
+    assert result.output is not None and result.output["content"] == "a red fox"
+
+
 async def test_missing_chat_binding_fails_closed(env: Env) -> None:
     runtime = env.container.hook_services.require(CANVAS_CHAT_HOOK, CanvasGenerationRuntime)
     runtime.chat_binding_ids = ()
@@ -305,11 +322,18 @@ async def test_image_candidate_can_refine_the_prompt_with_chat(env: Env) -> None
         actor_principal_id="alice",
     )
     assert result.output is not None and result.output["blob_refs"]
+    chat_call = next(
+        request
+        for request in env.gateway.requests
+        if request.url.path.endswith("/chat/completions")
+    )
     image_call = next(
         request
         for request in env.gateway.requests
         if request.url.path.endswith("/images/generations")
     )
+    assert b"fast-model" in chat_call.content
+    assert b"flux-dev" not in chat_call.content
     assert b"a red fox" in image_call.content
 
 

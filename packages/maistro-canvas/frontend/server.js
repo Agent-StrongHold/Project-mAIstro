@@ -591,8 +591,12 @@ app.post("/api/llm/image", async (req, res) => {
 });
 
 app.post("/api/llm/pipeline-image", async (req, res) => {
-  const body = req.body || {};
+  const body = { ...(req.body || {}) };
   if (!body.prompt) return res.status(400).json({ error: "prompt required" });
+  // The governed image contract has no tier. Draft requests keep the
+  // smaller canvas the old mini-deployment path used.
+  if (body.tier === "draft" && !body.size) body.size = "512x512";
+  delete body.tier;
   try {
     return sendForwarded(res, await forwardGeneration("/v2/canvas/image", body));
   } catch (error) {

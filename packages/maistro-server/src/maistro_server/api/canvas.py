@@ -725,9 +725,10 @@ async def canvas_chat(request: Request, body: CanvasChatRequest, auth: RequireAu
         body.project_id,
     )
     output = result.output or {}
+    raw_content = output.get("raw_content", output.get("content", ""))
     return JSONResponse(
         {
-            "choices": [{"message": {"role": "assistant", "content": output.get("content", "")}}],
+            "choices": [{"message": {"role": "assistant", "content": raw_content}}],
             "model": output.get("model", ""),
             "run_id": result.run_id,
             "invocation_id": output.get("invocation_id", ""),
@@ -742,7 +743,7 @@ async def canvas_image(
 ) -> JSONResponse:
     """Run Canvas image generation as a ``canvas.image`` hook on a canonical Run."""
     _store(request)
-    from maistro_canvas.canvas.generation_hook import first_image_data_url
+    from maistro_canvas.canvas.generation_hook import first_image_data_url, image_output_refs
 
     model = body.model or body.model_id
     result = await _run_generation(
@@ -761,7 +762,8 @@ async def canvas_image(
     )
     _hooks, runtime = _generation_hooks(request)
     output = result.output or {}
-    image = await first_image_data_url(runtime.blobs, list(output.get("blob_refs") or []))
+    blob_refs, media_types = image_output_refs(output)
+    image = await first_image_data_url(runtime.blobs, blob_refs)
     if not image:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -773,7 +775,8 @@ async def canvas_image(
             "image": image,
             "run_id": result.run_id,
             "invocation_id": output.get("invocation_id", ""),
-            "blob_refs": output.get("blob_refs", []),
+            "blob_refs": blob_refs,
+            "media_types": media_types,
         },
         headers={"X-Maistro-Run-Id": result.run_id},
     )

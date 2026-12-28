@@ -417,6 +417,7 @@ async def test_canvas_chat_and_image_routes_admit_hook_runs(api: Api) -> None:
     assert run.provenance["graph_hook"] == "canvas.chat"
     assert image.status_code == 200, image.text
     assert image.json()["image"].startswith("data:image/png;base64,")
+    assert image.json()["media_types"] == ["image/png"]
     image_run = await api.container.run_store.get_run(image.json()["run_id"])
     assert image_run.provenance["graph_hook"] == "canvas.image"
     assert (await api.client.post("/v2/canvas/chat", json={"messages": []})).status_code == 422

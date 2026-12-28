@@ -137,6 +137,7 @@ class CanvasGenerationRuntime:
             binding = await self.effects.bindings.get(binding_id)
             if (
                 binding is not None
+                and not binding.disabled
                 and binding.capability == MODEL_CHAT_CAPABILITY
                 and binding.workspace_id == step.workspace_id
                 and binding.project_id == step.project_id
@@ -232,7 +233,7 @@ def _chosen(request_value: Any, default: Any) -> Any:
     return default if request_value in (None, "") else request_value
 
 
-def _chat_content(body: Mapping[str, Any]) -> str:
+def _chat_raw_content(body: Mapping[str, Any]) -> str | list[Any]:
     choices = body.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise ExportError("chat response has no message content")
@@ -240,13 +241,14 @@ def _chat_content(body: Mapping[str, Any]) -> str:
     content = message.get("content") if isinstance(message, dict) else None
     if isinstance(content, str):
         return content
-    if content is None:
-        raise ExportError("chat response content is not text")
-    return json.dumps(content)
+    if isinstance(content, list):
+        return content
+    raise ExportError("chat response content is not text")
 
 
 class ChatOutput(HookStepOutput):
     content: str
+    raw_content: str | list[Any]
     invocation_id: str
     model: str
 
@@ -282,7 +284,8 @@ class CanvasChatNode(HookNode):
             messages = [{"role": "system", "content": params.system_prompt}, *messages]
         await runtime.scan_prompt(_text(messages))
         binding = await runtime.chat_binding(step)
-        model = str(_chosen(request.model, params.model))
+        requested_model = request.model if step.hook == CANVAS_CHAT_HOOK else ""
+        model = str(_chosen(requested_model, params.model))
         temperature = request.temperature if request.temperature is not None else params.temperature
         max_tokens = request.max_tokens if request.max_tokens is not None else params.max_tokens
         effect_key = replay_effect_key(step.ctx, CHAT_KIND, step.request)
@@ -303,11 +306,13 @@ class CanvasChatNode(HookNode):
             ),
             effect_key=effect_key,
         )
-        content = _chat_content(result.body)
+        raw_content = _chat_raw_content(result.body)
+        content = raw_content if isinstance(raw_content, str) else json.dumps(raw_content)
         return HookStepResult(
             state={"prompt": content},
             outputs={
                 "content": content,
+                "raw_content": raw_content,
                 "invocation_id": result.invocation_id,
                 "model": result.model or model,
             },
@@ -386,7 +391,7 @@ def canvas_chat_hook() -> HookDefinition:
         input_model=CanvasChatInput,
         nodes=(Node(node_id="chat", node_type=CHAT_KIND, name="Chat"),),
         terminal_kinds=frozenset({CHAT_KIND}),
-        required_outputs=frozenset({"content", "invocation_id"}),
+        required_outputs=frozenset({"content", "invocation_id", "raw_content"}),
         capabilities=frozenset({MODEL_CHAT_CAPABILITY}),
         allowed_kinds=frozenset({CHAT_KIND}),
     )
@@ -429,6 +434,21 @@ async def trigger_generation(
     return result
 
 
+def image_output_refs(output: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """Read the image hook's stored references and media types."""
+    parsed = ImageOutput.model_validate(
+        {
+            "hook_request": output.get("hook_request") or {},
+            "hook_state": output.get("hook_state") or {},
+            "blob_refs": list(output.get("blob_refs") or []),
+            "invocation_id": str(output.get("invocation_id") or "missing"),
+            "model": str(output.get("model") or ""),
+            "media_types": list(output.get("media_types") or []),
+        }
+    )
+    return parsed.blob_refs, parsed.media_types
+
+
 async def first_image_data_url(blobs: Any, refs: list[str]) -> str | None:
     if not refs:
         return None
@@ -441,13 +461,18 @@ async def first_image_data_url(blobs: Any, refs: list[str]) -> str | None:
 __all__ = [
     "CANVAS_CHAT_HOOK",
     "CANVAS_IMAGE_HOOK",
+    "CanvasChatNode",
     "CanvasGenerationRuntime",
+    "CanvasImageNode",
+    "ChatOutput",
     "GenerationBindingMissing",
     "GenerationHookFailed",
+    "ImageOutput",
     "PromptRefused",
     "canvas_chat_hook",
     "canvas_image_binding_id",
     "canvas_image_hook",
     "first_image_data_url",
+    "image_output_refs",
     "trigger_generation",
 ]
