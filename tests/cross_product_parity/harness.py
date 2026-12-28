@@ -129,19 +129,6 @@ BUILDERS = Dependency(
     ),
 )
 
-EVOLVE = Dependency(
-    key="Evolve canonical execution",
-    issue=51,
-    pr=733,
-    description="The shipped Evolve cycle returns and records its canonical Run identity.",
-    probes=(
-        SourceProbe(
-            "packages/hive-conductor/backend/services/evolution.py",
-            required_tokens=("run_canonical_evolution_cycle", "last_run_id"),
-        ),
-    ),
-)
-
 SCHEDULER = Dependency(
     key="scheduler canonical admission",
     issue=231,
@@ -200,14 +187,15 @@ GOLDEN_BASELINES = Dependency(
 )
 
 # A dependency's source-level seam landing is necessary but not sufficient for a
-# scenario to count as executed: #459's own scenarios 2 and 3 still activate into
+# scenario to count as executed: #459's scenarios once activated into
 # import/source-token checks rather than a real Run created and observed through
-# the landed seam, and scenario 6 currently feeds #463's own fixture example back
-# into itself rather than a converged product's observation. Each of these stays a
-# named, permanently-evidenced blocker -- probing for a marker/rewrite that does
-# not exist yet -- so strict mode cannot go green on that scaffold once the named
-# dependency above it lands. Implementing the real scenario clears the blocker by
-# construction: the marker only exists once real assertions replace the scaffold.
+# the landed seam, and scenario 6 once fed #463's own fixture example back
+# into itself rather than a converged product's observation. Each of these keeps a
+# named, permanently-evidenced blocker -- probing for a marker/rewrite that only
+# the real execution carries -- so strict mode cannot go green on a scaffold once
+# the named dependency above it lands. Implementing the real scenario clears the
+# blocker by construction: the marker only exists once real assertions replace the
+# scaffold. Scenario 3 (Evolve -> Conductor) is deferred to v1.2 with #51.
 # Scenario 1 (Builders -> Conductor) made that replacement (#49): its marker
 # reads as available only because the real producer -> spine -> observer
 # execution exists in the suite.
@@ -247,23 +235,6 @@ REAL_SCHEDULE_CONDUCTOR_SCENARIO = Dependency(
     ),
 )
 
-REAL_EVOLVE_CONDUCTOR_SCENARIO = Dependency(
-    key="Evolve->Conductor real executed scenario",
-    issue=459,
-    pr=None,
-    description=(
-        "Scenario 3 must run a real Evolve cycle and observe its canonical Run "
-        "through Conductor's landed inspection seam; source-token checks alone do "
-        "not exercise the real product path."
-    ),
-    probes=(
-        SourceProbe(
-            _TEST_SUITE_PATH,
-            required_tokens=("REAL_SCENARIO_EVIDENCE: evolve-conductor",),
-        ),
-    ),
-)
-
 REAL_GOLDEN_PRODUCT_OBSERVATION = Dependency(
     key="#463 golden fixtures checked against a real product observation",
     issue=459,
@@ -287,14 +258,12 @@ REAL_GOLDEN_PRODUCT_OBSERVATION = Dependency(
 
 _DEPENDENCY_LIST: Final = (
     BUILDERS,
-    EVOLVE,
     SCHEDULER,
     CONDUCTOR_INSPECTION,
     ONTOLOGY,
     GOLDEN_BASELINES,
     REAL_BUILDERS_CONDUCTOR_SCENARIO,
     REAL_SCHEDULE_CONDUCTOR_SCENARIO,
-    REAL_EVOLVE_CONDUCTOR_SCENARIO,
     REAL_GOLDEN_PRODUCT_OBSERVATION,
 )
 DEPENDENCIES: Final = {dependency.key: dependency for dependency in _DEPENDENCY_LIST}
