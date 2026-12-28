@@ -84,11 +84,11 @@
     },
     {
       "image": "node",
-      "tag": "26.15.0-bookworm-slim",
-      "digest": "sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f",
-      "recorded": "2026-12-17",
-      "recorded_in": "#3092",
-      "note": "Donor for the research image's patchright and playwright driver overlays (Dockerfile.research `node-driver-patch` stage). patchright 1.64.4 still ships node 24.22.1; playwright 1.65.2 ships node 26.13.1 — grype 0.116.0 --only-fixed --fail-on high flags CVE-2026-143941/948/942/943 (HIGH, fixed in 26.15.0) on maistro-engine-research for both bundled drivers. Hub index digest verified 2026-12-17: `docker buildx imagetools inspect node:26.15.0-bookworm-slim` -> sha256:4a580776... (linux/amd64 child sha256:da84d761...). Supersedes #2683 26.14.0-bookworm-slim pin. Remove this pin and the overlay RUN when upstream wheels bundle >=26.15.0.",
+      "tag": "26.15.1-bookworm-slim",
+      "digest": "sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214",
+      "recorded": "2026-12-28",
+      "recorded_in": "#3363",
+      "note": "Donor for the research image's patchright and playwright driver overlays (Dockerfile.research `node-driver-patch` stage). patchright 1.64.4 still ships node 24.22.1; playwright 1.65.2 ships node 26.13.1. grype 0.116.0 --only-fixed --fail-on high flags CVE-2026-143945 (CRITICAL, fixed in 26.15.1) on the 26.15.0 donor. Hub index digest verified 2026-12-28 against registry-1.docker.io. Supersedes #3092 26.15.0-bookworm-slim pin. Remove this pin and the overlay RUN when upstream wheels bundle >=26.15.1.",
       "used_by": [
         "Dockerfile.research"
       ]
