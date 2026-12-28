@@ -3,8 +3,9 @@ id: ADR-070426-9f47
 title: Autonoetic self-model threat model and guardrail invariants (maistro-turing)
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Accepted
 created: 2026-07-04
+accepted: 2026-12-21
 substrate:
   - maistro-engine#ADR-072
   - maistro-engine#ADR-073
@@ -20,13 +21,23 @@ blocked-by: []
 contracts:
   - boundary
   - behavioral
-tests: []
+tests:
+  - packages/maistro-turing/tests/test_self_write_guardrails.py
+  - packages/maistro-turing/tests/test_bridge.py
+  - packages/maistro-turing/tests/test_runtime.py
+  - packages/maistro-turing/tests/test_producers.py
+  - packages/maistro-turing/tests/test_goal_persistence.py
+  - packages/maistro-core/tests/memory/test_exposure_mode.py
+  - packages/maistro-core/tests/memory/user_model/test_promotion.py
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
 history:
   - status: Proposed
     date: 2026-07-04
+  - status: Accepted
+    date: 2026-12-21
+    reason: "Epic #908 slice `self-write-guardrail-invariants` (#2989) landed the executable half of G1–G18 as executed checks at the shipped seams — self-write write-authority (ADR-122126-4e97), Warden-scanned self-write surfaces, the Persona/authorization/Goal-truth/ownership non-redesign pins, and the self_model persistence tripwire — with every remaining invariant mapped to an explicit deferral below. Per-write-path enforcement stays gated on the Phase 3/8 ordering rule in the mapping section."
 ---
 
 # ADR-070426-9f47: Autonoetic self-model threat model and guardrail invariants (maistro-turing)
@@ -267,3 +278,78 @@ silently no-ops without F38 fixed first.
   self-model's write boundary.
 - `docs/adr/ADR-073-warden-sentinel.md` — the Warden/Sentinel substrate G1 wires the self-model
   write path into.
+- `docs/adr/ADR-122126-4e97-agent-actor-self-write-exposure-mode.md` — the exposure-mode decision
+  for agent-actor self-writes (accepted 2026-12-21): the same gate, no self actor, fail-closed
+  by default.
+
+## Status update 2026-12-21 — executed checks and explicit deferrals (#2989)
+
+Accepted per the history entry above. The slice landed this ADR's contract as executed checks at
+the shipped seams (CI, not a parallel harness), and every G-invariant is mapped below to its
+executed check or its explicit deferral. An executed check today does not discharge a deferred
+invariant's Phase 3/8 obligation: the ordering rule above (no write path lands ahead of its
+invariants) remains the enforcement mechanism for every deferral.
+
+### Executed now
+
+- **G1 (Warden-scan self-authored writes) — executed at the surfaces that write.** Every
+  self-write the engine can express today passes Warden before persistence:
+  `TuringSecurityBridge.scan_self_write` (`packages/maistro-turing/src/maistro_turing/bridge.py`)
+  fails closed when Warden raises or the audit hook fails; `TuringActor.handle_memory_event`
+  scans content *and* recursively scans structured metadata before any store call
+  (`packages/maistro-turing/src/maistro_turing/runtime/__init__.py`); the four producers scan
+  before persisting (`packages/maistro-turing/src/maistro_turing/producers/__init__.py`).
+  Executed by `test_bridge.py` (delegation + fail-closed), `test_runtime.py` (blocked scan → no
+  store call, metadata recursion), `test_producers.py` (blocked scan → no output), and the
+  end-to-end authority path in `test_self_write_guardrails.py`. There is no self-model
+  persistence *after* the surfaces to scan — the tripwire below keeps that true.
+- **Self-write write-authority (AC of the slice, decided by ADR-122126-4e97) — executed.** A
+  self-write is an agent-actor write at the shipped gate: undeclared exposure mode →
+  `MemoryUndeclaredModeError`; agent actor under `SYSTEM_MANAGED` → `MemoryWriteDenied` with no
+  partial state; the decision reads only mode + actor + block tag, never content. Executed by
+  `test_self_write_guardrails.py` (including the end-to-end path through the Turing memory
+  bridge into shipped stores) on top of `test_exposure_mode.py`'s store-level matrix.
+- **Persona non-redesign pin — executed.** `persona_hints` are minted only inside the user
+  model's owner-only audited revision path (`packages/maistro-core/src/maistro/memory/user_model/promotion.py`);
+  a write attempted as (or for) another principal is refused (`CrossUserPromotionError`) and
+  audited denied. Executed by `test_self_write_guardrails.py` (owner-path + foreign-actor +
+  source-confinement scan) on top of `test_promotion.py`.
+- **Goal-truth non-redesign pin — executed.** No self-model code writes Goals, Runs, or
+  NodeRuns: `goal_persistence.py` writes only canonical Goals through the authorized
+  `ScopedGoalStore` with delegated authority, refuses lookalike stores and blank identity, and
+  defines no Goal authority of its own (executed by `test_goal_persistence.py`);
+  `test_self_write_guardrails.py` pins that no `maistro_turing` module imports durable Run/NodeRun
+  persistence at all, and that `self_model/` imports no Goal vocabulary.
+- **Memory-ownership non-redesign pin — executed.** Scope selection stays the caller's canonical
+  `MemoryScope`, the bridge refuses unknown scopes, shared-beyond-user memory cannot self-promote
+  (scope-rank refusal), and cross-user promotion is refused and audited. Executed by
+  `test_self_write_guardrails.py` (unknown-scope bridge refusal) on top of `test_promotion.py`'s
+  scope-rank and cross-user refusals.
+- **Self_model persistence tripwire — executed.** `test_self_write_guardrails.py` scans
+  `packages/maistro-turing/src/maistro_turing/self_model/` and fails if the package stops being
+  value types only (no async surface, no imports beyond stdlib value machinery, no
+  store/repo/registry class, exported surface unchanged). This is the explicit exclusion branch
+  of G1's wiring obligation: the sketch's self-write path has no repo-side persistence to wire,
+  and none may appear without G1/G2/G17 landing in the same PR.
+
+### Explicit deferrals (Phase 3 / Phase 8, per the ordering rule)
+
+| Invariant | Deferral because | Enforced by |
+|---|---|---|
+| G2 write budget | No node/edge/todo/claim write path exists. | Ordering rule + tripwire; budget lands with the first write-path PR. |
+| G3 facet drift budget | No personality-retest path exists. | Same. |
+| G4 narrative-claim rate limit | `record_personality_claim` does not exist. | Same. |
+| G5 retrieval-contributor caps | No activation graph exists. | Same. |
+| G6 mood rolling-sum guard | No engine-side mood mutation seam (backend state seam untouched, pinned by `test_goal_persistence.py`). | Same. |
+| G7 retrieval-contributor GC | No retrieval contributors exist. | Same. |
+| G8 per-kind node caps | No self-node persistence exists. | Same. |
+| G9 near-duplicate review | No node text exists to dedupe. | Same. |
+| G10 skill honesty precondition | `practice_skill` does not exist. | Same. |
+| G11 revision compaction | No revision stores exist. | Same. |
+| G12 operator review gate | `write_contributor(origin=self)` does not exist; the design sign-off this ADR requires has not happened. | Ordering rule **plus** the sign-off: the gate cannot be implemented ahead of the decision. |
+| G13 repo-layer cross-self enforcement | No repo layer exists (no `acting_self_id` writes); shipped-seam identity discipline (#858 fail-closed principal/agent) is executed at the surfaces that do exist. | Same. |
+| G14 FK to `self_identity` | No self tables exist. | Same. |
+| G15 bootstrap seed registry | No bootstrap exists. | Same. |
+| G16 signed bootstrap audit record | No bootstrap finalize exists. | Same. |
+| G17 forensic tagging | No self-write persistence exists; shipped stores fill ambient Run provenance (#709), and the bridge carries caller provenance (#859), but `request_hash`/`perception_tool_call_id` have no producer. | Same. |
+| G18 self-tool import firewall | `SELF_TOOL_REGISTRY` does not exist. | Same. |

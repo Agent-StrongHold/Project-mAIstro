@@ -130,7 +130,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-070126-6386 | v3 | Proposed | 2026-07-01 | — | 2026-09-03 05:27 CDT | RSI code improvement as an evolve genome tournament. |
 | ADR-070426-3a1f | v1 | Proposed | 2026-07-04 | — | 2026-07-04 | Adopt the A2UI declarative agent-driven UI protocol (v0.10 pin); catalog approval maps to TrustTier; closes [engine-090]/[engine-091]. |
 | ADR-070426-77d1 | v1 | Proposed | 2026-07-04 | — | 2026-07-04 | Substrate / tool / agent taxonomy — light agents structurally hold zero tools; substrate-purity validation at registration. |
-| ADR-070426-9f47 | v1 | Proposed | 2026-07-04 | — | 2026-07-04 | Autonoetic self-model threat model — guardrail invariants G1–G18 as mandatory AC for the turing migration. |
+| ADR-070426-9f47 | v1 | Accepted | 2026-07-04 | 2026-12-21 | 2026-07-04 | Autonoetic self-model threat model — guardrail invariants G1–G18 as mandatory AC for the turing migration. |
 | ADR-070426-ac56 | v1 | Proposed | 2026-07-04 | — | 2026-07-04 | Wire `CostAwareRouter.fallback_chain()` into the conductor's retry loop for cross-model fallback; docs-only, DI change deferred to SPEC-280. |
 | ADR-070426-b5e9 | v1 | Proposed | 2026-07-04 | — | 2026-07-04 | Six-tier priority system (P0–P5) refining ADR-010 lanes — routing weight, model bias, token multiplier, eviction order. |
 | ADR-070426-c4b2 | v1 | Proposed | 2026-07-04 | — | 2026-07-04 | CapabilityProfile — per-agent (capability, intent_class) → permission / EMA skill score / measured cost vector; router substrate. |
@@ -252,6 +252,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-121926-d5af | v1 | Proposed | 2026-12-19 | — | — | Core owns execution and packages supply operations. |
 | ADR-121926-e6f9 | v1 | Proposed | 2026-12-19 | — | — | Portable operation descriptions with host enforced transport. |
 | ADR-121926-e83d | v1 | Proposed | 2026-12-19 | — | — | Independent checkout forge and tracker bindings. |
+| ADR-122126-4e97 | v1 | Accepted | 2026-12-21 | 2026-12-21 | — | Agent-actor self-write exposure mode — the same ADR-057 gate, no self actor, fail-closed by default; lands #908 slice `self-write-guardrail-invariants` with ADR-070426-9f47.
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*
