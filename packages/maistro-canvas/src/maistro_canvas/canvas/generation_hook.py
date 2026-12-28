@@ -233,6 +233,25 @@ def _chosen(request_value: Any, default: Any) -> Any:
     return default if request_value in (None, "") else request_value
 
 
+def _chat_call(
+    step: HookStep,
+) -> tuple[CanvasChatInput, ChatStepParameters, list[dict[str, Any]]]:
+    raw = {key: step.request[key] for key in CanvasChatInput.model_fields if key in step.request}
+    if "messages" not in raw and isinstance(step.request.get("prompt"), str):
+        raw["messages"] = [{"role": "user", "content": step.request["prompt"]}]
+    request = CanvasChatInput.model_validate(raw)
+    params = ChatStepParameters.model_validate(step.parameters)
+    messages = list(request.messages)
+    if params.system_prompt:
+        messages = [{"role": "system", "content": params.system_prompt}, *messages]
+    return request, params, messages
+
+
+def _chat_model(step: HookStep, request: CanvasChatInput, params: ChatStepParameters) -> str:
+    requested = request.model if step.hook == CANVAS_CHAT_HOOK else ""
+    return str(_chosen(requested, params.model))
+
+
 def _chat_raw_content(body: Mapping[str, Any]) -> str | list[Any]:
     choices = body.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
@@ -272,20 +291,10 @@ class CanvasChatNode(HookNode):
 
     async def run_step(self, step: HookStep) -> HookStepResult:
         runtime = _runtime(self)
-        raw = {
-            key: step.request[key] for key in CanvasChatInput.model_fields if key in step.request
-        }
-        if "messages" not in raw and isinstance(step.request.get("prompt"), str):
-            raw["messages"] = [{"role": "user", "content": step.request["prompt"]}]
-        request = CanvasChatInput.model_validate(raw)
-        params = ChatStepParameters.model_validate(step.parameters)
-        messages = list(request.messages)
-        if params.system_prompt:
-            messages = [{"role": "system", "content": params.system_prompt}, *messages]
+        request, params, messages = _chat_call(step)
         await runtime.scan_prompt(_text(messages))
         binding = await runtime.chat_binding(step)
-        requested_model = request.model if step.hook == CANVAS_CHAT_HOOK else ""
-        model = str(_chosen(requested_model, params.model))
+        model = _chat_model(step, request, params)
         temperature = request.temperature if request.temperature is not None else params.temperature
         max_tokens = request.max_tokens if request.max_tokens is not None else params.max_tokens
         effect_key = replay_effect_key(step.ctx, CHAT_KIND, step.request)

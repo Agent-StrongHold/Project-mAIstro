@@ -78,24 +78,37 @@ def _wire_export(app: Any, container: Any, hooks: GraphHooks, store: Any, engine
     logger.info("canvas_export_wired", store=type(exports).__name__)
 
 
-def _wire_generation(app: Any, container: Any, hooks: GraphHooks, store: Any) -> None:
-    """Register canvas.chat and canvas.image when governed egress is available."""
-    if getattr(app.state, "canvas_generation_wired", False):
-        return
+def _generation_gateway(container: Any) -> tuple[Any, str, str] | None:
+    """Return chat egress and string gateway credentials, or None when unwired."""
     chat = container.model_chat_egress
     config = getattr(container, "config", None)
     base_url = getattr(config, "litellm_url", None)
     api_key = getattr(config, "litellm_key", None)
-    if (
-        chat is None
-        or not isinstance(base_url, str)
-        or not base_url.strip()
-        or not isinstance(api_key, str)
-    ):
+    if chat is None or not isinstance(base_url, str) or not base_url.strip():
+        return None
+    if not isinstance(api_key, str):
+        return None
+    return chat, base_url, api_key
+
+
+def _chat_binding_ids(config: Any) -> tuple[str, ...]:
+    declared = getattr(config, "model_bindings", ())
+    return tuple(
+        item.binding_id for item in declared if isinstance(getattr(item, "binding_id", None), str)
+    )
+
+
+def _wire_generation(app: Any, container: Any, hooks: GraphHooks, store: Any) -> None:
+    """Register canvas.chat and canvas.image when governed egress is available."""
+    if getattr(app.state, "canvas_generation_wired", False):
+        return
+    gateway = _generation_gateway(container)
+    if gateway is None:
         logger.info(
             "canvas_generation_unavailable", detail="governed model egress is not configured"
         )
         return
+    chat, base_url, api_key = gateway
     try:
         from maistro.capabilities.image_generation import ImageGenerationEgress
         from maistro.capabilities.providers.llm_gateway import (
@@ -121,12 +134,7 @@ def _wire_generation(app: Any, container: Any, hooks: GraphHooks, store: Any) ->
         endpoint=GatewayEndpoint(base_url=base_url, api_key=api_key),
         blobs=blobs,
     )
-    declared_bindings = getattr(config, "model_bindings", ())
-    bindings = tuple(
-        declared.binding_id
-        for declared in declared_bindings
-        if isinstance(getattr(declared, "binding_id", None), str)
-    )
+    bindings = _chat_binding_ids(getattr(container, "config", None))
 
     def ensure_credentials(workspace_id: str, project_id: str) -> None:
         if not api_key:

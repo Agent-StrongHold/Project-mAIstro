@@ -24,9 +24,11 @@ def test_generate_image_decodes_the_governed_data_url() -> None:
 
 
 def test_generate_image_fails_closed_when_the_server_returns_no_image() -> None:
-    with patch(
-        "server.mcp.image_provider.generate_image_data_url",
-        side_effect=RuntimeError("Canvas image generation returned no image"),
+    with (
+        patch(
+            "server.mcp.image_provider.generate_image_data_url",
+            side_effect=RuntimeError("Canvas image generation returned no image"),
+        ),
+        pytest.raises(RuntimeError, match="no image"),
     ):
-        with pytest.raises(RuntimeError, match="no image"):
-            generate_image("a fox")
+        generate_image("a fox")
