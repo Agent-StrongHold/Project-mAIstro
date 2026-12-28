@@ -31,8 +31,7 @@ def _fixtures() -> list[tuple[dict, Path]]:
     for record in manifest["fixtures"]:
         path = BASELINES / record["path"]
         fixture = json.loads(path.read_text(encoding="utf-8"))
-        if fixture.get("status") != "pending-rework":
-            rows.append((fixture, path))
+        rows.append((fixture, path))
     return rows
 
 
@@ -53,10 +52,11 @@ def test_manifest_covers_every_required_post_cutover_product() -> None:
     assert manifest["schema_version"] == 2
     assert manifest["baseline_set"] == "m1-post-cutover-v2"
     assert set(products) == set(manifest["required_products"])
-    assert products == ["builders", "inspection", "schedules", "evolve"]
-    placeholder = json.loads((BASELINES / manifest["fixtures"][-1]["path"]).read_text())
-    assert placeholder["status"] == "pending-rework" and placeholder["blocked_by"] == "#2870"
-    assert all(set(scenario) == {"id"} for scenario in placeholder["scenarios"])
+    # Evolve is deferred to v1.2 (#51), so it is outside the M1 baseline set.
+    assert products == ["builders", "inspection", "schedules"]
+    assert manifest["required_products"] == products
+    on_disk = {path.name for path in (BASELINES / "fixtures" / "v2").glob("*.json")}
+    assert on_disk == {Path(record["path"]).name for record in manifest["fixtures"]}
 
 
 def test_fixture_bytes_match_the_locked_manifest_hashes() -> None:

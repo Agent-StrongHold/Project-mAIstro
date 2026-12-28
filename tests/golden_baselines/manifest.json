@@ -4,8 +4,7 @@
   "required_products": [
     "builders",
     "inspection",
-    "schedules",
-    "evolve"
+    "schedules"
   ],
   "fixtures": [
     {
@@ -22,11 +21,6 @@
       "path": "fixtures/v2/schedules.json",
       "product": "schedules",
       "sha256": "a68f34ad6cd161a39fdd52aae8b59820d22075ef403656d8e21f3a7fa9bb0fd6"
-    },
-    {
-      "path": "fixtures/v2/evolve.json",
-      "product": "evolve",
-      "sha256": "b1cccc0e0816c2f4e44e6df85dfed86c24217491d00e83bf7e5a8aa900acf61d"
     }
   ]
 }

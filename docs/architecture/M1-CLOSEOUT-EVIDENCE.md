@@ -5,6 +5,12 @@ against `origin/develop @ fb5ff64db2` on 2026-12-14. This document is triage
 evidence: it states, per acceptance criterion, what is proven by which
 issue/PR/file, and names what is not proven. It claims no work and closes nothing.
 
+## Update 2026-12-28
+
+Evolve (#51, #1064, #2870) has since moved to `v1.2 — Deferred`. Those issues no
+longer gate M1, and the #459 parity suite no longer requires an Evolve scenario.
+The rows below are the 2026-12-14 snapshot.
+
 ## Scope corrections
 
 - The release-closeout items #330, #339, #346, #564 are **M3 by reclassification**
