@@ -175,6 +175,16 @@ def _evidence_message(run: Run, node_runs: list[NodeRun]) -> str:
     return text
 
 
+def _suggestion_payload(suggestion: _JudgedSuggestion | None) -> dict[str, str | None] | None:
+    if suggestion is None:
+        return None
+    return {
+        "summary": suggestion.summary,
+        "target_node_id": suggestion.target_node_id,
+        "expected_improvement": suggestion.expected_improvement,
+    }
+
+
 def _event_id(workspace_id: str, run_id: str) -> str:
     return f"{EVALUATION_EVENT_TYPE}:{json.dumps([workspace_id, run_id])}"
 
@@ -372,7 +382,9 @@ class RunEvaluator:
                 source="maistro.runs.self_improvement",
                 actor_id=actor_id,
                 payload={
-                    **judgement.model_dump(mode="json"),
+                    "score": judgement.score,
+                    "rationale": judgement.rationale,
+                    "improvement_suggestion": _suggestion_payload(judgement.improvement_suggestion),
                     "graph_id": run.graph.graph_id,
                     "evaluator_version": EVALUATOR_VERSION,
                 },
