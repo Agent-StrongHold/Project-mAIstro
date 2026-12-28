@@ -1,12 +1,11 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +31
-  packages/maistro-server/tests: +1
+  packages/maistro-core/tests: +48
 ---
 
 # Signed Workshop Agent capability chain over delegated admission (#2882, ADR-121426-c8e1 s1-2)
 
-`tests/workspaces/test_workshop_agent_capability.py` (new, 23 tests) exercises
+`tests/workspaces/test_workshop_agent_capability.py` (new, 24 tests) exercises
 the pure verifier of `maistro.workspaces.agent_delegation.capability`
 independently of the Run seam: single- and two-link chains walk to trusted
 user roots; untrusted roots, broken/tampered signatures, expired links (root
@@ -22,8 +21,8 @@ byte-exact; conductor-seed roots are deterministic per path; the in-memory
 resolver resolves only registered roots. A fixture guard keeps the synthetic
 `NOW` far from the wall clock.
 
-`tests/workspaces/test_workshop_agent_delegation.py` (+8 new, existing legs
-adapted) extends the three-backend conformance suite (memory/SQLite/Postgres)
+`tests/workspaces/test_workshop_agent_delegation.py` (+24: 8 new tests on each of
+three backends, existing legs adapted) extends the three-backend conformance suite (memory/SQLite/Postgres)
 with `TestSignedCapabilityChain`: live grant without a proof refuses with zero
 Runs; no trusted resolver (the production wiring state) fails closed; an
 unregistered-root chain refuses; expired chains, over-broad caps, foreign
@@ -33,7 +32,7 @@ legs now mint proofs from canonical custody — user roots derived from a
 conductor seed on `m/44'/9000'/<index>'`, agent keys held by the agents — and
 assert the Run records the chain's public identity (no signature). The
 revocation test adds: a proof bound to another Run cannot resume; the
-scheduler's proofless due-resume fails closed even under a live grant;
+proofless continuation refuses once the root is no longer trusted;
 post-revocation resumption refuses with a fresh valid proof too; the durable
 walker's internal due-continuation re-dispatch carries the threaded proof.
 The pre-existing `InMemoryDurableRunStore` protocol findings (BaseNode type
