@@ -63,6 +63,7 @@ from maistro.workspaces.model import (
     WorkspaceNotFound,
     WorkspaceRole,
     creation_memberships,
+    without_owner_grant,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -366,6 +367,7 @@ class PgWorkspaceStore:
                 and role is not WorkspaceRole.OWNER
             ):
                 await self._require_another_owner(conn, workspace_id, excluding_user_id=user_id)
+                await self._revoke_owner_grant(conn, workspace_id, user_id)
 
             membership = WorkspaceMembership(
                 workspace_id=workspace_id,
@@ -409,6 +411,7 @@ class PgWorkspaceStore:
                 return
             if role == WorkspaceRole.OWNER.value:
                 await self._require_another_owner(conn, workspace_id, excluding_user_id=user_id)
+                await self._revoke_owner_grant(conn, workspace_id, user_id)
             await conn.execute(
                 """DELETE FROM canonical_workspace_memberships
                     WHERE workspace_id = $1 AND user_id = $2""",
@@ -430,6 +433,20 @@ class PgWorkspaceStore:
                 added_at = EXCLUDED.added_at,
                 payload = EXCLUDED.payload
     """
+
+    async def _revoke_owner_grant(self, conn: Any, workspace_id: str, user_id: str) -> None:
+        payload = await conn.fetchval(
+            "SELECT payload FROM canonical_workspaces WHERE workspace_id = $1", workspace_id
+        )
+        revoked = without_owner_grant(model_of(Workspace, payload), user_id)
+        if revoked is not None:
+            await conn.execute(
+                """UPDATE canonical_workspaces SET updated_at = $2, payload = $3::text::jsonb
+                    WHERE workspace_id = $1""",
+                workspace_id,
+                revoked.updated_at,
+                json_of(revoked),
+            )
 
     async def _insert_workspace(self, conn: Any, workspace: Workspace) -> None:
         await conn.execute(

@@ -62,6 +62,7 @@ from maistro_server.api import (
     metrics,
     models,
     runs,
+    self_improvement,
     strikes,
     tasks,
     user_model,
@@ -786,6 +787,10 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # Evaluation dispatches through the same governed egress as every other
+    # model call this server makes (ADR-122826-b452).
+    container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
+    self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -911,6 +916,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        self_improvement.configure_self_improvement(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 

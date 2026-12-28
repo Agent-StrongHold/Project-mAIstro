@@ -209,6 +209,7 @@ if TYPE_CHECKING:
     from maistro.runs.consumption import ParkedPause, TickAccounting
     from maistro.runs.model import Attempt
     from maistro.runs.reconciliation import AttemptLifecycleReconciler
+    from maistro.runs.self_improvement import RunEvaluator
     from maistro.runs.store import RunStore
     from maistro.security._types import AuditLog
     from maistro.security.sentinel.authz_types import Principal
@@ -584,6 +585,8 @@ class Container:
     model_chat_binding: Any = None
     model_chat_egress: Any = None
     model_chat_client: Any = None
+    # Self-improvement evaluation of finished Runs (ADR-122826-b452).
+    run_evaluator: RunEvaluator | None = None
     # Observability record/replay + PII tier routing (ADR-055).
     record_store: RecordStore = None  # type: ignore[assignment]
     pii_detector: PIIDetector = None  # type: ignore[assignment]
@@ -3375,6 +3378,24 @@ async def create_container(
             usage_log=usage_log,
             provider_registry=provider_registry,
         )
+        # The Workspace self-improvement flag is the standing approval for
+        # run-scoped evaluation effects (ADR-122826-b452). Composed before any
+        # consumer holds the context, so every egress over it sees the resolver.
+        from maistro.runs.self_improvement import (
+            RunEvaluator,
+            configured_evaluator_bindings,
+            install_self_improvement_approval,
+        )
+        from maistro.workspaces.self_improvement import SelfImprovementSettings
+
+        self_improvement = SelfImprovementSettings(workspace_store)
+        evaluator_bindings = configured_evaluator_bindings(config)
+        install_self_improvement_approval(
+            capability_effects,
+            settings=self_improvement,
+            runs=run_store,
+            evaluator_bindings=evaluator_bindings,
+        )
 
         # --- Governed communication adapters (#2707) -----------------------------
         # An operator-declared ``communication.email`` Binding becomes a real
@@ -3618,6 +3639,13 @@ async def create_container(
             model_chat_binding=model_chat_binding,
             model_chat_egress=model_chat_egress,
             model_chat_client=model_chat_client,
+            run_evaluator=RunEvaluator(
+                settings=self_improvement,
+                runs=run_store,
+                effects=capability_effects,
+                egress=model_chat_egress,
+                evaluator_bindings=evaluator_bindings,
+            ),
             discovery_context=discovery_context or _bare_discovery_context(),
             record_store=record_store,
             pii_detector=pii_detector,
