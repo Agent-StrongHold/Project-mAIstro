@@ -111,6 +111,17 @@ or placeholder-only section.
 
 ### Security
 
+- **Move the research image's Node driver donor to 26.15.1 (#3363).** Grype
+  flagged CVE-2026-143945 (CRITICAL) on the 26.15.0 Node binary overlaid onto
+  the patchright and playwright drivers in `Dockerfile.research`.
+
+- **Upgrade docutils and pypdf and triage Pillow CVE-2026-137940 (no linked issue: security gates failing on develop's lockfile).**
+  docutils 0.23.1 fixes CVE-2026-144963 and CVE-2026-144966, and pypdf 7.2.0
+  fixes CVE-2026-150312. Pillow has no
+  fixed release, and nothing in the shipped code or installed dependencies
+  uses the affected `PIL.ImageMath` module. A triaged advisory now blocks
+  again as soon as a fixed version is published.
+
 - **Rebuild age + docker CLI on Go 1.27.5 and x/net v0.64.0 for five stdlib
   and two x/net HIGH advisories (no linked issue: Container scan gate
   regression, security.yml runs 49950069748 and 49962650036).** Trivy HIGH on

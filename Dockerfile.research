@@ -65,7 +65,8 @@
 # binaries for CVE-2026-143941/948/942/943 (HIGH, fixed in 26.15.0) on both
 # patchright's driver and playwright 1.65.2's bundled node, so the overlay
 # below replaces both wheel-shipped drivers until upstream wheels ship 26.15+.
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node-driver-patch
+# 26.15.1 fixes CVE-2026-143945 (CRITICAL).
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS node-driver-patch
 
 # ─── Build stage ───────────────────────────────────────
 # Digest-pinned (#349): python:3.12-slim resolved to this index digest on
@@ -269,7 +270,7 @@ COPY --from=builder /app/venv /app/venv
 # Overlay the fixed Node onto patchright and playwright driver binaries (see
 # node-driver-patch). Assert paths and version so a silent wheel layout change
 # fails the build instead of shipping vulnerable binaries again.
-COPY --from=node-driver-patch /usr/local/bin/node /tmp/node-26.15.0
+COPY --from=node-driver-patch /usr/local/bin/node /tmp/node-26.15.1
 RUN python - <<'PY'
 from __future__ import annotations
 
@@ -281,8 +282,8 @@ from pathlib import Path
 import patchright
 import playwright
 
-DONOR = Path("/tmp/node-26.15.0")
-EXPECTED = "v26.15.0"
+DONOR = Path("/tmp/node-26.15.1")
+EXPECTED = "v26.15.1"
 
 
 def overlay_driver(package_file: str, label: str) -> None:
