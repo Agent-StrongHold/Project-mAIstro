@@ -2758,10 +2758,40 @@
       "method": "POST",
       "route": "/designs/{design_id}/publish",
       "handler": "publish_design",
-      "disposition": "disabled",
-      "production_enabled": false,
-      "reason": "truthful 501 stub: no publish operation exists in the canvas ability (#286)",
-      "owner_issue": 286
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs the canvas.export graph hook as a canonical Run and records a governed export version (#94)",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger + governed design.export Invocation"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/candidates",
+      "handler": "propose_hook_candidate",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores a validated candidate GraphTemplate version for a hook; candidates do not run (#94)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/candidates/{version}/promote",
+      "handler": "promote_hook_candidate",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "promotes a hook candidate through the audited promotion gate (owner-only) (#94)",
+      "effect_owner": "maistro.graph.templates.promote_audited + canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/trigger",
+      "handler": "trigger_hook",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admits and executes a hook's active graph as a canonical Run (#94)",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",

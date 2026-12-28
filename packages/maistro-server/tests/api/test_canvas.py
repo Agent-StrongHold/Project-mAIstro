@@ -273,6 +273,18 @@ def _governed_app(
         binding=binding,
         resolver=resolve,
     )
+    original = exporter.export_canvas
+
+    async def export_on_spine(*args: Any, **kwargs: Any) -> Any:
+        return await original(
+            *args,
+            run_id="run-test",
+            node_run_id="node-run-test",
+            attempt_id="attempt-test",
+            **kwargs,
+        )
+
+    exporter.export_canvas = export_on_spine  # type: ignore[method-assign]
     app.state.canvas_exporter = exporter
     if compositor is not None:
         app.state.canvas_compositor = compositor
@@ -659,7 +671,7 @@ class TestRouteFailureContract:
 
     def test_composite_persistence_failure_is_502(self, store: FakeCanvasStore) -> None:
         class _Unsaveable(FakeCanvasStore):
-            async def save_composite(self, composite: Any) -> None:
+            async def save_composite(self, composite: Any, *, org_id: str) -> None:
                 raise OSError("composite bucket unavailable")
 
         app = _governed_app(_Unsaveable(), compositor=StubCompositor())

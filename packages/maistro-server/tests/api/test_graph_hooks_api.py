@@ -1,0 +1,303 @@
+"""Server wiring and HTTP surface for graph hooks and canvas.export (#94)."""
+
+from __future__ import annotations
+
+import io
+import uuid
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+
+from maistro.container import create_container
+from maistro.graph.hooks import HookUnavailable
+from maistro.graph.nodes.base import NodeCompositionError
+from maistro.graph.templates import GraphTemplateConflict
+from maistro.policy.types import Decision, PolicyVerdict
+from maistro.runs.concurrency import RunConcurrencyExceeded
+from maistro.types import AgentConfig
+from maistro.types.errors import AgentError
+from maistro.workspaces import WorkspaceAuthorizationDenied, WorkspaceRole
+from maistro_canvas.canvas.pg_export_store import PgExportStore
+from maistro_canvas.canvas.publishing import InMemoryExportStore
+from maistro_canvas.canvas.store import CanvasBlobRecord
+from maistro_canvas.types import CanvasRecord, LayerRecord
+from maistro_server.api import canvas as canvas_api
+from maistro_server.api import graph_hooks as hooks_api
+from maistro_server.api import workspaces as workspace_api
+from maistro_server.api.auth import verify_api_key
+from maistro_server.api.principal import Principal
+from maistro_server.graph_hooks import unwire_graph_hooks, wire_graph_hooks
+
+
+class CanvasStore:
+    def __init__(self) -> None:
+        self.canvases: dict[str, CanvasRecord] = {}
+        self.layers: dict[str, list[LayerRecord]] = {}
+        self.blobs: dict[str, CanvasBlobRecord] = {}
+
+    def add(self, owner: str = "alice") -> CanvasRecord:
+        record = CanvasRecord(id=uuid.uuid4().hex, name="D", width=20, height=10, org_id=owner)
+        self.canvases[record.id] = record
+        self.layers[record.id] = []
+        return record
+
+    async def get_canvas(self, canvas_id: str, *, org_id: str) -> CanvasRecord | None:
+        found = self.canvases.get(canvas_id)
+        return found if found and found.org_id == org_id else None
+
+    async def list_layers(self, canvas_id: str, *, org_id: str) -> list[LayerRecord]:
+        return list(self.layers[canvas_id])
+
+    async def read_blob(self, blob_id: str) -> CanvasBlobRecord | None:
+        return self.blobs.get(blob_id)
+
+
+class Api:
+    def __init__(self, app: FastAPI, client: AsyncClient, container: Any, ws: str) -> None:
+        self.app, self.client, self.container, self.ws = app, client, container, ws
+        self.store: CanvasStore = app.state.canvas_store
+
+    def as_user(self, user: str) -> None:
+        principal = Principal(user_id=user, roles=frozenset({"user"}))
+        self.app.dependency_overrides[verify_api_key] = lambda: principal
+
+    @property
+    def base(self) -> str:
+        return f"/workspaces/{self.ws}/hooks"
+
+
+@pytest.fixture
+async def api() -> AsyncIterator[Api]:
+    container = await create_container(AgentConfig(router_api_key="k"))
+    workspace = await container.workspace_store.create(creator_user_id="alice", name="W")
+    for user, role in (("bob", WorkspaceRole.MEMBER), ("cara", WorkspaceRole.CONTRIBUTOR)):
+        await container.workspace_store.set_membership(
+            workspace.workspace_id, user_id=user, role=role, principal_id="alice"
+        )
+    app = FastAPI()
+    app.include_router(workspace_api.router)
+    app.include_router(canvas_api.router)
+    app.state.container = container
+    app.state.canvas_store = CanvasStore()
+    app.state.canvas_exports = InMemoryExportStore()
+    workspace_api.configure_workspace_store(container.workspace_store)
+    await wire_graph_hooks(app, container)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+        value = Api(app, client, container, workspace.workspace_id)
+        value.as_user("alice")
+        yield value
+    unwire_graph_hooks(app)
+    workspace_api.configure_workspace_store(None)
+    await container.aclose()
+
+
+async def test_publish_and_export_run_on_canonical_runs(api: Api) -> None:
+    design = api.store.add()
+    url = f"/v2/canvas/designs/{design.id}"
+    published = await api.client.post(
+        f"{url}/publish",
+        json={"format": "webp", "quality": 70, "preprocessing": {"scale": 2}},
+    )
+    assert published.status_code == 200, published.text
+    body = published.json()
+    assert published.headers["x-maistro-run-id"] == body["run_id"]
+    assert (body["width"], body["height"], body["workspace_id"]) == (40, 20, api.ws)
+    run = await api.container.run_store.get_run(body["run_id"])
+    assert run.provenance["graph_hook"] == "canvas.export"
+
+    design.background_color = "#000000"
+    exported = await api.client.get(f"{url}/export/png", params={"workspace_id": api.ws})
+    assert exported.status_code == 200
+    assert exported.headers["x-maistro-run-id"] != body["run_id"]
+    assert Image.open(io.BytesIO(exported.content)).convert("RGB").getpixel((0, 0)) == (0, 0, 0)
+
+    stale = await api.client.post(f"{url}/publish", json={"state_digest": body["state_digest"]})
+    assert stale.status_code == 409
+    history = (await api.client.get(f"{url}/exports")).json()
+    assert len(history) == 2
+    download = await api.client.get(body["download_url"])
+    assert download.headers["x-maistro-run-id"] == body["run_id"]
+
+
+async def test_export_refusals(api: Api) -> None:
+    design = api.store.add()
+    url = f"/v2/canvas/designs/{design.id}"
+    assert (await api.client.get(f"{url}/export/png?workspace_id=nope")).status_code == 404
+    assert (await api.client.get(f"{url}/export/png?project_id=nope")).status_code == 404
+    bad = await api.client.post(f"{url}/publish", json={"preprocessing": {"scale": 2, "width": 4}})
+    assert bad.status_code == 422
+
+    api.store.layers[design.id].append(
+        LayerRecord(id="l", canvas_id=design.id, name="l", image_path="https://x/y.png")
+    )
+    failed = await api.client.get(f"{url}/export/png")
+    assert failed.status_code == 422
+    assert failed.json()["detail"]["code"] == "LAYER_IMAGE_UNAVAILABLE"
+    assert failed.headers["x-maistro-run-id"]
+    api.store.layers[design.id].clear()
+
+    async def deny(binding: Any, request: Any, context: Any) -> PolicyVerdict:
+        return PolicyVerdict(Decision.DENY, reason="blocked", rule="t")
+
+    runtime = api.app.state.canvas_exporter.runtime
+    runtime.effects = runtime.effects.with_policy_evaluator(deny)
+    denied = await api.client.post(f"{url}/publish", json={})
+    assert denied.status_code == 403
+
+
+async def test_export_workspace_selection(api: Api) -> None:
+    dev = api.store.add(owner="dev")
+    api.as_user("dev")
+    await api.container.workspace_store.create(creator_user_id="dev", name="second")
+    response = await api.client.get(f"/v2/canvas/designs/{dev.id}/export/png")
+    run = await api.container.run_store.get_run(response.headers["x-maistro-run-id"])
+    assert run.workspace_id == "default"
+
+    api.as_user("alice")
+    design = api.store.add()
+    await api.container.workspace_store.create(creator_user_id="alice", name="other")
+    ambiguous = await api.client.get(f"/v2/canvas/designs/{design.id}/export/png")
+    assert ambiguous.status_code == 422
+    api.app.state.container = None
+    assert (await api.client.get(f"/v2/canvas/designs/{design.id}/export/png")).status_code == 422
+
+
+async def test_export_maps_admission_errors(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    design = api.store.add()
+    exporter = api.app.state.canvas_exporter
+    for error, expected in (
+        (HookUnavailable("x"), 409),
+        (RunConcurrencyExceeded.__new__(RunConcurrencyExceeded), 429),
+    ):
+        monkeypatch.setattr(exporter, "run_export", AsyncMock(side_effect=error))
+        response = await api.client.get(f"/v2/canvas/designs/{design.id}/export/png")
+        assert response.status_code == expected
+
+
+async def test_hook_api_lifecycle(api: Api) -> None:
+    design = api.store.add()
+    listed = (await api.client.get(api.base)).json()
+    assert [hook["name"] for hook in listed] == ["canvas.export"]
+    hook = f"{api.base}/canvas.export"
+    view = (await api.client.get(hook)).json()
+    assert view["active"]["version"] == 1 and len(view["versions"]) == 1
+
+    triggered = await api.client.post(f"{hook}/trigger", json={"inputs": {"canvas_id": design.id}})
+    assert triggered.status_code == 200, triggered.text
+    result = triggered.json()
+    assert result["status"] == "completed" and result["output"]["export_id"]
+    assert triggered.headers["x-maistro-run-id"] == result["run_id"]
+
+    candidate_body = {"nodes": [{"node_id": "e", "node_type": "design.export"}], "rationale": "r"}
+    api.as_user("bob")
+    assert (await api.client.post(f"{hook}/candidates", json=candidate_body)).status_code == 403
+    api.as_user("cara")
+    proposed = await api.client.post(f"{hook}/candidates", json=candidate_body)
+    assert proposed.status_code == 201
+    assert proposed.json()["lifecycle"] == "candidate"
+    promote = f"{hook}/candidates/2/promote"
+    assert (await api.client.post(promote, json={"reason": "ok"})).status_code == 403
+    api.as_user("alice")
+    promoted = await api.client.post(promote, json={"reason": "ok"})
+    assert promoted.json()["lifecycle"] == "active"
+    again = await api.client.post(f"{hook}/trigger", json={"inputs": {"canvas_id": design.id}})
+    assert again.json()["template_version"] == 2
+
+
+async def test_hook_api_refusals(api: Api) -> None:
+    hook = f"{api.base}/canvas.export"
+    assert (await api.client.get(f"{api.base}/no.such")).status_code == 404
+    assert (await api.client.post(f"{hook}/trigger", json={"inputs": {}})).status_code == 422
+    missing = await api.client.post(f"{hook}/trigger", json={"inputs": {"canvas_id": "zz"}})
+    assert missing.status_code == 404
+    invalid = await api.client.post(
+        f"{hook}/candidates", json={"nodes": [{"node_type": "unknown.kind"}]}
+    )
+    assert invalid.status_code == 422
+    api.as_user("mallory")
+    assert (await api.client.get(api.base)).status_code == 404
+    api.as_user("alice")
+    api.app.state.graph_hooks = None
+    assert (await api.client.get(api.base)).status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (WorkspaceAuthorizationDenied(), 404),
+        (GraphTemplateConflict("c"), 409),
+        (RunConcurrencyExceeded.__new__(RunConcurrencyExceeded), 429),
+        (NodeCompositionError("k", missing=["a"]), 503),
+    ],
+)
+def test_refusal_mapping(error: Exception, expected: int) -> None:
+    with pytest.raises(HTTPException) as caught, hooks_api._refusals():
+        raise error
+    assert caught.value.status_code == expected
+
+
+def test_unmapped_domain_errors_propagate() -> None:
+    with pytest.raises(AgentError), hooks_api._refusals():
+        raise AgentError("boom")
+
+
+def test_all_covers_every_route_handler() -> None:
+    handlers = {route.endpoint.__name__ for route in hooks_api.router.routes}  # type: ignore[attr-defined]
+    assert handlers <= set(hooks_api.__all__)
+
+
+async def test_wiring_variants(api: Api) -> None:
+    bare = FastAPI()
+    assert await wire_graph_hooks(bare, SimpleNamespace(template_store=None)) is None
+    unwire_graph_hooks(bare)
+    assert await wire_graph_hooks(bare, api.container) is not None
+    bare.state.canvas_store = CanvasStore()
+    await wire_graph_hooks(bare, api.container)
+    assert getattr(bare.state, "canvas_exporter", None) is None
+    await wire_graph_hooks(bare, api.container, engine=object())
+    assert isinstance(bare.state.canvas_exports, PgExportStore)
+    assert bare.state.canvas_compositor is bare.state.canvas_exporter.runtime.compositor
+    unwire_graph_hooks(bare)
+    assert bare.state.canvas_exports is None and bare.state.canvas_exporter is None
+    unwire_graph_hooks(api.app)
+    assert isinstance(api.app.state.canvas_exports, InMemoryExportStore)
+
+
+async def test_lifespan_wires_graph_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    from maistro_server.main import lifespan
+
+    monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
+    app = FastAPI()
+    app.state.canvas_store = CanvasStore()
+    app.state.canvas_exports = InMemoryExportStore()
+    with (
+        patch("maistro.memory.store.get_engine", return_value=None),
+        patch("maistro.memory.store.reset_engine_cache"),
+        patch("maistro_server.main._start_canvas_job_runner", AsyncMock(return_value=None)),
+        patch("maistro_server.main._wire_canvas_assetinstance", MagicMock(return_value=False)),
+    ):
+        async with lifespan(app):
+            assert app.state.graph_hooks.definition("canvas.export").name == "canvas.export"
+            assert app.state.canvas_exporter.hooks is app.state.graph_hooks
+    assert app.state.graph_hooks is None
+
+
+async def test_stored_composite_is_only_a_fallback() -> None:
+    stored = SimpleNamespace(image_bytes=b"old")
+    fresh = SimpleNamespace(image_bytes=b"new")
+    store = CanvasStore()
+    design = store.add()
+    store.latest_composite = AsyncMock(return_value=stored)  # type: ignore[attr-defined]
+    store.save_composite = AsyncMock()  # type: ignore[attr-defined]
+    app = FastAPI()
+    request = SimpleNamespace(app=app)
+    assert await canvas_api._pinned_composite(request, store, design.id, "alice") is stored  # type: ignore[arg-type]
+    app.state.canvas_compositor = SimpleNamespace(composite=AsyncMock(return_value=fresh))
+    assert await canvas_api._pinned_composite(request, store, design.id, "alice") is fresh  # type: ignore[arg-type]
+    store.save_composite.assert_awaited_once_with(fresh, org_id="alice")  # type: ignore[attr-defined]

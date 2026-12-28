@@ -25,6 +25,17 @@ or placeholder-only section.
 
 ### Added
 
+- **Graph hooks and the `canvas.export` hook (#94, #2628).**
+  `maistro.graph.hooks.GraphHooks` binds a named hook to a versioned
+  `GraphTemplate` per Workspace, runs it as a canonical Run for a user or a
+  delegated Workshop Agent, and accepts candidate graphs that only become
+  active through an audited promotion. `/workspaces/{workspace_id}/hooks`
+  lists, reads, triggers, proposes and promotes hooks. Canvas publish and
+  export now run the `canvas.export` hook, which the maistro-server lifespan
+  wires. Publish accepts preprocessing options, responses carry
+  `X-Maistro-Run-Id`, and export history is stored in PostgreSQL by
+  migration 081. `ExportRunSpine` and the `canvas-export:` identity fallback
+  are removed.
 - **Turing cognitive persistence on the canonical Goal model (#27, slice 1).**
   The optional Turing extension gains a stateless persistence surface
   (`maistro_turing.goal_persistence`) over the canonical authorized

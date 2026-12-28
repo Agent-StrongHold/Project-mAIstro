@@ -76,6 +76,10 @@ def _parse_hex_color(hex_color: str) -> tuple[int, int, int, int]:
     return (r, g, b, 255)
 
 
+def _base_color(background: str, transparent: bool) -> tuple[int, int, int, int]:
+    return (0, 0, 0, 0) if transparent else _parse_hex_color(background)
+
+
 # ─────────────────────────────────────────────────────────────────────
 # Synchronous (CPU-bound) PIL operations — called via asyncio.to_thread
 # ─────────────────────────────────────────────────────────────────────
@@ -309,11 +313,15 @@ class PilCompositorService:
         self,
         canvas: CanvasRecord,
         layers: list[LayerRecord],
+        *,
+        strict: bool = False,
+        transparent: bool = False,
     ) -> CompositeResult:
+        """Composite ``layers``. ``strict`` fails on an unreadable layer image."""
         from maistro_canvas.types import CompositeResult
 
         canvas_w, canvas_h = canvas.width, canvas.height
-        bg_color = _parse_hex_color(canvas.background_color)
+        bg_color = _base_color(canvas.background_color, transparent)
         limits = self._limits
         # One cumulative budget per request: every layer's resize is charged
         # against it, so many modest layers cannot add up to an unbounded
@@ -343,10 +351,8 @@ class PilCompositorService:
                 # at all — no decode, no allocation, no network round-trip
                 # for a request that could never render.
                 validate_scale(lyr.scale, limits)
-                try:
-                    src = await self._image_store.fetch(lyr.image_path)
-                except Exception:
-                    logger.warning("Could not fetch image for layer %s; skipping", lyr.id)
+                src = await self._fetch(lyr.id, lyr.image_path, strict)
+                if src is None:
                     continue
                 frame = await run_with_resize_timeout(
                     asyncio.to_thread(
@@ -385,6 +391,15 @@ class PilCompositorService:
             height=canvas_h,
             layer_snapshot=snapshot,
         )
+
+    async def _fetch(self, layer_id: str, path: str, strict: bool) -> Image.Image | None:
+        try:
+            return await self._image_store.fetch(path)
+        except Exception:
+            if strict:
+                raise
+            logger.warning("Could not fetch image for layer %s; skipping", layer_id)
+            return None
 
     # Alias used by tests and injection code
     @classmethod
