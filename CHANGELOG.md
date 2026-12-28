@@ -111,6 +111,12 @@ or placeholder-only section.
 
 ### Security
 
+- **Upgrade docutils to 0.23.1 and triage Pillow CVE-2026-137940 (no linked issue: security gates failing on develop's lockfile).**
+  docutils 0.23.1 fixes CVE-2026-144963 and CVE-2026-144966. Pillow has no
+  fixed release, and nothing in the shipped code or installed dependencies
+  uses the affected `PIL.ImageMath` module. A triaged advisory now blocks
+  again as soon as a fixed version is published.
+
 - **Rebuild age + docker CLI on Go 1.27.5 and x/net v0.64.0 for five stdlib
   and two x/net HIGH advisories (no linked issue: Container scan gate
   regression, security.yml runs 49950069748 and 49962650036).** Trivy HIGH on
