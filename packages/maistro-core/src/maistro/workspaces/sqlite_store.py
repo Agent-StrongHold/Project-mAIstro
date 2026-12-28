@@ -54,6 +54,7 @@ from maistro.workspaces.model import (
     WorkspaceNotFound,
     WorkspaceRole,
     creation_memberships,
+    without_owner_grant,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -365,6 +366,7 @@ class SqliteWorkspaceStore:
                 and role is not WorkspaceRole.OWNER
             ):
                 await self._require_another_owner(workspace_id, excluding_user_id=user_id)
+                await self._revoke_owner_grant(conn, workspace_id, user_id)
 
             membership = WorkspaceMembership(
                 workspace_id=workspace_id,
@@ -399,10 +401,22 @@ class SqliteWorkspaceStore:
                 return
             if existing.role is WorkspaceRole.OWNER:
                 await self._require_another_owner(workspace_id, excluding_user_id=user_id)
+                await self._revoke_owner_grant(conn, workspace_id, user_id)
             await conn.execute(
                 """DELETE FROM canonical_workspace_memberships
                     WHERE workspace_id = ? AND user_id = ?""",
                 (workspace_id, user_id),
+            )
+
+    async def _revoke_owner_grant(
+        self, conn: aiosqlite.Connection, workspace_id: str, user_id: str
+    ) -> None:
+        workspace = await self.get(workspace_id)
+        revoked = None if workspace is None else without_owner_grant(workspace, user_id)
+        if revoked is not None:
+            await conn.execute(
+                "UPDATE canonical_workspaces SET updated_at = ?, payload = ? WHERE workspace_id = ?",
+                (_iso(revoked.updated_at), revoked.model_dump_json(), workspace_id),
             )
 
     async def _insert_workspace(self, workspace: Workspace) -> None:

@@ -93,6 +93,21 @@ class InvocationPolicyContext:
 PolicyEvaluator = Callable[[Binding, Any, InvocationPolicyContext], Awaitable[PolicyVerdict]]
 
 
+@dataclass(frozen=True)
+class StandingApproval:
+    """A durable owner grant that approves one class of run-scoped effect."""
+
+    flag: str
+    enabled_by: str
+    enabled_at: datetime
+
+
+#: Composition-time resolver ``(binding, run_id, effect_key) -> grant``. It must
+#: read its grant from durable state and answer ``None`` for any effect the
+#: grant does not cover. ``invoke`` takes no approval argument of its own.
+StandingApprovalResolver = Callable[[Binding, str, str], Awaitable[StandingApproval | None]]
+
+
 class InvocationDenied(PermissionError):
     """Policy explicitly denied a capability Invocation."""
 
@@ -132,11 +147,13 @@ class GovernedInvocationExecutionService:
         event_store: EventStore,
         policy_evaluator: PolicyEvaluator,
         approval_store: ApprovalStore | None = None,
+        standing_approval: StandingApprovalResolver | None = None,
     ) -> None:
         self._invocations = invocation_service
         self._events = event_store
         self._policy = policy_evaluator
         self._approvals = approval_store
+        self._standing_approval = standing_approval
 
     def with_policy_evaluator(
         self, policy_evaluator: PolicyEvaluator
@@ -147,7 +164,18 @@ class GovernedInvocationExecutionService:
             event_store=self._events,
             policy_evaluator=policy_evaluator,
             approval_store=self._approvals,
+            standing_approval=self._standing_approval,
         )
+
+    def install_standing_approval(self, resolver: StandingApprovalResolver) -> None:
+        """Install the standing-approval resolver at composition time.
+
+        A composition root calls this before handing the service to consumers,
+        which keeps an injected effect context's identity intact. The first
+        resolver installed stays; a later call cannot replace it.
+        """
+        if self._standing_approval is None:
+            self._standing_approval = resolver
 
     async def latest_effect(
         self,
@@ -327,9 +355,19 @@ class GovernedInvocationExecutionService:
     ) -> EventEnvelope:
         if scope_kind == "run":
             if verdict.decision is Decision.REQUIRE_APPROVAL:
-                raise InvocationApprovalRequired(
-                    f"run-scoped invocation for Binding {binding.binding_id!r} requires approval "
-                    f"under policy {verdict.rule!r}: {verdict.reason}"
+                return await self._authorize_run_scoped(
+                    binding=binding,
+                    context=InvocationPolicyContext(
+                        run_id=run_id,
+                        node_run_id="",
+                        attempt_id="",
+                        effect_key=effect_key,
+                        effect_scope=effect_scope,
+                        approved=True,
+                    ),
+                    request=request,
+                    verdict=verdict,
+                    policy_event=policy_event,
                 )
             return policy_event
         node_id = node_run_id or ""
@@ -356,6 +394,89 @@ class GovernedInvocationExecutionService:
             actor_id=actor_id,
             existing=existing_approval,
         )
+
+    async def _standing_grant(
+        self, binding: Binding, context: InvocationPolicyContext, verdict: PolicyVerdict
+    ) -> StandingApproval | None:
+        """The standing grant covering this effect, when the verdict admits one.
+
+        A standing flag carries no per-decision authentication evidence and no
+        separation of duties, so a verdict demanding either is never satisfied
+        by it. A resolver outage grants nothing.
+        """
+        if (
+            self._standing_approval is None
+            or verdict.require_distinct_approver
+            or verdict.required_assurance.strip()
+        ):
+            return None
+        try:
+            return await self._standing_approval(binding, context.run_id, context.effect_key)
+        except Exception:
+            logger.warning("standing approval resolver failed; refusing", exc_info=True)
+            return None
+
+    async def _authorize_run_scoped(
+        self,
+        *,
+        binding: Binding,
+        context: InvocationPolicyContext,
+        request: Any,
+        verdict: PolicyVerdict,
+        policy_event: EventEnvelope,
+    ) -> EventEnvelope:
+        """Satisfy a run-scoped REQUIRE_APPROVAL from a standing grant, or refuse.
+
+        ADR-122826-b452: only an effect the composition-time resolver covers may
+        proceed, and only after policy accepts it again with ``approved=True``.
+        No DurableApproval is minted on this path.
+        """
+        grant = await self._standing_grant(binding, context, verdict)
+        if grant is None:
+            raise InvocationApprovalRequired(
+                f"run-scoped invocation for Binding {binding.binding_id!r} requires approval "
+                f"under policy {verdict.rule!r}: {verdict.reason}"
+            )
+        try:
+            approved_verdict = await self._policy(binding, request, context)
+        except Exception:
+            approved_verdict = PolicyVerdict(
+                Decision.DENY,
+                reason="capability invocation policy unavailable",
+                rule="invocation.fail-closed",
+            )
+        approved_policy_event = await self._append_policy_event(
+            binding=binding,
+            context=context,
+            verdict=approved_verdict,
+            causation_id=policy_event.event_id,
+        )
+        if approved_verdict.decision is not Decision.ALLOW:
+            raise InvocationDenied(
+                approved_verdict.reason
+                or "approved capability invocation was not accepted by policy"
+            )
+        await self._events.append(
+            EventEnvelope(
+                type="capability.invocation.standing_approval_satisfied",
+                workspace_id=binding.workspace_id,
+                project_id=binding.project_id,
+                run_id=context.run_id,
+                correlation_id=context.run_id,
+                causation_id=approved_policy_event.event_id,
+                source="maistro.capabilities",
+                actor_id=grant.enabled_by,
+                payload={
+                    "flag": grant.flag,
+                    "enabled_by": grant.enabled_by,
+                    "enabled_at": grant.enabled_at.isoformat(),
+                    "binding_id": binding.binding_id,
+                    "effect_key": context.effect_key,
+                    "rule": verdict.rule,
+                },
+            )
+        )
+        return approved_policy_event
 
     async def invoke(
         self,
@@ -518,28 +639,21 @@ class GovernedInvocationExecutionService:
                 verdict.reason or "capability invocation requires approval"
             )
         if not node_run_id.strip() or not attempt_id.strip():
-            # #2886 (ADR-121426-1c9d): durable approvals are node-shaped by
-            # decision. Their requester is the requesting NodeRun and their
-            # subject names the NodeRun/Attempt that will consume the
-            # decision, so an effect that arrives without that identity — an
-            # unattended (run-scoped) caller such as a post-run evaluator
-            # acting on a Run with no NodeRun of its own — must be refused,
-            # not parked: minting one would fabricate a requester (the blank
-            # NodeRun) and granting one would leave a request no one can
-            # legitimately answer. DurableApproval's identity validator
-            # already backstops this at the row, but only as a raw
-            # ValidationError thrown across the governed contract, which no
-            # governed consumer catches as an approval outcome; refusing here
-            # keeps the refusal on the contract exception, after the policy
-            # decision event above has recorded the verdict and the requested
-            # binding and before any Invocation is written. Expanding
-            # approvals to run-scoped subjects waits for a real approver
-            # principal (#2882's delegation grant) and is recorded in the
-            # ADR.
+            # #2886 (ADR-122826-b452): durable approvals stay node-shaped.
+            # Their requester is the requesting NodeRun and their subject
+            # names the NodeRun/Attempt that will consume the decision, so a
+            # node-scoped effect that arrives without that identity is
+            # refused, not parked: minting one would fabricate a requester.
+            # DurableApproval's identity validator backstops this at the row,
+            # but only as a raw ValidationError thrown across the governed
+            # contract; refusing here keeps the refusal on the contract
+            # exception, after the policy decision event and before any
+            # Invocation is written. Run-scoped effects never reach this
+            # branch; `_authorize_run_scoped` decides them.
             raise InvocationApprovalRequired(
                 f"capability invocation for Binding {binding.binding_id!r} requires "
                 "approval but carries no NodeRun/Attempt identity: unattended "
-                "effects are not approvable (ADR-121426-1c9d); change the "
+                "effects cannot park a durable approval (ADR-122826-b452); change the "
                 "binding's policy or dispatch the effect from canonical execution"
             )
 
@@ -885,4 +999,6 @@ __all__ = [
     "InvocationDenied",
     "InvocationPolicyContext",
     "PolicyEvaluator",
+    "StandingApproval",
+    "StandingApprovalResolver",
 ]
