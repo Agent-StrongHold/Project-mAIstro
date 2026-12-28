@@ -15,10 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from maistro_canvas.canvas.publishing import ExportVersion, ExportVersionExistsError
 
+#: Whole statements: values travel only as bound parameters.
 _SELECT = (
     "SELECT e.record, c.data FROM canvas_exports e "
     "JOIN canvas_export_contents c ON c.sha256 = e.content_ref "
 )
+GET_SQL = _SELECT + "WHERE e.export_id = :id AND e.canvas_id = :canvas AND e.org_id = :org"
+LIST_SQL = (
+    _SELECT + "WHERE e.canvas_id = :canvas AND e.org_id = :org ORDER BY e.created_at, e.export_id"
+)
+INVOCATION_SQL = _SELECT + "WHERE e.invocation_id = :invocation"
 
 
 def _version(row: Any) -> ExportVersion:
@@ -87,28 +93,20 @@ class PgExportStore:
             )
         return version
 
-    async def _query(self, where: str, params: dict[str, Any]) -> list[ExportVersion]:
+    async def _query(self, statement: str, params: dict[str, Any]) -> list[ExportVersion]:
         async with AsyncSession(self._engine) as session:
-            rows = (await session.execute(text(_SELECT + where), params)).all()
+            rows = (await session.execute(text(statement), params)).all()
         return [_version(row) for row in rows]
 
     async def get(self, canvas_id: str, export_id: str, *, org_id: str) -> ExportVersion | None:
-        found = await self._query(
-            "WHERE e.export_id = :id AND e.canvas_id = :canvas AND e.org_id = :org",
-            {"id": export_id, "canvas": canvas_id, "org": org_id},
-        )
+        found = await self._query(GET_SQL, {"id": export_id, "canvas": canvas_id, "org": org_id})
         return found[0] if found else None
 
     async def list_for_canvas(self, canvas_id: str, *, org_id: str) -> list[ExportVersion]:
-        return await self._query(
-            "WHERE e.canvas_id = :canvas AND e.org_id = :org ORDER BY e.created_at, e.export_id",
-            {"canvas": canvas_id, "org": org_id},
-        )
+        return await self._query(LIST_SQL, {"canvas": canvas_id, "org": org_id})
 
     async def find_by_invocation(self, invocation_id: str) -> ExportVersion | None:
-        found = await self._query(
-            "WHERE e.invocation_id = :invocation", {"invocation": invocation_id}
-        )
+        found = await self._query(INVOCATION_SQL, {"invocation": invocation_id})
         return found[0] if found else None
 
 
