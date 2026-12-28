@@ -71,7 +71,8 @@ _DISTRIBUTION_IMPORT_OVERRIDES: dict[str, frozenset[str]] = {
 # package: exempting a whole package would silently pass every FUTURE advisory
 # on it, including one with a fix or one reachable on a code path the triage
 # below never considered. Each new advisory blocks until someone reads it and
-# adds its ID here with reasoning specific enough to re-audit.
+# adds its ID here with reasoning specific enough to re-audit. An entry stops
+# applying as soon as the advisory lists a fixed version.
 ALLOWED: dict[tuple[str, str], str] = {
     ("ecdsa", "PYSEC-2026-1325"): (
         "Minerva timing side channel on secp256r1 via SigningKey.sign_digest(). "
@@ -81,6 +82,15 @@ ALLOWED: dict[tuple[str, str], str] = {
         "derives on Ed25519 and secp256k1 only — it never touches secp256r1 — "
         "and the attack additionally requires local timing measurement of "
         "signing operations. Not reachable as used."
+    ),
+    ("pillow", "CVE-2026-137940"): (
+        "GHSA-rr9w-vmjp-9cg9: PIL.ImageMath integer divide and modulo trap on "
+        "INT32_MIN / -1, crashing the process. Pillow 13.0.0 is the latest "
+        "release and no fixed version exists as of 2026-12-28. Only code that "
+        "calls PIL.ImageMath reaches the faulting path. No shipped module and "
+        "no installed dependency uses ImageMath, and "
+        "tests/test_check_direct_dependencies.py fails if one starts to. "
+        "Remove this entry and upgrade once Pillow ships a fix."
     ),
 }
 
@@ -397,6 +407,7 @@ def audit_pip_report(path: str) -> int:
         for dependency in vulnerable
         for vulnerability in dependency["vulns"]
         if (dependency["name"], vulnerability["id"]) not in ALLOWED
+        or vulnerability.get("fix_versions")
     ]
 
     if blocking:

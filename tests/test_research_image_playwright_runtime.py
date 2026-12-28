@@ -31,7 +31,7 @@ by develop's donor overlay (#2431 lineage, extended #3092): patchright 1.64.4
 still bundles grype-flagged v24.22.1 (seven older HIGHs) and playwright
 1.65.2 bundles v26.13.1, which grype now also flags for CVE-2026-143941
 et al. (fixed in 26.15.0). The image copies a single ``node`` binary out of
-the digest-pinned ``node:26.15.0-bookworm-slim`` donor and overwrites both
+the digest-pinned ``node:26.15.1-bookworm-slim`` donor and overwrites both
 wheels' ``driver/node`` paths, asserting the resulting version in-build so
 a moved wheel layout or donor/wheel version mismatch fails the build
 instead of shipping vulnerable binaries again. The tests below hold that
@@ -53,7 +53,7 @@ _STAGE_FROM = re.compile(r"^FROM \S+ AS (?P<stage>\S+)$", re.MULTILINE)
 
 #: The donor image whose ``/usr/local/bin/node`` replaces patchright's
 #: bundled driver binary, and the version its overlay must assert.
-_DONOR_NODE_VERSION = "26.15.0"
+_DONOR_NODE_VERSION = "26.15.1"
 
 #: The Chromium runtime stack the production-apt stage must name explicitly.
 #: These are the browser-surface packages this image has carried since the
