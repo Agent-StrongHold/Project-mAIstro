@@ -30,9 +30,12 @@ or placeholder-only section.
   `PUT /v1/workspaces/{workspace_id}/self-improvement`; members read it with `GET`.
   While it is on, contributors and owners can evaluate a finished Run with
   `POST /v1/workspaces/{workspace_id}/runs/{run_id}/evaluation` and members can read
-  the result with `GET`. Evaluation uses the configured `evaluator_binding`, records
-  a score, rationale and optional suggestion on the canonical event store, and treats
-  the flag as the approval when policy requires approval for that evaluation
+  the result with `GET`. Evaluation uses the evaluator Binding declared for the Run's
+  Workspace and Project through `evaluator_binding` or `evaluator: true` on a
+  `model_bindings` entry. It records a score, rationale and optional suggestion on the
+  canonical event store, and treats the flag as the approval when policy requires
+  approval for that evaluation. Malformed judge output can be retried up to three
+  attempts in total, and the flag is revoked when its enabler loses ownership
   (ADR-122826-b452).
 
 - **Turing cognitive persistence on the canonical Goal model (#27, slice 1).**

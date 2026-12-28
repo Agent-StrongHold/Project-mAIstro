@@ -36,7 +36,11 @@ from maistro.providers.router import CostAwareRouter
 from maistro.providers.types import ModelMetadata
 from maistro.runs.model import RunStatus
 from maistro.runs.scoped_reads import ScopedRunReader
-from maistro.runs.self_improvement import EvaluationRunNotFound, RunEvaluator
+from maistro.runs.self_improvement import (
+    EvaluationAttemptsExhausted,
+    EvaluationRunNotFound,
+    RunEvaluator,
+)
 from maistro.runs.store import InMemoryRunStore
 from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 from maistro.workspaces.self_improvement import SelfImprovementSettings
@@ -103,7 +107,7 @@ async def api(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]
         runs=runs,
         effects=effects,
         egress=egress,
-        evaluator_binding="judge",
+        evaluator_bindings=["judge"],
     )
     state = SimpleNamespace(calls=0, content=json.dumps({"score": 64, "rationale": "Usable"}))
 
@@ -247,6 +251,7 @@ async def test_trigger_refusals_map_to_http_statuses(api: SimpleNamespace) -> No
     ("error", "code"),
     [
         (EvaluationRunNotFound("gone"), 404),
+        (EvaluationAttemptsExhausted("spent"), 409),
         (UnsafeEffectRetry("unknown"), 409),
         (InvocationDenied("no"), 403),
         (InvocationApprovalRequired("ask"), 403),

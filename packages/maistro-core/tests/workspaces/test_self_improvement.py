@@ -105,7 +105,7 @@ async def test_flag_stops_applying_when_its_enabler_loses_ownership() -> None:
     await store.set_membership(workspace_id, user_id="owner", role=WorkspaceRole.CONTRIBUTOR)
     assert (await settings.read(workspace_id)).enabled is False
 
-    await store.remove_membership(workspace_id, user_id="owner")
+    await store.set_membership(workspace_id, user_id="owner", role=WorkspaceRole.OWNER)
     assert (await settings.read(workspace_id)).enabled is False
 
     renewed = await settings.set_enabled(workspace_id, enabled=True, principal_id="second")
@@ -169,3 +169,15 @@ async def test_flag_survives_a_restart_on_sqlite(tmp_path: Path) -> None:
         assert await SelfImprovementSettings(store).read(workspace.workspace_id) == flag
     finally:
         await conn.close()
+
+
+@pytest.mark.ac("ADR-122826-b452/AC-1")
+@pytest.mark.parametrize("enabler", ["contributor", "outsider"])
+async def test_a_stored_grant_from_a_non_owner_reads_as_off(enabler: str) -> None:
+    store, settings, workspace_id = await _workspace()
+    workspace = await store.get(workspace_id)
+    assert workspace is not None
+    stale = {"enabled_by": enabler, "enabled_at": "2026-12-28T00:00:00Z"}
+    await store.update(workspace.model_copy(update={"metadata": {SELF_IMPROVEMENT_FLAG: stale}}))
+
+    assert (await settings.read(workspace_id)).enabled is False

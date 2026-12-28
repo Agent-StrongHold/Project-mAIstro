@@ -67,29 +67,35 @@ The owner has now decided:
    turn it on or off. Enabling records the enabling principal and the time. The grant is
    stored on the canonical `Workspace.metadata`, which no API lets a client write
    directly. Every use re-reads it, and a grant whose enabling principal is no longer an
-   owner is treated as off.
+   owner is treated as off. The Workspace stores revoke the grant in the same write that
+   demotes or removes its enabler, so regaining ownership does not restore it.
 2. **A core evaluator for finished Runs.** `maistro.runs.self_improvement.RunEvaluator`
    is the service the persistent Workspace Agent calls for a finished canonical Run of a
    graph it created. With the flag off it does nothing. With the flag on it sends the
    Run's graph, NodeRuns and outcomes through one governed run-scoped `ModelChatEgress`
-   call on the configured `evaluator_binding`, and records a typed evaluation (score,
-   rationale, optional improvement suggestion) as a canonical `EventEnvelope` on that
-   Run. `RunEvalScore` does not fit because it requires a NodeRun, Attempt, Goal and
-   Rubric. Evaluation creates no child Run and applies no graph change. Malformed judge
-   output is an error. A fixed effect key and a stable event id keep retries of the same
-   Run evaluation from billing twice.
+   call on the evaluator Binding for that Run's Workspace and Project, and records a
+   typed evaluation (score, rationale, optional improvement suggestion) as a canonical
+   `EventEnvelope` on that Run. `RunEvalScore` does not fit because it requires a
+   NodeRun, Attempt, Goal and Rubric. Evaluation creates no child Run and applies no
+   graph change. Malformed judge output is an error and is recorded as a
+   `run.self_improvement_malformed` event. A later request then uses the next of three
+   distinct effect keys. A successful evaluation is never billed twice, and once all
+   three attempts are malformed further requests are refused. Operators designate
+   evaluators with `evaluator_binding` or by setting `evaluator: true` on
+   `model_bindings` entries. The evaluator uses the single declared Binding for the
+   Run's Workspace and Project and refuses when there are none or several.
 3. **The flag is the standing approval for that evaluation effect.** When a run-scoped
    effect gets `REQUIRE_APPROVAL`, `GovernedInvocationExecutionService` asks a resolver
-   installed at composition time. The resolver grants only when the effect is the
-   evaluation effect on the configured evaluator Binding for a finished Run in that
-   Binding's Workspace and Project, and the durable flag is on. Policy is then asked
-   again with `approved=True` and must allow the effect, and a
+   installed at composition time. The resolver grants only when the effect is the next
+   evaluation attempt on the evaluator Binding selected for that scope, for a finished
+   Run in that Binding's Workspace and Project, and the durable flag is on. Policy is
+   then asked again with `approved=True` and must allow the effect, and a
    `capability.invocation.standing_approval_satisfied` event names the flag and the
    principal who enabled it. No `DurableApproval` is minted.
-4. **Everything else stays refused.** `DENY` verdicts, non-evaluation run-scoped effects,
-   effects while the flag is off, and verdicts that require a distinct approver or any
-   assurance level are refused. Callers cannot pass an approval to `invoke`. Node-bound
-   approvals are unchanged.
+4. **Everything else stays refused.** `DENY` verdicts, non-evaluation run-scoped
+   effects, effects while the flag is off, and verdicts that require a distinct approver
+   or any assurance level are refused. Callers cannot pass an approval to `invoke`.
+   Node-bound approvals are unchanged.
 5. **API.** `maistro-server` exposes the flag and Run evaluations under
    `/workspaces/{workspace_id}`: members read, owners set the flag, and contributors or
    owners trigger an evaluation.
@@ -97,12 +103,12 @@ The owner has now decided:
 ## Acceptance criteria
 
 - [x] **AC-1** The self-improvement flag is off by default, only an owner can change it,
-  it durably records who enabled it and when, and it reads as off once disabled or once
-  its enabler is no longer an owner.
+  it durably records who enabled it and when, it reads as off once disabled or once
+  its enabler is no longer an owner, and losing ownership revokes it for good.
 - [x] **AC-2** The evaluator makes no model call while the flag is off; while on it scores
   a finished Run of that Workspace with one governed run-scoped call, records the typed
-  result on the canonical event store, rejects malformed output, and does not bill a
-  retry twice.
+  result on the canonical event store, rejects malformed output with a bounded number
+  of later attempts, and does not bill a successful evaluation twice.
 - [x] **AC-3** Only the evaluation effect is approved by the flag, after policy
   re-evaluation and with an audit event; denials, other effects, a disabled flag,
   distinct-approver and assurance demands are refused, and node-bound approvals are
@@ -122,11 +128,12 @@ The owner has now decided:
 
 - The grant is standing: it covers every evaluation in the Workspace until revoked, and
   a verdict's `approval_window_seconds` does not expire it.
-- `evaluator_binding` names one Binding, which is scoped to one Workspace and Project, so
-  only Runs in that scope can be evaluated by a deployment.
+- Each Workspace and Project that should be evaluated needs its own declared evaluator
+  Binding.
+- One Run can spend up to three judge calls when the judge keeps returning malformed
+  output.
 - The flag shares the Workspace record, so a concurrent rename that read the record
   before a flag change can overwrite that change.
-- If an enabler loses ownership and later regains it, an unrevoked grant applies again.
 
 ### Neutral
 

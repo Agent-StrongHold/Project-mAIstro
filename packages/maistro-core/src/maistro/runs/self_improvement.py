@@ -12,28 +12,42 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from maistro.capabilities.binding import Binding
-from maistro.capabilities.binding_store import BindingResolutionError, resolve_run_scoped_binding
+from maistro.capabilities.binding_store import (
+    BindingResolutionError,
+    BindingStore,
+    resolve_run_scoped_binding,
+)
 from maistro.capabilities.effect_context import CapabilityEffectContext
 from maistro.capabilities.governed_invocation import StandingApproval
 from maistro.capabilities.model_chat import ModelCallResult, ModelChatEgress
 from maistro.capabilities.providers.llm_gateway import MODEL_CHAT_CAPABILITY, ModelChatRequest
-from maistro.events.envelope import EventEnvelope, EventPayloadTooLarge
+from maistro.events.envelope import EventEnvelope, EventPayloadTooLarge, EventStore
 from maistro.observability.correlation import bind_run_scoped
 from maistro.runs.model import TERMINAL_RUN_STATUSES, NodeRun, Run
 from maistro.runs.store import RunStore
 from maistro.security.redact import redact_structure
+from maistro.types.config import AgentConfig
 from maistro.workspaces.self_improvement import SELF_IMPROVEMENT_FLAG, SelfImprovementSettings
 
-#: The one logical effect an evaluation of a Run may dispatch. Fixed, so a
-#: retry replays the ledger's completed Invocation instead of billing again.
+#: The first logical effect an evaluation of a Run dispatches. A retry replays
+#: the ledger's completed Invocation for the same key instead of billing again.
 EVALUATION_EFFECT_KEY = "self-improvement-evaluation"
+#: How many judge calls one Run may spend. A later key is used only after the
+#: earlier ones are recorded as malformed output.
+MAX_EVALUATION_ATTEMPTS = 3
+EVALUATION_EFFECT_KEYS: tuple[str, ...] = (
+    EVALUATION_EFFECT_KEY,
+    *(f"{EVALUATION_EFFECT_KEY}:retry-{n}" for n in range(1, MAX_EVALUATION_ATTEMPTS)),
+)
 EVALUATION_EVENT_TYPE = "run.self_improvement_evaluated"
+MALFORMED_EVALUATION_EVENT_TYPE = "run.self_improvement_malformed"
 EVALUATOR_VERSION = "self-improvement-evaluator/1"
 
 _MAX_TEXT = 4000
@@ -72,6 +86,10 @@ class EvaluatorUnavailable(RunEvaluationError):
 
 class MalformedEvaluation(RunEvaluationError):
     """The judge's output does not match the evaluation contract."""
+
+
+class EvaluationAttemptsExhausted(RunEvaluationError):
+    """Every allowed judge call for this Run returned malformed output."""
 
 
 class ImprovementSuggestion(BaseModel):
@@ -189,6 +207,18 @@ def _event_id(workspace_id: str, run_id: str) -> str:
     return f"{EVALUATION_EVENT_TYPE}:{json.dumps([workspace_id, run_id])}"
 
 
+def _malformed_event_id(workspace_id: str, run_id: str, effect_key: str) -> str:
+    return f"{MALFORMED_EVALUATION_EVENT_TYPE}:{json.dumps([workspace_id, run_id, effect_key])}"
+
+
+async def _next_effect_key(events: EventStore, workspace_id: str, run_id: str) -> str | None:
+    """The first attempt key not yet recorded as malformed, if any remain."""
+    for effect_key in EVALUATION_EFFECT_KEYS:
+        if await events.get(_malformed_event_id(workspace_id, run_id, effect_key)) is None:
+            return effect_key
+    return None
+
+
 def _from_event(event: EventEnvelope) -> RunEvaluation:
     return RunEvaluation(
         workspace_id=event.workspace_id,
@@ -199,28 +229,85 @@ def _from_event(event: EventEnvelope) -> RunEvaluation:
     )
 
 
+def configured_evaluator_bindings(config: AgentConfig) -> tuple[str, ...]:
+    """``evaluator_binding`` plus every ``model_bindings`` entry marked ``evaluator``."""
+    marked = (entry.binding_id for entry in config.model_bindings if entry.evaluator)
+    ids = (binding_id.strip() for binding_id in (config.evaluator_binding, *marked))
+    return tuple(dict.fromkeys(binding_id for binding_id in ids if binding_id))
+
+
+class EvaluatorBindings:
+    """The operator-declared evaluator Bindings, one per Workspace/Project."""
+
+    def __init__(self, store: BindingStore, binding_ids: Iterable[str]) -> None:
+        self._store = store
+        self._ids = tuple(dict.fromkeys(i.strip() for i in binding_ids if i.strip()))
+
+    def __bool__(self) -> bool:
+        return bool(self._ids)
+
+    async def select(self, workspace_id: str, project_id: str) -> Binding:
+        """Resolve the single evaluator Binding declared for this scope."""
+        matches: list[str] = []
+        for binding_id in self._ids:
+            candidate = await self._store.get(binding_id)
+            if candidate is not None and (candidate.workspace_id, candidate.project_id) == (
+                workspace_id,
+                project_id,
+            ):
+                matches.append(binding_id)
+        if not matches:
+            raise EvaluatorUnavailable("no evaluator binding is configured for this scope")
+        if len(matches) > 1:
+            raise EvaluatorUnavailable("several evaluator bindings are configured for this scope")
+        try:
+            return await resolve_run_scoped_binding(
+                self._store,
+                matches[0],
+                workspace_id=workspace_id,
+                project_id=project_id,
+                capability=MODEL_CHAT_CAPABILITY,
+            )
+        except BindingResolutionError as exc:
+            raise EvaluatorUnavailable(f"evaluator binding refused: {exc}") from exc
+
+
 class SelfImprovementApproval:
     """Composition-time standing-approval resolver for evaluation effects."""
 
     def __init__(
-        self, *, settings: SelfImprovementSettings, runs: RunStore, evaluator_binding: str
+        self,
+        *,
+        settings: SelfImprovementSettings,
+        runs: RunStore,
+        bindings: EvaluatorBindings,
+        events: EventStore,
     ) -> None:
         self._settings = settings
         self._runs = runs
-        self._binding_id = evaluator_binding.strip()
+        self._bindings = bindings
+        self._events = events
+
+    async def _is_next_attempt(self, workspace_id: str, run_id: str, effect_key: str) -> bool:
+        if await self._events.get(_event_id(workspace_id, run_id)) is not None:
+            return False
+        return await _next_effect_key(self._events, workspace_id, run_id) == effect_key
 
     async def __call__(
         self, binding: Binding, run_id: str, effect_key: str
     ) -> StandingApproval | None:
-        if (
-            not self._binding_id
-            or binding.binding_id != self._binding_id
-            or binding.capability != MODEL_CHAT_CAPABILITY
-            or effect_key != EVALUATION_EFFECT_KEY
-        ):
+        if effect_key not in EVALUATION_EFFECT_KEYS or binding.capability != MODEL_CHAT_CAPABILITY:
             return None
         flag = await self._settings.read(binding.workspace_id)
         if flag.enabled_by is None or flag.enabled_at is None:
+            return None
+        try:
+            evaluator = await self._bindings.select(binding.workspace_id, binding.project_id)
+        except EvaluatorUnavailable:
+            return None
+        if evaluator.binding_id != binding.binding_id or not await self._is_next_attempt(
+            binding.workspace_id, run_id, effect_key
+        ):
             return None
         run = await self._runs.get_run(run_id)
         if (
@@ -239,17 +326,20 @@ def install_self_improvement_approval(
     *,
     settings: SelfImprovementSettings,
     runs: RunStore,
-    evaluator_binding: str,
+    evaluator_bindings: Iterable[str],
 ) -> None:
     """Compose the self-improvement approval resolver onto ``effects``.
 
     Without a configured evaluator Binding there is no evaluation effect to
     approve, so nothing is installed.
     """
-    if not evaluator_binding.strip():
+    bindings = EvaluatorBindings(effects.bindings, evaluator_bindings)
+    if not bindings:
         return
     effects.invocations.install_standing_approval(
-        SelfImprovementApproval(settings=settings, runs=runs, evaluator_binding=evaluator_binding)
+        SelfImprovementApproval(
+            settings=settings, runs=runs, bindings=bindings, events=effects.event_store
+        )
     )
 
 
@@ -263,13 +353,14 @@ class RunEvaluator:
         runs: RunStore,
         effects: CapabilityEffectContext,
         egress: ModelChatEgress,
-        evaluator_binding: str,
+        evaluator_bindings: Iterable[str],
     ) -> None:
         self.settings = settings
         self._runs = runs
         self._effects = effects
         self._egress = egress
-        self._binding_id = evaluator_binding.strip()
+        self._binding_ids = tuple(evaluator_bindings)
+        self._bindings = EvaluatorBindings(effects.bindings, self._binding_ids)
         self._inflight: dict[tuple[str, str], asyncio.Task[RunEvaluation | None]] = {}
 
     def with_egress(self, egress: ModelChatEgress) -> RunEvaluator:
@@ -279,7 +370,7 @@ class RunEvaluator:
             runs=self._runs,
             effects=self._effects,
             egress=egress,
-            evaluator_binding=self._binding_id,
+            evaluator_bindings=self._binding_ids,
         )
 
     async def get(self, *, workspace_id: str, run_id: str) -> RunEvaluation | None:
@@ -292,8 +383,9 @@ class RunEvaluator:
     ) -> RunEvaluation | None:
         """Evaluate one finished Run, or return ``None`` while the flag is off.
 
-        Repeating the call for the same Run returns the recorded evaluation and
-        never dispatches a second model call.
+        Repeating the call after a success returns the recorded evaluation and
+        never dispatches a second model call. After malformed output, a later
+        call may try again, up to ``MAX_EVALUATION_ATTEMPTS`` judge calls.
         """
         if not (await self.settings.read(workspace_id)).enabled:
             return None
@@ -324,11 +416,20 @@ class RunEvaluator:
         event = await self._effects.event_store.get(_event_id(run.workspace_id, run.run_id))
         return None if event is None else _from_event(event)
 
+    async def _next_effect_key(self, run: Run) -> str:
+        effect_key = await _next_effect_key(self._effects.event_store, run.workspace_id, run.run_id)
+        if effect_key is None:
+            raise EvaluationAttemptsExhausted(
+                f"Run {run.run_id!r} used all {MAX_EVALUATION_ATTEMPTS} evaluation attempts"
+            )
+        return effect_key
+
     async def _evaluate_once(self, run: Run, actor_id: str) -> RunEvaluation | None:
         recorded = await self._recorded(run)
         if recorded is not None:
             return recorded
-        binding = await self._binding(run)
+        binding = await self._bindings.select(run.workspace_id, run.project_id)
+        effect_key = await self._next_effect_key(run)
         node_runs = await self._runs.list_node_runs(run.run_id)
         request = ModelChatRequest(
             messages=[
@@ -348,58 +449,82 @@ class RunEvaluator:
             result = await self._egress.complete(
                 binding=binding,
                 run_id=run.run_id,
-                effect_key=EVALUATION_EFFECT_KEY,
+                effect_key=effect_key,
                 request=request,
                 actor_id=actor_id,
             )
-            return await self._record(run, result, actor_id)
+            try:
+                event = _evaluation_event(run, result, actor_id)
+            except MalformedEvaluation:
+                await self._effects.event_store.append(
+                    _event(
+                        run,
+                        result,
+                        actor_id,
+                        event_id=_malformed_event_id(run.workspace_id, run.run_id, effect_key),
+                        event_type=MALFORMED_EVALUATION_EVENT_TYPE,
+                        payload={"effect_key": effect_key, "evaluator_version": EVALUATOR_VERSION},
+                    )
+                )
+                raise
+            return _from_event(await self._effects.event_store.append(event))
 
-    async def _binding(self, run: Run) -> Binding:
-        if not self._binding_id:
-            raise EvaluatorUnavailable("no evaluator binding is configured")
-        try:
-            return await resolve_run_scoped_binding(
-                self._effects.bindings,
-                self._binding_id,
-                workspace_id=run.workspace_id,
-                project_id=run.project_id,
-                capability=MODEL_CHAT_CAPABILITY,
-            )
-        except BindingResolutionError as exc:
-            raise EvaluatorUnavailable(f"evaluator binding refused: {exc}") from exc
 
-    async def _record(self, run: Run, result: ModelCallResult, actor_id: str) -> RunEvaluation:
-        judgement = _parse_judgement(result.body)
-        try:
-            event = EventEnvelope(
-                event_id=_event_id(run.workspace_id, run.run_id),
-                type=EVALUATION_EVENT_TYPE,
-                workspace_id=run.workspace_id,
-                project_id=run.project_id,
-                run_id=run.run_id,
-                invocation_id=result.invocation_id,
-                correlation_id=run.run_id,
-                source="maistro.runs.self_improvement",
-                actor_id=actor_id,
-                payload={
-                    "score": judgement.score,
-                    "rationale": judgement.rationale,
-                    "improvement_suggestion": _suggestion_payload(judgement.improvement_suggestion),
-                    "graph_id": run.graph.graph_id,
-                    "evaluator_version": EVALUATOR_VERSION,
-                },
-            )
-        except EventPayloadTooLarge as exc:
-            raise MalformedEvaluation("evaluator output cannot be recorded") from exc
-        return _from_event(await self._effects.event_store.append(event))
+def _event(
+    run: Run,
+    result: ModelCallResult,
+    actor_id: str,
+    *,
+    event_id: str,
+    event_type: str,
+    payload: dict[str, Any],
+) -> EventEnvelope:
+    return EventEnvelope(
+        event_id=event_id,
+        type=event_type,
+        workspace_id=run.workspace_id,
+        project_id=run.project_id,
+        run_id=run.run_id,
+        invocation_id=result.invocation_id,
+        correlation_id=run.run_id,
+        source="maistro.runs.self_improvement",
+        actor_id=actor_id,
+        payload=payload,
+    )
+
+
+def _evaluation_event(run: Run, result: ModelCallResult, actor_id: str) -> EventEnvelope:
+    judgement = _parse_judgement(result.body)
+    try:
+        return _event(
+            run,
+            result,
+            actor_id,
+            event_id=_event_id(run.workspace_id, run.run_id),
+            event_type=EVALUATION_EVENT_TYPE,
+            payload={
+                "score": judgement.score,
+                "rationale": judgement.rationale,
+                "improvement_suggestion": _suggestion_payload(judgement.improvement_suggestion),
+                "graph_id": run.graph.graph_id,
+                "evaluator_version": EVALUATOR_VERSION,
+            },
+        )
+    except EventPayloadTooLarge as exc:
+        raise MalformedEvaluation("evaluator output cannot be recorded") from exc
 
 
 __all__ = [
     "EVALUATION_EFFECT_KEY",
+    "EVALUATION_EFFECT_KEYS",
     "EVALUATION_EVENT_TYPE",
     "EVALUATOR_VERSION",
+    "MALFORMED_EVALUATION_EVENT_TYPE",
+    "MAX_EVALUATION_ATTEMPTS",
+    "EvaluationAttemptsExhausted",
     "EvaluationRunNotFinished",
     "EvaluationRunNotFound",
+    "EvaluatorBindings",
     "EvaluatorUnavailable",
     "ImprovementSuggestion",
     "MalformedEvaluation",
@@ -407,5 +532,6 @@ __all__ = [
     "RunEvaluationError",
     "RunEvaluator",
     "SelfImprovementApproval",
+    "configured_evaluator_bindings",
     "install_self_improvement_approval",
 ]

@@ -22,6 +22,7 @@ from maistro.credentials.router import CredentialScopeError
 from maistro.quota.invocation_quota import InvocationQuotaDenied
 from maistro.runs.scoped_reads import RunNotVisible, ScopedRunReader
 from maistro.runs.self_improvement import (
+    EvaluationAttemptsExhausted,
     EvaluationRunNotFinished,
     EvaluationRunNotFound,
     EvaluatorUnavailable,
@@ -48,6 +49,11 @@ _run_reader: ScopedRunReader | None = None
 _EVALUATION_ERRORS: tuple[tuple[type[Exception], int, str], ...] = (
     (EvaluationRunNotFound, status.HTTP_404_NOT_FOUND, "Run not found"),
     (EvaluationRunNotFinished, status.HTTP_409_CONFLICT, "Run has not finished"),
+    (
+        EvaluationAttemptsExhausted,
+        status.HTTP_409_CONFLICT,
+        "Evaluation attempts for this Run are exhausted",
+    ),
     (UnsafeEffectRetry, status.HTTP_409_CONFLICT, "Evaluation outcome is unresolved"),
     (InvocationDenied, status.HTTP_403_FORBIDDEN, "Evaluation was denied by policy"),
     (InvocationApprovalRequired, status.HTTP_403_FORBIDDEN, "Evaluation requires approval"),

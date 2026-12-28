@@ -3377,15 +3377,20 @@ async def create_container(
         # The Workspace self-improvement flag is the standing approval for
         # run-scoped evaluation effects (ADR-122826-b452). Composed before any
         # consumer holds the context, so every egress over it sees the resolver.
-        from maistro.runs.self_improvement import RunEvaluator, install_self_improvement_approval
+        from maistro.runs.self_improvement import (
+            RunEvaluator,
+            configured_evaluator_bindings,
+            install_self_improvement_approval,
+        )
         from maistro.workspaces.self_improvement import SelfImprovementSettings
 
         self_improvement = SelfImprovementSettings(workspace_store)
+        evaluator_bindings = configured_evaluator_bindings(config)
         install_self_improvement_approval(
             capability_effects,
             settings=self_improvement,
             runs=run_store,
-            evaluator_binding=config.evaluator_binding,
+            evaluator_bindings=evaluator_bindings,
         )
 
         # --- Governed communication adapters (#2707) -----------------------------
@@ -3635,7 +3640,7 @@ async def create_container(
                 runs=run_store,
                 effects=capability_effects,
                 egress=model_chat_egress,
-                evaluator_binding=config.evaluator_binding,
+                evaluator_bindings=evaluator_bindings,
             ),
             discovery_context=discovery_context or _bare_discovery_context(),
             record_store=record_store,

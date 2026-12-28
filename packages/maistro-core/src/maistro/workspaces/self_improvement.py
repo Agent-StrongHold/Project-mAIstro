@@ -4,7 +4,8 @@ An owner turning this flag on is the standing approval for run-scoped
 evaluation effects in that Workspace. The flag lives on the canonical
 ``Workspace.metadata`` record, which no API lets a client write directly, and
 every read goes back to the store: turning it off, or the enabling principal
-losing ownership, takes effect on the next read.
+losing ownership, takes effect on the next read. The Workspace stores revoke
+the grant in the same write that ends its enabler's ownership.
 """
 
 from __future__ import annotations
@@ -18,11 +19,8 @@ from maistro.workspaces.authorization import (
     WorkspaceAuthorizationDenied,
     WorkspaceAuthorizer,
 )
-from maistro.workspaces.model import Workspace, WorkspaceNotFound
+from maistro.workspaces.model import SELF_IMPROVEMENT_FLAG, Workspace, WorkspaceNotFound
 from maistro.workspaces.store import WorkspaceStore
-
-#: Metadata key and the name recorded on every approval this flag grants.
-SELF_IMPROVEMENT_FLAG = "self_improvement"
 
 
 class _StoredGrant(BaseModel):

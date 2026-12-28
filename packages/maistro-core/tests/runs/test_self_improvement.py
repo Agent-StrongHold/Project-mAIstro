@@ -43,17 +43,23 @@ from maistro.runs import self_improvement
 from maistro.runs.model import AcceptedNodeOutcome, AttemptResult, AttemptStatus, Run, RunStatus
 from maistro.runs.self_improvement import (
     EVALUATION_EFFECT_KEY,
+    EVALUATION_EFFECT_KEYS,
     EVALUATION_EVENT_TYPE,
+    MALFORMED_EVALUATION_EVENT_TYPE,
+    MAX_EVALUATION_ATTEMPTS,
+    EvaluationAttemptsExhausted,
     EvaluationRunNotFinished,
     EvaluationRunNotFound,
+    EvaluatorBindings,
     EvaluatorUnavailable,
     MalformedEvaluation,
     RunEvaluator,
     SelfImprovementApproval,
+    configured_evaluator_bindings,
     install_self_improvement_approval,
 )
 from maistro.runs.store import InMemoryRunStore
-from maistro.types.config import AgentConfig
+from maistro.types.config import AgentConfig, ModelBindingConfig
 from maistro.workspaces.model import WorkspaceRole
 from maistro.workspaces.self_improvement import SELF_IMPROVEMENT_FLAG, SelfImprovementSettings
 from maistro.workspaces.store import InMemoryWorkspaceStore
@@ -89,6 +95,23 @@ class _World:
     project_id: str
     calls: list[ModelChatRequest] = field(default_factory=list)
     reply: dict[str, Any] = field(default_factory=lambda: _reply(json.dumps(GOOD)))
+
+    def resolver(self, binding_ids: list[str]) -> SelfImprovementApproval:
+        return SelfImprovementApproval(
+            settings=self.settings,
+            runs=self.runs,
+            bindings=EvaluatorBindings(self.effects.bindings, binding_ids),
+            events=self.effects.event_store,
+        )
+
+    def evaluator_for(self, binding_ids: list[str]) -> RunEvaluator:
+        return RunEvaluator(
+            settings=self.settings,
+            runs=self.runs,
+            effects=self.effects,
+            egress=self.egress,
+            evaluator_bindings=binding_ids,
+        )
 
     async def enable(self) -> None:
         await self.settings.set_enabled(self.workspace_id, enabled=True, principal_id="owner")
@@ -179,7 +202,7 @@ async def _world(
         ),
     )
     install_self_improvement_approval(
-        effects, settings=settings, runs=runs, evaluator_binding="judge"
+        effects, settings=settings, runs=runs, evaluator_bindings=["judge"]
     )
     registry = InMemoryProviderRegistry(
         models=[
@@ -206,7 +229,11 @@ async def _world(
         approvals=approvals,
         egress=egress,
         evaluator=RunEvaluator(
-            settings=settings, runs=runs, effects=effects, egress=egress, evaluator_binding="judge"
+            settings=settings,
+            runs=runs,
+            effects=effects,
+            egress=egress,
+            evaluator_bindings=["judge"],
         ),
         binding=binding,
         workspace_id=workspace.workspace_id,
@@ -378,7 +405,7 @@ async def test_missing_evaluator_binding_is_unavailable(
         runs=world.runs,
         effects=world.effects,
         egress=world.egress,
-        evaluator_binding=binding_id,
+        evaluator_bindings=[binding_id],
     )
 
     with pytest.raises(EvaluatorUnavailable):
@@ -421,10 +448,8 @@ async def test_malformed_judge_output_is_an_error(
         await world.evaluator.evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
     assert await world.evaluator.get(workspace_id=world.workspace_id, run_id=run.run_id) is None
 
-    # A retry replays the same paid call rather than billing a second one.
-    with pytest.raises(MalformedEvaluation):
-        await world.evaluator.evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
-    assert len(world.calls) == 1
+    (failure,) = await world.events(MALFORMED_EVALUATION_EVENT_TYPE)
+    assert failure.payload["effect_key"] == EVALUATION_EFFECT_KEY
 
 
 @pytest.mark.ac("ADR-122826-b452/AC-2")
@@ -680,12 +705,8 @@ async def test_resolver_only_covers_finished_runs_in_the_binding_scope(
     await world.enable()
     run = await world.run()
     live = await world.run(finish=False)
-    resolver = SelfImprovementApproval(
-        settings=world.settings, runs=world.runs, evaluator_binding="judge"
-    )
-    unconfigured = SelfImprovementApproval(
-        settings=world.settings, runs=world.runs, evaluator_binding=""
-    )
+    resolver = world.resolver(["judge"])
+    unconfigured = world.resolver([""])
     other = await world.workspaces.create(creator_user_id="owner", name="other")
     await world.settings.set_enabled(other.workspace_id, enabled=True, principal_id="owner")
 
@@ -765,5 +786,151 @@ async def test_container_composes_the_evaluator_and_its_approval() -> None:
         )
         assert container.run_evaluator is not None
         assert container.run_evaluator._egress is container.model_chat_egress
+    finally:
+        await container.aclose()
+
+
+@pytest.mark.ac("ADR-122826-b452/AC-2")
+async def test_malformed_output_allows_a_bounded_number_of_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = await _world(monkeypatch, _approval_policy())
+    await world.enable()
+    run = await world.run()
+    world.reply = _reply("not json")
+
+    for _ in range(MAX_EVALUATION_ATTEMPTS):
+        with pytest.raises(MalformedEvaluation):
+            await world.evaluator.evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
+    with pytest.raises(EvaluationAttemptsExhausted):
+        await world.evaluator.evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
+
+    failures = await world.events(MALFORMED_EVALUATION_EVENT_TYPE)
+    assert [event.payload["effect_key"] for event in failures] == list(EVALUATION_EFFECT_KEYS)
+    assert len({event.invocation_id for event in failures}) == MAX_EVALUATION_ATTEMPTS
+    assert len(world.calls) == MAX_EVALUATION_ATTEMPTS
+    resolver = world.resolver(["judge"])
+    for key in EVALUATION_EFFECT_KEYS:
+        assert await resolver(world.binding, run.run_id, key) is None
+
+
+@pytest.mark.ac("ADR-122826-b452/AC-3")
+async def test_retry_after_malformed_output_is_approved_and_then_final(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = await _world(monkeypatch, _approval_policy())
+    await world.enable()
+    run = await world.run()
+    resolver = world.resolver(["judge"])
+    first, retry = EVALUATION_EFFECT_KEYS[:2]
+    assert await resolver(world.binding, run.run_id, retry) is None
+    assert await resolver(world.binding, run.run_id, f"{first}:retry-99") is None
+
+    world.reply = _reply("not json")
+    with pytest.raises(MalformedEvaluation):
+        await world.evaluator.evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
+    assert await resolver(world.binding, run.run_id, first) is None
+    assert await resolver(world.binding, run.run_id, retry) is not None
+
+    world.reply = _reply(json.dumps(GOOD))
+    evaluation = await world.evaluator.evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
+    again = await world.evaluator.evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
+
+    assert evaluation is not None and again == evaluation
+    invocation = await world.effects.invocation_store.get(evaluation.invocation_id)
+    assert invocation is not None and invocation.effect_key == retry
+    assert len(world.calls) == 2
+    assert await resolver(world.binding, run.run_id, retry) is None
+
+
+@pytest.mark.ac("ADR-122826-b452/AC-2")
+def test_configured_evaluator_bindings_combine_both_declarations() -> None:
+    config = AgentConfig(
+        router_api_key="k",
+        evaluator_binding="legacy",
+        model_bindings=[
+            ModelBindingConfig(binding_id="legacy", project_id="p1", evaluator=True),
+            ModelBindingConfig(binding_id="second", project_id="p2", evaluator=True),
+            ModelBindingConfig(binding_id="plain", project_id="p3"),
+        ],
+    )
+
+    assert configured_evaluator_bindings(config) == ("legacy", "second")
+    assert configured_evaluator_bindings(AgentConfig(router_api_key="k")) == ()
+
+
+@pytest.mark.ac("ADR-122826-b452/AC-3")
+async def test_each_scope_uses_its_own_evaluator_binding(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = await _world(monkeypatch)
+    await world.enable()
+    run = await world.run()
+    elsewhere = await world.effects.bindings.put(
+        world.binding.model_copy(update={"binding_id": "elsewhere", "project_id": "other"})
+    )
+    ids = ["elsewhere", "judge"]
+
+    evaluation = await world.evaluator_for(ids).evaluate(
+        workspace_id=world.workspace_id, run_id=run.run_id
+    )
+    assert evaluation is not None
+    invocation = await world.effects.invocation_store.get(evaluation.invocation_id)
+    assert invocation is not None and invocation.binding.binding_id == "judge"
+
+    selector = EvaluatorBindings(world.effects.bindings, ids)
+    assert (await selector.select(world.workspace_id, "other")).binding_id == "elsewhere"
+    fresh = await world.run()
+    resolver = world.resolver(ids)
+    assert await resolver(world.binding, fresh.run_id, EVALUATION_EFFECT_KEY) is not None
+    assert await resolver(elsewhere, fresh.run_id, EVALUATION_EFFECT_KEY) is None
+
+
+@pytest.mark.ac("ADR-122826-b452/AC-3")
+async def test_several_evaluator_bindings_for_one_scope_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = await _world(monkeypatch)
+    await world.enable()
+    run = await world.run()
+    await world.effects.bindings.put(world.binding.model_copy(update={"binding_id": "twin"}))
+    ids = ["judge", "twin"]
+
+    with pytest.raises(EvaluatorUnavailable, match="several"):
+        await world.evaluator_for(ids).evaluate(workspace_id=world.workspace_id, run_id=run.run_id)
+    assert await world.resolver(ids)(world.binding, run.run_id, EVALUATION_EFFECT_KEY) is None
+    assert world.calls == []
+
+
+@pytest.mark.ac("ADR-122826-b452/AC-2")
+async def test_disabled_evaluator_binding_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = await _world(monkeypatch)
+    await world.enable()
+    run = await world.run()
+    await world.effects.bindings.put(
+        world.binding.model_copy(update={"binding_id": "off", "disabled": True})
+    )
+
+    with pytest.raises(EvaluatorUnavailable, match="refused"):
+        await world.evaluator_for(["off"]).evaluate(
+            workspace_id=world.workspace_id, run_id=run.run_id
+        )
+
+
+@pytest.mark.ac("ADR-122826-b452/AC-3")
+async def test_container_installs_approval_for_marked_model_bindings() -> None:
+    container = await create_container(
+        AgentConfig(
+            router_api_key="k",
+            database_url="memory://",
+            model_bindings=[
+                ModelBindingConfig(binding_id="marked", project_id="p", evaluator=True)
+            ],
+        )
+    )
+    try:
+        assert isinstance(
+            container.capability_effects.invocations._standing_approval, SelfImprovementApproval
+        )
+        assert container.run_evaluator is not None
+        assert container.run_evaluator._binding_ids == ("marked",)
     finally:
         await container.aclose()
