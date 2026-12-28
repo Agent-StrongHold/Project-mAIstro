@@ -389,3 +389,43 @@ def test_main_validates_arguments_and_sequences_both_gates(gate, monkeypatch) ->
     monkeypatch.setattr(gate, "audit_pip_report", lambda path: calls.append(path) or 0)
     assert gate.main(["pip_audit_gate.py", "audit.json"]) == 0
     assert calls == ["audit.json", "direct"]
+
+
+def _pillow_report(tmp_path: Path, fix_versions: list[str]) -> Path:
+    report = tmp_path / "pillow-audit.json"
+    report.write_text(
+        json.dumps(
+            {
+                "dependencies": [
+                    {
+                        "name": "pillow",
+                        "version": "13.0.0",
+                        "vulns": [{"id": "CVE-2026-137940", "fix_versions": fix_versions}],
+                    }
+                ]
+            }
+        )
+    )
+    return report
+
+
+def test_triaged_pillow_advisory_passes_only_while_unfixed(gate, tmp_path) -> None:
+    assert gate.audit_pip_report(str(_pillow_report(tmp_path, []))) == 0
+    assert gate.audit_pip_report(str(_pillow_report(tmp_path, ["13.0.1"]))) == 1
+
+
+def test_pillow_imagemath_stays_unused_while_its_advisory_is_triaged(gate) -> None:
+    """The CVE-2026-137940 triage holds only while nothing calls PIL.ImageMath."""
+    if ("pillow", "CVE-2026-137940") not in gate.ALLOWED:
+        pytest.skip("CVE-2026-137940 is no longer triaged")
+    roots = [gate.ROOT / "packages"]
+    roots += [Path(entry) for entry in sys.path if entry.endswith("site-packages")]
+    users = [
+        str(path)
+        for root in roots
+        for path in root.rglob("*.py")
+        if path.parent.name != "PIL"
+        and "node_modules" not in path.parts
+        and "ImageMath" in path.read_text(errors="ignore")
+    ]
+    assert users == []
