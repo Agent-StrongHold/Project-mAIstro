@@ -226,6 +226,11 @@ or placeholder-only section.
   supported profile grants.
 ### Changed
 
+- **M1 parity closeout no longer gates on deferred Evolve (#459).** The
+  `cross-product-parity` suite and the strict M1 release closeout now cover
+  Builders, inspection and schedules. Evolve is deferred to v1.2 (#51), so its
+  scenario and the placeholder golden baseline are removed from the M1 set.
+
 - **Collaboration stays CONNECT / parked until A2UI (#2323).** Disposition
   group `collaboration` remains CONNECT with #2323 naming the A2UI root
   (ADR-070426-3a1f). No Workspaces nav or docs claim; pin test locks the park.
