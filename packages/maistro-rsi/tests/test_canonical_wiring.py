@@ -13,12 +13,14 @@ and Goal binding, and the trail is durable when a state database is named.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from maistro.backlog.agent_surface import AgentSurfaceError
 from maistro.backlog.model import BacklogItemStatus
+from maistro.backlog.prerequisites import PrerequisiteRequest
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.workspaces.model import WorkspaceRole
@@ -358,3 +360,114 @@ class TestClaimedWorkIdentityOnCanonicalRuns:
             assert delivered == [{"attempt_id": record.attempt_id, "run_id": run.run_id}]
         finally:
             await adapters.aclose()
+
+
+class TestPrerequisiteDedupeWiring:
+    """#3104 through the production wiring, on the durable profile.
+
+    The coordinator the wiring hands back (``adapters.prerequisites``) is
+    composed on the same backlog store and a dedicated SQLite connection for
+    the wait/wake registry, so two workers that discover one scoped
+    prerequisite share one claim, and a worker that dies before its wake is
+    delivered still resumes from the shared verified evidence after restart.
+    """
+
+    SUBJECT = "verify the corpus digest"
+
+    @staticmethod
+    def _request(requester: str) -> PrerequisiteRequest:
+        return PrerequisiteRequest(
+            workspace_id=WS,
+            goal_id="goal-rsi",
+            goal_revision=3,
+            subject=TestPrerequisiteDedupeWiring.SUBJECT,
+            input_revision="rev-1",
+            verifier_contract="digest-v1",
+            requester=requester,
+        )
+
+    async def test_two_workers_share_one_claim_and_wake_over_one_evidence(self, tmp_path):
+        adapters = await wire_canonical_rsi(
+            workspace_id=WS, actor=ACTOR, state_db=tmp_path / "state.db"
+        )
+        try:
+            first = await adapters.prerequisites.ensure(self._request("lane-a"))
+            second = await adapters.prerequisites.ensure(self._request("lane-b"))
+            assert first.item_id == second.item_id
+            assert first.wait_id != second.wait_id
+            assert [o.leader for o in (first, second)].count(True) == 1
+            item = await adapters.backlog_store.get_item(first.item_id)
+            assert item is not None and item.goal_id == "goal-rsi"
+            leader, follower = (first, second) if first.leader else (second, first)
+            leader_actor, follower_actor = (
+                ("lane-a", "lane-b") if first.leader else ("lane-b", "lane-a")
+            )
+            evidence = ("run-1/node-1/artifact",)
+            woken = await adapters.prerequisites.landed(
+                leader,
+                actor=leader_actor,
+                evidence_refs=evidence,
+                expected_version=item.version,
+                goal_revision=3,
+            )
+            assert woken == 2
+            resumed = await adapters.prerequisites.consume(follower.wait_id, waiter=follower_actor)
+            assert resumed.evidence_refs == evidence
+        finally:
+            await adapters.aclose()
+
+    async def test_worker_dead_before_wake_delivery_resumes_after_restart(self, tmp_path):
+        t0 = datetime.now(UTC)
+        state_db = tmp_path / "state.db"
+        first = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        # lane-a leads and dies holding the claim; lane-b waits on the same item.
+        dead = await first.prerequisites.ensure(self._request("lane-a"), lease_seconds=100, at=t0)
+        assert dead.leader is True
+        waiter = await first.prerequisites.ensure(self._request("lane-b"), at=t0)
+        assert waiter.leader is False
+        item_id = dead.item_id
+        await first.aclose()
+
+        # Restart: the waits are still there, and the item is still open work.
+        second = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        try:
+            pending = await second.prerequisites.pending_wait(item_id, "lane-a")
+            assert pending is not None and pending.status == "open"
+            item = await second.backlog_store.get_item(item_id)
+            assert item is not None and item.closure is None
+            # The dead leader's lease has lapsed; the waiter re-claims the very
+            # same item and lands it, waking both requesters with one evidence.
+            reclaimed = await second.prerequisites.ensure(
+                self._request("lane-b"), at=t0 + timedelta(seconds=101)
+            )
+            assert reclaimed.leader is True and reclaimed.item_id == item_id
+            evidence = ("run-1/node-1/artifact",)
+            assert (
+                await second.prerequisites.landed(
+                    reclaimed,
+                    actor="lane-b",
+                    evidence_refs=evidence,
+                    expected_version=item.version,
+                    goal_revision=3,
+                )
+                == 2
+            )
+        finally:
+            await second.aclose()
+
+        # A second restart: the worker that died before wake delivery finds
+        # its wake and resumes from the shared verified evidence.
+        third = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        try:
+            late = await third.prerequisites.pending_wait(item_id, "lane-a")
+            assert late is not None and late.status == "woken"
+            consumed = await third.prerequisites.consume(late.wait_id, waiter="lane-a")
+            assert consumed.status == "consumed"
+            assert consumed.evidence_refs == evidence
+            # One authoritative item, closed once, for the whole scope.
+            assert consumed.item_id == item_id
+            closed = await third.backlog_store.get_item(item_id)
+            assert closed is not None and closed.closure is not None
+            assert tuple(closed.closure.evidence_refs) == evidence
+        finally:
+            await third.aclose()

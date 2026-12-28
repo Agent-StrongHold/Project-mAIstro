@@ -556,7 +556,10 @@ async def test_dependencies_origin_and_priority_roundtrip(backend) -> None:
         origin=origin,
         priority=1,
         rank=42.0,
-        item_id="engine-042",
+        # The id is stable within the test (a restart reads the same item
+        # back) but workspace-derived, so a durable leg sharing one database
+        # across runs never collides with a previous run's row.
+        item_id=f"engine-042-{workspace}",
     )
     assert created.dependencies == ("engine-001", "engine-002")
     assert created.origin == origin
@@ -585,7 +588,7 @@ async def test_dependencies_origin_and_priority_roundtrip(backend) -> None:
     if not backend.durable:
         pytest.skip("the reference has no substrate to reopen")
     fresh = await backend.store()
-    reread = await fresh.get_item("engine-042")
+    reread = await fresh.get_item(f"engine-042-{workspace}")
     assert reread is not None
     assert reread.dependencies == ("engine-001",)
     assert reread.origin == origin

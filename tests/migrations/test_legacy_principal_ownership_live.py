@@ -522,9 +522,11 @@ def _assert_losslessly_migrated() -> None:
     # that as `079` — its own table, no ownership column touched — and the
     # decision preference heads and feedback events (ADR-121626-ebe5) append
     # past that as `080` — two tables of their own, keyed by user id, with no
-    # ownership column — so none of them touches the ownership rows asserted
-    # above.
-    assert _versions() == {"080"}
+    # ownership column — and the prerequisite wait/wake registry (#3104)
+    # appends past that as `081` — one table of its own, keyed by wait id,
+    # with no ownership column — so none of them touches the ownership rows
+    # asserted above.
+    assert _versions() == {"081"}
 
 
 class TestMixedDataMigratesLosslessly:
