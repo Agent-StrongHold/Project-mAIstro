@@ -627,6 +627,161 @@ async def _run_export_hook(
     return outcome.version
 
 
+class CanvasChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[dict[str, Any]] = Field(min_length=1, max_length=64)
+    model: str = Field(default="", max_length=200)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_tokens: int | None = Field(default=None, ge=1, le=32000)
+    workspace_id: str | None = Field(default=None, min_length=1)
+    project_id: str | None = Field(default=None, min_length=1)
+
+
+class CanvasImageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=1, max_length=8000)
+    model: str = Field(default="", max_length=200)
+    model_id: str = Field(default="", max_length=200)
+    size: str = Field(default="", max_length=20)
+    n: int = Field(default=1, ge=1, le=4)
+    quality: str | None = Field(default=None, max_length=20)
+    workspace_id: str | None = Field(default=None, min_length=1)
+    project_id: str | None = Field(default=None, min_length=1)
+
+
+def _generation_hooks(request: Request) -> Any:
+    hooks = getattr(request.app.state, "graph_hooks", None)
+    runtime = getattr(request.app.state, "canvas_generation", None)
+    if hooks is None or runtime is None:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Canvas chat and image generation are not configured",
+        )
+    return hooks, runtime
+
+
+async def _run_generation(
+    request: Request,
+    auth: Principal | None,
+    name: str,
+    inputs: dict[str, Any],
+    workspace_id: str | None,
+    project_id: str | None,
+) -> Any:
+    from maistro_canvas.canvas.generation_hook import GenerationHookFailed, trigger_generation
+
+    hooks, _runtime = _generation_hooks(request)
+    caller = _owner_id(auth)
+    admitted = await _export_workspace(request, caller, workspace_id)
+    try:
+        return await trigger_generation(
+            hooks,
+            name,
+            inputs,
+            workspace_id=admitted,
+            project_id=project_id,
+            actor_principal_id=caller,
+        )
+    except GenerationHookFailed as exc:
+        refused = exc.failure_kind in {"PromptRefused", "GenerationBindingMissing"}
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN if refused else status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "code": exc.failure_kind or exc.code,
+                "message": str(exc),
+                "run_id": exc.run_id,
+            },
+            headers={"X-Maistro-Run-Id": exc.run_id},
+        ) from exc
+    except WorkspaceAuthorizationDenied as exc:
+        raise workspace_denial(exc) from exc
+    except HookScopeDenied as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HookInputInvalid as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RunConcurrencyExceeded as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except HookError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/chat")
+async def canvas_chat(request: Request, body: CanvasChatRequest, auth: RequireAuth) -> JSONResponse:
+    """Run Canvas chat as a ``canvas.chat`` hook on a canonical Run."""
+    _store(request)
+    result = await _run_generation(
+        request,
+        auth,
+        "canvas.chat",
+        {
+            "messages": body.messages,
+            "model": body.model,
+            "temperature": body.temperature,
+            "max_tokens": body.max_tokens,
+        },
+        body.workspace_id,
+        body.project_id,
+    )
+    output = result.output or {}
+    raw_content = output.get("raw_content", output.get("content", ""))
+    return JSONResponse(
+        {
+            "choices": [{"message": {"role": "assistant", "content": raw_content}}],
+            "model": output.get("model", ""),
+            "run_id": result.run_id,
+            "invocation_id": output.get("invocation_id", ""),
+        },
+        headers={"X-Maistro-Run-Id": result.run_id},
+    )
+
+
+@router.post("/image")
+async def canvas_image(
+    request: Request, body: CanvasImageRequest, auth: RequireAuth
+) -> JSONResponse:
+    """Run Canvas image generation as a ``canvas.image`` hook on a canonical Run."""
+    _store(request)
+    from maistro_canvas.canvas.generation_hook import first_image_data_url, image_output_refs
+
+    model = body.model or body.model_id
+    result = await _run_generation(
+        request,
+        auth,
+        "canvas.image",
+        {
+            "prompt": body.prompt,
+            "model": model,
+            "size": body.size,
+            "n": body.n,
+            "quality": body.quality,
+        },
+        body.workspace_id,
+        body.project_id,
+    )
+    _hooks, runtime = _generation_hooks(request)
+    output = result.output or {}
+    blob_refs, media_types = image_output_refs(output)
+    image = await first_image_data_url(runtime.blobs, blob_refs)
+    if not image:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="generated image bytes are unavailable",
+            headers={"X-Maistro-Run-Id": result.run_id},
+        )
+    return JSONResponse(
+        {
+            "image": image,
+            "run_id": result.run_id,
+            "invocation_id": output.get("invocation_id", ""),
+            "blob_refs": blob_refs,
+            "media_types": media_types,
+        },
+        headers={"X-Maistro-Run-Id": result.run_id},
+    )
+
+
 @router.post("/designs/{design_id}/publish")
 async def publish_design(
     request: Request, design_id: str, body: PublishDesignRequest, auth: RequireAuth
@@ -827,6 +982,8 @@ async def list_assets(request: Request, auth: RequireAuth, kind: str | None = No
 # test_canvas_all_covers_every_route_handler), not silently re-enter the
 # dead-code ratchet as unbanked debt.
 __all__ = [
+    "canvas_chat",
+    "canvas_image",
     "create_design",
     "delete_design",
     "export_design",

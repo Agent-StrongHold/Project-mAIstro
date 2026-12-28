@@ -57,6 +57,19 @@ class CanvasStore:
     async def read_blob(self, blob_id: str) -> CanvasBlobRecord | None:
         return self.blobs.get(blob_id)
 
+    async def store_blob(
+        self, data: bytes, *, format: str, metadata: dict[str, Any] | None = None
+    ) -> str:
+        ref = uuid.uuid4().hex
+        self.blobs[ref] = CanvasBlobRecord(
+            id=ref, data=data, format=format, metadata=dict(metadata or {})
+        )
+        return ref
+
+    async def get_blob(self, blob_id: str) -> bytes | None:
+        found = self.blobs.get(blob_id)
+        return None if found is None else found.data
+
 
 class Api:
     def __init__(self, app: FastAPI, client: AsyncClient, container: Any, ws: str) -> None:
@@ -183,7 +196,7 @@ async def test_export_maps_admission_errors(api: Api, monkeypatch: pytest.Monkey
 async def test_hook_api_lifecycle(api: Api) -> None:
     design = api.store.add()
     listed = (await api.client.get(api.base)).json()
-    assert [hook["name"] for hook in listed] == ["canvas.export"]
+    assert [hook["name"] for hook in listed] == ["canvas.chat", "canvas.export", "canvas.image"]
     hook = f"{api.base}/canvas.export"
     view = (await api.client.get(hook)).json()
     assert view["active"]["version"] == 1 and len(view["versions"]) == 1
@@ -326,3 +339,85 @@ async def test_publish_route_respects_graph_defaults(api: Api) -> None:
     history = (await api.client.get(f"{url}/exports")).json()
     latest = next(v for v in history if v["export_id"] == exported.headers["x-maistro-export-id"])
     assert latest["options"]["quality"] == 55
+
+
+async def test_canvas_chat_and_image_routes_admit_hook_runs(api: Api) -> None:
+    import base64
+
+    import httpx
+
+    from maistro.capabilities.binding import Binding
+    from maistro.capabilities.providers.llm_gateway import (
+        DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
+        MODEL_CHAT_CAPABILITY,
+        MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+    )
+    from maistro.credentials.types import CredentialRecord
+    from maistro.http import override_transport
+    from maistro.providers.types import ModelMetadata
+
+    root = await api.container.project_scope_store.root_for_workspace(api.ws)
+    api.container.provider_registry.register_model(
+        ModelMetadata(
+            name="fast-model",
+            provider="test-gw",
+            cost_per_1k_input=0.5,
+            cost_per_1k_output=1.0,
+            latency_p50_ms=10,
+        )
+    )
+    await api.container.capability_effects.bindings.put(
+        Binding(
+            binding_id="canvas-chat",
+            workspace_id=api.ws,
+            project_id=root.project_id,
+            capability=MODEL_CHAT_CAPABILITY,
+            credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
+        )
+    )
+    api.container.capability_effects.credentials.add(
+        workspace_id=api.ws,
+        project_id=root.project_id,
+        record=CredentialRecord(
+            key_id=DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
+            provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+            api_key="sk-test",
+        ),
+    )
+    runtime = api.app.state.canvas_generation
+    runtime.chat_binding_ids = ("canvas-chat",)
+    runtime.default_image_model = "flux-dev"
+    png = b"\x89PNG\r\n\x1a\nfake"
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/images/generations"):
+            return httpx.Response(
+                200, json={"data": [{"b64_json": base64.b64encode(png).decode()}]}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "hello"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+    with override_transport(httpx.MockTransport(gateway)):
+        chat = await api.client.post(
+            "/v2/canvas/chat",
+            json={"messages": [{"role": "user", "content": "hi"}], "model": "fast-model"},
+        )
+        image = await api.client.post(
+            "/v2/canvas/image", json={"prompt": "a fox", "model_id": "flux-dev"}
+        )
+    assert chat.status_code == 200, chat.text
+    assert chat.json()["choices"][0]["message"]["content"] == "hello"
+    assert chat.headers["x-maistro-run-id"] == chat.json()["run_id"]
+    run = await api.container.run_store.get_run(chat.json()["run_id"])
+    assert run.provenance["graph_hook"] == "canvas.chat"
+    assert image.status_code == 200, image.text
+    assert image.json()["image"].startswith("data:image/png;base64,")
+    assert image.json()["media_types"] == ["image/png"]
+    image_run = await api.container.run_store.get_run(image.json()["run_id"])
+    assert image_run.provenance["graph_hook"] == "canvas.image"
+    assert (await api.client.post("/v2/canvas/chat", json={"messages": []})).status_code == 422
