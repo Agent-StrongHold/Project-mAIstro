@@ -288,10 +288,17 @@ class SelfImprovementApproval:
         self._bindings = bindings
         self._events = events
 
-    async def _is_next_attempt(self, workspace_id: str, run_id: str, effect_key: str) -> bool:
-        if await self._events.get(_event_id(workspace_id, run_id)) is not None:
+    async def _covers(self, binding: Binding, run_id: str, effect_key: str) -> bool:
+        """Whether this is the next evaluation attempt on the scope's evaluator Binding."""
+        try:
+            evaluator = await self._bindings.select(binding.workspace_id, binding.project_id)
+        except EvaluatorUnavailable:
             return False
-        return await _next_effect_key(self._events, workspace_id, run_id) == effect_key
+        if evaluator.binding_id != binding.binding_id:
+            return False
+        if await self._events.get(_event_id(binding.workspace_id, run_id)) is not None:
+            return False
+        return await _next_effect_key(self._events, binding.workspace_id, run_id) == effect_key
 
     async def __call__(
         self, binding: Binding, run_id: str, effect_key: str
@@ -301,13 +308,7 @@ class SelfImprovementApproval:
         flag = await self._settings.read(binding.workspace_id)
         if flag.enabled_by is None or flag.enabled_at is None:
             return None
-        try:
-            evaluator = await self._bindings.select(binding.workspace_id, binding.project_id)
-        except EvaluatorUnavailable:
-            return None
-        if evaluator.binding_id != binding.binding_id or not await self._is_next_attempt(
-            binding.workspace_id, run_id, effect_key
-        ):
+        if not await self._covers(binding, run_id, effect_key):
             return None
         run = await self._runs.get_run(run_id)
         if (
