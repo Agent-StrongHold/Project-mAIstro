@@ -16,11 +16,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from maistro_canvas.canvas.publishing import ExportVersion, ExportVersionExistsError
 
 
-def _version(row: Any) -> ExportVersion:
+def _record(row: Any) -> dict[str, Any]:
     record = row[0]
     body = json.loads(record) if isinstance(record, str) else dict(record)
     body["created_at"] = datetime.fromisoformat(body["created_at"])
-    return ExportVersion(**body, content=bytes(row[1]))
+    return body
+
+
+def _version(row: Any) -> ExportVersion:
+    return ExportVersion(**_record(row), content=bytes(row[1]))
+
+
+def _metadata(row: Any) -> ExportVersion:
+    """History rows omit artifact bytes. Downloads load those through ``get``."""
+    return ExportVersion(**_record(row), content=b"")
 
 
 class PgExportStore:
@@ -102,15 +111,14 @@ class PgExportStore:
             rows = (
                 await session.execute(
                     text(
-                        "SELECT e.record, c.data FROM canvas_exports e "
-                        "JOIN canvas_export_contents c ON c.sha256 = e.content_ref "
+                        "SELECT e.record FROM canvas_exports e "
                         "WHERE e.canvas_id = :canvas AND e.org_id = :org "
                         "ORDER BY e.created_at, e.export_id"
                     ),
                     {"canvas": canvas_id, "org": org_id},
                 )
             ).all()
-        return [_version(row) for row in rows]
+        return [_metadata(row) for row in rows]
 
     async def find_by_invocation(self, invocation_id: str) -> ExportVersion | None:
         async with AsyncSession(self._engine) as session:

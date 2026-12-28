@@ -125,7 +125,10 @@ async def test_export_history_survives_a_new_store(engine: Any) -> None:
     reader = PgExportStore(engine)
     assert await reader.get("c1", version.export_id, org_id="alice") == version
     assert await reader.get("c1", version.export_id, org_id="bob") is None
-    assert await reader.list_for_canvas("c1", org_id="alice") == [version]
+    listed = await reader.list_for_canvas("c1", org_id="alice")
+    assert listed == [replace(version, content=b"")]
+    assert listed[0].content == b""
+    assert await reader.get("c1", version.export_id, org_id="alice") == version
     assert await reader.list_for_canvas("c1", org_id="bob") == []
     assert await reader.find_by_invocation(version.invocation_id) == version
     assert await reader.find_by_invocation("none") is None
@@ -165,8 +168,13 @@ async def test_export_hook_over_postgres_stores(engine: Any, tmp_path: Path) -> 
             workspace_id="default",
             actor_principal_id="dev",
         )
-        history = await PgExportStore(engine).list_for_canvas(canvas.id, org_id="dev")
-        assert history == [outcome.version]
-        assert Image.open(io.BytesIO(history[0].content)).format == "JPEG"
+        store = PgExportStore(engine)
+        history = await store.list_for_canvas(canvas.id, org_id="dev")
+        assert [item.export_id for item in history] == [outcome.version.export_id]
+        assert history[0].content == b""
+        downloaded = await store.get(canvas.id, outcome.version.export_id, org_id="dev")
+        assert downloaded == outcome.version
+        assert downloaded is not None
+        assert Image.open(io.BytesIO(downloaded.content)).format == "JPEG"
     finally:
         await container.aclose()
