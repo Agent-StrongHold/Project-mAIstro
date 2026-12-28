@@ -43,6 +43,8 @@ _COLUMNS = (
     "reasoning_strategy",
     "memory_config",
     "provenance",
+    "wallet_principal_id",
+    "lightning_key_fingerprint",
     "active",
     "created_at",
     "updated_at",
@@ -54,12 +56,14 @@ _INSERT_SQL = text(
         name, version, description, soul, model,
         model_fallbacks, model_constraints, tools, skills, rules,
         trust_tier, priority_tier, max_tool_rounds, reasoning_strategy,
-        memory_config, provenance, active, created_at, updated_at
+        memory_config, provenance, wallet_principal_id,
+        lightning_key_fingerprint, active, created_at, updated_at
     ) VALUES (
         :name, :version, :description, :soul, :model,
         :model_fallbacks, :model_constraints, :tools, :skills, :rules,
         :trust_tier, :priority_tier, :max_tool_rounds, :reasoning_strategy,
-        :memory_config, :provenance, :active, :created_at, :updated_at
+        :memory_config, :provenance, :wallet_principal_id,
+        :lightning_key_fingerprint, :active, :created_at, :updated_at
     )
     ON CONFLICT (name) DO UPDATE SET
         version = EXCLUDED.version,
@@ -77,6 +81,8 @@ _INSERT_SQL = text(
         reasoning_strategy = EXCLUDED.reasoning_strategy,
         memory_config = EXCLUDED.memory_config,
         provenance = EXCLUDED.provenance,
+        wallet_principal_id = EXCLUDED.wallet_principal_id,
+        lightning_key_fingerprint = EXCLUDED.lightning_key_fingerprint,
         active = EXCLUDED.active,
         updated_at = EXCLUDED.updated_at
     """
@@ -190,6 +196,8 @@ def _to_params(record: AgentIdentity | Mapping[str, Any]) -> dict[str, Any]:
             "reasoning_strategy": record.reasoning_strategy,
             "memory_config": dict(record.memory_config),
             "provenance": record.provenance,
+            "wallet_principal_id": record.wallet_principal_id,
+            "lightning_key_fingerprint": record.lightning_key_fingerprint,
             "active": record.active,
         }
     else:
@@ -217,6 +225,8 @@ def _to_params(record: AgentIdentity | Mapping[str, Any]) -> dict[str, Any]:
         "reasoning_strategy": source.get("reasoning_strategy", "direct"),
         "memory_config": json.dumps(dict(source.get("memory_config") or {})),
         "provenance": source.get("provenance", "user"),
+        "wallet_principal_id": str(source.get("wallet_principal_id", "") or ""),
+        "lightning_key_fingerprint": str(source.get("lightning_key_fingerprint", "") or ""),
         "active": bool(source.get("active", True)),
         "created_at": source.get("created_at") or now,
         "updated_at": now,
@@ -238,6 +248,16 @@ def _decode_json(value: Any, default: Any) -> Any:
         except (json.JSONDecodeError, ValueError):
             return default
     return default
+
+
+def _text_or_empty(value: Any) -> str:
+    """A text column read back as ``None`` from a hand-written mirror.
+
+    The shipped table declares these NOT NULL with the empty string as default
+    (migration 081), so this is the mirror's shape, not the database's — kept
+    out of `_coerce_row` itself, whose complexity the radon ratchet pins.
+    """
+    return value or ""
 
 
 def _coerce_row(row: Any) -> AgentIdentity:
@@ -273,5 +293,7 @@ def _coerce_row(row: Any) -> AgentIdentity:
         reasoning_strategy=data.get("reasoning_strategy") or "direct",
         memory_config=dict(memory_config),
         provenance=data.get("provenance") or "user",
+        wallet_principal_id=_text_or_empty(data.get("wallet_principal_id")),
+        lightning_key_fingerprint=_text_or_empty(data.get("lightning_key_fingerprint")),
         active=bool(data["active"]) if data.get("active") is not None else True,
     )

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 
 class Lane(StrEnum):
@@ -60,6 +60,31 @@ _PROMPT_NAME_MAP: dict[AgentRole, str] = {
 }
 
 
+class SpawnWalletAllocation(BaseModel):
+    """The wire shape of one wallet grant riding a spawn request (#2889 slice 2).
+
+    The grant contract itself is `maistro.types.wallet.WalletAllocation` — the
+    frozen money vocabulary the ledger and the conformance suite pin. This
+    mirror keeps the spec envelope free of first-party imports on purpose:
+    `AgentSpec` sits on the promotion path's import closure, and a module-level
+    import of the wallet vocabulary here would drag `maistro.types.wallet`
+    onto that closure, which the promotion-surface gate forbids a candidate
+    from authorizing for itself. The spawn seam (`maistro.agents.wallet_spawn`)
+    converts the mirror into the canonical type at the money boundary, where
+    the allocation invariants are enforced anyway.
+    """
+
+    parent_principal_id: str
+    child_principal_id: str
+    # A strict integer, not Pydantic's coercing `int`: `true`, `1.0`, `1e3` and
+    # `"500"` would otherwise be laundered into a valid grant of microchips
+    # before `require_positive_microchips` — which rejects exactly those
+    # types (`type(value) is not int`) — ever sees them. The mirror cannot
+    # import that guard, so it pins the same wire contract declaratively here.
+    amount_microchips: StrictInt
+    cap_ref: str
+
+
 class AgentSpec(BaseModel):
     """What the conductor sends to a spawned agent."""
 
@@ -93,6 +118,17 @@ class AgentSpec(BaseModel):
     # Recipe-driven
     recipe_name: str | None = None
     result_type: str | None = None
+
+    # Wallet economy (#2889 slice 2): the money axis of one unified grant.
+    # The spawner allocates it against its wired CoinLedger *before* any model
+    # call — the spawned agent pays from its own principal, and a replayed
+    # spawn is the same grant (the child principal id is the grant's
+    # idempotency identity). A spec that demands its own balance without a
+    # wired ledger is refused: running on the parent's account is exactly
+    # what the wallet economy ends. The type is the wire mirror
+    # `SpawnWalletAllocation`, not the ledger's `WalletAllocation`, so this
+    # envelope drags no money-vocabulary module onto the promotion closure.
+    wallet_allocation: SpawnWalletAllocation | None = None
 
     # Security: #847 removed the unused `tools_allowed`/`write_scopes` fields.
     # They looked like enforcement but had no production reader; the effective

@@ -61,6 +61,8 @@ CREATE TABLE agents (
     reasoning_strategy TEXT NOT NULL DEFAULT 'direct',
     memory_config TEXT,
     provenance TEXT NOT NULL DEFAULT 'user',
+    wallet_principal_id TEXT NOT NULL DEFAULT '',
+    lightning_key_fingerprint TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT,
     updated_at TEXT
@@ -214,3 +216,78 @@ async def test_souls_returns_soul_text_by_name(registry):
     souls = await registry.souls()
 
     assert souls == {"scribe": "You are Scribe.", "ranger": "You are Ranger."}
+
+
+WALLET_PRINCIPAL = "subagent-1"
+LIGHTNING_FINGERPRINT = "0f" * 16
+
+
+class TestWalletIdentityAxesRoundTrip:
+    """The two wallet axes `AgentIdentity` gained in #2889 slice 2 survive the
+    registry, so a subagent reloaded from the database is still scoped to the
+    principal it names (PR #2906 review, P1). Dropped on either side, a reloaded
+    child comes back looking like a roster root and the factory hands it the
+    raw shared ledger — its parent's billing account.
+    """
+
+    async def test_both_axes_survive_an_identity_round_trip(self, registry):
+        await registry.upsert(
+            AgentIdentity(
+                name="wallet-child",
+                wallet_principal_id=WALLET_PRINCIPAL,
+                lightning_key_fingerprint=LIGHTNING_FINGERPRINT,
+            )
+        )
+
+        reloaded = await registry.get("wallet-child")
+
+        assert reloaded is not None
+        assert reloaded.wallet_principal_id == WALLET_PRINCIPAL
+        assert reloaded.lightning_key_fingerprint == LIGHTNING_FINGERPRINT
+
+    async def test_a_mapping_row_carries_the_axes_too(self, registry):
+        await registry.upsert(
+            {
+                "name": "mapped-child",
+                "wallet_principal_id": WALLET_PRINCIPAL,
+                "lightning_key_fingerprint": LIGHTNING_FINGERPRINT,
+            }
+        )
+
+        reloaded = await registry.get("mapped-child")
+
+        assert reloaded is not None
+        assert reloaded.wallet_principal_id == WALLET_PRINCIPAL
+        assert reloaded.lightning_key_fingerprint == LIGHTNING_FINGERPRINT
+
+    async def test_a_row_naming_no_wallet_stays_unscoped(self, registry):
+        # The pre-existing rows: the empty string is `AgentIdentity`'s own
+        # "names no wallet", so a roster root is never mistaken for a child.
+        await registry.upsert(AgentIdentity(name="root-agent"))
+
+        reloaded = await registry.get("root-agent")
+
+        assert reloaded is not None
+        assert reloaded.wallet_principal_id == ""
+        assert reloaded.lightning_key_fingerprint == ""
+
+    async def test_a_row_rewritten_without_wallet_axes_drops_the_stale_grant(
+        self, registry, engine
+    ):
+        # The upsert's conflict path takes the incoming row's axes, as it does
+        # every other column: a grant that was revoked and the row rewritten
+        # must not survive as a stale principal on the reloaded identity.
+        await registry.upsert(
+            AgentIdentity(
+                name="revoked-child",
+                wallet_principal_id=WALLET_PRINCIPAL,
+                lightning_key_fingerprint=LIGHTNING_FINGERPRINT,
+            )
+        )
+        await registry.upsert(AgentIdentity(name="revoked-child"))
+
+        assert await _count_rows(engine) == 1
+        reloaded = await registry.get("revoked-child")
+        assert reloaded is not None
+        assert reloaded.wallet_principal_id == ""
+        assert reloaded.lightning_key_fingerprint == ""

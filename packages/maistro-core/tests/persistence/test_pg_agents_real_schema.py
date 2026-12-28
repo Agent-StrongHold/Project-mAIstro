@@ -157,3 +157,107 @@ class TestTheRowNamesOnlyRealColumns:
         row = _builtin_agent_row(_identity(), "s", "r")
         unknown = set(row) - set(_COLUMNS)
         assert not unknown, f"row names columns the registry does not write: {sorted(unknown)}"
+
+
+WALLET_PRINCIPAL = "subagent-1"
+LIGHTNING_FINGERPRINT = "0f" * 16
+
+
+class TestAWalletScopedChildKeepsItsBillingAccount:
+    """The two wallet axes of #2889 slice 2 against the shipped table.
+
+    The registry writes both columns, so they have to exist on the migrated
+    database — the #297 lesson is that a SQLite mirror cannot show that they
+    don't. And they have to come back: `_load_agents_from_db` hands the
+    reloaded identity to `_instantiate`, whose `scope_agent_coin_ledger` keys
+    the child's whole billing account off those two fields. A reload that
+    dropped them would switch the child from its own principal to the raw
+    shared ledger — its parent's money — on every restart (PR #2906 review,
+    P1).
+    """
+
+    @staticmethod
+    def _child() -> AgentIdentity:
+        return AgentIdentity(
+            name="wallet-child",
+            wallet_principal_id=WALLET_PRINCIPAL,
+            lightning_key_fingerprint=LIGHTNING_FINGERPRINT,
+        )
+
+    @staticmethod
+    async def _forget(sa_engine, name: str) -> None:
+        """Hard-delete the row so the `count() == 1` claims above still hold."""
+        from sqlalchemy import text
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        async with AsyncSession(sa_engine) as session:
+            await session.execute(text("DELETE FROM agents WHERE name = :name"), {"name": name})
+            await session.commit()
+
+    async def test_the_shipped_table_carries_both_axes(self, sa_engine) -> None:
+        from sqlalchemy import text
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        async with AsyncSession(sa_engine) as session:
+            rows = await session.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns"
+                    " WHERE table_schema = current_schema() AND table_name = 'agents'"
+                    " AND column_name IN ('wallet_principal_id', 'lightning_key_fingerprint')"
+                )
+            )
+
+        assert {r[0] for r in rows.all()} == {"wallet_principal_id", "lightning_key_fingerprint"}
+
+    async def test_a_reloaded_child_is_still_scoped_to_its_principal(
+        self, pg_pool, sa_engine
+    ) -> None:
+        from maistro.agents.factory import _instantiate
+        from maistro.protocols.coins import PrincipalWallet
+
+        registry = PgAgentRegistry(sa_engine)
+        raw_ledger = object()  # what the container wires: the unscoped adapter
+        try:
+            await registry.upsert(self._child())
+
+            reloaded = await registry.get("wallet-child")
+
+            assert reloaded is not None
+            assert reloaded.wallet_principal_id == WALLET_PRINCIPAL
+            assert reloaded.lightning_key_fingerprint == LIGHTNING_FINGERPRINT
+            # The production load path (`_load_agents_from_db` -> `_instantiate`).
+            agent = _instantiate(
+                reloaded,
+                coin_ledger=raw_ledger,
+                llm=object(),
+                context_builder=object(),
+                prompt_manager=object(),
+                warden=object(),
+            )
+            assert isinstance(agent._coin_ledger, PrincipalWallet)
+            assert agent._coin_ledger._principal_id == WALLET_PRINCIPAL
+            assert agent._coin_ledger._ledger is raw_ledger
+        finally:
+            await self._forget(sa_engine, "wallet-child")
+
+    async def test_a_reloaded_root_still_gets_the_raw_ledger(self, pg_pool, sa_engine) -> None:
+        from maistro.agents.factory import _instantiate
+
+        registry = PgAgentRegistry(sa_engine)
+        raw_ledger = object()
+        try:
+            await registry.upsert(AgentIdentity(name="root-agent"))
+
+            reloaded = await registry.get("root-agent")
+            assert reloaded is not None
+            agent = _instantiate(
+                reloaded,
+                coin_ledger=raw_ledger,
+                llm=object(),
+                context_builder=object(),
+                prompt_manager=object(),
+                warden=object(),
+            )
+            assert agent._coin_ledger is raw_ledger
+        finally:
+            await self._forget(sa_engine, "root-agent")

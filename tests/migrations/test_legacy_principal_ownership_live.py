@@ -517,14 +517,16 @@ def _assert_losslessly_migrated() -> None:
     # `076` — its own table, no ownership column touched — the task-scoped
     # elevation grant revision (#1239) appends past that as `077` on
     # `elevation_grants`, the discriminated invocation scope revision (#56)
-    # appends past that as `078` on `capability_invocations`, and
+    # appends past that as `078` on `capability_invocations`,
     # Workspace-scoped Workshop Agent delegation grants (#2882) append past
-    # that as `079` — its own table, no ownership column touched — and the
+    # that as `079` — its own table, no ownership column touched — the
     # decision preference heads and feedback events (ADR-121626-ebe5) append
-    # past that as `080` — two tables of their own, keyed by user id, with no
-    # ownership column — so none of them touches the ownership rows asserted
-    # above.
-    assert _versions() == {"080"}
+    # past that as `080` — two tables of their own, keyed by user id — and
+    # the agent wallet identity columns (#2889 slice 2) renumber past those
+    # landed revisions as `081` — two nullable-defaulted columns on `agents`,
+    # no ownership column touched — so none of them touches the ownership
+    # rows asserted above.
+    assert _versions() == {"081"}
 
 
 class TestMixedDataMigratesLosslessly:
