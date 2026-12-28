@@ -21,7 +21,9 @@ from maistro.capabilities.providers.llm_gateway import (
 from maistro.container import create_container
 from maistro.credentials.types import CredentialRecord
 from maistro.graph.definitions import Edge, Node
+from maistro.graph.hook_nodes import HookStep
 from maistro.graph.hooks import GraphHooks, HookInputInvalid
+from maistro.graph.nodes import NodeContext
 from maistro.http import override_transport
 from maistro.providers.types import ModelMetadata
 from maistro.runs.model import RunStatus
@@ -31,11 +33,17 @@ from maistro_canvas.canvas.generation_hook import (
     CANVAS_CHAT_HOOK,
     CANVAS_IMAGE_HOOK,
     CanvasGenerationRuntime,
+    ExportError,
+    GenerationBindingMissing,
     GenerationHookFailed,
+    PromptRefused,
+    _chat_raw_content,
+    _text,
     canvas_chat_hook,
     canvas_image_binding_id,
     canvas_image_hook,
     first_image_data_url,
+    image_output_refs,
     trigger_generation,
 )
 
@@ -335,6 +343,102 @@ async def test_image_candidate_can_refine_the_prompt_with_chat(env: Env) -> None
     assert b"fast-model" in chat_call.content
     assert b"flux-dev" not in chat_call.content
     assert b"a red fox" in image_call.content
+
+
+def _step(env: Env, *, hook: str = CANVAS_CHAT_HOOK, binding_ids: tuple[str, ...] = ()) -> HookStep:
+    return HookStep(
+        hook=hook,
+        request={"messages": [{"role": "user", "content": "draw a fox"}]},
+        state={},
+        parameters={},
+        ctx=NodeContext(run_id="run", dag_id="dag", node_id="node"),
+        workspace_id=env.ws,
+        project_id=env.project,
+        owner_principal_id="alice",
+        acting_principal_id="alice",
+        binding_ids=binding_ids,
+    )
+
+
+async def test_explicit_and_missing_bindings_are_resolved_or_refused(env: Env) -> None:
+    runtime = env.container.hook_services.require(CANVAS_CHAT_HOOK, CanvasGenerationRuntime)
+    chosen = await runtime.chat_binding(_step(env, binding_ids=("canvas-chat",)))
+    assert chosen.binding_id == "canvas-chat"
+    with pytest.raises(GenerationBindingMissing):
+        await runtime.chat_binding(_step(env, binding_ids=("missing-chat",)))
+
+    seen: list[tuple[str, str]] = []
+
+    def remember(workspace_id: str, project_id: str) -> None:
+        seen.append((workspace_id, project_id))
+
+    runtime.ensure_credentials = remember
+    first = await runtime.image_binding(_step(env, hook=CANVAS_IMAGE_HOOK))
+    second = await runtime.image_binding(_step(env, hook=CANVAS_IMAGE_HOOK))
+    assert first.binding_id == second.binding_id == canvas_image_binding_id(env.ws, env.project)
+    assert seen == [(env.ws, env.project), (env.ws, env.project)]
+    with pytest.raises(GenerationBindingMissing):
+        await runtime.image_binding(
+            _step(env, hook=CANVAS_IMAGE_HOOK, binding_ids=("missing-image",))
+        )
+    await env.container.capability_effects.bindings.put(
+        Binding(
+            binding_id="foreign-image",
+            workspace_id="someone-else",
+            project_id=env.project,
+            capability="image.generate",
+            credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
+        )
+    )
+    with pytest.raises(GenerationBindingMissing):
+        await runtime.image_binding(
+            _step(env, hook=CANVAS_IMAGE_HOOK, binding_ids=("foreign-image",))
+        )
+
+
+async def test_prompt_scan_and_response_shapes(env: Env) -> None:
+    runtime = env.container.hook_services.require(CANVAS_CHAT_HOOK, CanvasGenerationRuntime)
+    runtime.scan = lambda _prompt: "ALLOW"
+    await runtime.scan_prompt("a quiet fox")
+    runtime.scan = lambda _prompt: "BLOCK"
+    with pytest.raises(PromptRefused):
+        await runtime.scan_prompt("a quiet fox")
+
+    assert (
+        _text(
+            [
+                {"content": "plain"},
+                {"content": [{"type": "text", "text": "part"}, {"type": "image"}]},
+                {"content": 3},
+            ]
+        )
+        == "plain\npart"
+    )
+    assert _chat_raw_content({"choices": [{"message": {"content": "text"}}]}) == "text"
+    parts = [{"type": "text", "text": "sheet"}]
+    assert _chat_raw_content({"choices": [{"message": {"content": parts}}]}) == parts
+    for body in (
+        {},
+        {"choices": []},
+        {"choices": ["nope"]},
+        {"choices": [{"message": "nope"}]},
+        {"choices": [{"message": {"content": None}}]},
+        {"choices": [{"message": {"content": 4}}]},
+    ):
+        with pytest.raises(ExportError):
+            _chat_raw_content(body)
+
+    assert await first_image_data_url(env.blobs, []) is None
+    assert await first_image_data_url(env.blobs, ["missing"]) is None
+    assert image_output_refs({}) == ([], [])
+    assert image_output_refs(
+        {
+            "blob_refs": ["blob-1"],
+            "media_types": ["image/png"],
+            "invocation_id": "inv-1",
+            "model": "flux-dev",
+        }
+    ) == (["blob-1"], ["image/png"])
 
 
 async def test_invalid_chat_input_is_refused_before_admission(env: Env) -> None:
