@@ -3,7 +3,7 @@ id: ADR-121426-1c9d
 title: "Run-scoped (unattended) effects are not approvable yet — durable approvals stay node-shaped until a real approver principal exists"
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Superseded
 created: 2026-12-14
 substrate:
   - maistro-engine#ADR-081226-a66b
@@ -15,6 +15,8 @@ related:
   - maistro-engine#ADR-051
   - maistro-engine#ADR-120826-2711
 supersedes: []
+superseded-by:
+  - maistro-engine#ADR-122826-b452
 blocks: []
 blocked-by: []
 contracts:
@@ -28,7 +30,13 @@ history:
   - status: Proposed
     date: 2026-12-14
     reason: Decision record for issue #2886 drafted against that issue's own recommendation and the supervisor's interim fail-closed call; ratification is the owner's, not the drafting lane's
+  - status: Superseded
+    date: 2026-12-28
+    reason: owner decision on issue #2886 recorded in ADR-122826-b452
 ---
+
+> **Superseded by ADR-122826-b452**, which makes the Workspace self-improvement flag
+> the approval for run-scoped evaluation effects.
 
 # ADR-121426-1c9d: Run-scoped (unattended) effects are not approvable yet — durable approvals stay node-shaped until a real approver principal exists
 

@@ -13,6 +13,7 @@ from maistro.workspaces.model import (
     WorkspaceNotFound,
     WorkspaceRole,
     creation_memberships,
+    without_owner_grant,
 )
 
 if TYPE_CHECKING:
@@ -345,6 +346,7 @@ class InMemoryWorkspaceStore:
             and role is not WorkspaceRole.OWNER
         ):
             self._ensure_another_owner(workspace_id, excluding_user_id=user_id)
+            self._revoke_owner_grant(workspace_id, user_id)
 
         membership = WorkspaceMembership(
             workspace_id=workspace_id,
@@ -370,7 +372,13 @@ class InMemoryWorkspaceStore:
             return
         if existing.role is WorkspaceRole.OWNER:
             self._ensure_another_owner(workspace_id, excluding_user_id=user_id)
+            self._revoke_owner_grant(workspace_id, user_id)
         del self._memberships[key]
+
+    def _revoke_owner_grant(self, workspace_id: str, user_id: str) -> None:
+        revoked = without_owner_grant(self._workspaces[workspace_id], user_id)
+        if revoked is not None:
+            self._workspaces[workspace_id] = revoked
 
     async def lock_and_read_membership(
         self,

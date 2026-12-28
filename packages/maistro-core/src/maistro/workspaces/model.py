@@ -96,6 +96,24 @@ class WorkspaceMembership(BaseModel):
         return self.role is WorkspaceRole.OWNER
 
 
+#: Metadata key of the self-improvement grant (ADR-122826-b452).
+SELF_IMPROVEMENT_FLAG = "self_improvement"
+
+
+def without_owner_grant(workspace: Workspace, user_id: str) -> Workspace | None:
+    """``workspace`` without the self-improvement grant ``user_id`` enabled.
+
+    Stores apply this in the same write that ends ``user_id``'s ownership, so
+    the grant cannot come back if that principal later becomes an owner again.
+    Returns ``None`` when there is nothing to revoke.
+    """
+    grant = workspace.metadata.get(SELF_IMPROVEMENT_FLAG)
+    if not isinstance(grant, dict) or grant.get("enabled_by") != user_id:
+        return None
+    metadata = {k: v for k, v in workspace.metadata.items() if k != SELF_IMPROVEMENT_FLAG}
+    return workspace.model_copy(update={"metadata": metadata, "updated_at": datetime.now(UTC)})
+
+
 def creation_memberships(
     workspace: Workspace,
     creator_user_id: str,
@@ -153,6 +171,7 @@ class WorkspaceOwnershipError(ValueError):
 
 
 __all__ = [
+    "SELF_IMPROVEMENT_FLAG",
     "Workspace",
     "WorkspaceAccessDenied",
     "WorkspaceDeleted",
@@ -161,4 +180,5 @@ __all__ = [
     "WorkspaceNotFound",
     "WorkspaceOwnershipError",
     "WorkspaceRole",
+    "without_owner_grant",
 ]
