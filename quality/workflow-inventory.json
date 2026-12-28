@@ -111,7 +111,7 @@
       "triggers": [
         "workflow_dispatch"
       ],
-      "rationale": "On-demand #934 (RESEARCH M8-F1) heterogeneous fleet benchmark (scripts/bench_fleet_routing.py: hosted-only / local-only / shipped-router / difficulty-aware local-first fleet policies over one shared corpus and one shared, policy-independent outcome table, across benign, local-outage, hosted-outage, and capacity-pressure scenarios); deterministic and offline, re-measured when the router, the fleet catalog, or the outcome model changes - a measurement, not a gate. Wires no fleet policy into production; the research disposition lives in docs/research/934-heterogeneous-fleet-benchmark.md."
+      "rationale": "On-demand #934 (RESEARCH M8-F1) heterogeneous fleet benchmark (scripts/bench_fleet_routing.py: hosted-only / local-only / shipped-router / difficulty-aware local-first fleet policies over one shared corpus and one shared, policy-independent outcome table, across benign, local-outage, hosted-outage, and capacity-pressure scenarios); deterministic and offline, re-measured when the router, the fleet catalog, or the outcome model changes - a measurement, not a gate. Wires no fleet policy into production; the research disposition lives in docs/research/934-heterogeneous-fleet-benchmark.md. The same dispatch-only workflow also runs the slice #2976 real-infrastructure runner (scripts/bench_fleet_routing_real.py) for the protocol's Real-infrastructure attempt: offline plan mode on hosted runners (no socket opened), or operator-supplied endpoint entries via the entry-json input; neither job wires any fleet policy into production."
     },
     {
       "id": "formal-conformance",

@@ -16,9 +16,20 @@ name: Fleet-routing bench
 # docs/research/934-heterogeneous-fleet-benchmark.md; nothing here wires any
 # fleet policy into production.
 #
-# It is also what makes `scripts/bench_fleet_routing.py` a *real* entry point
-# rather than a script nobody can reach: `scripts/check-reachability.py` roots
-# tooling at the workflow steps that execute it, matching on filename.
+# The bench-real-infra job runs scripts/bench_fleet_routing_real.py — the
+# slice #2976 real-infrastructure runner for the same protocol's
+# "Real-infrastructure attempt" section: it drives real local
+# OpenAI-compatible endpoints and records observed latencies, token counts,
+# and rubric outcomes. Hosted runners have no operator hardware or models,
+# so without the `entry-json` dispatch input the job renders the offline
+# plan only (the runner's --offline mode opens no socket, asserted by
+# tests); an operator dispatches with `entry-json` to execute the protocol
+# against real capacity. It is likewise not a gate and not a per-PR job.
+#
+# These jobs are also what make `scripts/bench_fleet_routing.py` and
+# `scripts/bench_fleet_routing_real.py` *real* entry points rather than
+# scripts nobody can reach: `scripts/check-reachability.py` roots tooling at
+# the workflow steps that execute them, matching on filename.
 on:
   workflow_dispatch:
     inputs:
@@ -36,6 +47,18 @@ on:
         description: "all-available | local-outage | hosted-outage | capacity-pressure | all"
         required: false
         default: "all"
+        type: string
+      k:
+        description: "Real-infra runner: tasks per class (pinned: 8)"
+        required: false
+        default: "8"
+        type: string
+      entry-json:
+        description: >-
+          Real-infra runner: JSON endpoint entry ({"alias","base_url","weights",
+          "tier_analog","command":[...]}); omit to render the offline plan only
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -67,3 +90,36 @@ jobs:
         with:
           name: fleet-routing-bench
           path: fleet-routing-bench.json
+
+  bench-real-infra:
+    name: bench-real-infra
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: uv sync (dev deps)
+        run: uv sync --locked --extra dev
+      # Hosted runners have neither the operator's local endpoints nor model
+      # weights, so the default run is the runner's --offline plan mode (no
+      # socket is opened — tests assert that). Supply `entry-json` to execute
+      # the pre-registered protocol against real local capacity.
+      - name: Real-infrastructure fleet benchmark
+        env:
+          BENCH_ENTRY_JSON: ${{ inputs.entry-json }}
+        run: |
+          if [ -n "$BENCH_ENTRY_JSON" ]; then
+            uv run python scripts/bench_fleet_routing_real.py \
+              --k "${{ inputs.k }}" \
+              --entry "$BENCH_ENTRY_JSON" \
+              --output fleet-routing-real-infra.json
+          else
+            uv run python scripts/bench_fleet_routing_real.py \
+              --offline --k "${{ inputs.k }}" \
+              --output fleet-routing-real-infra.json
+          fi
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v7
+        with:
+          name: fleet-routing-real-infra
+          path: fleet-routing-real-infra.json
