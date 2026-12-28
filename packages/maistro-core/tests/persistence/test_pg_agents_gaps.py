@@ -35,6 +35,8 @@ CREATE TABLE agents (
     reasoning_strategy TEXT NOT NULL DEFAULT 'direct',
     memory_config TEXT,
     provenance TEXT NOT NULL DEFAULT 'user',
+    wallet_principal_id TEXT NOT NULL DEFAULT '',
+    lightning_key_fingerprint TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT,
     updated_at TEXT

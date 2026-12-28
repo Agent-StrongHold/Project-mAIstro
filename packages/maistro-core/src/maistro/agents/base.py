@@ -154,7 +154,7 @@ def _build_tool_schema(name: str, *, registry: Any = None) -> dict[str, Any] | N
 
 if TYPE_CHECKING:
     from maistro.agents.context_builder import ContextBuilder
-    from maistro.protocols.coins import CoinLedger
+    from maistro.protocols.coins import CoinLedger, PrincipalWallet
     from maistro.protocols.llm import LLMClient
     from maistro.protocols.memory import LearningStore, OutcomeStore, SessionStore
     from maistro.protocols.prompts import PromptManager
@@ -249,7 +249,7 @@ class Agent:
         outcome_store: OutcomeStore | None = None,
         session_store: SessionStore | None = None,
         quota_tracker: QuotaTracker | None = None,
-        coin_ledger: CoinLedger | None = None,
+        coin_ledger: CoinLedger | PrincipalWallet | None = None,
         tracer: TracingBackend | None = None,
         tool_executor: Any = None,
         tool_registry: Any = None,
@@ -1251,6 +1251,22 @@ class Agent:
         # which is why the turn, not its conversation, is what is billed.)
         context = current_execution_context()
         if self._coin_ledger:
+            from maistro.protocols.coins import PrincipalWallet
+
+            if isinstance(self._coin_ledger, PrincipalWallet):
+                # A principal-scoped wallet view carries the wallet half only;
+                # it deliberately exposes no billing, because a charge through
+                # the shared ledger would debit whichever principal the raw
+                # adapter picks, not the view's own — the exact cross-principal
+                # spend the wallet economy exists to end (#2889). The charge
+                # seam names the principal at the charge site (epic slice 3);
+                # until that lands, a scoped identity fails its charge loudly
+                # instead of silently spending on someone else's account.
+                raise RuntimeError(
+                    f"agent {self.identity.name!r} holds a principal-scoped wallet view, "
+                    "which cannot bill; the charge site must name the wallet principal "
+                    "(#2889 slice 3)"
+                )
             # The idempotency identity is the canonical Run id, or None when
             # this turn ran outside any Run — never a client-supplied value.
             charge_key = context.run_id or None
