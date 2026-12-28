@@ -77,7 +77,7 @@ Ship **maistro-engine v1.0.0** as a stable library **and** the **mAIstro's Works
 
 | Area | Requirement |
 |---|---|
-| Workspaces shell | Home ([#1048](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1048)), Agent chat UI ([#1822](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1822); foundation [#1037](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1037) closed), Attention ([#1049](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1049)), Backlog ([#82](https://github.com/Agent-StrongHold/Project-mAIstro/issues/82)) |
+| Workshop shell | Home ([#1048](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1048)), Agent chat UI ([#1822](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1822); foundation [#1037](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1037) closed), Attention ([#1049](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1049)), Backlog ([#82](https://github.com/Agent-StrongHold/Project-mAIstro/issues/82)) |
 | Capabilities | Unified surface; retire separate Agents/MCP/Skills pages ([#2273](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2273); security deps [#59](https://github.com/Agent-StrongHold/Project-mAIstro/issues/59)/[#848](https://github.com/Agent-StrongHold/Project-mAIstro/issues/848)) |
 | Execution spine | Single canonical `RunStore` — no parallel `DurableRunStore` for new work ([#251](https://github.com/Agent-StrongHold/Project-mAIstro/issues/251)) |
 | Workspace Agent | Persistent goals + reconciliation (M3-D / [#804](https://github.com/Agent-StrongHold/Project-mAIstro/issues/804)) |
@@ -93,7 +93,7 @@ Evolution UI hidden until v1.2 · Turing/autonoetic agent v1.1 · Stronghold v1.
 ### Critical path when conflicts arise
 
 ```text
-Phase 0 (contract)  →  M1 RunStore unification (#251)  →  Workspaces cutover  →  M2 security on Workspace Agent path  →  v1.0.0 tag
+Phase 0 (contract)  →  M1 RunStore unification (#251)  →  Workshop cutover  →  M2 security on Workspace Agent path  →  v1.0.0 tag
 ```
 
 If forced to choose: **M1 before M2** — security hardening follows the Workspace Agent path, not legacy `Chat.tsx`.
@@ -154,7 +154,7 @@ The three engine ADRs that closed `gap-spec` items (036/037/038) become `Impleme
 
 Each variant has its own v1.0 acceptance gate; item detail lives in [`BACKLOG.md`](BACKLOG.md).
 
-#### Workspaces product v1.0 — replaces legacy Conductor page tree
+#### mAIstro's Workshop v1.0 — replaces the legacy Conductor app
 
 Dominant constraint: ease of self-hosting with an honest product surface. Ships as `packages/maistro-workshop` over `maistro-server` and `maistro-core`. Item statuses below record what the existing `packages/hive-conductor` app achieved. Phase 0 contract + M1 convergence gate UI work per [`WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md); shell composition per [`PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md).
 

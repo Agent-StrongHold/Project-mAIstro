@@ -33,7 +33,7 @@ Shared Python runtime and monorepo substrate for AI agent platforms: orchestrato
 - **Canvas:** `packages/maistro-canvas/src/maistro_canvas/`
 - **Turing extensions:** `packages/maistro-turing/src/maistro_turing/`
 - **ADRs:** `docs/adr/` — start at [docs/README.md](docs/README.md)
-- **v1.0 release contract:** [ROADMAP.md](ROADMAP.md) (Workspaces product, M1 convergence, blockers)
+- **v1.0 release contract:** [ROADMAP.md](ROADMAP.md) (mAIstro's Workshop product, M1 convergence, blockers)
 - **Item backlog:** [BACKLOG.md](BACKLOG.md) — CI-checked; run `uv run python scripts/check-backlog-consistency.py` after edits
 - **Workspace cutover:** [docs/architecture/WORKSPACE-CUTOVER-PLAN.md](docs/architecture/WORKSPACE-CUTOVER-PLAN.md)
 - **Project context:** [CLAUDE.md](CLAUDE.md)
