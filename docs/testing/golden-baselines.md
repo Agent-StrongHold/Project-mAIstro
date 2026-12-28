@@ -37,6 +37,15 @@ or `not-supported`; anything not captured requires a written reason. That is
 intentional. The baseline must expose evidence gaps instead of turning absence
 of evidence into a promise.
 
+## The v2 M1 set
+
+The manifest currently locks the post-cutover v2 set (`m1-post-cutover-v2`) for
+**Builders**, **inspection** and **schedules**. Evolve is deferred to v1.2
+(#51, #1064, #2870), so the M1 set and the #459 parity suite do not include it.
+Every required product must carry a captured, schema-valid fixture; placeholder
+fixtures are rejected. The v1 Evolve fixture stays under `fixtures/v1/` as
+historical evidence. When Evolve returns, capture a new fixture version for it.
+
 ## Consuming the oracle
 
 `tests/golden_baselines/contract.py` provides `assert_observation_matches`.

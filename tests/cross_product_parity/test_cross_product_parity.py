@@ -29,11 +29,10 @@ from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from tests.cross_product_parity.harness import (
     BUILDERS,
     CONDUCTOR_INSPECTION,
-    EVOLVE,
+    DEPENDENCIES,
     GOLDEN_BASELINES,
     ONTOLOGY,
     REAL_BUILDERS_CONDUCTOR_SCENARIO,
-    REAL_EVOLVE_CONDUCTOR_SCENARIO,
     REAL_GOLDEN_PRODUCT_OBSERVATION,
     REAL_SCHEDULE_CONDUCTOR_SCENARIO,
     SCHEDULER,
@@ -541,296 +540,10 @@ def _validate_schedule_observation(observation: Mapping[str, Any]) -> None:
 def _abstaining_scenario() -> ScenarioExecution:
     """A required producer that never reached its real boundary.
 
-    Negative-oracle fixture: the Evolve scenario is a real execution now, so
-    the closeout-report test exercises its stop-on-first-failure contract with
-    an explicitly abstaining callback instead of Evolve's scaffold.
+    Negative-oracle fixture: the closeout-report test exercises its
+    report-every-failure contract with an explicitly abstaining callback.
     """
     raise ScenarioAbstained("producer did not execute its real boundary")
-
-
-def _evolve_genome(genome_id: str, score: float) -> Any:
-    """A pre-scored, pre-fitnessed proxy genome: plan-pairs → battles → finalize."""
-    from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome
-    from maistro_evolve.types import PipelineGenome as RealGenome
-
-    genome = RealGenome(
-        id=genome_id,
-        name=genome_id,
-        topology=DAGTopology(
-            nodes=[
-                NodeGenome(
-                    id="q1",
-                    role="queen",
-                    strategy="react",
-                    model="gpt-4",
-                    temperature=0.3,
-                    max_tokens=4096,
-                    system_prompt="test",
-                    max_tool_rounds=5,
-                )
-            ],
-            edges=[],
-            entry_node="q1",
-            max_cycles=3,
-            beam_width=1,
-            use_scout=False,
-        ),
-        eval_weights=EvalWeights(),
-        created_at="2026-01-01T00:00:00+00:00",
-        updated_at="2026-01-01T00:00:00+00:00",
-    )
-    genome.eval_scores = {"proxy": score}
-    genome.fitness_score = score
-    return genome
-
-
-def _evolve_population() -> Any:
-    from maistro_evolve.population import PopulationStore
-
-    population = PopulationStore()
-    for genome_id, score in (("g1", 0.9), ("g2", 0.2), ("g3", 0.8), ("g4", 0.3)):
-        population.add(_evolve_genome(genome_id, score))
-    return population
-
-
-class _DeterministicEvolveCycle:
-    """The deterministic finalize double the shipped replay suite also uses.
-
-    Every genome arrives pre-scored, so the canonical graph is
-    plan-pairs → battles → finalize and the LLM seams never fire; the double
-    keeps finalize's own mutations (fitness fold, one bred child, cycle
-    advance) deterministic without an LLM or official benchmarks. The producer
-    evidence under test — canonical Run/NodeRun/Attempt admission over the
-    durable spine and the exactly-once battle/finalize publication ledger
-    (#1064) — is entirely real.
-    """
-
-    fidelity = "proxy"
-
-    def __init__(self, harness: Any = None, tournament: Any = None, archive: Any = None) -> None:
-        self.harness = harness
-        self.tournament = tournament
-        self.archive = archive
-        self._island_pop = None
-        self._cycle_count = 0
-
-    @staticmethod
-    def _fold_score(genome: Any, benchmark: str, score: float, stub: bool, alpha: float) -> None:
-        genome.eval_scores[benchmark] = score
-
-    def _compute_all_fitness(self, population: Any) -> list[Any]:
-        for genome in population.list_all():
-            genome.fitness_score = sum(genome.eval_scores.values())
-        return population.list_all()
-
-    def _breed_island(
-        self, island_pop: Any, island_id: int, population: Any, config: Any, cap: int
-    ) -> None:
-        # Idempotent by content, not by a per-process latch: a restarted
-        # process's fresh cycle object cannot breed the same child twice.
-        if any(g.id == "child-1" for g in population.list_all()):
-            return
-        child = _evolve_genome("child-1", 0.5)
-        child.parent_a_id = "g1"
-        child.parent_b_id = "g2"
-        population.add(child)
-
-    async def _self_improve_top(self, population: Any, config: Any, llm_call: Any) -> None:
-        return None
-
-
-async def _evolve_conductor_scenario() -> ScenarioExecution:
-    """Scenario 3 as a real execution, not a source probe.
-
-    REAL_SCENARIO_EVIDENCE: evolve-conductor
-
-    The producer half runs the shipped canonical Evolve cycle
-    (``run_canonical_evolution_cycle`` -> ``run_durable_graph``) against the
-    supported durable SQLite spine plus the durable Evolve domain ledger
-    (#1064), so the Workspace/Project/Graph/Run identity chain, the physical
-    NodeRun/Attempt evidence, and the exactly-once battle/finalize publication
-    rows are real durable records, not test doubles of the spine. Only the
-    breeding genetics are a deterministic double, exactly as the shipped
-    backend replay suite stages them; the canonical admission/execution and
-    the publication ledger under test are the real ones.
-
-    The observer half is Conductor's landed inspection seam (#1036's
-    ``dag_run_inspection``), wired to the same canonical stores through the
-    engine bridge exactly as the app wires it. The scenario requires: the
-    projection store never recorded the Run; list/detail answer by the
-    canonical id alone; the battle/finalize NodeRun/Attempt tree is readable
-    through the scoped seam; the durable publication ledger caught exactly one
-    row per battle NodeRun plus a committed finalize marker; and an observer
-    outside the Workspace is refused indistinguishably from a missing id.
-    """
-    _bind_hive_backend()
-
-    import services.engine as engine_mod
-    from services.dag_run_inspection import (
-        can_inspect_run,
-        list_visible_runs,
-        visible_run_detail,
-        visible_run_ids,
-    )
-    from services.dag_run_store import get_dag_run_store
-    from services.evolution_graph import run_canonical_evolution_cycle
-    from services.evolve_domain_store import SqliteEvolveDomainStore
-    from services.workspace_authority import canonical_store_for_tests, create_workspace
-
-    from maistro.graph.durable_runs import CanonicalDurableRunStore
-    from maistro.runs.scoped_reads import ScopedRunReader
-
-    scratch = Path(tempfile.mkdtemp(prefix="evolve-conductor-parity-"))
-    profile = None
-    monkey = pytest.MonkeyPatch()
-    try:
-        # The producer acts as a member of a real canonical Workspace (the
-        # Conductor-side authority the observation half authorizes against).
-        view = await create_workspace(
-            creator_user_id=_PARITY_USER,
-            name="Evolve parity",
-            persona_template_id="pm_fleet",
-            checklist=[],
-            theme_id="default",
-            voice_tone_override=None,
-        )
-        profile = await open_durable_profile(scratch / "spine.sqlite3", workspace_id=view.id)
-        durable = CanonicalDurableRunStore(profile.run_store, profile.continuation_store)
-        domain = SqliteEvolveDomainStore(str(scratch / "evolve_domain.db"))
-        await domain.ensure_schema()
-
-        population = _evolve_population()
-        from maistro_evolve.tournament import EloTournament
-
-        tournament = EloTournament()
-        monkey.setattr("maistro_evolve.cycle.EvolutionCycle", _DeterministicEvolveCycle)
-        record = await run_canonical_evolution_cycle(
-            population=population,
-            tournament=tournament,
-            config=SimpleNamespace(
-                eval_batch_size=4,
-                target_benchmarks=["proxy"],
-                eval_ema_alpha=0.5,
-                cull_pct=0.0,
-                island_count=1,
-                population_size=4,
-                migration_interval=1000,
-            ),
-            harness=SimpleNamespace(fidelity="proxy"),
-            llm_call=None,
-            actor_principal_id=_PARITY_USER,
-            cycle_number=1,
-            container=SimpleNamespace(
-                config=SimpleNamespace(workspace_id=profile.workspace_id),
-                project_scope_store=profile.project_store,
-                run_store=profile.run_store,
-                graph_run_store=durable,
-            ),
-            domain_store=domain,
-        )
-        from maistro.runs import RunStatus
-
-        assert record.run.status is RunStatus.COMPLETED, (
-            f"cycle ended {record.run.status}: {record.run.error}"
-        )
-        run_id = record.run_id
-
-        # The durable publication ledger caught exactly one row per battle
-        # NodeRun the cycle executed, plus the committed finalize marker —
-        # #1064's exactly-once evidence is part of the parity observation.
-        node_runs = await profile.run_store.list_node_runs(run_id)
-        battle_node_ids = {
-            node.node_run_id for node in node_runs if str(node.node_id).startswith("evolve-battle")
-        }
-        finalize_node_ids = {
-            node.node_run_id for node in node_runs if node.node_id == "evolve-finalize"
-        }
-        assert battle_node_ids, "the cycle must execute at least one battle NodeRun"
-        battle_publications = await domain.list_battle_publications(profile.workspace_id)
-        assert {p.node_run_id for p in battle_publications} == battle_node_ids
-        assert all(p.run_id == run_id for p in battle_publications)
-        finalize_markers = await domain.list_finalize_markers(profile.workspace_id)
-        assert {m.node_run_id for m in finalize_markers} == finalize_node_ids
-        assert all(m.payload["status"] == "committed" for m in finalize_markers)
-
-        # -- Observer: Conductor inspects the same canonical id. --------------
-        # The producer never recorded a projection row: the dag_run_store is
-        # not the discovery mechanism for another product's Run (#1036).
-        assert get_dag_run_store().get_run(run_id) is None
-        monkey.setattr(
-            engine_mod,
-            "_singleton",
-            SimpleNamespace(
-                run_store=profile.run_store,
-                run_reader=ScopedRunReader(
-                    profile.run_store,
-                    canonical_store_for_tests(),
-                    profile.project_store,
-                ),
-            ),
-        )
-
-        detail = await visible_run_detail(_PARITY_USER, run_id)
-        assert detail is not None
-        assert detail["id"] == detail["canonical_run_id"] == run_id
-        assert detail["workspace_id"] == view.id == profile.workspace_id
-        assert detail["project_id"] == profile.project_id
-        assert detail["status"] == "completed"
-        observed_nodes = detail.get("node_runs") or []
-        assert observed_nodes, "the completed cycle must expose physical NodeRun evidence"
-        attempts = [a for node in observed_nodes for a in node.get("attempts", [])]
-        assert attempts, "the completed cycle must expose physical Attempt evidence"
-        assert all(attempt["status"] == "completed" for attempt in attempts)
-        assert await can_inspect_run(_PARITY_USER, run_id)
-        assert await visible_run_ids(_PARITY_USER, [run_id, "no-such-run"]) == {run_id}
-        listed = await list_visible_runs(_PARITY_USER, limit=25)
-        assert run_id in {row["id"] for row in listed}
-
-        # A caller outside the producing Workspace is refused without learning
-        # the id exists — the same answer a missing id gets (#1174).
-        assert await visible_run_detail(_PARITY_FOREIGN_USER, run_id) is None
-        assert not await can_inspect_run(_PARITY_FOREIGN_USER, run_id)
-        assert await visible_run_ids(_PARITY_FOREIGN_USER, [run_id]) == set()
-
-        return ScenarioExecution(
-            {
-                "producer": "evolve",
-                "observer": "conductor",
-                "run_id": run_id,
-                "workspace_id": profile.workspace_id,
-                "project_id": profile.project_id,
-                "producer_status": detail["status"],
-                "physical_node_runs": len(observed_nodes),
-                "physical_attempts": len(attempts),
-                "battle_node_runs": len(battle_node_ids),
-                "durable_battle_publications": len(battle_publications),
-                "finalize_publications": len(finalize_markers),
-                "projection_rows_for_run": 0,
-                "foreign_observer_visible": False,
-            }
-        )
-    finally:
-        monkey.undo()
-        if profile is not None:
-            await profile.close()
-        shutil.rmtree(scratch, ignore_errors=True)
-
-
-def _validate_evolve_observation(observation: Mapping[str, Any]) -> None:
-    """The strict invariant over the real producer/observer records."""
-    assert observation["producer"] == "evolve"
-    assert observation["observer"] == "conductor"
-    for field in ("run_id", "workspace_id", "project_id"):
-        assert observation[field], f"observation lacks canonical {field}"
-    assert observation["producer_status"] == "completed"
-    assert observation["physical_node_runs"] >= 2
-    assert observation["physical_attempts"] >= 1
-    assert observation["battle_node_runs"] >= 1
-    # The exactly-once ledger caught every battle the cycle executed.
-    assert observation["durable_battle_publications"] == observation["battle_node_runs"]
-    assert observation["finalize_publications"] >= 1
-    assert observation["projection_rows_for_run"] == 0
-    assert observation["foreign_observer_visible"] is False
 
 
 async def _golden_scenario() -> ScenarioExecution:
@@ -1184,46 +897,33 @@ def _validate_builders_observation(observation: Mapping[str, Any]) -> None:
     assert observation["cancelled_status"] == "cancelled"
 
 
-def _golden_fixture_scenarios(product: str, fixture: Mapping[str, Any]) -> list[str]:
+_M1_GOLDEN_PRODUCTS = ("builders", "inspection", "schedules")
+
+
+def _golden_fixture_scenarios(fixture: Mapping[str, Any]) -> list[str]:
     from tests.golden_baselines.contract import validate_fixture
 
-    if product == "evolve":
-        if fixture.get("status") != "pending-rework" or fixture.get("blocked_by") != "#2870":
-            raise ParityContractError("invalid evolve placeholder")
-        scenarios = fixture.get("scenarios")
-        if not isinstance(scenarios, list) or any(
-            not isinstance(scenario, Mapping) or set(scenario) != {"id"} for scenario in scenarios
-        ):
-            raise ParityContractError("pending placeholder must not contain expectations")
-        if {scenario["id"] for scenario in scenarios} != {
-            "service_refuses_access_before_start",
-            "cycle_error_is_visible_and_loop_survives",
-            "successful_cycle_increments_count",
-            "status_projects_domain_state",
-        } or len(scenarios) != 4:
-            raise ParityContractError("pending placeholder must name the four evolve scenarios")
-        return []
     validate_fixture(fixture)
     return [s["id"] for s in fixture["scenarios"] if s.get("disposition") != "retired"]
 
 
-def _required_golden_scenarios() -> tuple[tuple[str, str], ...]:
+def _required_golden_scenarios(manifest_path: Path | None = None) -> tuple[tuple[str, str], ...]:
     """Every (product, scenario_id) the locked #463 manifest requires."""
     import hashlib
 
     require_dependencies(GOLDEN_BASELINES)
-    manifest_path = Path(__file__).resolve().parents[1] / "golden_baselines" / "manifest.json"
+    if manifest_path is None:
+        manifest_path = Path(__file__).resolve().parents[1] / "golden_baselines" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    if manifest.get("schema_version") != 2 or manifest.get("required_products") != [
-        "builders",
-        "inspection",
-        "schedules",
-        "evolve",
-    ]:
+    if manifest.get("schema_version") != 2 or manifest.get("required_products") != list(
+        _M1_GOLDEN_PRODUCTS
+    ):
         raise ParityContractError("invalid v2 required products")
     fixtures = {item["product"]: item for item in manifest["fixtures"]}
-    if len(manifest["fixtures"]) != 4 or set(fixtures) != set(manifest["required_products"]):
+    if len(manifest["fixtures"]) != len(_M1_GOLDEN_PRODUCTS) or set(fixtures) != set(
+        _M1_GOLDEN_PRODUCTS
+    ):
         raise ParityContractError("v2 fixture declarations must match required products")
     required: list[tuple[str, str]] = []
     for product in manifest["required_products"]:
@@ -1239,7 +939,7 @@ def _required_golden_scenarios() -> tuple[tuple[str, str], ...]:
         if fixture.get("product") != product:
             raise ParityContractError(f"golden fixture product mismatch: {product}")
         required.extend(
-            (product, scenario_id) for scenario_id in _golden_fixture_scenarios(product, fixture)
+            (product, scenario_id) for scenario_id in _golden_fixture_scenarios(fixture)
         )
     assert required, "golden manifest must require at least one product scenario"
     return tuple(required)
@@ -1277,7 +977,6 @@ def _validate_golden_observation(observation: Mapping[str, object]) -> None:
         if scenario_id not in recorded:
             raise ParityContractError(f"missing recorded observation: {key}")
         assert_matches_golden(product, scenario_id, recorded[scenario_id])
-    print('M1_PARITY_ABSTENTION {"scenario":"evolve","status":"ABSTAINED","blocked_by":"#2870"}')
 
 
 BUILDERS_SCENARIO = ParityScenario(
@@ -1291,12 +990,6 @@ SCHEDULER_SCENARIO = ParityScenario(
     dependencies=(SCHEDULER, CONDUCTOR_INSPECTION, REAL_SCHEDULE_CONDUCTOR_SCENARIO),
     execute=_schedule_conductor_scenario,
     validate_observation=_validate_schedule_observation,
-)
-EVOLVE_SCENARIO = ParityScenario(
-    name="evolve-cycle-to-conductor",
-    dependencies=(EVOLVE, CONDUCTOR_INSPECTION, REAL_EVOLVE_CONDUCTOR_SCENARIO),
-    execute=_evolve_conductor_scenario,
-    validate_observation=_validate_evolve_observation,
 )
 GOLDEN_SCENARIO = ParityScenario(
     name="golden-real-observation",
@@ -1444,43 +1137,6 @@ def test_schedule_required_scenario_emits_strict_closeout_evidence() -> None:
     BLOCKED/FAILED instead of a green check.
     """
     evidence = execute_scenario_sync(SCHEDULER_SCENARIO)
-    assert evidence.status == "PASSED"
-    assert evidence.executed is True
-
-
-def test_evolve_has_canonical_run_identity_and_shared_inspection_seams() -> None:
-    """Scenario 3 activation contract for the shipped Evolve cycle path.
-
-    See ``REAL_EVOLVE_CONDUCTOR_SCENARIO`` in harness.py: source-token checks
-    alone do not prove a real Evolve cycle was observed through Conductor.
-    """
-    dependency = dependency_assessment(EVOLVE, CONDUCTOR_INSPECTION, REAL_EVOLVE_CONDUCTOR_SCENARIO)
-    if not dependency.ready:
-        assert dependency.blockers
-        return
-
-    evolution_source = (
-        Path(__file__).resolve().parents[2]
-        / "packages"
-        / "hive-conductor"
-        / "backend"
-        / "services"
-        / "evolution.py"
-    ).read_text(encoding="utf-8")
-    assert "run_canonical_evolution_cycle" in evolution_source
-    assert "last_run_id" in evolution_source
-
-
-def test_evolve_required_scenario_emits_strict_closeout_evidence() -> None:
-    """Scenario 3 through the closeout machinery (#1069); see scenario 1.
-
-    The Evolve -> Conductor scenario is a real execution now (with #1064's
-    durable publication ledger as part of the observation), so it must record
-    PASSED evidence in development mode; a regression back to an abstaining
-    scaffold or any parity break in the producer/observer boundary shows up
-    here as BLOCKED/FAILED instead of a green check.
-    """
-    evidence = execute_scenario_sync(EVOLVE_SCENARIO)
     assert evidence.status == "PASSED"
     assert evidence.executed is True
 
@@ -1694,13 +1350,71 @@ def test_golden_real_observation_emits_strict_closeout_evidence() -> None:
         assert evidence.error or evidence.blockers
 
 
-def test_evolve_pending_placeholder_is_named_and_fail_closed() -> None:
-    path = Path(__file__).resolve().parents[1] / "golden_baselines/fixtures/v2/evolve.json"
-    placeholder = json.loads(path.read_text(encoding="utf-8"))
-    assert _golden_fixture_scenarios("evolve", placeholder) == []
-    placeholder["scenarios"][0]["expect"] = {}
-    with pytest.raises(ParityContractError, match="must not contain expectations"):
-        _golden_fixture_scenarios("evolve", placeholder)
+def test_deferred_evolve_is_outside_the_m1_parity_contract(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Evolve is deferred to v1.2 (#51, #1064, #2870), so M1 neither requires nor abstains on it."""
+    import hashlib
+
+    from tests.golden_baselines.contract import BaselineContractError
+
+    deferred_issues = {51, 1064, 2870}
+    assert not [d.label for d in DEPENDENCIES.values() if d.issue in deferred_issues]
+    scenarios = [value for value in globals().values() if isinstance(value, ParityScenario)]
+    assert {scenario.name for scenario in scenarios} == {
+        BUILDERS_SCENARIO.name,
+        SCHEDULER_SCENARIO.name,
+        GOLDEN_SCENARIO.name,
+    }
+    assert all(d.issue not in deferred_issues for s in scenarios for d in s.dependencies)
+
+    source = Path(__file__).resolve().parents[1] / "golden_baselines"
+    baseline = tmp_path / "golden_baselines"
+    shutil.copytree(source, baseline)
+    manifest_path = baseline / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert _required_golden_scenarios(manifest_path) == _required_golden_scenarios()
+
+    # Re-adding the deferred product, or dropping a required one, fails closed.
+    readded = {**manifest, "required_products": [*manifest["required_products"], "evolve"]}
+    manifest_path.write_text(json.dumps(readded), encoding="utf-8")
+    with pytest.raises(ParityContractError, match="invalid v2 required products"):
+        _required_golden_scenarios(manifest_path)
+    dropped = {**manifest, "required_products": manifest["required_products"][:-1]}
+    manifest_path.write_text(json.dumps(dropped), encoding="utf-8")
+    with pytest.raises(ParityContractError, match="invalid v2 required products"):
+        _required_golden_scenarios(manifest_path)
+    missing = {**manifest, "fixtures": manifest["fixtures"][:-1]}
+    manifest_path.write_text(json.dumps(missing), encoding="utf-8")
+    with pytest.raises(ParityContractError, match="must match required products"):
+        _required_golden_scenarios(manifest_path)
+
+    # No product may stand in for captured evidence with a placeholder.
+    entry = manifest["fixtures"][0]
+    fixture_path = baseline / entry["path"]
+    placeholder = json.loads(fixture_path.read_text(encoding="utf-8"))
+    placeholder["status"] = "pending-rework"
+    placeholder["scenarios"] = [{"id": "placeholder"}]
+    payload = json.dumps(placeholder).encode()
+    fixture_path.write_bytes(payload)
+    relocked = {**entry, "sha256": hashlib.sha256(payload).hexdigest()}
+    manifest_path.write_text(
+        json.dumps({**manifest, "fixtures": [relocked, *manifest["fixtures"][1:]]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(BaselineContractError, match="placeholder: input must be an object"):
+        _required_golden_scenarios(manifest_path)
+
+    observation: dict[str, object] = {}
+    for product in _M1_GOLDEN_PRODUCTS:
+        recorded = json.loads((source / "observations" / "v2" / f"{product}.json").read_text())
+        observation.update(
+            {f"{product}/{key}": value for key, value in recorded["scenarios"].items()}
+        )
+    required = {f"{product}/{scenario_id}" for product, scenario_id in _required_golden_scenarios()}
+    capsys.readouterr()
+    _validate_golden_observation({key: observation[key] for key in required})
+    assert "ABSTAINED" not in capsys.readouterr().out
 
 
 def test_golden_closeout_requires_every_manifest_scenario() -> None:
@@ -1834,9 +1548,8 @@ def test_strict_passed_requires_real_observation_and_invariant(capsys) -> None:
     a validator was configured, so a degenerate ``ScenarioExecution()`` — no
     observation, no ``validate_observation`` — was recorded as
     ``executed=true, PASSED`` in strict release mode, and a scenario could
-    satisfy the closeout while proving nothing. The Builders/scheduler/Evolve
-    scenarios abstain until their product seams land; this pin keeps whatever
-    replaces them honest.
+    satisfy the closeout while proving nothing. This pin keeps the
+    Builders/scheduler scenarios honest.
     """
     dependency = Dependency(key="landed producer", issue=49, pr=None, description="", probes=())
 
@@ -2034,16 +1747,9 @@ def test_scaffold_only_scenarios_stay_blocked_until_real_execution_lands() -> No
     ``REAL_*`` markers must now read as available: each blocker is cleared by
     construction once the real scenario exists, and the real execution itself
     is what the matching strict-closeout test proves.
-    Scenario 3 (Evolve -> Conductor, with #1064's durable publication
-    ledger in its observation) made that replacement as well; the
-    matching evolve strict-closeout test pins its real execution.
     """
     assert REAL_BUILDERS_CONDUCTOR_SCENARIO.available(), (
         "the Builders -> Conductor real-scenario marker regressed to unavailable: "
-        "the real scenario execution was lost"
-    )
-    assert REAL_EVOLVE_CONDUCTOR_SCENARIO.available(), (
-        "the Evolve -> Conductor real-scenario marker regressed to unavailable: "
         "the real scenario execution was lost"
     )
     assert REAL_SCHEDULE_CONDUCTOR_SCENARIO.available(), (

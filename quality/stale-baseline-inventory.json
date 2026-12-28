@@ -25,8 +25,8 @@
         "tests/cross_product_parity/capture_schedule_inspection.py",
         "tests/golden_baselines/fixtures/v2"
       ],
-      "inputs_sha256": "969568ce7112d656b5076b2b4d6f117b59c9c7be45e15a13132ee4865705fd94",
-      "sha256": "8ee1b1a57c85caf7d3e476548b2a4c2c8aadecc6a3ac4901fcb09245766fb665"
+      "inputs_sha256": "64236d983afeabbd2581b85bce2a019e6d61229fca7426304339f8dec4440d78",
+      "sha256": "87ec6493cd05882a2c7c3a371b4b66b63756aa7663c741bf9c11807fa7774bb9"
     }
   ]
 }
