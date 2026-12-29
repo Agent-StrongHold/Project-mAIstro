@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +7
+  packages/maistro-server/tests: +13
 ---
 
 # maistro-server ticks durable events (#3334)
