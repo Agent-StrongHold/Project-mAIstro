@@ -280,6 +280,8 @@ class AgentConfig(BaseModel):
     # Operator-selected run-scoped evaluator Binding. Self-improvement
     # evaluation also uses every ``model_bindings`` entry marked ``evaluator``.
     evaluator_binding: str = ""
+    # Whether boot registers the compatibility model Binding legacy clients use.
+    legacy_model_binding: bool = True
     # Per-pool gateway credentials (#2614): credential reference id -> gateway
     # API key. The default single-pool key is still ``litellm_key`` under
     # ``DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF``; this mapping registers one

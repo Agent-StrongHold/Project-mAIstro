@@ -308,9 +308,12 @@ def test_staging_compose_renders_the_ratified_vocabulary() -> None:
     assert depends.get("postgres-init", {}).get("condition") == "service_completed_successfully"
     assert "maistro-engine" not in depends, "no reference to the pre-rename service may remain"
 
-    assert set(doc["volumes"]) == {"pgdata", "workspace-data", "conductor-data"}, (
-        "extends pulls service definitions only; named volumes must be re-declared"
-    )
+    assert set(doc["volumes"]) == {
+        "pgdata",
+        "workspace-data",
+        "engine-provider-data",
+        "conductor-data",
+    }, "extends pulls service definitions only; named volumes must be re-declared"
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker CLI not installed")

@@ -99,6 +99,9 @@ services:
       # /v2/canvas operable on `docker compose up` — clients then present the
       # token as `Authorization: Bearer <token>` or `X-Canvas-Token`.
       - CANVAS_API_TOKEN=${CANVAS_API_TOKEN:-}
+      # Encrypted Workspace provider keys. The image creates this directory for
+      # uid 65532; the named volume keeps the keys across container replacement.
+      - MAISTRO_DATA_DIR=/var/lib/maistro/provider
     volumes:
       # The host Docker socket is NOT mounted by default: it grants the
       # container control of the host Docker daemon (container escape = host
@@ -110,6 +113,7 @@ services:
       # ./install.sh includes automatically when present — it must be owned
       # by the invoking user and not group/world-writable).
       - workspace-data:/repos
+      - engine-provider-data:/var/lib/maistro/provider
     depends_on:
       postgres:
         condition: service_healthy
@@ -529,4 +533,5 @@ services:
 volumes:
   pgdata:
   workspace-data:
+  engine-provider-data:
   conductor-data:
