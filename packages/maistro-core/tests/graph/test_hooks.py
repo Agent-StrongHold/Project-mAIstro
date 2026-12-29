@@ -572,20 +572,27 @@ async def test_hook_proof_path_cannot_admit_or_resume_runs(agent: Agent, env: En
 
 
 @pytest.mark.contract("behavioral")
-@pytest.mark.ac("ADR-122826-8b40/AC-4")
-async def test_delegation_fails_closed_without_trust_or_with_a_replaced_grant(
-    agent: Agent, env: Env
-) -> None:
-    with pytest.raises(AgentAuthorityRefused, match="trusted user-root"):
-        await env.hooks.trigger(
-            "test.echo", workspace_id=env.ws, inputs={"text": "hi"}, delegate=agent.delegate
-        )
+@pytest.mark.ac("ADR-121426-c8e1/AC-7")
+async def test_hooks_without_trusted_roots_refuse_delegates(agent: Agent, env: Env) -> None:
+    who = {"workspace_id": env.ws, "delegate": agent.delegate}
+    for attempt in (
+        env.hooks.trigger("test.echo", inputs={"text": "hi"}, **who),
+        env.hooks.inspect("test.echo", **who),
+        env.hooks.propose_candidate("test.echo", nodes=[_node("f")], **who),
+    ):
+        with pytest.raises(AgentAuthorityRefused, match="trusted user-root"):
+            await attempt
     with pytest.raises(AgentAuthorityRefused):
         await env.hooks.trigger(
             "test.echo", workspace_id="nowhere", inputs={"text": "hi"}, delegate=agent.delegate
         )
     assert agent.seen == []
+    assert await agent.versions() == [] and await agent.runs() == []
 
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-4")
+async def test_delegation_fails_closed_when_the_grant_is_replaced(agent: Agent) -> None:
     for when in (ACTION_PREPARE_HOOK, ACTION_ADMIT_RUN):
 
         async def regranting(request: HookProofRequest, when: str = when) -> CapabilityProof:

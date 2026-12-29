@@ -75,8 +75,8 @@ the call with fresh identifiers. Until this decision, hooks refused every delega
   cannot promote.
 - [x] **AC-3**: Each operation requires its own capability, and the hook proof path cannot admit
   or resume a Run.
-- [x] **AC-4**: Without trusted roots, or when the grant is replaced between steps, delegated
-  operations are refused.
+- [x] **AC-4**: A delegated trigger is refused and creates no Run when the grant is replaced
+  between its steps.
 
 ## Alternatives considered
 

@@ -37,6 +37,7 @@ ac-modules:
   AC-4: maistro.runs.store_boundary
   AC-5: maistro.runs.store_boundary
   AC-6: maistro_server.api.workshop_agent_grants
+  AC-7: maistro.graph.hooks
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -104,8 +105,8 @@ closed.
 
 **Graph hooks.** `maistro.graph.hooks.GraphHooks` builds the Graph and admission parameters
 inside a trigger call, so a caller cannot sign an admission proof for them in advance.
-Delegated hook operations were refused at first. ADR-122826-8b40 now defines how a delegate
-signs them.
+ADR-122826-8b40 defines how a delegate signs them. A hooks instance configured without
+trusted user roots still refuses every delegated operation, even when a live grant exists.
 
 **Grant API.** `POST /{workspace_id}/workshop-agent-grants` takes no agent id. The server derives
 `workspace-agent:{workspace_id}`, the one Workspace Agent identity of ADR-092326-7ed7, and the
@@ -122,6 +123,8 @@ another Workspace's agent or learn whether an agent id is in use elsewhere.
 - [x] **AC-5**: Runtime recovery continues a delegated Run under its recorded chain while the grant
   is live and the chain is valid, and refuses once either is not.
 - [x] **AC-6**: The grant API derives the agent from the Workspace and rejects a caller-chosen id.
+- [x] **AC-7**: Graph hooks configured without trusted user roots refuse every delegated
+  operation even when a live grant exists.
 
 ## Alternatives considered
 
