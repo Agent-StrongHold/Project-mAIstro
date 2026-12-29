@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +16
+  packages/maistro-core/tests: +17
   packages/maistro-server/tests: +3
 ---
 # 3332-workspace-model-access
