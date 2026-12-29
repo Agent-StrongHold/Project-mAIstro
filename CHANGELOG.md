@@ -25,6 +25,13 @@ or placeholder-only section.
 
 ### Added
 
+- **Decision learning and setup guidance.** `maistro-server` serves setup cards at
+  `GET /v1/decisions/setup-cards` and `POST /v1/decisions/setup-cards/select`. Callers
+  record exposure and responses under `/v1/decisions/{decision_id}` and inspect or
+  reset what was learned at `/v1/decisions/preferences`. Preferences are refit hourly
+  per user and decision family on PostgreSQL deployments. The existing routing refit
+  now uses the full history, keeps rejections and decays over days (ADR-122826-b70a).
+
 - **Canvas chat and image generation run as graph hooks (#3127, #56).**
   `canvas.chat` and `canvas.image` admit a canonical Run and cross the
   governed Binding/Invocation boundary. `/v2/canvas/chat` and

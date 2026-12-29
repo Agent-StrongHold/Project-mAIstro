@@ -3,12 +3,16 @@ id: ADR-122826-b70a
 title: "Decision scoring and preference learning cover every user decision"
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Accepted
 created: 2026-12-28
+accepted: 2026-12-28
 history:
   - status: Proposed
     date: 2026-12-28
     reason: "Drafted at the owner's request to widen ADR-121626-ebe5 beyond model routing"
+  - status: Accepted
+    date: 2026-12-28
+    reason: "Owner directed implementation of this design"
 substrate:
   - maistro-engine#ADR-121626-ebe5
   - maistro-engine#ADR-068
@@ -25,8 +29,22 @@ related:
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: []
-tests: []
+contracts:
+  - behavioral
+tests:
+  - packages/maistro-core/tests/decisions/test_decision_engine.py
+  - packages/maistro-core/tests/decisions/test_setup_cards.py
+  - packages/maistro-server/tests/api/test_decisions_api.py
+ac-modules:
+  AC-1: maistro.decisions.engine
+  AC-2: maistro.decisions.learning
+  AC-3: maistro.decisions.learning
+  AC-4: maistro.decisions.learning
+  AC-5: maistro.decisions.engine
+  AC-6: maistro.decisions.learning_store
+  AC-7: maistro.decisions.setup_cards
+  AC-8: maistro.decisions.engine
+  AC-9: maistro_server.api.decisions
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -204,27 +222,53 @@ refit on a single replica-safe schedule. mAIstro's Workshop (`packages/maistro-w
 reports user responses and renders setup cards. The hive-conductor routes described in
 SPEC-121626-d7f3 serve only as a checklist.
 
-## Verification
+## Acceptance criteria
 
-The implementing specs turn these into acceptance criteria with tests.
+- [x] **AC-1** A new decision family can record decisions with generic options, and the
+  record keeps the considered options, the choice and its propensity across restarts.
+- [x] **AC-2** Lock, accept, replace, reject and regenerate responses attach to the decision they
+  answer with the signs in section 2, and a retried response counts once.
+- [x] **AC-3** Training uses every retained response for its owner and family, including
+  repeated and negative responses on the same option and more than 500 responses,
+  unless the family declares a bound recorded with the head.
+- [x] **AC-4** A shown, untouched choice adds a positive example at lower weight than an
+  explicit one; an unseen choice adds none, and an explicit response inside the settling
+  window replaces it.
+- [x] **AC-5** Responses in one family change later choices in that family for the same
+  owner and change nothing for other families or other owners.
+- [x] **AC-6** Reset removes the owner's decisions, responses and heads.
+- [x] **AC-7** Every user can be offered the same setup cards, the selector returns only
+  candidate cards or the fallback, and no credential appears in recorded decision data.
+- [x] **AC-8** An option removed by policy is never chosen, whatever preference has been
+  learned.
+- [x] **AC-9** `maistro-server` serves setup cards and lets each caller see, respond to,
+  inspect and reset only their own decisions and preferences.
 
-1. A new decision family can record decisions with generic options, and the
-   record keeps the considered options, the choice and its propensity across restarts.
-2. Lock, replace, reject and regenerate responses attach to the decision they
-   answer with the signs in section 2, and a retried response counts once.
-3. A refit uses every retained response for its owner and family, including
-   repeated and negative responses on the same option, and reads past 500 events
-   unless the family declares a bound recorded with the head.
-4. A shown, untouched choice adds a positive example at lower weight than an
-   explicit one; an unseen choice adds none, and an explicit response inside the settling
-   window replaces it.
-5. Responses in one family change later choices in that family for the same
-   owner and change nothing for other families or other owners.
-6. Reset removes the owner's decisions, responses and heads.
-7. Every user can be offered the same setup cards, the selector returns only
-   candidate cards or the fallback, and no credential appears in recorded decision data.
-8. An option removed by policy is never chosen, whatever preference has been
-   learned.
+## Initial implementation
+
+- `maistro.decisions.engine.DecisionEngine` records decisions, responses and exposure,
+  refits per-owner, per-family heads and summarizes them. `refit` and `ridge` replace
+  conflict pruning and the single gradient pass for the existing routing heads too.
+- History is stored in the existing `decision_feedback_events` and
+  `decision_preference_heads` tables under a reserved key namespace
+  (`maistro.persistence.pg_decision_learning`). Silent examples are derived from the
+  stored exposure time and are not written separately.
+- The text given to a scorer is never stored, which keeps credentials pasted into a setup
+  question out of decision data.
+- A general refit is promoted unless it regresses against the served head on held-out
+  responses; the promoted head is then fitted on the whole history.
+- `maistro-server` serves `/v1/decisions` on PostgreSQL deployments and refits hourly.
+  Conditional writes keep concurrent replicas consistent.
+
+### Follow-up work
+
+- A local decision model behind `OptionScorer`. Until one is connected, setup cards are
+  chosen by keyword search and the thresholds are provisional.
+- Provider connection through a setup card (section 8), which depends on #3332 and #3333.
+- Recording widget and response families from the persistent agent, and giving the agent
+  a preference summary for open-ended responses (section 6).
+- Workshop UI for setup cards and preferences.
+- Moving the existing routing heads onto per-family heads.
 
 ## Consequences
 

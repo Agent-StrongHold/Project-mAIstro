@@ -97,7 +97,7 @@ missing.
 <!-- ac-state: unproven AC-4 - a record is written on both triggers (tested), but when the held coordinator overrides the scorer the logged propensity is the scorer's for a different option, and the records are kept only in process memory -->
 - [ ] **AC-4** (Propensity logging): Each decision logs chosen option, propensity, reasons,
   family.
-<!-- ac-state: unproven AC-5 - the rank-1 update runs on the feedback route, but nothing schedules the nightly refit (maistro.decisions.refit and .nightly have no importer), and the refit is a single pass rather than a ridge solve -->
+<!-- ac-state: unproven AC-5 - the rank-1 update runs on the feedback route and the refit is a full-history ridge solve (ADR-122826-b70a replaces pruning), but nothing schedules the per-user driver in maistro.decisions.nightly -->
 - [ ] **AC-5** (Learning & promotion): Rank-1 update on override; nightly refit applies decay,
   conflict prune, 0.2× silent approvals; promotion blocked on holdout or ECE regression.
 <!-- ac-state: unproven AC-6 - the memory, SQLite and PostgreSQL stores pass one conformance suite, but no running path constructs a durable one: the Workspace service holds an in-memory store, so learned heads do not survive a restart -->

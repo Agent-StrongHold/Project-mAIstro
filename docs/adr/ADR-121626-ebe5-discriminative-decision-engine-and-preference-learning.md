@@ -52,8 +52,8 @@ owners:
 
 # ADR-121626-ebe5: Discriminative decision engine and per-user preference learning
 
-> [ADR-122826-b70a](ADR-122826-b70a-general-decision-learning-from-user-actions.md) proposes widening this
-> record to every user decision and replacing conflict pruning with full-history training.
+> [ADR-122826-b70a](ADR-122826-b70a-general-decision-learning-from-user-actions.md) widens this
+> record to every user decision and replaces conflict pruning with full-history training.
 
 ## Context
 
