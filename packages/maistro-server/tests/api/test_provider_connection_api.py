@@ -114,3 +114,62 @@ async def test_stranger_cannot_see_provider_or_models(api: Any) -> None:
     login("stranger")
     assert (await http.get(f"{url}/provider")).status_code == 404
     assert (await http.get(f"{url}/models")).status_code == 404
+
+
+async def test_admin_probe_refusal_and_disconnect(api: Any) -> None:
+    http, login, url = api
+    login("admin", "admin")
+    missing = "/workspaces/nope/model-access"
+    assert (await http.get(f"{missing}/provider")).status_code == 404
+    assert (
+        await http.put(f"{missing}/provider", json={"base_url": BASE, "api_key": KEY})
+    ).status_code == 404
+    login("owner")
+    with override_transport(_catalog()):
+        refused = await http.post(
+            f"{url}/provider/test", json={"base_url": BASE, "api_key": "wrong-key"}
+        )
+        assert refused.status_code == 401
+        assert "wrong-key" not in refused.text
+        bad_url = await http.post(
+            f"{url}/provider/test",
+            json={"base_url": "http://user:pass@models.example", "api_key": KEY},
+        )
+        assert bad_url.status_code == 422
+        bad_connect = await http.put(
+            f"{url}/provider",
+            json={"base_url": "http://user:pass@models.example", "api_key": KEY},
+        )
+        assert bad_connect.status_code == 422
+        assert (await http.delete(f"{url}/provider")).status_code == 404
+        connected = await http.put(f"{url}/provider", json={"base_url": BASE, "api_key": KEY})
+        assert connected.status_code == 200, connected.text
+        assert (await http.delete(f"{url}/provider")).status_code == 204
+        assert (await http.get(f"{url}/provider")).json()["connected"] is False
+
+
+async def test_provider_routes_fail_closed_without_a_connection_store(api: Any) -> None:
+    from maistro.capabilities.effect_context import (
+        binding_scope_policy,
+        new_in_memory_effect_context,
+    )
+
+    http, login, url = api
+    login("owner")
+    bare = WorkspaceModelAccess(
+        new_in_memory_effect_context(policy_evaluator=binding_scope_policy),
+        None,
+        {},
+    )
+    model_access.configure_model_access(bare)
+    try:
+        blocked = await http.get(f"{url}/provider")
+    finally:
+        model_access.configure_model_access(None)
+    assert blocked.status_code == 503
+
+
+def test_provider_store_is_skipped_when_model_access_is_absent() -> None:
+    from maistro_server.main import _attach_provider_connections
+
+    _attach_provider_connections(None, None)  # type: ignore[arg-type]

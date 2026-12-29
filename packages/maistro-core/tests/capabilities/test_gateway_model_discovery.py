@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import ssl
 
 import httpx
 import pytest
@@ -67,3 +68,43 @@ async def test_discovery_classifies_connectivity_without_raising() -> None:
         result = await discover_gateway_models(ENDPOINT)
     assert result.discovered is False
     assert result.error is not None and result.error.kind == "connectivity"
+
+
+async def test_discovery_classifies_tls_status_and_protocol_failures() -> None:
+    def tls(request: httpx.Request) -> httpx.Response:
+        error = httpx.ConnectError("tls", request=request)
+        error.__cause__ = ssl.SSLError("certificate verify failed")
+        raise error
+
+    with override_transport(httpx.MockTransport(tls)):
+        secured = await discover_gateway_models(ENDPOINT)
+    assert secured.error is not None and secured.error.kind == "tls"
+
+    for status, kind in ((404, "not_found"), (503, "server"), (418, "http")):
+        with override_transport(_handler(status, {"error": "no"})):
+            failed = await discover_gateway_models(ENDPOINT)
+        assert failed.error is not None and failed.error.kind == kind
+
+    def protocol(request: httpx.Request) -> httpx.Response:
+        raise httpx.UnsupportedProtocol("scheme", request=request)
+
+    with override_transport(httpx.MockTransport(protocol)):
+        blocked = await discover_gateway_models(ENDPOINT)
+    assert blocked.error is not None and blocked.error.kind == "policy"
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise httpx.HTTPError("broken")
+
+    with override_transport(httpx.MockTransport(broken)):
+        unreachable = await discover_gateway_models(ENDPOINT)
+    assert unreachable.error is not None and unreachable.error.kind == "connectivity"
+
+    with override_transport(_handler(200, b"not-json")):
+        unreadable = await discover_gateway_models(ENDPOINT)
+    assert unreadable.error is not None and unreadable.error.kind == "malformed"
+    with override_transport(_handler(200, {"data": ["local-small"]})):
+        shaped = await discover_gateway_models(ENDPOINT)
+    assert shaped.error is not None and shaped.error.kind == "malformed"
+
+    missing = await discover_gateway_models(GatewayEndpoint(base_url="  "))
+    assert missing.error is not None and missing.error.kind == "not_configured"

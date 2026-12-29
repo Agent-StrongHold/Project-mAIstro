@@ -151,6 +151,36 @@ async def test_rejects_a_url_that_carries_credentials(
         )
 
 
+def test_provider_url_rejects_blank_and_invalid_ports() -> None:
+    with pytest.raises(ValueError, match="required"):
+        validate_provider_url("  ")
+    with pytest.raises(ValueError, match="invalid port"):
+        validate_provider_url("http://models.example:99999")
+
+
+async def test_connection_guards_and_forget(
+    connections: WorkspaceProviderConnections, tmp_path: Path
+) -> None:
+    with pytest.raises(ProviderConnectionError, match="No provider is connected"):
+        connections.endpoint("ws")
+    with pytest.raises(ValueError, match="principal"):
+        await connections.connect("ws", base_url=BASE, api_key=KEY, connected_by="  ")
+    with pytest.raises(ValueError, match="api_key"):
+        await connections.connect("ws", base_url=BASE, api_key="  ", connected_by="owner")
+    assert connections.forget("ws") is False
+    with override_transport(_transport()):
+        await connections.connect("ws", base_url=BASE, api_key=KEY, connected_by="owner")
+    assert connections.endpoint("ws").base_url == BASE
+    assert connections.forget("ws") is True
+    assert connections.public("ws") is None
+    broken = tmp_path / "broken.json"
+    broken.write_text("[]")
+    with pytest.raises(ProviderConnectionError, match="unreadable"):
+        WorkspaceProviderConnections(
+            UserCredentialStore(tmp_path, master_key=Fernet.generate_key()), broken
+        )
+
+
 @pytest.fixture
 async def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]:
     container = await create_container(_config())

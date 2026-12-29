@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +14
-  packages/maistro-server/tests: +3
+  packages/maistro-core/tests: +17
+  packages/maistro-server/tests: +6
   tests/: +1
 ---
 # provider-credentials-model-discovery
