@@ -218,7 +218,6 @@ class WorkspaceModelAccess:
                 key_id=ref, provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER, api_key=key
             ),
         )
-        digest = hashlib.sha256(project_id.encode()).hexdigest()[:16]
         config: dict[str, object] = {
             MODEL_ACCESS_GRANT_KEY: grant.binding_id,
             ALLOWED_MODELS_KEY: list(_terms(grant).models_for(project_id)),
@@ -227,6 +226,7 @@ class WorkspaceModelAccess:
             config[PROVIDER_BASE_URL_KEY] = provider.base_url
             config[PROVIDER_ORGANIZATION_KEY] = provider.organization
             config[PROVIDER_PROJECT_KEY] = provider.project
+        digest = _use_digest(project_id, ref, config)
         return await self._store.put(
             Binding(
                 binding_id=f"{_USE}{grant.binding_id.removeprefix(_GRANT)}:{digest}",
@@ -271,6 +271,23 @@ class WorkspaceModelAccess:
                 message="No model provider is connected for this Workspace.",
             ),
         )
+
+
+def _use_digest(project_id: str, credential_ref: str, config: dict[str, object]) -> str:
+    """Identity for one derived Binding. A changed spend target gets a new id."""
+    models = config.get(ALLOWED_MODELS_KEY, [])
+    model_text = ",".join(str(item) for item in models) if isinstance(models, list) else ""
+    material = "\n".join(
+        (
+            project_id,
+            credential_ref,
+            str(config.get(PROVIDER_BASE_URL_KEY, "")),
+            str(config.get(PROVIDER_ORGANIZATION_KEY, "")),
+            str(config.get(PROVIDER_PROJECT_KEY, "")),
+            model_text,
+        )
+    )
+    return hashlib.sha256(material.encode()).hexdigest()[:16]
 
 
 def _age(grant: ModelAccessGrant) -> datetime:

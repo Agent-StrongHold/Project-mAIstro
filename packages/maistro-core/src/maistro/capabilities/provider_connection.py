@@ -22,7 +22,6 @@ from maistro.capabilities.providers.llm_gateway import (
     discover_gateway_models,
 )
 from maistro.credentials.store import CredentialNotFound, UserCredentialStore
-from maistro.security.outbound import configure_outbound_policy
 
 PROVIDER_ID = "openai_compatible"
 WORKSPACE_PROVIDER_CREDENTIAL_REF = "workspace-provider"
@@ -92,7 +91,6 @@ def validate_provider_url(base_url: str) -> str:
         except ValueError as exc:
             raise ValueError("base_url has an invalid port") from exc
         raise ValueError("base_url must be an http(s) URL without credentials, query, or fragment")
-    configure_outbound_policy(raw)
     return raw
 
 
@@ -107,7 +105,6 @@ class WorkspaceProviderConnections:
         self._store = store
         self._path = metadata_path
         self._records = self._load()
-        self.allow_saved_origins()
 
     def _load(self) -> dict[str, dict[str, str]]:
         if not self._path.exists():
@@ -124,13 +121,6 @@ class WorkspaceProviderConnections:
         temporary.write_bytes(payload)
         os.chmod(temporary, 0o600)
         os.replace(temporary, self._path)
-
-    def allow_saved_origins(self) -> None:
-        """Permit previously accepted provider origins after a restart."""
-        for record in self._records.values():
-            base = record.get("base_url", "")
-            if base:
-                configure_outbound_policy(base)
 
     def connected(self, workspace_id: str) -> bool:
         return workspace_id in self._records and self._store.has_secret(

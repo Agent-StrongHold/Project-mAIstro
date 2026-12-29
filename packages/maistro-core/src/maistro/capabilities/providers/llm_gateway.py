@@ -44,6 +44,7 @@ from maistro.http import shared_client
 from maistro.providers.types import ModelMetadata
 from maistro.resilience.context_probe import ContextProbe
 from maistro.resilience.rate_coordination import RateLimitCoordinator
+from maistro.security.outbound import OutboundBlockedError
 
 if TYPE_CHECKING:
     from maistro.capabilities.provider_adapters import AdapterGatewayProvider
@@ -327,29 +328,39 @@ def _resolved_max_tokens(provider: LlmGatewayProvider, request: ModelChatRequest
     return min(request.max_tokens, known) if known is not None else request.max_tokens
 
 
-def _record_gateway_rate_limit(response: Any) -> None:
-    """Coordinate a gateway 429 across callers until its retry window ends."""
+def _rate_limit_scope(base_url: str) -> str:
+    """One 429 bucket per provider origin. An empty URL keeps the gateway bucket."""
+    cleaned = base_url.strip().rstrip("/")
+    return cleaned or _GATEWAY_RATE_LIMIT_SCOPE
+
+
+def _record_gateway_rate_limit(response: Any, *, scope: str = _GATEWAY_RATE_LIMIT_SCOPE) -> None:
+    """Coordinate a 429 for one provider until its retry window ends."""
     headers = response.headers if hasattr(response, "headers") else {}
     retry_after = headers.get("Retry-After")
     try:
         wait_s = float(retry_after) if retry_after is not None else 60.0
     except (TypeError, ValueError):
         wait_s = 60.0
-    _GATEWAY_RATE_LIMITS.record_rate_limit(
-        _GATEWAY_RATE_LIMIT_SCOPE, time.time() + max(wait_s, 0.0)
-    )
+    _GATEWAY_RATE_LIMITS.record_rate_limit(scope, time.time() + max(wait_s, 0.0))
 
 
-def _raise_if_gateway_rate_limited() -> None:
-    """Refuse dispatch while a prior gateway 429 remains active."""
-    if _GATEWAY_RATE_LIMITS.is_rate_limited(_GATEWAY_RATE_LIMIT_SCOPE):
-        reset = _GATEWAY_RATE_LIMITS.get_reset_time(_GATEWAY_RATE_LIMIT_SCOPE)
+def _raise_if_gateway_rate_limited(scope: str = _GATEWAY_RATE_LIMIT_SCOPE) -> None:
+    """Refuse dispatch while this provider's prior 429 remains active."""
+    if _GATEWAY_RATE_LIMITS.is_rate_limited(scope):
+        reset = _GATEWAY_RATE_LIMITS.get_reset_time(scope)
         raise LlmHttpError(
             f"llm_rate_limited status=429 (coordinator until {reset})", status_code=429
         )
 
 
-def _note_context_outcome(model: str, response: Any, *, requested_tokens: int | None) -> None:
+def _note_context_outcome(
+    model: str,
+    response: Any,
+    *,
+    requested_tokens: int | None,
+    scope: str = _GATEWAY_RATE_LIMIT_SCOPE,
+) -> None:
     """Learn context bounds only from provider overflow or successful evidence."""
     if response.status_code == 400 and requested_tokens is not None:
         try:
@@ -361,7 +372,7 @@ def _note_context_outcome(model: str, response: Any, *, requested_tokens: int | 
             return
     if response.status_code < 400 and requested_tokens is not None:
         _CONTEXT_PROBE.record_success(model, requested_tokens)
-        _GATEWAY_RATE_LIMITS.clear(_GATEWAY_RATE_LIMIT_SCOPE)
+        _GATEWAY_RATE_LIMITS.clear(scope)
 
 
 def _seed_context_probe(provider: LlmGatewayProvider) -> None:
@@ -517,17 +528,21 @@ async def _stream_body(
 
 
 def _checked_body(
-    response: Any, *, model: str = "", requested_tokens: int | None = None
+    response: Any,
+    *,
+    model: str = "",
+    requested_tokens: int | None = None,
+    scope: str = _GATEWAY_RATE_LIMIT_SCOPE,
 ) -> dict[str, object]:
     """Map gateway statuses to retryable, truthful Invocation failures."""
 
-    _note_context_outcome(model, response, requested_tokens=requested_tokens)
+    _note_context_outcome(model, response, requested_tokens=requested_tokens, scope=scope)
     if response.status_code == 401:
         raise LlmAuthError(
             "llm_auth_failed status=401 (check gateway credentials)", status_code=401
         )
     if response.status_code == 429:
-        _record_gateway_rate_limit(response)
+        _record_gateway_rate_limit(response, scope=scope)
         raise LlmHttpError("llm_rate_limited status=429", status_code=429)
     if response.status_code >= 400:
         raise LlmHttpError(
@@ -579,7 +594,10 @@ async def register_provider_models(
 def _adapter_response_body(adapter_provider: Any, response: Any) -> dict[str, object]:
     """Map an adapter response through its error taxonomy and normalizer."""
     if response.status_code == 429:
-        _record_gateway_rate_limit(response)
+        spec = getattr(adapter_provider, "spec", None)
+        _record_gateway_rate_limit(
+            response, scope=_rate_limit_scope(str(getattr(spec, "base_url", "")))
+        )
     if response.status_code >= 400:
         raise _adapter_error(adapter_provider.spec, adapter_provider.adapter, response.status_code)
     body = _json_body(response)
@@ -596,6 +614,9 @@ async def _dispatch_adapter_model_chat(
 ) -> dict[str, object]:
     """Transport one adapter-provider call over its declared preflight shape."""
 
+    _raise_if_gateway_rate_limited(
+        _rate_limit_scope(adapter_provider.spec.base_url or endpoint.base_url)
+    )
     preflight = _adapter_preflight(adapter_provider, request, endpoint)
     try:
         async with shared_client(timeout=preflight.timeout_s) as client:
@@ -656,7 +677,12 @@ async def _post_model_chat(
                 await streamed.aread()
                 max_tokens = payload.get("max_tokens")
                 requested_tokens = max_tokens if isinstance(max_tokens, int) else None
-                _checked_body(streamed, model=provider.name, requested_tokens=requested_tokens)
+                _checked_body(
+                    streamed,
+                    model=provider.name,
+                    requested_tokens=requested_tokens,
+                    scope=_rate_limit_scope(endpoint.base_url),
+                )
             body = await _stream_body(streamed, responses=responses, on_chunk=on_chunk)
             body["_provider_response_headers"] = dict(streamed.headers)
             return body
@@ -667,7 +693,12 @@ async def _post_model_chat(
     )
     max_tokens = payload.get("max_tokens")
     requested_tokens = max_tokens if isinstance(max_tokens, int) else None
-    body = _checked_body(response, model=provider.name, requested_tokens=requested_tokens)
+    body = _checked_body(
+        response,
+        model=provider.name,
+        requested_tokens=requested_tokens,
+        scope=_rate_limit_scope(endpoint.base_url),
+    )
     body["_provider_response_headers"] = dict(getattr(response, "headers", {}))
     return body
 
@@ -686,7 +717,7 @@ async def _dispatch_gateway_model_chat(
         raise ValueError(f"unsupported model gateway protocol: {protocol!r}")
 
     _seed_context_probe(provider)
-    _raise_if_gateway_rate_limited()
+    _raise_if_gateway_rate_limited(_rate_limit_scope(endpoint.base_url))
     try:
         async with shared_client(timeout=endpoint.timeout_s) as client:
             if protocol == "auto" and not request.tools:
@@ -851,6 +882,18 @@ def _discovery_failure(kind: str, message: str) -> ModelDiscovery:
     return ModelDiscovery(error=DiscoveryFailure(kind=kind, message=message))
 
 
+def _transport_failure(exc: httpx.TransportError) -> ModelDiscovery:
+    if isinstance(exc, OutboundBlockedError):
+        return _discovery_failure("policy", "The provider URL is not allowed by outbound policy.")
+    if _tls_failure(exc):
+        return _discovery_failure(
+            "tls", "TLS certificate verification failed while contacting the provider."
+        )
+    return _discovery_failure(
+        "connectivity", "Could not reach the provider (connection error or timeout)."
+    )
+
+
 def _tls_failure(exc: BaseException | None) -> bool:
     seen = 0
     while exc is not None and seen < 6:
@@ -904,13 +947,7 @@ async def discover_gateway_models(endpoint: GatewayEndpoint) -> ModelDiscovery:
     except httpx.UnsupportedProtocol:
         return _discovery_failure("policy", "The provider URL uses a scheme that is not allowed.")
     except httpx.TransportError as exc:
-        if _tls_failure(exc):
-            return _discovery_failure(
-                "tls", "TLS certificate verification failed while contacting the provider."
-            )
-        return _discovery_failure(
-            "connectivity", "Could not reach the provider (connection error or timeout)."
-        )
+        return _transport_failure(exc)
     except httpx.HTTPError:
         return _discovery_failure(
             "connectivity", "Could not reach the provider (connection error or timeout)."

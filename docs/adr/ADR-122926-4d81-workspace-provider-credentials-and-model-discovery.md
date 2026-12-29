@@ -57,9 +57,12 @@ of chat.
    `MAISTRO_DATA_DIR` (default `~/.maistro`). Connection metadata is stored
    beside it. Neither list nor discovery responses include the key.
 2. **Prove the key before saving.** Connect and the test route call the
-   provider's `/models` catalog through the approved gateway HTTP seam. A
-   failed probe stores nothing. Error messages name the failure class and
-   never echo the key, the URL, or the upstream body.
+   provider's `/models` catalog through the approved gateway HTTP seam. The
+   destination is checked by outbound policy and is not added to the
+   process-wide allowlist. A private or loopback provider is reachable only
+   when the deployment has already allowed that origin. A failed probe stores
+   nothing. Error messages name the failure class and never echo the key, the
+   URL, or the upstream body.
 3. **Live discovery.** `GET /v1/workspaces/{workspace_id}/model-access/models`
    returns the connected provider's catalog. If the Workspace has no
    connection, it lists the deployment gateway instead. A failed fetch is
@@ -68,9 +71,17 @@ of chat.
 4. **Spend the connected key.** When a Workspace has a connection, grants and
    chat use that key and that provider address. A Workspace owner may create
    such a grant. Without a connection, grants still require a deployment
-   administrator and the deployment gateway credential.
+   administrator and the deployment gateway credential. A change to the
+   provider address, organization, project, or credential reference creates a
+   new derived Binding, because an existing Binding cannot be rewritten.
 5. **Durability.** The encrypted store and the connection record survive a
-   process restart. Grants still follow the Binding store's durability.
+   process restart. Grants still follow the Binding store's durability. The
+   shipped image stores them under `/var/lib/maistro/provider`, which the
+   image creates for uid 65532 and Compose mounts on a named volume. A local
+   process still defaults to `~/.maistro` when `MAISTRO_DATA_DIR` is unset.
+6. **Rate limits stay with the provider.** A 429 is recorded for that
+   provider's address. It does not block another Workspace provider or the
+   deployment gateway.
 
 ## Acceptance criteria
 

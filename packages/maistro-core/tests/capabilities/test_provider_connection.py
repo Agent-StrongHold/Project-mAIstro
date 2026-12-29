@@ -17,6 +17,7 @@ from maistro.capabilities.model_access import ModelAccessTerms
 from maistro.capabilities.provider_connection import (
     ProviderConnectionError,
     WorkspaceProviderConnections,
+    validate_provider_url,
 )
 from maistro.capabilities.providers.llm_gateway import GatewayEndpoint, ModelChatRequest
 from maistro.container import create_container
@@ -24,6 +25,7 @@ from maistro.credentials.store import UserCredentialStore
 from maistro.graph.definitions import Graph, Node
 from maistro.http import override_transport
 from maistro.runs.model import RunStatus
+from maistro.security.outbound import current_outbound_policy, reset_outbound_policy
 from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL, TaskAttemptExecutor
 from maistro.tasks.models import TaskCreate
 from maistro.types.config import AgentConfig
@@ -97,6 +99,44 @@ async def test_connection_survives_reopening_the_store(tmp_path: Path) -> None:
     again = WorkspaceProviderConnections(UserCredentialStore(tmp_path, master_key=key), path)
     assert again.public("ws") is not None
     assert again.secret("ws") == KEY
+
+
+async def test_provider_url_does_not_join_the_outbound_allowlist() -> None:
+    reset_outbound_policy()
+    url = validate_provider_url("https://api.openai.com/v1")
+    assert url == "https://api.openai.com/v1"
+    assert not current_outbound_policy().allows(url)
+
+
+async def test_private_provider_probe_is_refused_by_outbound_policy(
+    connections: WorkspaceProviderConnections,
+) -> None:
+    reset_outbound_policy()
+    result = await connections.probe(base_url="http://127.0.0.1:9", api_key=KEY)
+    assert result.discovered is False
+    assert result.error is not None and result.error.kind == "policy"
+    assert not current_outbound_policy().allows("http://127.0.0.1:9")
+    assert connections.public("ws") is None
+
+
+async def test_replacing_the_provider_keeps_an_existing_grant_usable(
+    env: SimpleNamespace,
+) -> None:
+    replacement = "http://other-models.example"
+    with override_transport(_transport()):
+        await env.connections.connect("ws", base_url=BASE, api_key=KEY, connected_by="owner")
+    await env.access.grant("ws", ModelAccessTerms(models=("frontier",)), granted_by="owner")
+    root = (await env.access._projects.root_for_workspace("ws")).project_id
+    first = await env.access.binding_for("ws", root)
+    with override_transport(_transport()):
+        await env.connections.connect(
+            "ws", base_url=replacement, api_key="replacement-key", connected_by="owner"
+        )
+    second = await env.access.binding_for("ws", root)
+    assert second.binding_id != first.binding_id
+    assert second.config["provider_base_url"] == replacement
+    await env.ask("frontier")
+    assert env.used == [(replacement, "replacement-key")]
 
 
 async def test_rejects_a_url_that_carries_credentials(

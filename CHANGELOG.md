@@ -30,7 +30,9 @@ or placeholder-only section.
   OpenAI-compatible provider key, prove it against that provider's `/models`
   catalog, and list the models it serves. Chat spends the connected key when
   one is present. Keys are stored encrypted and never returned
-  (ADR-122926-4d81).
+  (ADR-122926-4d81). The shipped image keeps those keys in
+  `/var/lib/maistro/provider`. A user-supplied provider URL is checked by
+  outbound policy and is not added to the process-wide allowlist.
 
 - **Decision learning and setup guidance (#3369).** `maistro-server` serves setup cards at
   `GET /v1/decisions/setup-cards` and `POST /v1/decisions/setup-cards/select`. Callers
