@@ -270,7 +270,7 @@ async def test_keys_and_chains_survive_a_second_connection(world: World) -> None
     if world.kind == "memory":
         pytest.skip("memory custody is process-local")
     peer = await world.wire_custody(1, world.key)
-    await peer.refresh(world.user)
+    await peer.reload_trusted_roots(world.user)
     assert bytes.fromhex(chain[0].iss) in peer.trusted_root_keys(world.user)
     again = await peer.current_chain(grant.grant_id)
     assert again is not None and again[0].signature == chain[0].signature
@@ -314,7 +314,7 @@ async def test_rotation_keeps_the_old_key_for_one_lifetime(world: World) -> None
     old = await world.custody.ensure_user_key(world.user)
     rotated = await world.custody.rotate_user_key(world.user)
     assert rotated.public_key != old.public_key
-    await world.custody.refresh(world.user)
+    await world.custody.reload_trusted_roots(world.user)
     trusted = world.custody.trusted_root_keys(world.user)
     assert bytes.fromhex(old.public_key) in trusted
     assert bytes.fromhex(rotated.public_key) in trusted
@@ -324,7 +324,7 @@ async def test_rotation_keeps_the_old_key_for_one_lifetime(world: World) -> None
         await world.custody._rows.retire_key(
             retiring.key_id, status="retiring", retire_after="2000-01-01T00:00:00+00:00"
         )
-    await world.custody.refresh(world.user)
+    await world.custody.reload_trusted_roots(world.user)
     assert bytes.fromhex(old.public_key) not in world.custody.trusted_root_keys(world.user)
 
 

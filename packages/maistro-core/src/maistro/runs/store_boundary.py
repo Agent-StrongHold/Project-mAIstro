@@ -435,9 +435,9 @@ class RunStoreBoundary:
         return minted
 
     async def _refresh_roots(self, grant: WorkshopAgentGrant) -> None:
-        refresh = getattr(self._trusted_user_roots, "refresh", None)
-        if refresh is not None:
-            await refresh(grant.granted_by)
+        reload = getattr(self._trusted_user_roots, "reload_trusted_roots", None)
+        if reload is not None:
+            await reload(grant.granted_by)
 
     def _trusted_roots_for(self, grant: WorkshopAgentGrant) -> frozenset[bytes]:
         if self._trusted_user_roots is None:

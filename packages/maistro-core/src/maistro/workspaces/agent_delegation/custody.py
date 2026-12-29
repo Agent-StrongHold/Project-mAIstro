@@ -20,19 +20,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from cryptography.fernet import Fernet, InvalidToken
 
 from maistro.events.envelope import EventEnvelope
-from maistro.workspaces.agent_delegation.capability import (
-    CAP_RUN,
-    CapabilityProof,
-    SignedCapabilityLink,
-    build_capability_proof,
-    chain_provenance,
-    issue_capability_link,
-)
 from maistro.workspaces.agent_delegation.custody_rows import (
     ChainRow,
     CustodyBackend,
@@ -43,6 +35,12 @@ from maistro.workspaces.agent_delegation.custody_rows import (
 )
 from maistro.workspaces.agent_delegation.model import WorkshopAgentAlreadyDelegated
 from maistro.workspaces.authorization import WorkspaceAction, WorkspaceAuthorizer
+
+if TYPE_CHECKING:
+    from maistro.workspaces.agent_delegation.capability import (
+        CapabilityProof,
+        SignedCapabilityLink,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +119,8 @@ def _link_dict(link: SignedCapabilityLink) -> dict[str, object]:
 
 
 def _link_from(data: dict[str, Any]) -> SignedCapabilityLink:
+    from maistro.workspaces.agent_delegation.capability import SignedCapabilityLink
+
     return SignedCapabilityLink(
         iss=str(data["iss"]),
         sub=str(data["sub"]),
@@ -166,7 +166,7 @@ class DelegationCustody:
     def trusted_root_keys(self, principal_id: str) -> frozenset[bytes]:
         return self._roots.get(principal_id, frozenset())
 
-    async def refresh(self, principal_id: str) -> None:
+    async def reload_trusted_roots(self, principal_id: str) -> None:
         await self._expire_retired(principal_id)
         trusted: set[bytes] = set()
         now = _now()
@@ -203,7 +203,7 @@ class DelegationCustody:
                 )
             created = await self._insert_key("user", user_id)
         await self._audit(ROTATED_EVENT, user_id, {"public_key": created.public_key})
-        await self.refresh(user_id)
+        await self.reload_trusted_roots(user_id)
         return created
 
     async def issue_chain(self, grant: Any) -> tuple[SignedCapabilityLink, ...]:
@@ -223,6 +223,8 @@ class DelegationCustody:
         chain = await self.current_chain(grant_id)
         if chain is None:
             return None
+        from maistro.workspaces.agent_delegation.capability import chain_provenance
+
         return chain_provenance(chain)
 
     async def admit_proof(
@@ -234,6 +236,8 @@ class DelegationCustody:
         run_id: str | None = None,
         request_digest: str | None = None,
     ) -> CapabilityProof:
+        from maistro.workspaces.agent_delegation.capability import build_capability_proof
+
         chain = await self.renew_chain(grant)
         private = await self._private("agent", grant.agent_principal_id)
         return build_capability_proof(
@@ -364,6 +368,8 @@ class DelegationCustody:
     async def _mint(self, grant: Any, now: int) -> tuple[SignedCapabilityLink, ...]:
         user = await self._current_required("user", grant.granted_by)
         agent = await self._current_required("agent", grant.agent_principal_id)
+        from maistro.workspaces.agent_delegation.capability import CAP_RUN, issue_capability_link
+
         user_private = self._decrypt(user.encrypted_private)
         exp = now + CHAIN_TTL_SECONDS
         root = issue_capability_link(
