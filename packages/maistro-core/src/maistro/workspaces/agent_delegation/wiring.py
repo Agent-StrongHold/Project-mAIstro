@@ -65,6 +65,7 @@ async def wire_workshop_agent_grant_store(
             event_store=event_store,
         )
         await pg_store.ensure_schema()
+        await pg_store.revoke_legacy()
         return pg_store
     if conn is not None:
         from maistro.workspaces.agent_delegation.sqlite_store import (
@@ -77,6 +78,7 @@ async def wire_workshop_agent_grant_store(
             event_store=event_store,
         )
         await sqlite_store.ensure_schema()
+        await sqlite_store.revoke_legacy()
         return sqlite_store
     logger.warning(
         "No database is available, so Workshop Agent delegation grants are "

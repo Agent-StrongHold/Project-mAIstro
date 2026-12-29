@@ -11,8 +11,11 @@ from maistro.sqlite_schema import (
     execute_schema_script,
     serialized_schema_upgrade,
 )
+from maistro.workspaces.agent_delegation.agents import DelegatedAgents
+from maistro.workspaces.agent_delegation.identity_rows import SqliteAgentRows
 from maistro.workspaces.agent_delegation.model import (
     GRANT_SCOPE,
+    WORKSPACE_AGENT_PREFIX,
     AgentAuthorityRefused,
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
@@ -21,6 +24,9 @@ from maistro.workspaces.agent_delegation.store import (
     PROOF_ALREADY_SPENT,
     admitted_event,
     grant_event,
+    publish_revocations,
+    require_own_agent,
+    retired_legacy,
     revoke_event,
     validate_delegate_agent,
 )
@@ -102,10 +108,19 @@ class SqliteWorkshopAgentGrantStore:
         self._workspace_store = workspace_store
         self._event_store = event_store
         self._lock = connection_transaction_lock(conn)
+        self._agent_rows = SqliteAgentRows(conn, workspace_store)
+        self._agents = DelegatedAgents(
+            self._agent_rows, workspace_store=workspace_store, event_store=event_store
+        )
+
+    @property
+    def agents(self) -> DelegatedAgents:
+        return self._agents
 
     async def ensure_schema(self) -> None:
         async with serialized_schema_upgrade(self._conn):
             await execute_schema_script(self._conn, _SCHEMA)
+        await self._agent_rows.ensure_schema()
 
     async def grant(
         self,
@@ -116,6 +131,7 @@ class SqliteWorkshopAgentGrantStore:
         provenance: Mapping[str, Any] | None = None,
     ) -> WorkshopAgentGrant:
         cleaned_agent = validate_delegate_agent(agent_principal_id, workspace_id)
+        await require_own_agent(self._agents, cleaned_agent, principal_id, workspace_id)
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
         )
@@ -285,6 +301,39 @@ class SqliteWorkshopAgentGrantStore:
                 await self._conn.rollback()
                 raise
             await self._conn.commit()
+
+    async def revoke_legacy(self) -> tuple[WorkshopAgentGrant, ...]:
+        """Revoke every active grant held under a legacy Workspace Agent ID."""
+        async with self._lock:
+            await self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                async with self._conn.execute(
+                    "SELECT payload FROM canonical_workshop_agent_grants"
+                    " WHERE revoked_at IS NULL AND substr(agent_principal_id, 1, ?) = ?",
+                    (len(WORKSPACE_AGENT_PREFIX), WORKSPACE_AGENT_PREFIX),
+                ) as cursor:
+                    rows = await cursor.fetchall()
+                retired = [
+                    retired_legacy(WorkshopAgentGrant.model_validate_json(r[0])) for r in rows
+                ]
+                await self._conn.executemany(
+                    "UPDATE canonical_workshop_agent_grants"
+                    " SET revoked_at = ?, revoked_by = ?, payload = ? WHERE grant_id = ?",
+                    [
+                        (
+                            _iso(g.revoked_at or g.granted_at),
+                            g.revoked_by,
+                            g.model_dump_json(),
+                            g.grant_id,
+                        )
+                        for g in retired
+                    ],
+                )
+                await self._conn.commit()
+            finally:
+                await self._conn.rollback()  # no-op once committed
+        await publish_revocations(self._event_store, retired)
+        return tuple(retired)
 
     async def _require_administer_in_tx(self, workspace_id: str, principal_id: str) -> None:
         async with self._conn.execute(

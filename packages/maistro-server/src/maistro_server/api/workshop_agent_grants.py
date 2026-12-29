@@ -2,8 +2,8 @@
 
 The routes write the **same durable records** the core contract defines:
 delegating the Workspace's own Workshop Agent principal and revoking that
-delegation. The agent principal is derived from the Workspace id
-(ADR-092326-7ed7), so a caller cannot claim another Workspace's agent. Nothing here admits a Run and nothing here impersonates an agent —
+delegation. The server resolves the caller's own persistent agent in that
+Workspace (#3372), so a caller cannot claim anyone else's agent. Nothing here admits a Run and nothing here impersonates an agent —
 granting is a Workspace ADMINISTER action by the **authenticated** principal,
 admission under a grant is the canonical Run admission seam
 (``maistro.runs.store_boundary.RunStoreBoundary.create_run``), which re-decides
@@ -35,7 +35,6 @@ from maistro.workspaces.agent_delegation import (
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
     WorkshopAgentGrantStore,
-    workspace_agent_principal_id,
 )
 from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
 from maistro_server.api.auth import RequireAuth
@@ -74,7 +73,7 @@ def get_workshop_agent_grant_store(request: Request) -> WorkshopAgentGrantStore:
 
 
 class GrantAgentBody(BaseModel):
-    """Empty on purpose: the server derives the agent from the Workspace."""
+    """Empty on purpose: the server resolves the caller's agent in the Workspace."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -90,9 +89,10 @@ async def grant_workshop_agent(
     actor = user_id(auth)
     await require_workspace_owner(workspace_store, workspace_id, actor)
     try:
+        agent = await store.agents.ensure_persistent(actor, workspace_id)
         return await store.grant(
             workspace_id=workspace_id,
-            agent_principal_id=workspace_agent_principal_id(workspace_id),
+            agent_principal_id=agent.agent_id,
             principal_id=actor,
             # Route-stamped provenance only: the caller cannot author its own
             # provenance, and the envelope payload already carries who,

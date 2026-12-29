@@ -54,6 +54,7 @@ from maistro_server.abandoned_attempt_recovery import (
 from maistro_server.api import (
     a2a,
     adoption,
+    agent_authority,
     canvas,
     catalog,
     chat_completions,
@@ -1210,6 +1211,7 @@ _ = (
     adoption.post_decision,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
+app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
 app.include_router(extensions.router, prefix=API_V1_PREFIX)
