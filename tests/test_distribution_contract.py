@@ -103,7 +103,9 @@ def test_engine_image_provisions_a_writable_provider_directory() -> None:
     assert "MAISTRO_DATA_DIR=/var/lib/maistro/provider" in engine["environment"]
     assert "engine-provider-data:/var/lib/maistro/provider" in engine["volumes"]
     assert "engine-provider-data" in compose["volumes"]
-    staging = (ROOT / "deploy" / "staging" / "docker-compose.staging.yml").read_text(encoding="utf-8")
+    staging = (ROOT / "deploy" / "staging" / "docker-compose.staging.yml").read_text(
+        encoding="utf-8"
+    )
     assert "engine-provider-data:" in staging
     assert replica["environment"]["MAISTRO_DATA_DIR"] == "/var/lib/maistro/provider"
     assert "provider-data:/var/lib/maistro/provider" in replica["volumes"]
