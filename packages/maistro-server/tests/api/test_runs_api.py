@@ -60,6 +60,7 @@ async def wired():
     finally:
         queue_module._queue = previous
         runs_api.configure_run_store(None)
+        runs_api.configure_run_retry(None)
         runs_api.configure_run_boundary(None)
 
 
@@ -100,6 +101,62 @@ async def test_the_run_carries_its_correlation_back(wired, client: TestClient) -
 async def test_an_unknown_run_is_404(wired, client: TestClient) -> None:
     assert client.get("/runs/no-such-run").status_code == 404
     assert client.post("/runs/no-such-run/cancel").status_code == 404
+    assert client.post("/runs/no-such-run/retry").status_code == 404
+
+
+async def test_retry_requires_the_configured_container(wired, client: TestClient) -> None:
+    created = _submit(client)
+    assert client.post(f"/runs/{created['run_id']}/retry").status_code == 503
+
+
+async def test_retry_asks_the_container_to_open_a_new_attempt(wired, client: TestClient) -> None:
+    created = _submit(client)
+    run = await wired.get_run(created["run_id"])
+    assert run is not None
+
+    class _Retry:
+        async def retry_interrupted_run(self, run_id: str) -> object:
+            assert run_id == created["run_id"]
+            return run
+
+    runs_api.configure_run_retry(_Retry())
+    response = client.post(f"/runs/{created['run_id']}/retry")
+    assert response.status_code == 200
+    assert response.json()["run_id"] == created["run_id"]
+
+
+async def test_retry_maps_container_refusals(wired, client: TestClient) -> None:
+    created = _submit(client)
+
+    class _Missing:
+        async def retry_interrupted_run(self, run_id: str) -> object:
+            raise KeyError(run_id)
+
+    class _Refused:
+        async def retry_interrupted_run(self, run_id: str) -> object:
+            raise RuntimeError("could not be retried")
+
+    runs_api.configure_run_retry(_Missing())
+    assert client.post(f"/runs/{created['run_id']}/retry").status_code == 404
+    runs_api.configure_run_retry(_Refused())
+    assert client.post(f"/runs/{created['run_id']}/retry").status_code == 409
+
+
+async def test_retry_is_404_when_the_store_lost_the_run(wired, client: TestClient) -> None:
+    created = _submit(client)
+
+    class _Gone:
+        async def get_run(self, run_id: str) -> None:
+            return None
+
+    class _Retry:
+        async def retry_interrupted_run(self, run_id: str) -> object:
+            raise AssertionError("a missing run must not be retried")
+
+    runs_api.configure_run_store(_Gone())  # type: ignore[arg-type]
+    runs_api.configure_run_retry(_Retry())
+    assert client.post(f"/runs/{created['run_id']}/retry").status_code == 404
+    runs_api.configure_run_store(wired)
 
 
 async def test_run_cancel_uses_the_canonical_lifecycle(wired, client: TestClient) -> None:
