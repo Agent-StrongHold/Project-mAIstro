@@ -28,7 +28,7 @@ owners:
 
 # ADR-122926-d99a: One Agent for the user, Subagents in graphs, and Task as a planned step
 
-The owner made these decisions on 2026-12-29 while reviewing M1. This record keeps the registry's initial status until implementation lands, because accepting a decision with no proven criteria lowers the floored design-coverage measure. Implementation is tracked in #3379, #3380, #3382, #3383 and #3384.
+The owner made these decisions on 2026-12-29 while reviewing M1. This record keeps the registry's initial status until implementation lands, because accepting a decision with no proven criteria lowers the floored design-coverage measure. Implementation is tracked in #3379, #3380, #3382, #3383, #3384 and #3337.
 
 ## Context
 
@@ -62,6 +62,12 @@ The chain is Goal, Task, Run, NodeRun, Attempt, Invocation. A Task may have seve
 
 The Workspace Agent of ADR-092326-7ed7 and the user-owned persistent agent are one durable Agent, with an instance for each context. IDs and delegation follow #3372 and #3373.
 
+### Delegation
+
+- Handing part of a job to another agent inside the installation runs as an ordinary child Run on the regular queue. The child inherits the parent's project, never exceeds its authority or budget, and has a deadline (#3337).
+- Delegation across installations waits for v1.2 with the agent economy (#2889, #2890). Until then the inbound endpoint is unavailable.
+- v1 leaves room for that economy: attributable agent identities, chains of grants each narrower than its parent, nested budgets with extensible units, child Runs that record their parent, and governed calls for outside agents.
+
 ### Execution and planning
 
 - The execution task queue is retired. Idempotent admission belongs to Runs.
@@ -92,6 +98,8 @@ Earlier records change when the implementing work lands.
 <!-- ac-state: unproven AC-4 - implementation tracked in #3383 -->
 - [ ] **AC-5**: The wave executor has no lifecycle of its own. (#3384)
 <!-- ac-state: unproven AC-5 - implementation tracked in #3384 -->
+- [ ] **AC-6**: In-installation handoff runs as a child Run, and cross-installation delegation stays unavailable. (#3337)
+<!-- ac-state: unproven AC-6 - implementation tracked in #3337 -->
 
 ## Alternatives considered
 
