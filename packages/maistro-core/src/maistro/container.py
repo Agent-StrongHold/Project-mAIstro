@@ -2622,6 +2622,27 @@ class Container:
         history = await self.session_store.get_history(session_id)
         if not history:
             return False
+        if run.actor_principal_id is not None:
+            # The interrupted turn was authenticated, and its bearer evidence
+            # is not persisted, so the caller's auth cannot be reconstructed
+            # here. Redispatching without auth would either refuse the retry
+            # outright while a Sentinel permission table or strike tracker is
+            # armed, or silently demote the caller to ANONYMOUS_AUTH — losing
+            # their permissions and tool grants — when it is not. Neither is
+            # acceptable, so the Run stays parked: the recovery question
+            # already hands the decision back to the caller, who can re-send
+            # the turn under their own auth (#3397 review).
+            logger.warning(
+                "interrupted chat Run %s was admitted under principal %r; "
+                "its auth is not reconstructable, so it is not auto-retried",
+                run.run_id,
+                run.actor_principal_id,
+            )
+            return False
+        # An identity-free turn: the anonymous fallback is correct here, and
+        # an armed Sentinel control would have refused the original turn at
+        # admission, so such a Run can only exist while the controls are
+        # unarmed and `_resolve_chat_auth` will not raise.
         await self.route_request([dict(item) for item in history], session_id=session_id, run=run)
         return True
 

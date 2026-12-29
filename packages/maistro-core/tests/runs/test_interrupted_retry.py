@@ -386,9 +386,18 @@ async def test_chat_and_task_retries_use_their_own_dispatch() -> None:
     container.route_request = _route  # type: ignore[method-assign]
     await container.session_store.append_messages("sess-1", [{"role": "user", "content": "hello"}])
     chat = run.model_copy(
-        update={"provenance": {"session_id": "sess-1", "admission_source": CHAT_SOURCE}}
+        update={
+            "provenance": {"session_id": "sess-1", "admission_source": CHAT_SOURCE},
+            "actor_principal_id": None,
+            "initiating_principal_id": None,
+            "acting_principal_id": None,
+        }
     )
     assert await container._retry_interrupted_chat(chat, "session_id") is True
+    assert routed == ["sess-1"]
+
+    authenticated = chat.model_copy(update={"actor_principal_id": "user-1"})
+    assert await container._retry_interrupted_chat(authenticated, "session_id") is False
     assert routed == ["sess-1"]
 
     task = run.model_copy(
