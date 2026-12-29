@@ -44,6 +44,7 @@ from maistro.graph.templates import (
 )
 from maistro.runs.model import RunStatus
 from maistro.runs.store_boundary import RunStoreBoundary
+from maistro.workspaces.agent_delegation.model import AgentAuthorityRefused
 from maistro.workspaces.authorization import (
     WorkspaceAction,
     WorkspaceAuthorizationDenied,
@@ -55,7 +56,6 @@ if TYPE_CHECKING:
     from maistro.container import Container
     from maistro.projects.scope_store import ProjectScopeStore
     from maistro.runs.store import RunStore
-    from maistro.workspaces.agent_delegation.store import WorkshopAgentGrantStore
     from maistro.workspaces.store import WorkspaceStore
 
 _HOOK_NAME = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
@@ -349,7 +349,6 @@ class GraphHooks:
         project_store: ProjectScopeStore,
         event_store: EventStore,
         binding_store: BindingStore,
-        grant_store: WorkshopAgentGrantStore | None = None,
     ) -> None:
         self._templates = template_store
         self._runs = run_store
@@ -359,11 +358,7 @@ class GraphHooks:
         self._projects = project_store
         self._events = event_store
         self._bindings = binding_store
-        #: The Workshop Agent grants delegated triggers are checked against.
-        self.grant_store = grant_store
-        self._boundary = RunStoreBoundary(
-            run_store, workspace_store, project_store, grant_store=grant_store
-        )
+        self._boundary = RunStoreBoundary(run_store, workspace_store, project_store)
         self._definitions: dict[str, HookDefinition] = {}
         self._write_lock = asyncio.Lock()
 
@@ -371,14 +366,11 @@ class GraphHooks:
     async def from_container(
         cls,
         container: Container,
-        *,
-        grant_store: WorkshopAgentGrantStore | None = None,
     ) -> GraphHooks:
         """Build hooks over the stores and node resolver a Container owns."""
         if container.template_store is None or container.graph_run_store is None:
             raise HookUnavailable("graph hooks need a template store and a graph run store")
         effects = container.capability_effects
-        grants = grant_store if grant_store is not None else await _container_grants(container)
         return cls(
             template_store=container.template_store,
             run_store=container.run_store,
@@ -388,7 +380,6 @@ class GraphHooks:
             project_store=container.project_scope_store,
             event_store=effects.event_store,
             binding_store=effects.bindings,
-            grant_store=grants,
         )
 
     def register(self, definition: HookDefinition) -> None:
@@ -414,20 +405,19 @@ class GraphHooks:
         actor_principal_id: str | None = None,
         delegated_agent_principal_id: str | None = None,
     ) -> HookCaller:
-        """Resolve who may run work in this Workspace and Project."""
+        """Resolve who may run work in this Workspace and Project.
+
+        Delegated Workshop Agent callers are refused for every hook operation.
+        ADR-121426-c8e1 requires a signed capability proof beyond the durable
+        grant, and hooks do not accept one yet.
+        """
         if (actor_principal_id is None) == (delegated_agent_principal_id is None):
             raise ValueError(
                 "pass exactly one of actor_principal_id or delegated_agent_principal_id"
             )
         if delegated_agent_principal_id is not None:
-            scope = project_id or await self._root_project(workspace_id)
-            grant, _ = await self._boundary.resolve_workshop_agent_authorization(
-                workspace_id=workspace_id,
-                project_id=scope,
-                agent_principal_id=delegated_agent_principal_id,
-            )
-            return HookCaller(
-                workspace_id, scope, grant.granted_by, grant.agent_principal_id, delegated=True
+            raise AgentAuthorityRefused(
+                "no agent authority", "graph hooks do not accept delegated callers yet"
             )
         actor = str(actor_principal_id)
         await self._authorizer.require(actor, workspace_id, WorkspaceAction.VIEW)
@@ -477,7 +467,6 @@ class GraphHooks:
         run = await self._boundary.create_run(
             graph,
             actor_principal_id=actor_principal_id,
-            delegated_agent_principal_id=delegated_agent_principal_id,
             provenance=provenance,
             initial_status=RunStatus.QUEUED,
         )
@@ -703,30 +692,6 @@ class GraphHooks:
                     raise HookCandidateInvalid(
                         f"binding {binding_id!r} is not authorized for hook {definition.name!r}"
                     )
-
-
-async def _container_grants(container: Container) -> WorkshopAgentGrantStore:
-    """Open the Workshop Agent grant store on the Container's backend."""
-    from maistro.workspaces.agent_delegation import (
-        InMemoryWorkshopAgentGrantStore,
-        PgWorkshopAgentGrantStore,
-        SqliteWorkshopAgentGrantStore,
-    )
-
-    events = container.capability_effects.event_store
-    if container.pg_pool is not None:
-        return PgWorkshopAgentGrantStore(
-            container.pg_pool, workspace_store=container.workspace_store, event_store=events
-        )
-    if container.db_pool is not None:
-        sqlite = SqliteWorkshopAgentGrantStore(
-            container.db_pool, workspace_store=container.workspace_store, event_store=events
-        )
-        await sqlite.ensure_schema()
-        return sqlite
-    return InMemoryWorkshopAgentGrantStore(
-        workspace_store=container.workspace_store, event_store=events
-    )
 
 
 __all__ = [

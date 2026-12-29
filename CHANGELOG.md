@@ -30,6 +30,7 @@ or placeholder-only section.
   the exact admission request. Workspace owners grant, list and revoke their
   Workspace Agent's access at `/{workspace_id}/workshop-agent-grants`.
   Delegated admission stays refused until trusted user-root keys are wired.
+  Graph hooks refuse every delegated caller until they accept signed proofs.
 
 - **Canvas chat and image generation run as graph hooks (#3127, #56).**
   `canvas.chat` and `canvas.image` admit a canonical Run and cross the
@@ -42,8 +43,8 @@ or placeholder-only section.
 
 - **Graph hooks and the `canvas.export` hook (#94, #2628).**
   `maistro.graph.hooks.GraphHooks` binds a named hook to a versioned
-  `GraphTemplate` per Workspace, runs it as a canonical Run for a user or a
-  delegated Workshop Agent, and accepts candidate graphs that only become
+  `GraphTemplate` per Workspace, runs it as a canonical Run for a user,
+  and accepts candidate graphs that only become
   active through an audited promotion. `/workspaces/{workspace_id}/hooks`
   lists, reads, triggers, proposes and promotes hooks. Canvas publish and
   export now run the `canvas.export` hook, which the maistro-server lifespan

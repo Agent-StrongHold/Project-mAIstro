@@ -20,6 +20,7 @@ implements: []
 related:
   - maistro-engine#ADR-121426-1c9d
   - maistro-engine#ADR-092326-7ed7
+  - maistro-engine#ADR-122826-b452
 supersedes: []
 blocks: []
 blocked-by: []
@@ -58,8 +59,9 @@ delegation to be signed, expiry-bound, capability-scoped, and re-checked at effe
 Unattended execution — a Run admitted, scheduled, and resumed with no human in the loop — is exactly
 the setting in which "the grant exists in the database" is not sufficient evidence of authority.
 
-ADR-121426-1c9d establishes that unattended effects are not approvable until a real approver
-principal exists. This decision supplies the missing half: the authenticated proof that an
+ADR-121426-1c9d held that unattended effects were not approvable until a real approver
+principal exists. ADR-122826-b452 has since superseded it for run evaluation, where a
+Workspace owner's self-improvement flag is the approval. This decision covers a separate need: the authenticated proof that an
 autonomous actor acts under the owner's authority, bounded in what, where, and for how long.
 
 ## Decision
@@ -99,6 +101,11 @@ trusted root, is bound to that grant and Workspace, and has not expired. A calle
 supply a fresh `capability_proof` for the same grant, which is verified and spent like an
 admission proof. Without a `RunStoreBoundary` or a trusted-root resolver, continuation fails
 closed.
+
+**Graph hooks.** `maistro.graph.hooks.GraphHooks` builds the Graph and admission parameters
+inside a trigger call, so a caller cannot sign an admission proof for them in advance. Until
+hooks support signed proofs, every delegated hook operation (trigger, inspect and propose) is
+refused with `no agent authority`, even when a live grant exists.
 
 **Grant API.** `POST /{workspace_id}/workshop-agent-grants` takes no agent id. The server derives
 `workspace-agent:{workspace_id}`, the one Workspace Agent identity of ADR-092326-7ed7, and the

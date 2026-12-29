@@ -263,29 +263,39 @@ async def test_scope_is_enforced_before_seeding(env: Env) -> None:
         await env.trigger(project_id=foreign.project_id)
     with pytest.raises(ValueError, match="exactly one"):
         await env.hooks.authorize(workspace_id=env.ws)
-    with pytest.raises(AgentAuthorityRefused):
-        await env.hooks.authorize(workspace_id="nowhere", delegated_agent_principal_id="bot")
+    assert await env.hooks._root_project("nowhere") == ""
 
 
-async def test_delegated_agent_acts_for_its_grantor(env: Env) -> None:
-    grants = env.hooks.grant_store
+async def test_delegated_agent_is_refused_even_with_a_live_grant(env: Env) -> None:
+    """A grant alone is not authority (ADR-121426-c8e1): every operation fails closed."""
+    grants = env.container.workshop_agent_grant_store
     await grants.grant(workspace_id=env.ws, agent_principal_id="bot", principal_id="alice")
-    result = await env.trigger(delegated_agent_principal_id="bot")
-    assert result.status is RunStatus.COMPLETED
-    assert result.output["hook_state"] == {"owner": "alice", "actor": "bot"}
-    run = await env.container.run_store.get_run(result.run_id)
-    assert run.actor_principal_id == "bot"
-    assert run.initiating_principal_id == "alice"
+    assert await grants.get_active_for_agent("bot") is not None
+    prepared: list[HookCaller] = []
 
-    await grants.revoke(workspace_id=env.ws, agent_principal_id="bot", principal_id="alice")
+    async def prepare(caller: HookCaller, value: EchoIn) -> EchoIn:
+        prepared.append(caller)
+        return value
+
+    env.hooks.register(_definition("test.prepared", prepare=prepare))
+    agent = {"workspace_id": env.ws, "delegated_agent_principal_id": "bot"}
     with pytest.raises(AgentAuthorityRefused):
-        await env.trigger(delegated_agent_principal_id="bot")
+        await env.hooks.authorize(**agent)
+    with pytest.raises(AgentAuthorityRefused):
+        await env.trigger("test.prepared", delegated_agent_principal_id="bot")
+    with pytest.raises(AgentAuthorityRefused):
+        await env.trigger(project_id=env.project, delegated_agent_principal_id="bot")
+    with pytest.raises(AgentAuthorityRefused):
+        await env.hooks.inspect("test.echo", **agent)
+    with pytest.raises(AgentAuthorityRefused):
+        await env.hooks.propose_candidate("test.echo", nodes=[_node("f")], **agent)
+
+    assert prepared == []
+    for name in ("test.echo", "test.prepared"):
+        assert await env.container.template_store.versions(hook_template_id(env.ws, name)) == []
 
 
 async def test_candidate_runs_only_after_audited_promotion(env: Env) -> None:
-    await env.hooks.grant_store.grant(
-        workspace_id=env.ws, agent_principal_id="bot", principal_id="alice"
-    )
     nodes, edges = _chain("better")
     candidate = await env.hooks.propose_candidate(
         "test.echo",
@@ -293,10 +303,10 @@ async def test_candidate_runs_only_after_audited_promotion(env: Env) -> None:
         nodes=nodes,
         edges=edges,
         rationale="adds a step",
-        delegated_agent_principal_id="bot",
+        actor_principal_id="alice",
     )
     assert candidate.version == 2 and candidate.lifecycle == "candidate"
-    assert candidate.metadata["graph_hook"]["proposed_by"] == "bot"
+    assert candidate.metadata["graph_hook"]["proposed_by"] == "alice"
     before = await env.trigger()
     assert (before.template_version, before.output["answer"]) == (1, "hi")
 
@@ -621,26 +631,15 @@ async def test_container_backends(env: Env, tmp_path: Any) -> None:
     )
     hooks = await GraphHooks.from_container(sqlite)
     hooks.register(_definition())
-    await hooks.grant_store.grant(
-        workspace_id="default", agent_principal_id="bot", principal_id="dev"
-    )
     result = await hooks.trigger(
         "test.echo",
         workspace_id="default",
         inputs={"text": "durable"},
-        delegated_agent_principal_id="bot",
+        actor_principal_id="dev",
     )
     assert result.output["answer"] == "durable"
     await sqlite.aclose()
 
-    from maistro.graph.hooks import _container_grants
-    from maistro.workspaces.agent_delegation import PgWorkshopAgentGrantStore
-
-    env.container.pg_pool = object()
-    try:
-        assert isinstance(await _container_grants(env.container), PgWorkshopAgentGrantStore)
-    finally:
-        env.container.pg_pool = None
     saved = env.container.template_store
     env.container.template_store = None
     with pytest.raises(HookUnavailable):
