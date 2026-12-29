@@ -55,6 +55,7 @@ from maistro_server.api import (
     a2a,
     adoption,
     agent_authority,
+    agent_custody,
     canvas,
     catalog,
     chat_completions,
@@ -837,21 +838,21 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # hand-built boundary without a grant store stays fail-closed: delegated
     # admission is refused, never downgraded to a bare agent id.
     #
-    # ADR-121426-c8e1 s2: delegated authority additionally requires a signed
-    # capability chain walking to a trusted user root on the conductor seed
-    # path (m/44'/9000'/<user-index>'). No production user-root custody is
-    # wired yet — the seed vault seam does not expose per-user Ed25519 keys
-    # to this process — so no trusted-user-root resolver is injected here
-    # and every delegated admission and resumption fails closed with
-    # `no agent authority` until that prerequisite lands. Manual request
-    # actors are unaffected.
+    # ADR-121426-c8e1: delegated authority requires a signed capability chain
+    # walking to a trusted user root. The server holds standalone Ed25519
+    # keys (#3373) when deployment key material is configured. Without that
+    # material the resolver stays unset and delegated admission fails closed.
+    # Default-on access stays off until permission limits and the starting
+    # autonomy level are enforced (ADR-122826-a298 rollout).
+    custody = container.delegation_custody
     runs.configure_run_boundary(
         RunStoreBoundary(
             run_store,
             container.workspace_store,
             container.project_scope_store,
             grant_store=container.workshop_agent_grant_store,
-            trusted_user_roots=None,
+            trusted_user_roots=custody,
+            delegation_custody=custody,
         )
     )
     a2a.configure_a2a_admission(
@@ -1212,6 +1213,7 @@ _ = (
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
+app.include_router(agent_custody.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
 app.include_router(extensions.router, prefix=API_V1_PREFIX)
