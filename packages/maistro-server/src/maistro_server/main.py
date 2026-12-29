@@ -62,6 +62,7 @@ from maistro_server.api import (
     metrics,
     models,
     runs,
+    self_improvement,
     strikes,
     tasks,
     user_model,
@@ -81,6 +82,7 @@ from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHe
 from maistro_server.api.rate_limit import RateLimitMiddleware
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
+from maistro_server.graph_hooks import unwire_graph_hooks, wire_graph_hooks
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
 
 if TYPE_CHECKING:
@@ -806,6 +808,10 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # Evaluation dispatches through the same governed egress as every other
+    # model call this server makes (ADR-122826-b452).
+    container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
+    self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -830,6 +836,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # which owns the Gate scan, the Run admission and the terminalization that
     # #150 had to build here for want of one.
     chat_completions.configure_container(container)
+    await wire_graph_hooks(app, container, engine)
 
     progress_wh: ProgressWebhookNotifier | None = None
     if settings.task_progress_webhook_url.strip():
@@ -911,6 +918,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # holds no provider calls while idle, and a stuck tick gets the same
         # bounded cancel-and-abandon ladder the composition seam uses.
         await _stop_canvas_job_runner(canvas_runner)
+        unwire_graph_hooks(app)
         container = getattr(app.state, "container", None)
         if container is not None:
             # Best-effort and bounded (#2249): a wedged usage-log flush or a
@@ -929,6 +937,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        self_improvement.configure_self_improvement(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 

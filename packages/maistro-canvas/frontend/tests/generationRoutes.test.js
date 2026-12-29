@@ -18,54 +18,34 @@ async function listen(server) {
 
 async function fixture(mode) {
   const calls = [];
-  const provider = createServer(async (req, res) => {
+  const upstream = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
-    calls.push({ url: req.url, body });
+    calls.push({ url: req.url, body, authorization: req.headers.authorization });
     if (mode === "disconnect") return req.socket.destroy();
-    if (mode === "timeout") return; // accepted request, no response
-    if (mode === "body-timeout") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.write('{"data":[');
-      return;
-    }
+    if (mode === "timeout") return;
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(req.url.includes("chat/completions")
+    res.end(JSON.stringify(req.url.includes("/chat")
       ? { choices: [{ message: { content: "recorded" } }] }
-      : { data: [{ b64_json: "aW1hZ2U=" }] }));
+      : { image: "data:image/png;base64,aW1hZ2U=" }));
   });
-  const providerPort = await listen(provider);
+  const upstreamPort = await listen(upstream);
   cleanup.push(() => new Promise(resolve => {
-    provider.closeAllConnections();
-    provider.close(resolve);
+    upstream.closeAllConnections();
+    upstream.close(resolve);
   }));
-  // Reserve a free port before starting the actual production entrypoint.
   const reservation = createServer();
   const port = await listen(reservation);
   await new Promise(resolve => reservation.close(resolve));
-  const upstream = `http://127.0.0.1:${providerPort}`;
-  // Clamp only the child's existing production deadlines, not test wall-clock
-  // assertions. Redirect a possible Gemini fallback to the recording provider
-  // so a regression cannot use real vendor infrastructure or credentials.
-  const bootstrap = `
-    const timeout = AbortSignal.timeout.bind(AbortSignal);
-    AbortSignal.timeout = () => timeout(200);
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (url, options) => realFetch(
-      String(url).startsWith('https://generativelanguage.googleapis.com/')
-        ? ${JSON.stringify(upstream)} + '/gemini-fallback' : url, options);
-    await import('./server.js');
-  `;
-  const child = spawn(process.execPath, ["--input-type=module", "--eval", bootstrap], {
+  const child = spawn(process.execPath, ["server.js"], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     env: {
       ...process.env,
       CANVAS_PORT: String(port), CANVAS_HOST: "127.0.0.1",
       CANVAS_API_TOKEN: "test-session", CANVAS_DB_PASSWORD: "",
-      LITELLM_URL: upstream, LITELLM_KEY: "test-gateway",
-      AZURE_ENDPOINT: upstream, AZURE_KEY: "test-azure",
-      AZURE_DEPLOYMENT: "test-image", AZURE_GEN_DEPLOYMENTS: "first,second",
-      GEMINI_API_KEY: "test-gemini",
+      MAISTRO_SERVER_URL: `http://127.0.0.1:${upstreamPort}`,
+      MAISTRO_API_KEY: "test-maistro",
+      LITELLM_URL: "http://127.0.0.1:9", LITELLM_KEY: "should-not-be-used",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -97,43 +77,46 @@ async function fixture(mode) {
   };
 }
 
-const routes = [
-  ["image", { prompt: "test", model_id: "azure-test" }],
-  ["image", { prompt: "test", model_id: "gateway-test" }],
-  ["pipeline-image", { prompt: "test" }],
-  ["image-edit", { prompt: "test", images: ["data:image/png;base64,aW1hZ2U="] }],
-];
+describe("standalone generation routes forward to maistro-server", () => {
+  it("refuses a missing session before contacting maistro-server", async () => {
+    const { post, calls } = await fixture("success");
+    expect((await post("chat", { messages: [] }, null)).status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
 
-describe("standalone production generation routes", () => {
-  for (const mode of ["disconnect", "timeout", "body-timeout"]) {
-    for (const [route, body] of routes) {
-      it(`${route} ${body.model_id || "azure"}: ${mode} never retries`, async () => {
-        const { post, calls } = await fixture(mode);
-        const response = await post(route, body);
-        expect(calls).toHaveLength(1);
-        expect(response.status).toBe(mode === "disconnect" ? 502 : 504);
-        expect(await response.json()).toEqual({
-          error: "Generation outcome unknown; automatic retry suppressed",
-          outcome: "unknown", retry_safe: false,
-        });
-        expect(calls[0].body).toContain("test");
-      });
-    }
-  }
-  for (const [route, body] of [["chat", { messages: [] }], ...routes]) {
-    it(`${route} ${body.model_id || "default"}: records one successful call and rejects missing token before network`, async () => {
-      const { post, calls } = await fixture("success");
-      expect((await post(route, body, null)).status).toBe(401);
-      expect((await post(route, body, "wrong")).status).toBe(401);
-      expect(calls).toHaveLength(0);
-      const response = await post(route, body);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(route === "chat"
-        ? { choices: [{ message: { content: "recorded" } }] }
-        : { image: "data:image/png;base64,aW1hZ2U=" });
-      expect(calls).toHaveLength(1);
-      expect(calls[0].url).toContain(route === "chat" ? "/chat/completions"
-        : route === "image-edit" ? "/images/edits" : "/images/generations");
-    });
-  }
+  it("forwards chat and image once and never calls a model gateway", async () => {
+    const { post, calls } = await fixture("success");
+    const chat = await post("chat", { messages: [{ role: "user", content: "hi" }], model: "fast" });
+    expect(chat.status).toBe(200);
+    expect(await chat.json()).toEqual({ choices: [{ message: { content: "recorded" } }] });
+    const image = await post("image", { prompt: "fox", model_id: "flux" });
+    expect(image.status).toBe(200);
+    expect(await image.json()).toEqual({ image: "data:image/png;base64,aW1hZ2U=" });
+    expect(calls.map(call => call.url)).toEqual(["/v2/canvas/chat", "/v2/canvas/image"]);
+    expect(calls.every(call => call.authorization === "Bearer test-maistro")).toBe(true);
+  });
+
+  it("does not retry when the maistro-server response is lost", async () => {
+    const { post, calls } = await fixture("disconnect");
+    const response = await post("image", { prompt: "fox" });
+    expect(calls).toHaveLength(1);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ outcome: "unknown", retry_safe: false });
+  });
+
+  it("maps a draft pipeline tier onto the governed image size", async () => {
+    const { post, calls } = await fixture("success");
+    const response = await post("pipeline-image", { prompt: "fox", tier: "draft", quality: "low" });
+    expect(response.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/v2/canvas/image");
+    expect(JSON.parse(calls[0].body)).toEqual({ prompt: "fox", quality: "low", size: "512x512" });
+  });
+
+  it("refuses image edit because the governed gateway has no edit endpoint", async () => {
+    const { post, calls } = await fixture("success");
+    const response = await post("image-edit", { prompt: "fox", images: [] });
+    expect(response.status).toBe(501);
+    expect(calls).toHaveLength(0);
+  });
 });

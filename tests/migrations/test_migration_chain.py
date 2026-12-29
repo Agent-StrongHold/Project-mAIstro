@@ -71,6 +71,9 @@ EXPECTED_TABLES = frozenset(
         # The Canvas store's own tables (044), created outside the repository
         # until #286 put them in the chain.
         "canvas_blobs",
+        # Durable Canvas export history (#94, 081).
+        "canvas_export_contents",
+        "canvas_exports",
         "canvases",
         "composite_records",
         "generation_jobs",

@@ -475,6 +475,30 @@
       "notes": "Image bytes written by PgCanvasStore.store_blob. No DELETE anywhere in the tree and no parent row; blobs accumulate for the life of the deployment."
     },
     {
+      "table": "canvas_export_contents",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/maistro-canvas/src/maistro_canvas/canvas/pg_export_store.py",
+      "data_class": "user_content",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Content-addressed bytes for Canvas exports (#94, alembic 081). Append-only; no deletion path yet."
+    },
+    {
+      "table": "canvas_exports",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/maistro-canvas/src/maistro_canvas/canvas/pg_export_store.py",
+      "data_class": "user_content",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Append-only Canvas export version history (#94, alembic 081). No deletion path yet."
+    },
+    {
       "table": "canvases",
       "backends": [
         "postgres"
