@@ -1,4 +1,4 @@
-"""Nightly ridge refit, conflict pruning, and promotion gate."""
+"""Full-history ridge refit and promotion gate (ADR-121626-ebe5, ADR-122826-b70a)."""
 
 from __future__ import annotations
 
@@ -6,14 +6,16 @@ import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from maistro.decisions.ridge import Example, fit_ridge, weighted_loss
 from maistro.decisions.types import FeedbackEvent, FeedbackKind, PreferenceHeadState
 
 SILENT_APPROVAL_WEIGHT = 0.2
 DEFAULT_W_MIN = 0.05
+#: Decay rate per day.
 DEFAULT_LAMBDA = 0.01
 DEFAULT_HOLDOUT_FRACTION = 0.15
 #: A holdout with fewer events than this is no evidence for or against a head.
-#: The split keeps at least one event for training, so fewer than two pruned
+#: The split keeps at least one event for training, so fewer than two
 #: events leave the holdout empty, and an empty holdout scores every head 0.0:
 #: the gate would compare 0.0 with 0.0 and promote whatever the refit produced.
 MIN_HOLDOUT_EVENTS = 1
@@ -22,7 +24,8 @@ MIN_HOLDOUT_EVENTS = 1
 def exponential_weight(
     age_seconds: float, *, w_min: float = DEFAULT_W_MIN, lam: float = DEFAULT_LAMBDA
 ) -> float:
-    return max(w_min, math.exp(-lam * max(age_seconds, 0.0)))
+    """Age weight for an event; ``lam`` is the decay rate per day."""
+    return max(w_min, math.exp(-lam * max(age_seconds, 0.0) / 86_400.0))
 
 
 def feedback_weight(event: FeedbackEvent, *, now: datetime | None = None) -> float:
@@ -34,16 +37,9 @@ def feedback_weight(event: FeedbackEvent, *, now: datetime | None = None) -> flo
     return base
 
 
-def prune_conflicts(events: list[FeedbackEvent]) -> list[FeedbackEvent]:
-    """Drop older contradictory labels for the same (family, option)."""
-    latest: dict[tuple[str, str], FeedbackEvent] = {}
-    for event in sorted(events, key=lambda e: e.recorded_at):
-        key = (event.family.value, event.option_id)
-        if event.kind is FeedbackKind.NOT_THIS:
-            latest.pop(key, None)
-            continue
-        latest[key] = event
-    return sorted(latest.values(), key=lambda e: e.recorded_at)
+def training_history(events: list[FeedbackEvent]) -> list[FeedbackEvent]:
+    """Every event in time order. Repeated and negative events all count."""
+    return sorted(events, key=lambda e: e.recorded_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,27 +50,42 @@ class RefitMetrics:
 
 
 def _split_events(
-    pruned: list[FeedbackEvent], holdout_fraction: float
+    history: list[FeedbackEvent], holdout_fraction: float
 ) -> tuple[list[FeedbackEvent], list[FeedbackEvent]]:
     """Chronological train/holdout split; the refit and a head's score share it."""
-    split = max(1, int(len(pruned) * (1.0 - holdout_fraction)))
-    return pruned[:split], pruned[split:]
+    split = max(1, int(len(history) * (1.0 - holdout_fraction)))
+    return history[:split], history[split:]
 
 
 def holdout_size(
     events: list[FeedbackEvent], *, holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION
 ) -> int:
     """How many events the holdout ``ridge_refit`` and ``evaluate_head`` score holds."""
-    _train, holdout = _split_events(prune_conflicts(events), holdout_fraction)
+    _train, holdout = _split_events(events, holdout_fraction)
     return len(holdout)
 
 
-def _squared_error(theta: list[float], event: FeedbackEvent, feature_dim: int) -> float:
-    features = list(event.features[:feature_dim])
-    while len(features) < feature_dim:
-        features.append(0.0)
-    pred = sum(t * f for t, f in zip(theta, features, strict=False))
-    return (event.reward - pred) ** 2
+def _reward(event: FeedbackEvent) -> float:
+    # A rejection is never evidence in favour, whatever reward an old row holds.
+    return -abs(event.reward) if event.kind is FeedbackKind.NOT_THIS else event.reward
+
+
+def _examples(events: list[FeedbackEvent], feature_dim: int, now: datetime) -> list[Example]:
+    return [
+        Example(tuple(e.features[:feature_dim]), _reward(e), feedback_weight(e, now=now))
+        for e in events
+    ]
+
+
+def score_split(theta: list[float], train: list[Example], holdout: list[Example]) -> RefitMetrics:
+    """Losses on both halves and the gap between them."""
+    train_loss = weighted_loss(theta, train)
+    holdout_loss = weighted_loss(theta, holdout)
+    return RefitMetrics(
+        train_loss=train_loss,
+        holdout_loss=holdout_loss,
+        ece=min(0.5, abs(holdout_loss - train_loss)),
+    )
 
 
 def ridge_refit(
@@ -84,41 +95,24 @@ def ridge_refit(
     feature_dim: int,
     holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION,
 ) -> tuple[PreferenceHeadState, RefitMetrics]:
-    """Fresh CPU ridge refit with stratified tail holdout."""
-    pruned = prune_conflicts(events)
-    if not pruned:
+    """Fresh weighted ridge solve over the full history with a tail holdout."""
+    if not events:
         return state, RefitMetrics(train_loss=0.0, holdout_loss=0.0, ece=0.0)
-
-    train, holdout = _split_events(pruned, holdout_fraction)
-    theta = [0.0] * feature_dim
-    train_loss = 0.0
-    for event in train:
-        w = feedback_weight(event)
-        features = list(event.features[:feature_dim])
-        while len(features) < feature_dim:
-            features.append(0.0)
-        pred = sum(t * f for t, f in zip(theta, features, strict=False))
-        err = event.reward - pred
-        train_loss += w * err * err
-        for i in range(feature_dim):
-            theta[i] += 0.05 * w * err * features[i]
-
-    holdout_loss = 0.0
-    for event in holdout:
-        holdout_loss += _squared_error(theta, event, feature_dim)
-    if holdout:
-        holdout_loss /= len(holdout)
-
-    ece = min(0.5, abs(holdout_loss - train_loss / max(len(train), 1)))
+    now = datetime.now(UTC)
+    train, holdout = (
+        _examples(part, feature_dim, now)
+        for part in _split_events(training_history(events), holdout_fraction)
+    )
+    theta, _precision = fit_ridge(train, dim=feature_dim)
     new_state = PreferenceHeadState(
         theta=theta,
         precision=list(state.precision),
         version=state.version + 1,
         global_prior=list(state.global_prior),
-        updated_at=datetime.now(UTC),
+        updated_at=now,
         promoted_revision=state.promoted_revision,
     )
-    return new_state, RefitMetrics(train_loss=train_loss, holdout_loss=holdout_loss, ece=ece)
+    return new_state, score_split(theta, train, holdout)
 
 
 def evaluate_head(
@@ -129,17 +123,12 @@ def evaluate_head(
     holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION,
 ) -> RefitMetrics:
     """Score ``state`` as it stands, on the split and loss ``ridge_refit`` uses."""
-    train, holdout = _split_events(prune_conflicts(events), holdout_fraction)
-    train_loss = 0.0
-    for event in train:
-        train_loss += feedback_weight(event) * _squared_error(state.theta, event, feature_dim)
-    holdout_loss = 0.0
-    for event in holdout:
-        holdout_loss += _squared_error(state.theta, event, feature_dim)
-    if holdout:
-        holdout_loss /= len(holdout)
-    ece = min(0.5, abs(holdout_loss - train_loss / max(len(train), 1)))
-    return RefitMetrics(train_loss=train_loss, holdout_loss=holdout_loss, ece=ece)
+    now = datetime.now(UTC)
+    train, holdout = (
+        _examples(part, feature_dim, now)
+        for part in _split_events(training_history(events), holdout_fraction)
+    )
+    return score_split(list(state.theta[:feature_dim]), train, holdout)
 
 
 @dataclass(frozen=True, slots=True)
