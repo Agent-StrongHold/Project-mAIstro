@@ -84,7 +84,9 @@ class PgPreferenceStore(InMemoryPreferenceStore):
             await conn.execute("DELETE FROM decision_feedback_events WHERE user_id = $1", user_id)
         await super().reset_user(user_id)
 
-    async def list_feedback_since(self, user_id: str, *, limit: int = 500) -> list[FeedbackEvent]:
+    async def list_feedback_since(
+        self, user_id: str, *, limit: int | None = 500
+    ) -> list[FeedbackEvent]:
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
                 """SELECT user_id, session_id, family, option_id, kind, reward, propensity,

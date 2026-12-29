@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import replace
 
@@ -34,17 +35,19 @@ async def run_nightly_refit_for_user(
     head is served the neutral prior head the store hands back (zero ``theta``),
     so that head is the incumbent and a first head may not regress against it
     by more than the sentinel's margin. A caller-supplied ``baseline`` replaces
-    the incumbent comparison. Feedback that leaves the holdout empty after
-    conflict pruning (fewer than two events) is no evidence either way, so the
+    the incumbent comparison. Every stored event is used. Feedback that leaves the
+    holdout empty (fewer than two events) is no evidence either way, so the
     incumbent is kept. The reason for the verdict is logged.
 
     A promotion counts only once it is saved. The save is conditional on the
     version loaded here, so if anything wrote the head in the meantime the
     candidate is not promoted, the newer head is kept, and that is logged too.
     """
-    events = await store.list_feedback_since(user_id)
+    events = await store.list_feedback_since(user_id, limit=None)
     state = await store.load_head(user_id)
-    candidate_state, metrics = ridge_refit(events, state, feature_dim=feature_dim)
+    candidate_state, metrics = await asyncio.to_thread(
+        ridge_refit, events, state, feature_dim=feature_dim
+    )
     if baseline is None:
         base = evaluate_head(events, state, feature_dim=feature_dim)
         against = "incumbent head" if any(state.theta) else "neutral prior head"

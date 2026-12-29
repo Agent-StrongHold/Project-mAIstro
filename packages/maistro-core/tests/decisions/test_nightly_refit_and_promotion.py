@@ -16,8 +16,8 @@ from maistro.decisions.refit import (
     exponential_weight,
     feedback_weight,
     judge_promotion,
-    prune_conflicts,
     ridge_refit,
+    training_history,
 )
 from maistro.decisions.types import (
     DecisionFamily,
@@ -57,13 +57,27 @@ def test_silent_approval_downweighted() -> None:
     assert quiet < loud
 
 
-def test_prune_conflicts_drops_not_this() -> None:
-    events = [
-        _event(kind=FeedbackKind.PIN),
-        _event(kind=FeedbackKind.NOT_THIS),
-    ]
-    pruned = prune_conflicts(events)
-    assert not any(e.kind is FeedbackKind.PIN for e in pruned)
+def test_history_keeps_repeated_and_negative_events_in_time_order() -> None:
+    first = _event(kind=FeedbackKind.PIN, age_hours=3)
+    again = _event(kind=FeedbackKind.PIN, age_hours=2)
+    veto = _event(kind=FeedbackKind.NOT_THIS, reward=-1.0, age_hours=1)
+    assert training_history([veto, first, again]) == [first, again, veto]
+
+
+def test_not_this_counts_against_the_option_even_with_a_legacy_reward() -> None:
+    from maistro.decisions.linear_ts import LinearThompsonSamplingHead
+
+    state = LinearThompsonSamplingHead(feature_dim=2).cold_start()
+    events = [_event(kind=FeedbackKind.NOT_THIS, reward=1.0) for _ in range(4)]
+    fitted, _ = ridge_refit(events, state, feature_dim=2)
+    # Three training events of weight 1 against a ridge of 1.
+    assert fitted.theta[0] == pytest.approx(-0.75, abs=1e-4)
+
+
+def test_decay_is_measured_in_days() -> None:
+    import math
+
+    assert exponential_weight(86_400.0) == pytest.approx(math.exp(-0.01))
 
 
 def test_promotion_rejects_ece_regression() -> None:
@@ -121,7 +135,6 @@ def test_refit_without_feedback_leaves_the_head_alone() -> None:
 async def _store_with_feedback(reward: float) -> InMemoryPreferenceStore:
     store = InMemoryPreferenceStore(feature_dim=2)
     for i in range(10):
-        # Distinct options: conflict pruning keeps one event per option.
         await store.append_feedback(
             replace(_event(reward=reward, age_hours=0.0), option_id=f"m{i}")
         )
@@ -141,8 +154,9 @@ async def test_nightly_refit_saves_a_promoted_head() -> None:
 
 @pytest.mark.asyncio
 async def test_nightly_refit_keeps_the_old_head_when_promotion_is_refused() -> None:
-    # One pass over rewards the prior misses leaves a calibration gap over the cap.
+    # A late reversal leaves a calibration gap over the cap.
     store = await _store_with_feedback(reward=1.0)
+    await store.append_feedback(_event(reward=-1.0))
     state, promoted = await run_nightly_refit_for_user(store, "u", feature_dim=2)
     assert not promoted
     assert state.version == 1
@@ -175,13 +189,13 @@ async def _store_with_incumbent(
 
 @pytest.mark.asyncio
 async def test_nightly_refit_refuses_a_head_worse_than_the_incumbent() -> None:
-    # The incumbent predicts both events exactly (reward 0.25 at feature 1.0). The
-    # refit takes one small step from zero: calibrated, but far off the incumbent.
-    store = await _store_with_incumbent([0.25], [0.25, 0.25], features=(1.0,))
+    # The incumbent fits the held-out event exactly. The ridge refit shrinks toward
+    # zero: calibrated, but further off the incumbent than the margin allows.
+    store = await _store_with_incumbent([0.45], [0.4, 0.45], features=(1.0,))
     events = await store.list_feedback_since("u")
     _candidate, metrics = ridge_refit(events, await store.load_head("u"), feature_dim=1)
-    assert metrics.holdout_loss == pytest.approx(0.0564, abs=1e-3)
-    assert metrics.ece == pytest.approx(0.0061, abs=1e-3)
+    assert metrics.holdout_loss == pytest.approx(0.0625, abs=1e-3)
+    assert metrics.ece == pytest.approx(0.0225, abs=1e-3)
     assert metrics.ece <= PromotionSentinel().max_ece
 
     state, promoted = await run_nightly_refit_for_user(store, "u", feature_dim=1)
@@ -189,7 +203,7 @@ async def test_nightly_refit_refuses_a_head_worse_than_the_incumbent() -> None:
     assert not promoted
     assert state.promoted_revision == 3  # the refused candidate carries no promotion
     saved = await store.load_head("u")
-    assert (saved.theta, saved.version, saved.promoted_revision) == ([0.25], 3, 3)
+    assert (saved.theta, saved.version, saved.promoted_revision) == ([0.45], 3, 3)
 
 
 @pytest.mark.asyncio
@@ -209,12 +223,12 @@ async def test_nightly_refit_promotes_a_head_that_beats_the_incumbent() -> None:
 @pytest.mark.asyncio
 async def test_nightly_refit_scores_a_first_head_against_the_neutral_prior() -> None:
     # No stored head: the store hands back the neutral head (zero theta), which is
-    # what the router serves this user today, so it is the incumbent. Six events at
-    # reward 0.6 then two at 0.0, all at feature 2.0: the refit leans toward the early
-    # reward and the neutral prior predicts the late events exactly, so the candidate
-    # regresses against it by far more than the margin while its ECE stays under the cap.
+    # what the router serves this user today, so it is the incumbent. Training on
+    # +0.7 and -0.1 then holding out -0.05: the refit leans positive, so the neutral
+    # prior predicts the holdout better while the gap stays under the cap.
     store = InMemoryPreferenceStore(feature_dim=1)
-    for i, reward in enumerate([0.6] * 6 + [0.0] * 2):
+    for i in range(8):
+        reward = (0.7 if i % 2 else -0.1) if i < 6 else -0.05
         await store.append_feedback(
             replace(_event(reward=reward), option_id=f"m{i}", features=(2.0,))
         )
@@ -248,7 +262,7 @@ async def test_nightly_refit_promotes_a_first_head_that_beats_the_neutral_prior(
 async def test_a_supplied_baseline_replaces_the_incumbent_comparison() -> None:
     # Against its own incumbent this candidate is refused (see above); a caller who
     # supplies a looser baseline is judged against that baseline instead.
-    store = await _store_with_incumbent([0.25], [0.25, 0.25], features=(1.0,))
+    store = await _store_with_incumbent([0.45], [0.4, 0.45], features=(1.0,))
     loose = RefitMetrics(train_loss=1.0, holdout_loss=1.0, ece=0.0)
 
     _state, promoted = await run_nightly_refit_for_user(store, "u", feature_dim=1, baseline=loose)
@@ -331,34 +345,27 @@ async def test_nightly_refit_logs_a_supplied_baseline_as_such(
     assert any("supplied baseline holdout loss -1.0000" in m for m in messages)
 
 
-@pytest.mark.asyncio
-async def test_the_incumbent_is_scored_on_the_feedback_left_after_conflict_pruning() -> None:
-    # Three labels the incumbent predicts exactly, then a NOT_THIS withdrawing m0's. The
-    # refit never sees the withdrawn label or the NOT_THIS; scoring the incumbent on them
-    # would charge it 0.5625 for an event the candidate was not scored on, and the
-    # candidate (holdout loss 0.0564, past the 0.05 margin) would be promoted over it.
+def test_the_incumbent_is_scored_on_negative_events_too() -> None:
+    from maistro.decisions.linear_ts import LinearThompsonSamplingHead
     from maistro.decisions.refit import evaluate_head
 
-    store = await _store_with_incumbent([0.25], [0.25] * 3, features=(1.0,))
-    await store.append_feedback(
-        replace(_event(kind=FeedbackKind.NOT_THIS), option_id="m0", features=(1.0,))
-    )
-    events = await store.list_feedback_since("u")
-    incumbent = await store.load_head("u")
+    incumbent = replace(LinearThompsonSamplingHead(feature_dim=2).cold_start(), theta=[0.5, 0.0])
+    events = [_event(reward=0.5, age_hours=1), _event(kind=FeedbackKind.NOT_THIS, reward=-0.5)]
+    assert evaluate_head(events, incumbent, feature_dim=2).holdout_loss == pytest.approx(1.0)
 
-    scored = evaluate_head(events, incumbent, feature_dim=1)
 
-    assert scored == evaluate_head(prune_conflicts(events), incumbent, feature_dim=1)
-    assert scored.holdout_loss == 0.0
-    _candidate, metrics = ridge_refit(events, incumbent, feature_dim=1)
-    assert metrics.holdout_loss > PromotionSentinel().max_holdout_regression
-    assert metrics.ece <= PromotionSentinel().max_ece
-
-    _state, promoted = await run_nightly_refit_for_user(store, "u", feature_dim=1)
-
-    assert not promoted
-    saved = await store.load_head("u")
-    assert (saved.theta, saved.version, saved.promoted_revision) == ([0.25], 3, 3)
+@pytest.mark.asyncio
+async def test_nightly_refit_reads_past_five_hundred_events() -> None:
+    # The oldest events alone say anything about the second coordinate.
+    store = InMemoryPreferenceStore(feature_dim=2)
+    for i in range(600):
+        if i < 50:
+            await store.append_feedback(replace(_event(age_hours=1), features=(0.0, 1.0)))
+        else:
+            await store.append_feedback(_event(reward=0.0))
+    state, promoted = await run_nightly_refit_for_user(store, "u", feature_dim=2)
+    assert promoted
+    assert state.theta[1] > 0.9
 
 
 @pytest.mark.asyncio
@@ -367,17 +374,13 @@ async def test_the_incumbent_is_scored_on_the_feedback_left_after_conflict_pruni
     [
         [],
         [("m0", FeedbackKind.PIN)],
-        # Three events, but the NOT_THIS withdraws m1's label: one is left after pruning.
-        [("m0", FeedbackKind.PIN), ("m1", FeedbackKind.PIN), ("m1", FeedbackKind.NOT_THIS)],
     ],
-    ids=["no-feedback", "one-label", "pruned-to-one-label"],
+    ids=["no-feedback", "one-label"],
 )
-async def test_nightly_refit_keeps_the_incumbent_when_pruned_feedback_leaves_no_holdout(
+async def test_nightly_refit_keeps_the_incumbent_when_feedback_leaves_no_holdout(
     caplog: pytest.LogCaptureFixture, labels: list[tuple[str, FeedbackKind]]
 ) -> None:
-    # With fewer than two pruned events the holdout is empty and both heads score 0.0
-    # on it: no evidence that the refit (one small step from zero) beats an incumbent
-    # that predicts the feedback exactly.
+    # With fewer than two events the holdout is empty and both heads score 0.0 on it.
     store = await _store_with_incumbent([0.25], [], features=(1.0,))
     for option_id, kind in labels:
         await store.append_feedback(

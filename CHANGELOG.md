@@ -40,6 +40,12 @@ or placeholder-only section.
   that permits `run`, and earlier `workspace-agent:` grants are revoked at
   startup. Other limits are recorded and bounded here; enforcing them on each
   action follows in #3374.
+- **Decision learning and setup guidance (#3369).** `maistro-server` serves setup cards at
+  `GET /v1/decisions/setup-cards` and `POST /v1/decisions/setup-cards/select`. Callers
+  record exposure and responses under `/v1/decisions/{decision_id}` and inspect or
+  reset what was learned at `/v1/decisions/preferences`. Preferences are refit hourly
+  per user and decision family on PostgreSQL deployments. The existing routing refit
+  now uses the full history, keeps rejections and decays over days (ADR-122826-b70a).
 
 - **Signed Workshop Agent delegation (#3242).** Delegated Run admission now
   requires a single-use, signed capability proof bound to the live grant and
