@@ -49,7 +49,7 @@ def _new(user_id: str, workspace_id: str | None, kind: AgentKind, **fields: Any)
         created_at=now,
         updated_at=now,
         **fields,
-    )
+    ).checked()
 
 
 def _event(kind: str, agent: DelegatedAgent) -> EventEnvelope:

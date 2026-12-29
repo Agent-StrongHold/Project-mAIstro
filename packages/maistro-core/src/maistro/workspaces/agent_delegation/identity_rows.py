@@ -113,7 +113,7 @@ def _columns(agent: DelegatedAgent) -> tuple[Any, ...]:
 
 
 def _load(payload: str | None) -> DelegatedAgent | None:
-    return None if payload is None else DelegatedAgent.model_validate_json(payload)
+    return None if payload is None else DelegatedAgent.model_validate_json(payload).checked()
 
 
 class MemoryAgentRows:
@@ -174,7 +174,7 @@ class SqliteAgentRows:
 
     async def owned(self, user_id: str) -> list[DelegatedAgent]:
         return [
-            DelegatedAgent.model_validate_json(p)
+            DelegatedAgent.model_validate_json(p).checked()
             for p in await self._fetch(_LIST.format("?"), user_id)
         ]
 
@@ -227,7 +227,7 @@ class _PgRows:
 
     async def owned(self, user_id: str) -> list[DelegatedAgent]:
         rows = await self._db.fetch(_LIST.format("$1"), user_id)
-        return [DelegatedAgent.model_validate_json(row[0]) for row in rows]
+        return [DelegatedAgent.model_validate_json(row[0]).checked() for row in rows]
 
 
 class _PgWrite(_PgRows):

@@ -240,14 +240,14 @@ def test_malformed_ids_are_refused(bad: str) -> None:
 def test_record_must_agree_with_its_id() -> None:
     agent_id = str(AgentId.mint("u", "w", "persistent"))
     good = {"agent_id": agent_id, "user_id": "u", "workspace_id": "w", "kind": "persistent"}
-    assert DelegatedAgent(**good, parent_id="root")
+    assert DelegatedAgent(**good, parent_id="root").checked()
     for change in (
         {"parent_id": "root", "user_id": "v"},
         {},
         {"parent_id": "root", "task_id": "t"},
     ):
         with pytest.raises(ValueError):
-            DelegatedAgent(**{**good, **change})
+            DelegatedAgent(**{**good, **change}).checked()
 
 
 @pytest.mark.parametrize(

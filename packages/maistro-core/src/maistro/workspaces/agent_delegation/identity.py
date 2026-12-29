@@ -15,7 +15,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Literal, cast
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -178,7 +178,7 @@ class DelegatedAgent(BaseModel):
     updated_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
     retired_at: AwareDatetime | None = None
 
-    def model_post_init(self, context: Any, /) -> None:
+    def checked(self) -> DelegatedAgent:
         parsed = AgentId.parse(self.agent_id)
         if (parsed.user_id, parsed.workspace_id, parsed.kind) != (
             self.user_id,
@@ -190,6 +190,7 @@ class DelegatedAgent(BaseModel):
             raise ValueError("every agent inside a Workspace has a parent, and only those")
         if (self.kind == "task") != (self.task_id is not None):
             raise ValueError("a task agent, and only a task agent, names a task")
+        return self
 
 
 class AgentNotFound(LookupError):
