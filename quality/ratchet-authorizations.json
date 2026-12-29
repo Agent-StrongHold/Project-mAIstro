@@ -101,6 +101,11 @@
     }
   },
   "vulture": {
+    "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'retry_run'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3336",
+      "reason": "POST /runs/{run_id}/retry lets the owner explicitly retry an interrupted Run as a new Attempt on the same Run. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.post decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_runs_api.py."
+    },
     "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused variable 'active_sessions'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#3091",
