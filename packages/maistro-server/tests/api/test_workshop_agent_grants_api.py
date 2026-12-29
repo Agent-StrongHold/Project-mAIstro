@@ -7,29 +7,26 @@ through ``POST``, a member reads through ``GET``, a second delegation answers
 uniform 404 an absent grant gets — no existence oracle. The full round trip
 then proves the composition the production seam uses: a grant made over HTTP
 admits a canonical Run **as the agent** through ``RunStoreBoundary.create_run``
-(not as the human who granted) — presenting the agent's authenticated signed
-capability chain (ADR-121426-c8e1 s2, minted from canonical custody: the
-owner's root key on the conductor seed path, the agent's own key) — records
-the immutable grant provenance and the admitted audit envelope, and a
-revocation made over HTTP refuses both further admission and resumption of
-the already-admitted Run. A live grant without the chain refuses too.
+(not as the human who granted). Configured server-held custody mints the
+signed capability chain (ADR-121426-c8e1 s2, #3373), records the immutable
+grant provenance and the admitted audit envelope, and a revocation made over
+HTTP refuses both further admission and resumption of the already-admitted
+Run. Without that custody, a live grant still refuses.
 """
 
 from __future__ import annotations
 
-import time
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from nacl.signing import SigningKey
 
 from maistro.events.envelope import InMemoryEventStore
 from maistro.graph import Graph, Node
-from maistro.identity import ConductorSeed
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.store import InMemoryRunStore
 from maistro.runs.store_boundary import RunStoreBoundary
@@ -42,73 +39,11 @@ from maistro.workspaces.agent_delegation import (
     InMemoryWorkshopAgentGrantStore,
     workspace_agent_principal_id,
 )
-from maistro.workspaces.agent_delegation.capability import (
-    ACTION_RESUME_RUN,
-    CAP_RUN,
-    CapabilityProof,
-    InMemoryTrustedUserRoots,
-    admission_digest,
-    build_capability_proof,
-    issue_capability_link,
-)
+from maistro.workspaces.agent_delegation.custody import wire_delegation_custody
 from maistro.workspaces.agent_delegation.identity import AgentId
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.principal import Principal
-
-
-class _Custody:
-    """Canonical test custody for the signed chain (ADR-121426-c8e1 s2).
-
-    The owner's root is an Ed25519 key on the conductor seed identity path
-    (``m/44'/9000'/0'``, ADR-021/ADR-028), registered in the injected trusted
-    resolver; the agent holds its own key. No ad hoc trust anchors.
-    """
-
-    def __init__(self) -> None:
-        self._seed = ConductorSeed.generate()
-        self._path = "m/44'/9000'/0'"
-        self._agent_key = SigningKey.generate()
-        self.roots = InMemoryTrustedUserRoots()
-
-    def register_user(self, principal_id: str) -> None:
-        self.roots.register(principal_id, [self._seed.public_key(self._path).hex()])
-
-    def _agent_signer(self):
-        def signer(message: bytes) -> bytes:
-            return bytes(self._agent_key.sign(message).signature)
-
-        return signer
-
-    def proof(
-        self,
-        grant: dict[str, Any],
-        project_id: str,
-        *,
-        action: str = "admit-run",
-        run_id: str | None = None,
-        graph: Graph | None = None,
-    ) -> CapabilityProof:
-        chain = (
-            issue_capability_link(
-                lambda message: self._seed.sign(self._path, message),
-                iss=self._seed.public_key(self._path).hex(),
-                sub=bytes(self._agent_key.verify_key).hex(),
-                cap={CAP_RUN},
-                grant_id=grant["grant_id"],
-                workspace_id=grant["workspace_id"],
-                agent_principal_id=grant["agent_principal_id"],
-                exp=int(time.time()) + 3600,
-            ),
-        )
-        return build_capability_proof(
-            self._agent_signer(),
-            chain,
-            action=action,
-            project_id=project_id,
-            run_id=run_id,
-            request_digest=admission_digest(graph) if graph is not None else None,
-        )
 
 
 def _principal(user_id: str) -> Principal:
@@ -140,8 +75,17 @@ async def api() -> AsyncIterator[
     workspaces = InMemoryWorkspaceStore(project_store=projects)
     events = InMemoryEventStore()
     grants = InMemoryWorkshopAgentGrantStore(workspace_store=workspaces, event_store=events)
+    custody = await wire_delegation_custody(
+        None,
+        grant_store=grants,
+        workspace_store=workspaces,
+        event_store=events,
+        deployment_key=Fernet.generate_key(),
+    )
     app = FastAPI()
-    app.state.container = SimpleNamespace(workshop_agent_grant_store=grants)
+    app.state.container = SimpleNamespace(
+        workshop_agent_grant_store=grants, delegation_custody=custody
+    )
     app.include_router(workspace_api.router)
     workspace_api.configure_workspace_store(workspaces)
     client = TestClient(app)
@@ -252,26 +196,33 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
     workspace_id = _workspace(client)
     agent = (await grants.agents.ensure_persistent("alice", workspace_id)).agent_id
     root = await projects.root_for_workspace(workspace_id)
-    custody = _Custody()
-    custody.register_user("alice")
+    custody = app.state.container.delegation_custody
+    await custody.ensure_user_key("alice")
+    await custody.reload_trusted_roots("alice")
 
     grant = _grant(client, workspace_id)
     # The production seam main.py composes: the boundary over the exact
-    # stores the fixture wired, handed the container's grant store and a
-    # trusted user-root resolver (in production today: none, which is the
-    # fail-closed custody gap documented in main.py).
+    # stores the fixture wired, handed the container's grant store and the
+    # server-held custody that is also the trusted user-root resolver.
+    runs = InMemoryRunStore(project_store=projects, workspace_store=workspaces)
     boundary = RunStoreBoundary(
-        InMemoryRunStore(project_store=projects, workspace_store=workspaces),
+        runs,
         workspaces,
         projects,
         grant_store=grants,
-        trusted_user_roots=custody.roots,
+        trusted_user_roots=custody,
+        delegation_custody=custody,
     )
 
-    # A live grant without the authenticated signed chain fails closed: no
-    # delegated admission on durable authority alone (ADR-121426-c8e1 s1-2).
+    # Without custody, a live grant and no proof still fail closed.
     with pytest.raises(AgentAuthorityRefused):
-        await boundary.create_run(
+        await RunStoreBoundary(
+            runs,
+            workspaces,
+            projects,
+            grant_store=grants,
+            trusted_user_roots=custody,
+        ).create_run(
             _graph(workspace_id, root.project_id),
             delegated_agent_principal_id=agent,
         )
@@ -280,7 +231,6 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
     run = await boundary.create_run(
         graph,
         delegated_agent_principal_id=agent,
-        capability_proof=custody.proof(grant, root.project_id, graph=graph),
     )
     # The Run's actor is the agent, not the human who granted it.
     assert run.actor_principal_id == agent
@@ -311,23 +261,12 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
         await boundary.create_run(
             graph,
             delegated_agent_principal_id=agent,
-            capability_proof=custody.proof(grant, root.project_id, graph=graph),
         )
     # Resumption of the already-admitted Run is refused too — with or
     # without a valid fresh chain, because the grant is gone; the Run itself
     # stays readable with its recorded actor intact.
     with pytest.raises(AgentAuthorityRefused):
         await boundary.require_run_resumption(run.run_id)
-    with pytest.raises(AgentAuthorityRefused):
-        await boundary.require_run_resumption(
-            run.run_id,
-            capability_proof=custody.proof(
-                grant,
-                root.project_id,
-                action=ACTION_RESUME_RUN,
-                run_id=run.run_id,
-            ),
-        )
     readable = await boundary.require_run(run.run_id, principal_id="alice")
     assert readable.actor_principal_id == agent
 

@@ -409,6 +409,17 @@ async def test_audit_covers_issue_renew_rotate_and_opt_out(world: World) -> None
     blob = json.dumps([event.payload for event in stream])
     private = await world.custody._private("user", world.user)
     assert private.hex() not in blob
+    chain_events = [
+        event
+        for event in stream
+        if event.type in {"delegation_chain.issued", "delegation_chain.renewed"}
+    ]
+    assert chain_events
+    for event in chain_events:
+        assert event.payload["workspace_id"] == world.ws
+        assert event.payload["agent_principal_id"] == grant.agent_principal_id
+        assert event.payload["granted_by"] == world.user
+        assert event.actor_id == world.user
 
 
 def test_key_file_and_conflicting_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
@@ -834,3 +845,189 @@ async def test_expired_resume_refuses_a_chain_that_cannot_be_verified(
     monkeypatch.setattr(world.custody, "current_chain_record", broken)
     with pytest.raises(AgentAuthorityRefused):
         await boundary.require_run_resumption(run.run_id)
+
+
+async def test_admission_and_refusal_are_audited_with_stable_ids(world: World) -> None:
+    from maistro.workspaces.agent_delegation import ADMITTED_EVENT_TYPE, REFUSED_EVENT_TYPE
+    from maistro.workspaces.agent_delegation.model import TASK_SERVICE_PRINCIPAL_ID
+
+    runs = InMemoryRunStore(project_store=world.projects, workspace_store=world.workspaces)
+    grant = await world.grant()
+    boundary = world.boundary(runs)
+    run = await boundary.create_run(
+        world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+    )
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.create_run(
+            world.graph(), delegated_agent_principal_id="maistro-agent:missing"
+        )
+    manual = await boundary.create_run(world.graph(), actor_principal_id=world.user)
+    assert manual.actor_principal_id == world.user
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.create_run(
+            world.graph(), delegated_agent_principal_id=TASK_SERVICE_PRINCIPAL_ID
+        )
+
+    events = await world.events.list_stream(f"workspace:{world.ws}")
+    admitted = [event for event in events if event.type == ADMITTED_EVENT_TYPE]
+    refused = [event for event in events if event.type == REFUSED_EVENT_TYPE]
+    assert len(admitted) == 1
+    assert admitted[0].run_id == run.run_id
+    assert admitted[0].payload["agent_principal_id"] == grant.agent_principal_id
+    assert admitted[0].payload["granted_by"] == world.user
+    assert {event.payload["agent_principal_id"] for event in refused} >= {
+        "maistro-agent:missing",
+        TASK_SERVICE_PRINCIPAL_ID,
+    }
+    assert all(event.workspace_id == world.ws for event in refused)
+    assert all(event.payload["project_id"] == world.project for event in refused)
+    assert len(await runs.list_recent_runs(world.ws)) == 2
+
+    await world.grants.revoke(
+        workspace_id=world.ws,
+        agent_principal_id=grant.agent_principal_id,
+        principal_id=world.user,
+    )
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.require_run_resumption(run.run_id)
+    events = await world.events.list_stream(f"workspace:{world.ws}")
+    resume_refusals = [
+        event for event in events if event.type == REFUSED_EVENT_TYPE and event.run_id == run.run_id
+    ]
+    assert resume_refusals
+    assert resume_refusals[0].payload["agent_principal_id"] == grant.agent_principal_id
+    assert resume_refusals[0].payload["granted_by"] == world.user
+
+
+async def test_revocation_blocks_resume_and_a_later_grant_does_not_revive_it(
+    world: World,
+) -> None:
+    runs = InMemoryRunStore(project_store=world.projects, workspace_store=world.workspaces)
+    grant = await world.grant()
+    boundary = world.boundary(runs)
+    run = await boundary.create_run(
+        world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+    )
+    await world.grants.revoke(
+        workspace_id=world.ws,
+        agent_principal_id=grant.agent_principal_id,
+        principal_id=world.user,
+    )
+    readable = await runs.get_run(run.run_id)
+    assert readable is not None and readable.actor_principal_id == grant.agent_principal_id
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.require_run_resumption(run.run_id)
+    replacement = await world.grant()
+    assert replacement.grant_id != grant.grant_id
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.require_run_resumption(run.run_id)
+    fresh = await boundary.create_run(
+        world.graph(), delegated_agent_principal_id=replacement.agent_principal_id
+    )
+    assert fresh.provenance["workshop_agent_grant_id"] == replacement.grant_id
+
+
+async def test_losing_administer_refuses_the_next_admission(world: World) -> None:
+    other = _uid("owner")
+    await world.workspaces.set_membership(
+        world.ws, user_id=other, role=WorkspaceRole.OWNER, principal_id=world.user
+    )
+    runs = InMemoryRunStore(project_store=world.projects, workspace_store=world.workspaces)
+    grant = await world.grant()
+    boundary = world.boundary(runs)
+    await world.workspaces.set_membership(
+        world.ws, user_id=world.user, role=WorkspaceRole.MEMBER, principal_id=other
+    )
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.create_run(
+            world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+        )
+    assert await runs.list_recent_runs(world.ws) == []
+
+
+async def test_admission_proof_is_spent_once_under_server_held_keys(world: World) -> None:
+    from maistro.runs.model import RunStatus
+    from maistro.workspaces.agent_delegation.capability import ACTION_ADMIT_RUN, admission_digest
+
+    runs = InMemoryRunStore(project_store=world.projects, workspace_store=world.workspaces)
+    grant = await world.grant()
+    await world.custody.issue_chain(grant)
+    boundary = world.boundary(runs)
+    graph = world.graph()
+    proof = await world.custody.admit_proof(
+        grant,
+        action=ACTION_ADMIT_RUN,
+        project_id=graph.project_id,
+        request_digest=admission_digest(graph, initial_status=RunStatus.CREATED),
+    )
+    first = await boundary.create_run(
+        graph,
+        delegated_agent_principal_id=grant.agent_principal_id,
+        capability_proof=proof,
+    )
+    assert first.actor_principal_id == grant.agent_principal_id
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.create_run(
+            graph,
+            delegated_agent_principal_id=grant.agent_principal_id,
+            capability_proof=proof,
+        )
+
+
+class _FlakyGrantStore:
+    def __init__(self, inner: Any, *, lookup_fails: bool = False, audit_fails: bool = False):
+        self._inner = inner
+        self._lookup_fails = lookup_fails
+        self._audit_fails = audit_fails
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def get_active_for_agent(self, agent_principal_id: str) -> Any:
+        if self._lookup_fails:
+            raise RuntimeError("grant lookup failed")
+        return await self._inner.get_active_for_agent(agent_principal_id)
+
+    async def record_refusal(self, **kwargs: Any) -> Any:
+        if self._audit_fails:
+            raise RuntimeError("refusal audit failed")
+        return await self._inner.record_refusal(**kwargs)
+
+
+async def test_refusal_stays_closed_when_lookup_or_audit_fails(world: World) -> None:
+    runs = InMemoryRunStore(project_store=world.projects, workspace_store=world.workspaces)
+    lookup = RunStoreBoundary(
+        runs,
+        world.workspaces,
+        world.projects,
+        grant_store=_FlakyGrantStore(world.grants, lookup_fails=True),
+        trusted_user_roots=world.custody,
+        delegation_custody=world.custody,
+    )
+    await lookup._record_refusal(
+        workspace_id=world.ws,
+        project_id=world.project,
+        agent_principal_id="maistro-agent:missing",
+        reason="no agent authority",
+    )
+    audit = RunStoreBoundary(
+        runs,
+        world.workspaces,
+        world.projects,
+        grant_store=_FlakyGrantStore(world.grants, audit_fails=True),
+        trusted_user_roots=world.custody,
+        delegation_custody=world.custody,
+    )
+    await audit._record_refusal(
+        workspace_id=world.ws,
+        project_id=world.project,
+        agent_principal_id="maistro-agent:missing",
+        reason="no agent authority",
+    )
+    refused = [
+        event
+        for event in await world.events.list_stream(f"workspace:{world.ws}")
+        if event.type == "workshop_agent.admission_refused"
+    ]
+    assert refused
+    assert refused[-1].payload["granted_by"] == ""
