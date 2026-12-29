@@ -28,6 +28,7 @@ from maistro.graph.nodes import NodeContext
 from maistro.policy.types import Decision, PolicyVerdict
 from maistro.runs.model import RunStatus
 from maistro.types import AgentConfig
+from maistro.workspaces.agent_delegation import AgentAuthorityRefused
 from maistro_canvas.canvas.export_compositor import (
     ExportCompositor,
     LayerImageUnavailable,
@@ -243,15 +244,12 @@ async def test_ownership_and_delegation(env: Env) -> None:
         await env.export(archived)
 
     mine = env.store.add()
-    await env.hook.hooks.grant_store.grant(
+    await env.container.workshop_agent_grant_store.grant(
         workspace_id=env.ws, agent_principal_id="bot", principal_id="alice"
     )
-    outcome = await env.export(mine, delegated_agent_principal_id="bot")
-    assert outcome.version.org_id == "alice"
-    invocation = await env.container.capability_effects.invocation_store.get(
-        outcome.version.invocation_id
-    )
-    assert invocation.actor_id == "bot"
+    with pytest.raises(AgentAuthorityRefused):
+        await env.export(mine, delegated_agent_principal_id="bot")
+    assert await env.hook.export_store.list_for_canvas(mine.id, org_id="alice") == []
 
 
 async def test_one_step_approval_keeps_pixels_pinned_across_an_edit(env: Env) -> None:

@@ -46,6 +46,19 @@ ADMITTED_EVENT_TYPE = "workshop_agent.run_admitted"
 #: under, so a later resume can re-decide against the durable grant.
 GRANT_PROVENANCE_KEY = "workshop_agent_grant_id"
 
+#: The provenance key holding the public identity of the capability chain the
+#: Run was admitted under. Only the admission boundary writes it.
+CHAIN_PROVENANCE_KEY = "workshop_agent_chain"
+
+#: Namespace of the one stable Workspace Agent per Workspace (ADR-092326-7ed7).
+WORKSPACE_AGENT_PREFIX = "workspace-agent:"
+
+
+def workspace_agent_principal_id(workspace_id: str) -> str:
+    """The Workspace Agent principal that belongs to ``workspace_id``."""
+    return f"{WORKSPACE_AGENT_PREFIX}{workspace_id}"
+
+
 AuthorityStatus = Literal["no agent authority", "agent authority foreign workspace"]
 
 
@@ -120,13 +133,16 @@ class WorkshopAgentAlreadyDelegated(ValueError):
 
 __all__ = [
     "ADMITTED_EVENT_TYPE",
+    "CHAIN_PROVENANCE_KEY",
     "GRANT_EVENT_TYPE",
     "GRANT_PROVENANCE_KEY",
     "GRANT_SCOPE",
     "REVOKE_EVENT_TYPE",
     "TASK_SERVICE_PRINCIPAL_ID",
+    "WORKSPACE_AGENT_PREFIX",
     "AgentAuthorityRefused",
     "AuthorityStatus",
     "WorkshopAgentAlreadyDelegated",
     "WorkshopAgentGrant",
+    "workspace_agent_principal_id",
 ]

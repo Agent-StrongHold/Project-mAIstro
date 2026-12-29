@@ -859,3 +859,26 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
             assert await second_pool.fetchval("SELECT event_id FROM event_replay_cursors") == 9
         finally:
             await second_pool.close()
+
+
+async def test_container_wires_grants_on_a_pool_the_spine_migration_has_not_reached(
+    pg_pool, wire
+) -> None:
+    """#3244: the exact call the durable-events CI job failed on — a pool the
+    canonical Event revisions were rendered into (the fixture schema) while
+    the spine migration has not reached the server (the plain service
+    container, no pgvector, no alembic) — no longer dies at the grants DDL:
+    the grants store self-provisions on that pool, foreign key or no foreign
+    key, and the container wires the PostgreSQL stores.
+    """
+    from maistro.workspaces.agent_delegation.pg_store import PgWorkshopAgentGrantStore
+
+    container = await wire(_config(), pg_pool=pg_pool)
+
+    assert isinstance(container.workshop_agent_grant_store, PgWorkshopAgentGrantStore)
+    async with pg_pool.acquire() as conn:
+        # Provisioned through the pool's search_path (the fixture schema when
+        # the spine is absent, exactly where wiring created it in CI).
+        assert (
+            await conn.fetchval("SELECT to_regclass('canonical_workshop_agent_grants')") is not None
+        )

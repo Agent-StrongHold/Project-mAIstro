@@ -27,6 +27,7 @@ from maistro_server.api import (
     graph_hooks,
     projects,
     self_improvement,
+    workshop_agent_grants,
 )
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
@@ -49,6 +50,12 @@ router.include_router(backlog_history.router)
 # the Workspace its operators steer, so its routes share this prefix and its
 # authorization boundary.
 router.include_router(campaigns.router)
+# Workshop Agent delegation grants (#2882): ADMINISTER-only grant/revoke
+# under /{workspace_id}/workshop-agent-grants. Included here because a
+# delegation is scoped to exactly one Workspace — the same Workspace whose
+# ADMINISTER decides it — and admission under a grant is the canonical Run
+# admission seam, which these routes never touch.
+router.include_router(workshop_agent_grants.router)
 # Graph hooks (#94) under /{workspace_id}/hooks.
 router.include_router(graph_hooks.router)
 router.include_router(self_improvement.router)
