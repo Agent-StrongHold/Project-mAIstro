@@ -454,18 +454,24 @@ async def _stream_turn(
     # worked this way, and routing through the Conduit does not change it. The
     # refusal path is no longer separate: a Gate block arrives as an ordinary
     # answer carrying `content_filter`, so it streams like any other.
-    user_msg = _extract_user_message(request)
-
     try:
         response_text, finish_reason = await _route(request, auth, run, request_id=request_id)
     except TimeoutError:
-        logger.error("chat_completions_timeout", user_msg=user_msg[:100])
+        logger.error(
+            "chat_completions_timeout",
+            request_id=request_id,
+            run_id=None if run is None else run.run_id,
+        )
         error_event = {"error": {"type": "timeout", "message": "LLM call timed out"}}
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
         return
     except LLMProviderError:
-        logger.exception("chat_completions_llm_error", user_msg=user_msg[:100])
+        logger.exception(
+            "chat_completions_llm_error",
+            request_id=request_id,
+            run_id=None if run is None else run.run_id,
+        )
         error_event = {"error": {"type": "upstream_error", "message": "LLM provider error"}}
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
@@ -479,13 +485,22 @@ async def _stream_turn(
     except ChatTurnRefused:
         # Refused before dispatch, after the 200 headers went out: the only
         # place left to say "retry" is the stream itself.
-        logger.warning("chat_completions_turn_refused", user_msg=user_msg[:100], exc_info=True)
+        logger.warning(
+            "chat_completions_turn_refused",
+            request_id=request_id,
+            run_id=None if run is None else run.run_id,
+            exc_info=True,
+        )
         error_event = {"error": {"type": "unavailable", "message": "Retry the request"}}
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
         return
     except Exception:
-        logger.exception("chat_completions_error", user_msg=user_msg[:100])
+        logger.exception(
+            "chat_completions_error",
+            request_id=request_id,
+            run_id=None if run is None else run.run_id,
+        )
         error_event = {"error": {"type": "internal_error", "message": "Internal server error"}}
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
@@ -532,27 +547,42 @@ async def chat_completions(
     # Non-streaming: route the turn and return the whole answer. A Gate block
     # needs no branch of its own — it arrives as an ordinary answer carrying
     # `content_filter`, which is what a moderation-aware client already reads.
-    user_msg = _extract_user_message(request)
-
     try:
         response_text, finish_reason = await _route(request, auth, run, request_id=request_id)
     except TimeoutError:
-        logger.error("chat_completions_timeout", user_msg=user_msg[:100])
+        logger.error(
+            "chat_completions_timeout",
+            request_id=request_id,
+            run_id=None if run is None else run.run_id,
+        )
         raise HTTPException(status_code=504, detail="LLM call timed out") from None
     except LLMProviderError as exc:
         # Upstream detail goes to the log only — echoing it leaks provider
         # internals to clients (June audit 3.5; the streaming branch already
         # sanitizes the same way).
-        logger.exception("chat_completions_llm_error", user_msg=user_msg[:100])
+        logger.exception(
+            "chat_completions_llm_error",
+            request_id=request_id,
+            run_id=None if run is None else run.run_id,
+        )
         raise HTTPException(status_code=502, detail="LLM provider error") from exc
     except BindingResolutionError as exc:
         logger.warning("chat_completions_model_access_refused")
         raise HTTPException(status_code=403, detail=_NO_MODEL_ACCESS) from exc
     except ChatTurnRefused as exc:
-        logger.warning("chat_completions_turn_refused", user_msg=user_msg[:100], exc_info=True)
+        logger.warning(
+            "chat_completions_turn_refused",
+            request_id=request_id,
+            run_id=None if run is None else run.run_id,
+            exc_info=True,
+        )
         raise _unavailable(exc.retry_after_s) from exc
     except Exception as exc:
-        logger.exception("chat_completions_error", user_msg=user_msg[:100])
+        logger.exception(
+            "chat_completions_error",
+            request_id=request_id,
+            run_id=None if run is None else run.run_id,
+        )
         raise HTTPException(status_code=500, detail="Internal server error") from exc
 
     return _answer(request, response_text, run, finish_reason=finish_reason)

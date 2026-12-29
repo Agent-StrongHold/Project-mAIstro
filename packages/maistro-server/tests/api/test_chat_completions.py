@@ -459,7 +459,7 @@ async def _assert_chat_stream_and_error_logging_contracts(
     first_chunk_run = json.loads(chunks_with_run[0].removeprefix("data: ").strip())
     assert first_chunk_run["run_id"] == "r-close"
 
-    # All 8 error logging paths: user_msg[:100] & exc_info=True (L460,466,474,480,532,538,541,544)
+    # All 8 error logging paths record identifiers only, never message content.
     log_calls: list[tuple[str, str, dict[str, object]]] = []
     spy_logger = SimpleNamespace(
         error=lambda ev, **kw: log_calls.append(("error", ev, kw)),
@@ -483,7 +483,8 @@ async def _assert_chat_stream_and_error_logging_contracts(
         log_calls.clear()
         _ = [c async for c in _stream_turn(req_simple, None, fake_run)]  # type: ignore[arg-type]
         assert len(log_calls) == 1
-        assert len(str(log_calls[0][2]["user_msg"])) == 100
+        assert "user_msg" not in log_calls[0][2]
+        assert "x" * 20 not in str(log_calls[0][2])
         if isinstance(err, ChatTurnRefused):
             assert log_calls[0][2]["exc_info"] is True
 
@@ -496,7 +497,8 @@ async def _assert_chat_stream_and_error_logging_contracts(
         with pytest.raises(HTTPException):
             await chat_completions(req_simple, None, fake_http)  # type: ignore[arg-type]
         assert len(log_calls) == 1
-        assert len(str(log_calls[0][2]["user_msg"])) == 100
+        assert "user_msg" not in log_calls[0][2]
+        assert "x" * 20 not in str(log_calls[0][2])
         if isinstance(err, ChatTurnRefused):
             assert log_calls[0][2]["exc_info"] is True
 

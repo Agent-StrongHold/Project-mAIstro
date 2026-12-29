@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Security
+
+- **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
+
 ### Changed
 
 - **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.
