@@ -254,6 +254,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-121926-e6f9 | v1 | Proposed | 2026-12-19 | — | — | Portable operation descriptions with host enforced transport. |
 | ADR-121926-e83d | v1 | Proposed | 2026-12-19 | — | — | Independent checkout forge and tracker bindings. |
 | ADR-122826-b452 | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | The Workspace self-improvement flag is the approval for run-scoped evaluation effects. |
+| ADR-122826-b70a | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | Decision scoring and preference learning cover every user decision — full-history training, silence as weak approval, and shared setup cards. |
 | ADR-122926-3062 | v1 | Proposed | 2026-12-29 | — | — | M1 closes on a seven-part proof suite and an invariant audit. |
 | ADR-122926-7d6f | v1 | Proposed | 2026-12-29 | — | — | Shared operations served over the transport that fits. |
 | ADR-122926-89d3 | v1 | Proposed | 2026-12-29 | — | — | Admission checks access itself, and legacy egress leaves M1. |
