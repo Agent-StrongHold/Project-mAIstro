@@ -160,6 +160,88 @@ async def test_project_and_model_limits(env: Any) -> None:
     assert env.sent[-1] == "m3"
 
 
+async def test_unrestricted_grant_allows_a_model_an_older_grant_refuses(env: Any) -> None:
+    await env.access.grant("ws", ModelAccessTerms(models=("m1",)), granted_by="admin")
+    await env.access.grant("ws", ModelAccessTerms(), granted_by="admin")
+    await env.inside(env.ask("m2"))
+    assert env.sent == ["m2"]
+
+
+async def test_stream_selects_the_grant_that_allows_the_requested_model(env: Any) -> None:
+    await env.access.grant("ws", ModelAccessTerms(models=("m1",)), granted_by="admin")
+    await env.access.grant("ws", ModelAccessTerms(models=("m2",)), granted_by="admin")
+    consumer = AdmittedModelCalls(
+        env.c.capability_effects,
+        registry=env.c.provider_registry,
+        router=env.c.llm_router,
+        endpoint=GatewayEndpoint(base_url="http://gateway"),
+        run_store=env.c.run_store,
+        binding_ids=(),
+        access=env.access,
+    )
+
+    async def stream_m2() -> None:
+        async for _chunk in consumer.stream(
+            request=ModelChatRequest(model="m2", messages=MESSAGES), effect_key="stream-m2"
+        ):
+            pass
+
+    await env.inside(stream_m2)
+    assert env.sent == ["m2"]
+
+
+async def test_circuit_admission_uses_the_model_the_grant_serves(env: Any) -> None:
+    from maistro.agents.circuit_breaker import DomainCircuitBank, resolve_failure_domain
+
+    await env.access.grant(
+        "ws", ModelAccessTerms(models=("anthropic/granted",)), granted_by="admin"
+    )
+    seen: list[str] = []
+    bank = DomainCircuitBank()
+    real_admit = bank.admit
+
+    def admit(domain: Any) -> bool:
+        seen.append(domain.provider)
+        return real_admit(domain)
+
+    bank.admit = admit  # type: ignore[method-assign]
+    consumer = AdmittedModelCalls(
+        env.c.capability_effects,
+        registry=env.c.provider_registry,
+        router=env.c.llm_router,
+        endpoint=GatewayEndpoint(base_url="http://gateway"),
+        run_store=env.c.run_store,
+        binding_ids=(),
+        access=env.access,
+    )
+    egress = type("Egress", (), {"admitted": consumer})()
+    call = conductor.ConductorCall(
+        model="openai/preferred",
+        base_url="http://gateway",
+        api_key="gw",
+        system_prompt="sys",
+    )
+
+    async def run() -> None:
+        await conductor._run_with_retry(
+            call,
+            "p",
+            conductor.DEFAULT_TIERS[conductor.Tier.STANDARD].model_copy(
+                update={"max_llm_retries": 1}
+            ),
+            10,
+            governed_egress=egress,  # type: ignore[arg-type]
+            workspace_id="ws",
+            project_id=env.root,
+            circuits=bank,
+        )
+
+    await env.inside(run)
+    assert env.sent == ["anthropic/granted"]
+    assert seen[0] == resolve_failure_domain("anthropic/granted", "http://gateway").provider
+    assert seen[0] != resolve_failure_domain("openai/preferred", "http://gateway").provider
+
+
 @pytest.mark.parametrize(
     "kw",
     [

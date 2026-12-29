@@ -158,6 +158,24 @@ class AdmittedModelCalls:
             binding_id, workspace_id=workspace_id, project_id=project_id, node_id=node_id
         )
 
+    async def served_model(self, model: str, identity: tuple[str, str, str] | None = None) -> str:
+        """The model a grant will actually send for this preference.
+
+        Scope comes from the admitted Run, the same way ``complete`` resolves
+        it. A call that cannot be authorized yet keeps the requested model so
+        the later governed call still reports the real refusal.
+        """
+        from maistro.capabilities.providers.llm_gateway import ModelChatRequest
+        from maistro.runs.store import RunIntegrityError
+
+        try:
+            binding, _actor, _selected, _deadline = await self._authorize(
+                identity, "", prefer=model
+            )
+        except (BindingResolutionError, RunIntegrityError):
+            return model
+        return _preferred(binding, ModelChatRequest(model=model, messages=[]), True).model
+
     async def _binding(
         self,
         binding_id: str,
@@ -251,7 +269,7 @@ class AdmittedModelCalls:
         physical path. Consumers that stop early must close this iterator.
         """
         binding, actor, selected, deadline_at = await self._authorize(
-            identity, binding_id, required_workspace_id=required_workspace_id
+            identity, binding_id, required_workspace_id=required_workspace_id, prefer=request.model
         )
         egress, timeout = self._egress(timeout_s, deadline_at)
         streamed = request.model_copy(update={"stream": True})
