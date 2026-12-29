@@ -253,6 +253,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-121926-d5af | v1 | Proposed | 2026-12-19 | — | — | Core owns execution and packages supply operations. |
 | ADR-121926-e6f9 | v1 | Proposed | 2026-12-19 | — | — | Portable operation descriptions with host enforced transport. |
 | ADR-121926-e83d | v1 | Proposed | 2026-12-19 | — | — | Independent checkout forge and tracker bindings. |
+| ADR-122826-8b40 | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | Delegated graph hook operations require signed, capability-scoped proofs. |
 | ADR-122826-b452 | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | The Workspace self-improvement flag is the approval for run-scoped evaluation effects. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its

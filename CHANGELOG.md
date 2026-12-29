@@ -25,6 +25,13 @@ or placeholder-only section.
 
 ### Added
 
+- **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
+  trigger, inspect and propose hook graphs by supplying signed capability
+  proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
+  on `GraphHooks` and the Canvas hook helpers. Inspecting and proposing need
+  the new `hook.inspect` and `hook.propose` capabilities. Production still
+  refuses delegates until trusted user-root keys are wired (ADR-122826-8b40).
+
 - **Signed Workshop Agent delegation (#3242).** Delegated Run admission now
   requires a single-use, signed capability proof bound to the live grant and
   the exact admission request. Workspace owners grant, list and revoke their

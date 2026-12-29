@@ -12,10 +12,11 @@ audited promotion.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -44,7 +45,11 @@ from maistro.graph.templates import (
 )
 from maistro.runs.model import RunStatus
 from maistro.runs.store_boundary import RunStoreBoundary
-from maistro.workspaces.agent_delegation.model import AgentAuthorityRefused
+from maistro.workspaces.agent_delegation.model import (
+    ACTION_INSPECT_HOOK,
+    ACTION_PREPARE_HOOK,
+    ACTION_PROPOSE_HOOK,
+)
 from maistro.workspaces.authorization import (
     WorkspaceAction,
     WorkspaceAuthorizationDenied,
@@ -56,6 +61,13 @@ if TYPE_CHECKING:
     from maistro.container import Container
     from maistro.projects.scope_store import ProjectScopeStore
     from maistro.runs.store import RunStore
+    from maistro.workspaces.agent_delegation.capability import (
+        CapabilityProof,
+        SignedCapabilityLink,
+        TrustedUserRoots,
+    )
+    from maistro.workspaces.agent_delegation.model import WorkshopAgentGrant
+    from maistro.workspaces.agent_delegation.store import WorkshopAgentGrantStore
     from maistro.workspaces.store import WorkspaceStore
 
 _HOOK_NAME = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
@@ -115,6 +127,60 @@ HookPrepare = Callable[[HookCaller, Any], Awaitable[BaseModel]]
 
 
 @dataclass(frozen=True)
+class HookProofRequest:
+    """One operation a delegated agent is asked to sign (ADR-122826-8b40).
+
+    ``subject`` is a copy of exactly what ``request_digest`` covers, so the
+    signer can inspect it and decline by raising.
+    """
+
+    action: str
+    hook: str
+    workspace_id: str
+    project_id: str
+    agent_principal_id: str
+    grant_id: str
+    request_digest: str
+    subject: Mapping[str, Any]
+
+    def sign(
+        self, signer: Callable[[bytes], bytes], chain: Sequence[SignedCapabilityLink]
+    ) -> CapabilityProof:
+        """Sign a fresh single-use proof for this request."""
+        from maistro.workspaces.agent_delegation.capability import build_capability_proof
+
+        return build_capability_proof(
+            signer,
+            chain,
+            action=self.action,
+            project_id=self.project_id,
+            request_digest=self.request_digest,
+        )
+
+
+type HookProofProvider = Callable[[HookProofRequest], Awaitable[CapabilityProof]]
+
+
+@dataclass(frozen=True)
+class HookDelegate:
+    """A Workshop Agent acting under signed proofs minted by ``prove``.
+
+    M1 product-local projection: Agent
+    """
+
+    agent_principal_id: str
+    prove: HookProofProvider
+
+
+@dataclass(frozen=True)
+class _Authority:
+    caller: HookCaller
+    grant: WorkshopAgentGrant | None = None
+    delegate: HookDelegate | None = None
+    chain: tuple[dict[str, object], ...] = ()
+
+
+@dataclass(frozen=True)
 class HookDefinition:
     """The contract of one hook.
 
@@ -156,6 +222,8 @@ class HookResult:
     output: dict[str, Any] | None
     error: str | None = None
     failure: dict[str, Any] = field(default_factory=dict)
+    #: Whose authority the Run was admitted under.
+    owner_principal_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -349,6 +417,8 @@ class GraphHooks:
         project_store: ProjectScopeStore,
         event_store: EventStore,
         binding_store: BindingStore,
+        grant_store: WorkshopAgentGrantStore | None = None,
+        trusted_user_roots: TrustedUserRoots | None = None,
     ) -> None:
         self._templates = template_store
         self._runs = run_store
@@ -358,7 +428,13 @@ class GraphHooks:
         self._projects = project_store
         self._events = event_store
         self._bindings = binding_store
-        self._boundary = RunStoreBoundary(run_store, workspace_store, project_store)
+        self._boundary = RunStoreBoundary(
+            run_store,
+            workspace_store,
+            project_store,
+            grant_store=grant_store,
+            trusted_user_roots=trusted_user_roots,
+        )
         self._definitions: dict[str, HookDefinition] = {}
         self._write_lock = asyncio.Lock()
 
@@ -366,8 +442,13 @@ class GraphHooks:
     async def from_container(
         cls,
         container: Container,
+        *,
+        trusted_user_roots: TrustedUserRoots | None = None,
     ) -> GraphHooks:
-        """Build hooks over the stores and node resolver a Container owns."""
+        """Build hooks over the stores and node resolver a Container owns.
+
+        Without ``trusted_user_roots`` every delegated caller is refused.
+        """
         if container.template_store is None or container.graph_run_store is None:
             raise HookUnavailable("graph hooks need a template store and a graph run store")
         effects = container.capability_effects
@@ -380,6 +461,8 @@ class GraphHooks:
             project_store=container.project_scope_store,
             event_store=effects.event_store,
             binding_store=effects.bindings,
+            grant_store=container.workshop_agent_grant_store,
+            trusted_user_roots=trusted_user_roots,
         )
 
     def register(self, definition: HookDefinition) -> None:
@@ -403,29 +486,115 @@ class GraphHooks:
         workspace_id: str,
         project_id: str | None = None,
         actor_principal_id: str | None = None,
-        delegated_agent_principal_id: str | None = None,
     ) -> HookCaller:
-        """Resolve who may run work in this Workspace and Project.
+        """Resolve the scope in which a user may run work.
 
-        Delegated Workshop Agent callers are refused for every hook operation.
-        ADR-121426-c8e1 requires a signed capability proof beyond the durable
-        grant, and hooks do not accept one yet.
+        Delegated agents have no general authorization here: each of their
+        operations proves its own authority with a signed proof.
         """
-        if (actor_principal_id is None) == (delegated_agent_principal_id is None):
-            raise ValueError(
-                "pass exactly one of actor_principal_id or delegated_agent_principal_id"
-            )
-        if delegated_agent_principal_id is not None:
-            raise AgentAuthorityRefused(
-                "no agent authority", "graph hooks do not accept delegated callers yet"
-            )
-        actor = str(actor_principal_id)
-        await self._authorizer.require(actor, workspace_id, WorkspaceAction.VIEW)
+        if actor_principal_id is None:
+            raise ValueError("actor_principal_id or delegate is required")
+        await self._authorizer.require(actor_principal_id, workspace_id, WorkspaceAction.VIEW)
         scope = project_id or await self._root_project(workspace_id)
         project = await self._projects.get(scope)
         if project is None or project.workspace_id != workspace_id:
             raise HookScopeDenied("Project not found")
-        return HookCaller(workspace_id, scope, actor, actor)
+        return HookCaller(workspace_id, scope, actor_principal_id, actor_principal_id)
+
+    async def _authority(
+        self,
+        action: str,
+        request: Mapping[str, Any],
+        *,
+        workspace_id: str,
+        project_id: str | None,
+        actor_principal_id: str | None,
+        delegate: HookDelegate | None,
+    ) -> _Authority:
+        """Authorize one operation before it reads or writes hook state."""
+        if delegate is None:
+            caller = await self.authorize(
+                workspace_id=workspace_id,
+                project_id=project_id,
+                actor_principal_id=actor_principal_id,
+            )
+            return _Authority(caller)
+        if actor_principal_id is not None:
+            raise ValueError("pass exactly one of actor_principal_id or delegate")
+        scope = project_id or await self._root_project(workspace_id)
+        signer = delegate
+
+        async def prove(grant: WorkshopAgentGrant, digest: str) -> CapabilityProof:
+            return await signer.prove(
+                HookProofRequest(
+                    action=action,
+                    hook=str(request["hook"]),
+                    workspace_id=workspace_id,
+                    project_id=scope,
+                    agent_principal_id=grant.agent_principal_id,
+                    grant_id=grant.grant_id,
+                    request_digest=digest,
+                    subject=copy.deepcopy(dict(request)),
+                )
+            )
+
+        grant, chain = await self._boundary.authorize_hook_operation(
+            workspace_id=workspace_id,
+            project_id=scope,
+            agent_principal_id=delegate.agent_principal_id,
+            action=action,
+            request=request,
+            prove=prove,
+        )
+        caller = HookCaller(
+            workspace_id, scope, grant.granted_by, grant.agent_principal_id, delegated=True
+        )
+        return _Authority(caller, grant, delegate, tuple(chain))
+
+    async def _admit(
+        self, authority: _Authority, name: str, graph: Graph, provenance: dict[str, Any]
+    ) -> str:
+        caller, grant, delegate = authority.caller, authority.grant, authority.delegate
+        if grant is None or delegate is None:
+            run = await self._boundary.create_run(
+                graph,
+                actor_principal_id=caller.acting_principal_id,
+                provenance=provenance,
+                initial_status=RunStatus.QUEUED,
+            )
+            return run.run_id
+        from maistro.workspaces.agent_delegation.capability import (
+            ACTION_ADMIT_RUN,
+            admission_digest,
+        )
+
+        proof = await delegate.prove(
+            HookProofRequest(
+                action=ACTION_ADMIT_RUN,
+                hook=name,
+                workspace_id=graph.workspace_id,
+                project_id=graph.project_id,
+                agent_principal_id=grant.agent_principal_id,
+                grant_id=grant.grant_id,
+                request_digest=admission_digest(
+                    graph, provenance=provenance, initial_status=RunStatus.QUEUED
+                ),
+                subject={
+                    "graph": graph.model_copy(deep=True),
+                    "provenance": copy.deepcopy(provenance),
+                    "initial_status": RunStatus.QUEUED,
+                },
+            )
+        )
+        run = await self._boundary.create_run(
+            graph,
+            delegated_agent_principal_id=grant.agent_principal_id,
+            capability_proof=proof,
+            cached_grant=grant,
+            provenance=provenance,
+            initial_status=RunStatus.QUEUED,
+        )
+        return run.run_id
 
     async def _root_project(self, workspace_id: str) -> str:
         from maistro.projects.scope import ProjectNotFound
@@ -443,17 +612,31 @@ class GraphHooks:
         inputs: BaseModel | Mapping[str, Any],
         project_id: str | None = None,
         actor_principal_id: str | None = None,
-        delegated_agent_principal_id: str | None = None,
+        delegate: HookDelegate | None = None,
     ) -> HookResult:
-        """Run the hook's active graph as a canonical Run."""
+        """Run the hook's active graph as a canonical Run.
+
+        A delegate signs twice: once for these inputs before they are
+        prepared, and once for the exact Graph and admission parameters.
+        """
         definition = self.definition(name)
-        caller = await self.authorize(
+        raw = inputs.model_dump() if isinstance(inputs, BaseModel) else dict(inputs)
+        if delegate is not None:
+            # Signed and admitted from one snapshot of the validated input.
+            try:
+                raw = json.loads(definition.input_model.model_validate(raw).model_dump_json())
+            except ValidationError as exc:
+                raise HookInputInvalid(str(exc)) from exc
+        authority = await self._authority(
+            ACTION_PREPARE_HOOK,
+            {"hook": name, "inputs": raw},
             workspace_id=workspace_id,
             project_id=project_id,
             actor_principal_id=actor_principal_id,
-            delegated_agent_principal_id=delegated_agent_principal_id,
+            delegate=delegate,
         )
-        request = await self._request(definition, caller, inputs)
+        caller = authority.caller
+        request = await self._request(definition, caller, raw)
         template = await self._active(definition, workspace_id)
         await self._validate(definition, workspace_id, template.nodes, template.edges)
         graph = template.instantiate(project_id=caller.project_id, workspace_id=workspace_id)
@@ -464,27 +647,24 @@ class GraphHooks:
             HOOK_PROVENANCE_KEY: name,
             "graph_hook_template_version": template.version,
         }
-        run = await self._boundary.create_run(
-            graph,
-            actor_principal_id=actor_principal_id,
-            provenance=provenance,
-            initial_status=RunStatus.QUEUED,
-        )
+        run_id = await self._admit(authority, name, graph, provenance)
         record = await run_durable_graph(
             graph,
             store=self._graph_runs,
             node_resolver=self._resolver,
             inputs=launch,
-            run_id=run.run_id,
+            run_id=run_id,
             run_store=self._runs,
             run_boundary=self._boundary,
         )
-        return self._result(definition, template, record)
+        return replace(
+            self._result(definition, template, record),
+            owner_principal_id=caller.owner_principal_id,
+        )
 
     async def _request(
-        self, definition: HookDefinition, caller: HookCaller, inputs: BaseModel | Mapping[str, Any]
+        self, definition: HookDefinition, caller: HookCaller, raw: dict[str, Any]
     ) -> dict[str, Any]:
-        raw = inputs.model_dump() if isinstance(inputs, BaseModel) else dict(inputs)
         try:
             parsed = definition.input_model.model_validate(raw)
             if definition.prepare is not None:
@@ -532,13 +712,16 @@ class GraphHooks:
         *,
         workspace_id: str,
         actor_principal_id: str | None = None,
-        delegated_agent_principal_id: str | None = None,
+        delegate: HookDelegate | None = None,
     ) -> HookView:
         definition = self.definition(name)
-        await self.authorize(
+        await self._authority(
+            ACTION_INSPECT_HOOK,
+            {"hook": name},
             workspace_id=workspace_id,
+            project_id=None,
             actor_principal_id=actor_principal_id,
-            delegated_agent_principal_id=delegated_agent_principal_id,
+            delegate=delegate,
         )
         active = await self._active(definition, workspace_id)
         stored = [
@@ -556,15 +739,27 @@ class GraphHooks:
         edges: Sequence[Edge] = (),
         rationale: str = "",
         actor_principal_id: str | None = None,
-        delegated_agent_principal_id: str | None = None,
+        delegate: HookDelegate | None = None,
     ) -> GraphTemplate:
         """Store a validated candidate version. It does not run until promoted."""
         definition = self.definition(name)
-        caller = await self.authorize(
+        proposal: dict[str, Any] = {}
+        if delegate is not None:
+            nodes = [node.model_copy(deep=True) for node in nodes]
+            edges = [edge.model_copy(deep=True) for edge in edges]
+            proposal = {"hook": name, "nodes": nodes, "edges": edges, "rationale": rationale}
+        authority = await self._authority(
+            ACTION_PROPOSE_HOOK,
+            proposal,
             workspace_id=workspace_id,
+            project_id=None,
             actor_principal_id=actor_principal_id,
-            delegated_agent_principal_id=delegated_agent_principal_id,
+            delegate=delegate,
         )
+        caller = authority.caller
+        attribution: dict[str, Any] = {}
+        if authority.grant is not None:
+            attribution = {"grant_id": authority.grant.grant_id, "chain": list(authority.chain)}
         membership = await self._authorizer.require(
             caller.owner_principal_id, workspace_id, WorkspaceAction.VIEW
         )
@@ -591,6 +786,7 @@ class GraphHooks:
                             "proposed_by": caller.acting_principal_id,
                             "proposed_for": caller.owner_principal_id,
                             "rationale": rationale,
+                            **attribution,
                         }
                     },
                 )
@@ -703,10 +899,13 @@ __all__ = [
     "HookCaller",
     "HookCandidateInvalid",
     "HookDefinition",
+    "HookDelegate",
     "HookError",
     "HookInputInvalid",
     "HookNotFound",
     "HookPromotionAudit",
+    "HookProofProvider",
+    "HookProofRequest",
     "HookResult",
     "HookScopeDenied",
     "HookServiceUnavailable",

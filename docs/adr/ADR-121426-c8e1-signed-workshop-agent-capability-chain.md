@@ -103,9 +103,9 @@ admission proof. Without a `RunStoreBoundary` or a trusted-root resolver, contin
 closed.
 
 **Graph hooks.** `maistro.graph.hooks.GraphHooks` builds the Graph and admission parameters
-inside a trigger call, so a caller cannot sign an admission proof for them in advance. Until
-hooks support signed proofs, every delegated hook operation (trigger, inspect and propose) is
-refused with `no agent authority`, even when a live grant exists.
+inside a trigger call, so a caller cannot sign an admission proof for them in advance.
+Delegated hook operations were refused at first. ADR-122826-8b40 now defines how a delegate
+signs them.
 
 **Grant API.** `POST /{workspace_id}/workshop-agent-grants` takes no agent id. The server derives
 `workspace-agent:{workspace_id}`, the one Workspace Agent identity of ADR-092326-7ed7, and the

@@ -14,7 +14,7 @@ from maistro.workspaces.agent_delegation.model import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
     from datetime import datetime
 
     from maistro.graph.definitions import Graph
@@ -319,6 +319,58 @@ class RunStoreBoundary:
         )
         return run
 
+    async def authorize_hook_operation(
+        self,
+        *,
+        workspace_id: str,
+        project_id: str,
+        agent_principal_id: str,
+        action: str,
+        request: Mapping[str, Any],
+        prove: Callable[[WorkshopAgentGrant, str], Awaitable[CapabilityProof]],
+    ) -> tuple[WorkshopAgentGrant, Sequence[dict[str, object]]]:
+        """Obtain, verify and spend a proof for a hook operation that creates no Run.
+
+        ``action`` fixes the capability the chain must grant (ADR-122826-8b40).
+        Run admission and resumption actions are refused here, so this path
+        never stands in for :meth:`create_run`. ``prove`` receives the live
+        grant and the request digest, and is not called unless the grant is
+        live and trusted roots are configured. Returns the grant and the
+        chain's public identity.
+        """
+        grant, _authorization = await self.resolve_workshop_agent_authorization(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            agent_principal_id=agent_principal_id,
+        )
+        self._trusted_roots_for(grant)
+        from maistro.workspaces.agent_delegation.capability import (
+            HOOK_ACTION_CAPABILITIES,
+            hook_request_digest,
+        )
+
+        required = HOOK_ACTION_CAPABILITIES.get(action)
+        if required is None:
+            raise ValueError(f"{action!r} is not a graph hook action")
+        digest = hook_request_digest(action, request)
+        proof = await prove(grant, digest)
+        grant, _authorization = await self.resolve_workshop_agent_authorization(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            agent_principal_id=grant.agent_principal_id,
+            cached_grant=grant,
+        )
+        chain_record = await self._verify_agent_capability(
+            grant,
+            capability_proof=proof,
+            action=action,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            request_digest=digest,
+            required=required,
+        )
+        return grant, chain_record
+
     def _validate_workshop_agent_id(self, agent_principal_id: str) -> str:
         if not isinstance(agent_principal_id, str) or not agent_principal_id.strip():
             raise AgentAuthorityRefused("no agent authority", "agent_principal_id is required")
@@ -420,6 +472,7 @@ class RunStoreBoundary:
         project_id: str,
         run_id: str | None = None,
         request_digest: str | None = None,
+        required: str | None = None,
     ) -> Sequence[dict[str, object]]:
         """Fail closed unless an authenticated signed chain ties the grant to this write.
 
@@ -437,9 +490,11 @@ class RunStoreBoundary:
         signature or private key.
         """
         from maistro.workspaces.agent_delegation.capability import (
+            CAP_RUN,
             POSSESSION_MAX_AGE_SECONDS,
             CapabilityChainRefused,
             chain_provenance,
+            require_capability,
             verify_capability_chain,
             verify_capability_possession,
         )
@@ -460,6 +515,7 @@ class RunStoreBoundary:
                 agent_principal_id=grant.agent_principal_id,
                 now=now,
             )
+            require_capability(capability_proof.chain[-1].cap, required or CAP_RUN)
             proof_id = verify_capability_possession(
                 capability_proof,
                 terminal_public_key=terminal_key,
