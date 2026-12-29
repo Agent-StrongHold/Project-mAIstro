@@ -61,7 +61,7 @@ Every roadmap and backlog item is tagged by the part of the product it belongs t
 
 ## Horizons
 
-- **v1.0** — mAIstro's Workshop replaces the legacy Conductor app; M1 run/invocation convergence; honest surfaces (no stub facades). Library + product ship together.
+- **v1.0** — mAIstro's Workshop replaces the legacy Conductor app; M1 run/invocation convergence; honest surfaces (no stub facades). Library + product ship together. **Owner decision (2026-12-29):** v1.0 also includes the persistent Agent, its memory, and the M2 security work the Agent depends on; see [OWNER-DECISIONS.md](docs/architecture/OWNER-DECISIONS.md).
 - **v1.1** — Turing Workspace Agent variant, team memory scope, multi-replica task queue, RLPHD.
 - **v1.2** — Evolution UI returns; memory v2 if surfaced; tournament scaffolding.
 - **v1.5 (engine)** — Stronghold / hard multi-tenancy layer begins (downstream product, not in this repo yet).
@@ -88,7 +88,7 @@ Ship **maistro-engine v1.0.0** as a stable library **and** the **mAIstro's Works
 
 ### Explicit non-goals for v1.0
 
-Evolution UI hidden until v1.2 · Turing/autonoetic agent v1.1 · Stronghold v1.5 · team memory scope v1.1 · task-queue recovery on restart deferred ([#91](https://github.com/Agent-StrongHold/Project-mAIstro/issues/91)) · ADR-068 authz implementation post-v1.0 ([#2322](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2322) parks `governance.conformance` CONNECT until Sentinel/#60) · **Run retry** deferred ([#2279](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2279) — cancel/HITL cover blocked work; post-v1.0 retry must be a new Attempt under the same Run/NodeRun) · **CLI in-product CRUD** deferred ([#2280](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2280) — CLI stays operator-lifecycle only; Workspace UI owns product CRUD).
+Evolution UI hidden until v1.2 · Turing/autonoetic agent v1.1 · Stronghold v1.5 · team memory scope v1.1 · task-queue recovery on restart deferred ([#91](https://github.com/Agent-StrongHold/Project-mAIstro/issues/91)) · ADR-068 authz implementation post-v1.0 ([#2322](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2322) parks `governance.conformance` CONNECT until Sentinel/#60) · **Run retry** was deferred ([#2279](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2279)); an owner decision on 2026-12-29 lifts that deferral: an interrupted Run is retried a limited number of times as a new Attempt under the same Run when retrying is safe ([OWNER-DECISIONS.md](docs/architecture/OWNER-DECISIONS.md)) · **CLI in-product CRUD** deferred ([#2280](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2280) — CLI stays operator-lifecycle only; Workspace UI owns product CRUD).
 
 ### Critical path when conflicts arise
 

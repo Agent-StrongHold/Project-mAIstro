@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import tempfile
 from dataclasses import dataclass
@@ -960,6 +961,43 @@ class TestBootRegistrationSurvivesRestart:
             assert second == first
             # The real first-registration time survives; it is not restamped.
             assert second.created_at == first.created_at
+
+    async def test_two_boots_that_both_miss_the_first_read_still_converge(
+        self, tmp_path: Path
+    ) -> None:
+        """Two processes can both observe an empty store before either inserts.
+
+        The stable boot id then makes the second insert collide. The loser
+        must reuse the winner's record instead of crashing startup.
+        """
+
+        async with aiosqlite.connect(tmp_path / "bindings.db") as conn:
+            store = SqliteBindingStore(conn)
+            await store.ensure_schema()
+            missed = 0
+            ready = asyncio.Barrier(2)
+
+            class BothMiss:
+                async def get(self, binding_id: str) -> Binding | None:
+                    nonlocal missed
+                    if missed < 2:
+                        missed += 1
+                        await ready.wait()
+                        return None
+                    return await store.get(binding_id)
+
+                async def put(self, binding: Binding) -> Binding:
+                    return await store.put(binding)
+
+            racing = BothMiss()
+            first, second = await asyncio.gather(
+                register_boot_binding(racing, self._boot()),  # type: ignore[arg-type]
+                register_boot_binding(racing, self._boot()),  # type: ignore[arg-type]
+            )
+            assert first.binding_id == second.binding_id
+            assert first.created_at == second.created_at
+            stored = await store.get(first.binding_id)
+            assert stored is not None and stored.created_at == first.created_at
 
     async def test_a_redefined_boot_binding_is_still_refused(self) -> None:
         """Only `created_at` is forgiven; a changed definition is a conflict.

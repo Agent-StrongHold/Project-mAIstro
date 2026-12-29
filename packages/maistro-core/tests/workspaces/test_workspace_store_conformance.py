@@ -933,3 +933,38 @@ class TestTheCanonicalWorkspaceFence:
             # with the in-test purge above.
             cleanup = await backend.store()
             await cleanup.project_store.purge_workspace(workspace_id)
+
+
+@pytest.mark.parametrize("loss", ["demote", "remove"])
+async def test_losing_ownership_revokes_the_self_improvement_grant(backend, loss: str) -> None:
+    """A grant does not come back when its enabler regains ownership (ADR-122826-b452)."""
+    from maistro.workspaces.self_improvement import SELF_IMPROVEMENT_FLAG, SelfImprovementSettings
+
+    store = await backend.store()
+    enabler, other, third = _user("a"), _user("b"), _user("c")
+    workspace = await store.create(creator_user_id=enabler, name="grant")
+    workspace_id = workspace.workspace_id
+    try:
+        await store.set_membership(workspace_id, user_id=other, role=WorkspaceRole.OWNER)
+        await store.set_membership(workspace_id, user_id=third, role=WorkspaceRole.OWNER)
+        settings = SelfImprovementSettings(store)
+        grant = await settings.set_enabled(workspace_id, enabled=True, principal_id=enabler)
+
+        # Losing another owner's role, or restating the enabler's, keeps the grant.
+        await store.set_membership(workspace_id, user_id=third, role=WorkspaceRole.MEMBER)
+        await store.set_membership(workspace_id, user_id=enabler, role=WorkspaceRole.OWNER)
+        assert await settings.read(workspace_id) == grant
+
+        if loss == "demote":
+            await store.set_membership(workspace_id, user_id=enabler, role=WorkspaceRole.MEMBER)
+        else:
+            await store.remove_membership(workspace_id, user_id=enabler)
+        await store.set_membership(workspace_id, user_id=enabler, role=WorkspaceRole.OWNER)
+
+        reopened = await backend.store()
+        stored = await reopened.get(workspace_id)
+        assert stored is not None
+        assert SELF_IMPROVEMENT_FLAG not in stored.metadata
+        assert (await SelfImprovementSettings(reopened).read(workspace_id)).enabled is False
+    finally:
+        await store.delete(workspace_id)

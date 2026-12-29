@@ -25,6 +25,73 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace provider keys and live model discovery (no linked issue:
+  follow-up to Workspace model access).** A Workspace owner can connect an
+  OpenAI-compatible provider key, prove it against that provider's `/models`
+  catalog, and list the models it serves. Chat spends the connected key when
+  one is present. Keys are stored encrypted and never returned
+  (ADR-122926-4d81). The shipped image keeps those keys in
+  `/var/lib/maistro/provider`. A user-supplied provider URL is checked by
+  outbound policy and is not added to the process-wide allowlist.
+
+- **Stable delegated agent IDs and authority records (#3372).**
+  `/v1/delegated-agents` issues `maistro-agent:{user}:{workspace}:{type}:{uuid}`
+  IDs and stores each agent's limits durably. Only the owning user can read or
+  change them. `POST /workspaces/{workspace_id}/workshop-agent-grants` now
+  grants the caller's agent under that ID, admission requires a live record
+  that permits `run`, and earlier `workspace-agent:` grants are revoked at
+  startup. Other limits are recorded and bounded here; enforcing them on each
+  action follows in #3374.
+
+- **Decision learning and setup guidance (#3369).** `maistro-server` serves setup cards at
+  `GET /v1/decisions/setup-cards` and `POST /v1/decisions/setup-cards/select`. Callers
+  record exposure and responses under `/v1/decisions/{decision_id}` and inspect or
+  reset what was learned at `/v1/decisions/preferences`. Preferences are refit hourly
+  per user and decision family on PostgreSQL deployments. The existing routing refit
+  now uses the full history, keeps rejections and decays over days (ADR-122826-b70a).
+
+- **Signed Workshop Agent delegation (#3242).** Delegated Run admission now
+  requires a single-use, signed capability proof bound to the live grant and
+  the exact admission request. Workspace owners grant, list and revoke their
+  Workspace Agent's access at `/{workspace_id}/workshop-agent-grants`.
+  Delegated admission stays refused until trusted user-root keys are wired.
+  Graph hooks refuse every delegated caller until they accept signed proofs.
+
+- **Canvas chat and image generation run as graph hooks (#3127, #56).**
+  `canvas.chat` and `canvas.image` admit a canonical Run and cross the
+  governed Binding/Invocation boundary. `/v2/canvas/chat` and
+  `/v2/canvas/image` expose those hooks. The Canvas frontend forwards
+  `/api/llm/chat`, `/api/llm/image`, and `/api/llm/pipeline-image` to
+  maistro-server and no longer holds LiteLLM, Azure, or Gemini keys.
+  `/api/llm/image-edit` returns 501 because the governed image gateway has
+  no edit endpoint. Canvas MCP chat and image helpers call the same hooks.
+
+- **Graph hooks and the `canvas.export` hook (#94, #2628).**
+  `maistro.graph.hooks.GraphHooks` binds a named hook to a versioned
+  `GraphTemplate` per Workspace, runs it as a canonical Run for a user,
+  and accepts candidate graphs that only become
+  active through an audited promotion. `/workspaces/{workspace_id}/hooks`
+  lists, reads, triggers, proposes and promotes hooks. Canvas publish and
+  export now run the `canvas.export` hook, which the maistro-server lifespan
+  wires. Publish accepts preprocessing options, responses carry
+  `X-Maistro-Run-Id`, and export history is stored in PostgreSQL by
+  migration 081. Export steps accept validated default `quality` and
+  `preprocessing` parameters, which caller-supplied values override.
+  `ExportRunSpine` and the `canvas-export:` identity fallback
+  are removed.
+- **Workspace self-improvement flag and Run evaluation (#2886).** A Workspace owner
+  can turn on self-improvement through
+  `PUT /v1/workspaces/{workspace_id}/self-improvement`; members read it with `GET`.
+  While it is on, contributors and owners can evaluate a finished Run with
+  `POST /v1/workspaces/{workspace_id}/runs/{run_id}/evaluation` and members can read
+  the result with `GET`. Evaluation uses the evaluator Binding declared for the Run's
+  Workspace and Project through `evaluator_binding` or `evaluator: true` on a
+  `model_bindings` entry. It records a score, rationale and optional suggestion on the
+  canonical event store, and treats the flag as the approval when policy requires
+  approval for that evaluation. Malformed judge output can be retried up to three
+  attempts in total, and the flag is revoked when its enabler loses ownership
+  (ADR-122826-b452).
+
 - **Turing cognitive persistence on the canonical Goal model (#27, slice 1).**
   The optional Turing extension gains a stateless persistence surface
   (`maistro_turing.goal_persistence`) over the canonical authorized
@@ -226,6 +293,15 @@ or placeholder-only section.
   supported profile grants.
 ### Changed
 
+- **Workspace model access (#3332, #3333).** `maistro-server` chat and tasks now use
+  model access granted for the Run's Workspace. A deployment administrator grants it with
+  `POST /v1/workspaces/{workspace_id}/model-access`, optionally limited to Projects and
+  models; members read grants and owners can revoke them. Until a grant exists, chat
+  answers 403. An unrestricted grant matches any requested model, and the conductor
+  admits the circuit domain of the model a grant will serve. The compatibility Binding
+  other compositions create now keeps one stable id, and task execution binds `run_id`
+  for logs (ADR-122926-d90d).
+
 - **M1 parity closeout no longer gates on deferred Evolve (#459).** The
   `cross-product-parity` suite and the strict M1 release closeout now cover
   Builders, inspection and schedules. Evolve is deferred to v1.2 (#51), so its
@@ -301,6 +377,13 @@ or placeholder-only section.
   answer/defer/dismiss behavior is unchanged.
 
 ### Fixed
+
+- **Canvas export hooks keep pinned pixels and bounded history reads (#94).**
+  A hook candidate is refused when any node is unreachable from the entry
+  node. Export history lists metadata without loading artifact bytes.
+  A one-step `design.export` graph stores its preprocess refs on the
+  approval continuation, so an edit made while approval is pending does not
+  fail the approved export.
 
 - **Task-stream heartbeat bound re-calibrated to the runner noise floor (#2538 lane).**
   The stalled-ownership-probe event-loop test asserted a 0.25s heartbeat gap —

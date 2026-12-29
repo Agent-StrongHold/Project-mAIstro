@@ -1,4 +1,17 @@
-"""PostgreSQL persistence for Workspace-scoped Workshop Agent grants (#2882)."""
+"""PostgreSQL persistence for Workspace-scoped Workshop Agent grants (#2882).
+
+The in-code DDL below exists for self-provisioning on PostgreSQL databases
+the canonical spine migration has not reached — a bare service container
+before ``alembic upgrade``, or a deployment mid-cutover. Migration 079
+remains the canonical schema: wherever the spine table exists,
+``ensure_schema`` creates the grants table byte-identical to the migration,
+spine foreign key and ``ON DELETE CASCADE`` included, so cascade semantics
+hold everywhere the spine exists; where it does not, the same DDL minus the
+``REFERENCES`` clause provisions the table so container wiring never refuses
+on a database the spine has not reached. A grants table provisioned before
+the spine gets its foreign key on the next ``ensure_schema`` after the spine
+exists, since the migration's ``CREATE TABLE IF NOT EXISTS`` leaves it as-is.
+"""
 
 from __future__ import annotations
 
@@ -6,15 +19,25 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from maistro.runs.evidence_json import json_of, model_of
+from maistro.workspaces.agent_delegation.agents import DelegatedAgents
+from maistro.workspaces.agent_delegation.identity_rows import (
+    PostgresAgentRows,
+    ensure_postgres_schema,
+)
 from maistro.workspaces.agent_delegation.model import (
     GRANT_SCOPE,
+    WORKSPACE_AGENT_PREFIX,
     AgentAuthorityRefused,
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
 )
 from maistro.workspaces.agent_delegation.store import (
+    PROOF_ALREADY_SPENT,
     admitted_event,
     grant_event,
+    publish_revocations,
+    require_own_agent,
+    retired_legacy,
     revoke_event,
     validate_delegate_agent,
 )
@@ -55,6 +78,75 @@ CREATE INDEX IF NOT EXISTS idx_workshop_agent_grants_workspace
     ON canonical_workshop_agent_grants (workspace_id, granted_at);
 """
 
+#: Identical to :data:`POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA` minus the spine
+#: ``REFERENCES`` clause — the self-provisioning shape for databases where
+#: ``canonical_workspaces`` does not exist yet (#3244). The two constants must
+#: never drift: the delegation suite's divergence guard holds the first to
+#: the second plus exactly that clause.
+POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE = """
+CREATE TABLE IF NOT EXISTS canonical_workshop_agent_grants (
+    grant_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    agent_principal_id TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    granted_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    revoked_by TEXT,
+    payload JSONB NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_workshop_agent_grants_active_agent
+    ON canonical_workshop_agent_grants (agent_principal_id)
+    WHERE revoked_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_workshop_agent_grants_workspace
+    ON canonical_workshop_agent_grants (workspace_id, granted_at);
+"""
+
+
+#: Spent capability proofs, provisioned at wiring on every PostgreSQL shape.
+POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS workshop_agent_spent_proofs (
+    proof_id TEXT PRIMARY KEY,
+    grant_id TEXT NOT NULL
+        REFERENCES canonical_workshop_agent_grants(grant_id) ON DELETE CASCADE,
+    expires_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_workshop_agent_spent_proofs_expiry
+    ON workshop_agent_spent_proofs (expires_at);
+"""
+
+_SPINE_FK_PRESENT = """
+SELECT 1 FROM pg_constraint
+WHERE contype = 'f'
+  AND conrelid = 'canonical_workshop_agent_grants'::regclass
+  AND confrelid = 'canonical_workspaces'::regclass
+"""
+
+_ATTACH_SPINE_FK = """
+LOCK TABLE canonical_workshop_agent_grants IN SHARE ROW EXCLUSIVE MODE;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE contype = 'f'
+          AND conrelid = 'canonical_workshop_agent_grants'::regclass
+          AND confrelid = 'canonical_workspaces'::regclass
+    ) THEN
+        DELETE FROM canonical_workshop_agent_grants g
+        WHERE NOT EXISTS (
+            SELECT 1 FROM canonical_workspaces w WHERE w.workspace_id = g.workspace_id
+        );
+        ALTER TABLE canonical_workshop_agent_grants
+            ADD CONSTRAINT canonical_workshop_agent_grants_workspace_id_fkey
+            FOREIGN KEY (workspace_id)
+            REFERENCES canonical_workspaces(workspace_id) ON DELETE CASCADE;
+    END IF;
+END $$;
+"""
+
 
 def _is_unique_violation(exc: Exception) -> bool:
     return getattr(exc, "sqlstate", None) == "23505"
@@ -82,10 +174,36 @@ class PgWorkshopAgentGrantStore:
         self._pool = pool
         self._workspace_store = workspace_store
         self._event_store = event_store
+        self._agents = DelegatedAgents(
+            PostgresAgentRows(pool, workspace_store),
+            workspace_store=workspace_store,
+            event_store=event_store,
+        )
+
+    @property
+    def agents(self) -> DelegatedAgents:
+        return self._agents
 
     async def ensure_schema(self) -> None:
+        """Provision the grants table, attaching the spine FK when it exists.
+
+        Probes ``to_regclass('canonical_workspaces')``: the spine is
+        migration-owned (019), so on a database it has not reached the FK
+        cannot exist — the probe selects the self-provisioning DDL and wiring
+        proceeds; on a database that has the spine, the executed DDL is
+        byte-identical to migration 079, cascade foreign key included, and a
+        table left over from before the spine has the key attached.
+        """
         async with self._pool.acquire() as conn:
-            await conn.execute(POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA)
+            spine = await conn.fetchval("SELECT to_regclass('canonical_workspaces')")
+            if spine is None:
+                await conn.execute(POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE)
+            else:
+                await conn.execute(POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA)
+                if await conn.fetchval(_SPINE_FK_PRESENT) is None:
+                    await conn.execute(_ATTACH_SPINE_FK)
+            await conn.execute(POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA)
+            await ensure_postgres_schema(conn, spine=spine is not None)
 
     async def grant(
         self,
@@ -95,7 +213,8 @@ class PgWorkshopAgentGrantStore:
         principal_id: str,
         provenance: Mapping[str, Any] | None = None,
     ) -> WorkshopAgentGrant:
-        cleaned_agent = validate_delegate_agent(agent_principal_id)
+        cleaned_agent = validate_delegate_agent(agent_principal_id, workspace_id)
+        await require_own_agent(self._agents, cleaned_agent, principal_id, workspace_id)
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
         )
@@ -241,6 +360,57 @@ class PgWorkshopAgentGrantStore:
             admitted_event(grant, project_id=project_id, run_id=run_id)
         )
 
+    async def consume_capability_proof(
+        self,
+        grant: WorkshopAgentGrant,
+        proof_id: str,
+        *,
+        expires_at: int,
+        now: int,
+    ) -> None:
+        async with self._pool.acquire() as conn, conn.transaction():
+            live = await conn.fetchval(
+                """SELECT 1 FROM canonical_workshop_agent_grants
+                   WHERE grant_id = $1 AND revoked_at IS NULL
+                   FOR SHARE""",
+                grant.grant_id,
+            )
+            if live is None:
+                raise AgentAuthorityRefused("no agent authority")
+            await conn.execute("DELETE FROM workshop_agent_spent_proofs WHERE expires_at < $1", now)
+            spent = await conn.fetchval(
+                """INSERT INTO workshop_agent_spent_proofs (proof_id, grant_id, expires_at)
+                   VALUES ($1, $2, $3)
+                   ON CONFLICT (proof_id) DO NOTHING
+                   RETURNING proof_id""",
+                proof_id,
+                grant.grant_id,
+                expires_at,
+            )
+            if spent is None:
+                raise AgentAuthorityRefused("no agent authority", PROOF_ALREADY_SPENT)
+
+    async def revoke_legacy(self) -> tuple[WorkshopAgentGrant, ...]:
+        """Revoke every active grant held under a legacy Workspace Agent ID."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            rows = await conn.fetch(
+                "SELECT payload FROM canonical_workshop_agent_grants"
+                " WHERE revoked_at IS NULL AND starts_with(agent_principal_id, $1) FOR UPDATE",
+                WORKSPACE_AGENT_PREFIX,
+            )
+            retired = [retired_legacy(model_of(WorkshopAgentGrant, r["payload"])) for r in rows]
+            for grant in retired:
+                await conn.execute(
+                    "UPDATE canonical_workshop_agent_grants"
+                    " SET revoked_at = $1, revoked_by = $2, payload = $3 WHERE grant_id = $4",
+                    grant.revoked_at,
+                    grant.revoked_by,
+                    json_of(grant),
+                    grant.grant_id,
+                )
+        await publish_revocations(self._event_store, retired)
+        return tuple(retired)
+
     async def _lock_and_require_administer(
         self, conn: Any, workspace_id: str, principal_id: str
     ) -> None:
@@ -283,5 +453,6 @@ class PgWorkshopAgentGrantStore:
 
 __all__ = [
     "POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA",
+    "POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA",
     "PgWorkshopAgentGrantStore",
 ]

@@ -500,7 +500,7 @@
       "disposition": "disabled",
       "production_enabled": false,
       "owner_issue": 382,
-      "reason": "truthful refusal, not a canned suggestion: routes/containers.py:324 raises HTTPException 501 ('Dockerfile suggestion is not implemented') — the old hard-coded template is gone; pinned by backend/tests/test_containers_routes.py:531 test_suggest_dockerfile_is_explicitly_unsupported and the :541 parametrized refusal test (no Engine API call reaches a reachable daemon)"
+      "reason": "truthful refusal, not a canned suggestion: routes/containers.py:324 raises HTTPException 501 ('Dockerfile suggestion is not implemented') \u2014 the old hard-coded template is gone; pinned by backend/tests/test_containers_routes.py:531 test_suggest_dockerfile_is_explicitly_unsupported and the :541 parametrized refusal test (no Engine API call reaches a reachable daemon)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/containers.py",
@@ -750,7 +750,7 @@
       "disposition": "local-only",
       "production_enabled": true,
       "reason": "cross-artifact consistency inspection (#779): runs the deterministic evaluator over the submitted frozen snapshot and returns the result contract; it proposes refinement, it never rewrites project state",
-      "truth_contract": "pure evaluation of the request body \u2014 no store access, no durable effect, no model call; the same evaluator the design.consistency_eval graph node runs inside a Run"
+      "truth_contract": "pure evaluation of the request body — no store access, no durable effect, no model call; the same evaluator the design.consistency_eval graph node runs inside a Run"
     },
     {
       "source": "packages/hive-conductor/backend/routes/design.py",
@@ -910,7 +910,7 @@
       "handler": "remind_workspace_interaction",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "#2722 A9: records one idempotent reminder request for a live pending interaction; the path Workspace scopes the write and canonical pause state is re-read at write time — the door never touches the pause, deadline, or Run",
+      "reason": "#2722 A9: records one idempotent reminder request for a live pending interaction; the path Workspace scopes the write and canonical pause state is re-read at write time \u2014 the door never touches the pause, deadline, or Run",
       "effect_owner": "services.interactions interaction_reminders evidence store"
     },
     {
@@ -1820,7 +1820,7 @@
       "handler": "put_project_composition",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists the user's durable Project layout with optimistic-concurrency revision; viewer members are refused \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "reason": "persists the user's durable Project layout with optimistic-concurrency revision; viewer members are refused — one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
       "effect_owner": "stores.home_layouts"
     },
     {
@@ -1830,7 +1830,7 @@
       "handler": "compose_project_adaptive",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists the Agent's composition of the Project's unpinned space through the same service the chat tool calls; the service refuses pinned writes to Agent and API alike \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "reason": "persists the Agent's composition of the Project's unpinned space through the same service the chat tool calls; the service refuses pinned writes to Agent and API alike — one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
       "effect_owner": "stores.home_layouts"
     },
     {
@@ -1840,7 +1840,7 @@
       "handler": "pin_project_region",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked — one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
       "effect_owner": "stores.home_layouts"
     },
     {
@@ -1940,7 +1940,7 @@
       "handler": "reverse_credit",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "appends a refund/chargeback reversal record that debits the full credited amount without mutating the original settlement row beyond its status (append-only reconciliation, #2723 AC2); keyed on (settlement, reversal event) so a replayed refund returns the original receipt and a different reversal event answers 409 (no second correction identity) \u2014 the already-reversed decision is a durable insert-once pointer keyed by settlement_id, so a second worker whose cache predates the first reversal cannot append a second correction; requires billing.write",
+      "reason": "appends a refund/chargeback reversal record that debits the full credited amount without mutating the original settlement row beyond its status (append-only reconciliation, #2723 AC2); keyed on (settlement, reversal event) so a replayed refund returns the original receipt and a different reversal event answers 409 (no second correction identity) — the already-reversed decision is a durable insert-once pointer keyed by settlement_id, so a second worker whose cache predates the first reversal cannot append a second correction; requires billing.write",
       "effect_owner": "services.referral_ledger reversals log + referral_settlement_reversal_pointers insert-once pointer (distinct from the provider quota panel, AC4)"
     },
     {
@@ -2735,6 +2735,26 @@
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
+      "method": "POST",
+      "route": "/chat",
+      "handler": "canvas_chat",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs the canvas.chat graph hook as a canonical Run and returns the governed chat result",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger + governed model.chat Invocation"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
+      "method": "POST",
+      "route": "/image",
+      "handler": "canvas_image",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs the canvas.image graph hook as a canonical Run and returns the governed image",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger + governed image.generate Invocation"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
       "method": "DELETE",
       "route": "/designs/{design_id}",
       "handler": "delete_design",
@@ -2758,10 +2778,40 @@
       "method": "POST",
       "route": "/designs/{design_id}/publish",
       "handler": "publish_design",
-      "disposition": "disabled",
-      "production_enabled": false,
-      "reason": "truthful 501 stub: no publish operation exists in the canvas ability (#286)",
-      "owner_issue": 286
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs the canvas.export graph hook as a canonical Run and records a governed export version (#94)",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger + governed design.export Invocation"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/candidates",
+      "handler": "propose_hook_candidate",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores a validated candidate GraphTemplate version for a hook; candidates do not run (#94)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/candidates/{version}/promote",
+      "handler": "promote_hook_candidate",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "promotes a hook candidate through the audited promotion gate (owner-only) (#94)",
+      "effect_owner": "maistro.graph.templates.promote_audited + canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
+      "method": "POST",
+      "route": "/{hook_name}/trigger",
+      "handler": "trigger_hook",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admits and executes a hook's active graph as a canonical Run (#94)",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
@@ -2782,6 +2832,46 @@
       "production_enabled": true,
       "reason": "admits the turn as a Run and routes the completion",
       "effect_owner": "Run admit + conductor routing (stream or full)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/setup-cards/select",
+      "handler": "select_setup_card",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records the setup card decision for the caller",
+      "effect_owner": "maistro.decisions.setup_cards.SetupGuide.select -> DecisionEngine.decide"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "DELETE",
+      "route": "/preferences",
+      "handler": "reset_preferences",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "deletes the caller's decisions, responses and learned preferences",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.reset"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/{decision_id}/shown",
+      "handler": "mark_decision_shown",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records when the caller first saw a decision",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.mark_shown"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/{decision_id}/responses",
+      "handler": "respond_to_decision",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records the caller's response to their own decision once per action",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.respond"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
@@ -2861,7 +2951,7 @@
       "disposition": "local-only",
       "production_enabled": true,
       "reason": "deterministic policy dry run for admin inspection (#971): same fixed rule order as enforcement, no record, no audit row",
-      "truth_contract": "stateless policy evaluation; persists nothing \u2014 the side-effect-free twin of the enforcement decision"
+      "truth_contract": "stateless policy evaluation; persists nothing — the side-effect-free twin of the enforcement decision"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
@@ -2932,6 +3022,56 @@
       "production_enabled": true,
       "reason": "uninstalls the record (terminal for authority) while preserving every historical record and transition as queryable evidence; owned-resource cleanup runs before the transition (#954)",
       "effect_owner": "extension install store + owned-resource janitor + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "POST",
+      "route": "",
+      "handler": "grant_model_access",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records an administrator's model access grant for a Workspace",
+      "effect_owner": "maistro.capabilities.model_access.WorkspaceModelAccess.grant (canonical Binding store)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "DELETE",
+      "route": "/{grant_id}",
+      "handler": "revoke_model_access",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "revokes a Workspace model access grant",
+      "effect_owner": "maistro.capabilities.model_access.WorkspaceModelAccess.revoke_grant (canonical Binding store)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "PUT",
+      "route": "/provider",
+      "handler": "connect_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "verifies a Workspace provider key against the live model catalog, then stores it encrypted",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.connect (encrypted credential store)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "POST",
+      "route": "/provider/test",
+      "handler": "test_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "probes a provider catalog without storing the submitted key",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.probe (approved gateway HTTP seam)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "DELETE",
+      "route": "/provider",
+      "handler": "disconnect_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "deletes a Workspace provider key and its connection record",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.forget (encrypted credential store)"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/projects.py",
@@ -3364,6 +3504,66 @@
       "effect_owner": "campaign store + campaign audit"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/workshop_agent_grants.py",
+      "method": "POST",
+      "route": "",
+      "handler": "grant_workshop_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a workspace-scoped Workshop Agent delegation grant (workspace ADMINISTER only, service identity refused); an authority record only — the route admits no Run, and delegated admission still requires the signed capability chain",
+      "effect_owner": "workshop agent grant store + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workshop_agent_grants.py",
+      "method": "DELETE",
+      "route": "/{agent_principal_id}",
+      "handler": "revoke_workshop_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "revokes the live grant; delegated admission and resumption refuse from the next decision onward; absent and revoked answer one no-disclosure 404",
+      "effect_owner": "workshop agent grant store + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
+      "method": "POST",
+      "route": "/persistent",
+      "handler": "ensure_persistent_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "returns or creates the caller's persistent agent record (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
+      "method": "POST",
+      "route": "/tasks",
+      "handler": "create_task_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a task agent inside the limits of its parent agent (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
+      "method": "PUT",
+      "route": "/{agent_id}/limits",
+      "handler": "update_delegated_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces the limits of the caller's own agent under a revision check (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
+      "method": "DELETE",
+      "route": "/{agent_id}",
+      "handler": "retire_delegated_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "retires the caller's task agent and its descendants (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
       "method": "POST",
       "route": "/admin/strikes/{target_user_id}/unlock",
@@ -3422,6 +3622,26 @@
       "production_enabled": true,
       "reason": "#2719: the only external write on the non-member surface. Requires the X-External-Request header, re-resolves the token through the gateway's full validation chain, derives the interaction id from the invite rather than the body, and records a use plus a settlement carrying the token's digest and never the token",
       "effect_owner": "maistro.interactions invite use counts + settlement records via ExternalInteractionGateway.settle"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/self_improvement.py",
+      "method": "PUT",
+      "route": "/self-improvement",
+      "handler": "set_self_improvement",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "#2886: turns the Workspace self-improvement flag on or off (owner-only), recording the enabling principal and time",
+      "effect_owner": "maistro.workspaces.self_improvement on the canonical WorkspaceStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/self_improvement.py",
+      "method": "POST",
+      "route": "/runs/{run_id}/evaluation",
+      "handler": "evaluate_run",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
+      "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
     }
   ],
   "frontend_surfaces": [
@@ -3599,46 +3819,6 @@
       "source": "packages/maistro-canvas/frontend/server.js",
       "signal": "mutating-api-call",
       "method": "POST",
-      "route": "${AZURE_ENDPOINT}/openai/deployments/${dep}/images/edits?api-version=${AZURE_API_VERSIONS[0]}",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image edit request",
-      "effect_owner": "Azure OpenAI image-edit upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "${AZURE_ENDPOINT}/openai/deployments/${dep}/images/generations?api-version=${apiVer}",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image generation request",
-      "effect_owner": "Azure OpenAI image-generation upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "${LITELLM_URL}/v1/chat/completions",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream chat completion request",
-      "effect_owner": "LiteLLM chat-completions upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "${LITELLM_URL}/v1/images/generations",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image generation request",
-      "effect_owner": "LiteLLM image-generation upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
       "route": "${LULU_SERVICE_URL}/order",
       "disposition": "canonical",
       "production_enabled": true,
@@ -3654,16 +3834,6 @@
       "production_enabled": true,
       "reason": "cancels a real print order through the lulu service",
       "effect_owner": "lulu service /orders/:id/cancel (cancel_print_job)"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${GEMINI_API_KEY}",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image generation request",
-      "effect_owner": "Google Gemini image-generation upstream call"
     },
     {
       "source": "packages/maistro-canvas/frontend/src/lib/characters.js",
@@ -3787,16 +3957,6 @@
     },
     {
       "source": "packages/maistro-canvas/frontend/server.js",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "${AZURE_ENDPOINT}/openai/deployments/${AZURE_DEPLOYMENT}/images/generations?api-version=2025-03-01-preview",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "performs a real upstream image-generation request",
-      "effect_owner": "Azure OpenAI image-generation upstream call"
-    },
-    {
-      "source": "packages/maistro-canvas/frontend/server.js",
       "signal": "mutating-api-route",
       "method": "DELETE",
       "route": "/api/books",
@@ -3912,7 +4072,7 @@
       "route": "/api/llm/chat",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "Express handler performs the real Canvas server effect",
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
       "effect_owner": "server.js /api/llm/chat"
     },
     {
@@ -3922,7 +4082,7 @@
       "route": "/api/llm/image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "Express handler performs the real Canvas server effect",
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
       "effect_owner": "server.js /api/llm/image"
     },
     {
@@ -3930,10 +4090,11 @@
       "signal": "mutating-api-route",
       "method": "POST",
       "route": "/api/llm/image-edit",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "Express handler performs the real Canvas server effect",
-      "effect_owner": "server.js /api/llm/image-edit"
+      "disposition": "disabled",
+      "production_enabled": false,
+      "reason": "returns 501 because the governed image gateway has no edit endpoint",
+      "effect_owner": "server.js /api/llm/image-edit refusal",
+      "owner_issue": 56
     },
     {
       "source": "packages/maistro-canvas/frontend/server.js",
@@ -3942,7 +4103,7 @@
       "route": "/api/llm/pipeline-image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "Express handler performs the real Canvas server effect",
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
       "effect_owner": "server.js /api/llm/pipeline-image"
     },
     {
@@ -3982,8 +4143,8 @@
       "route": "/api/llm/chat",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "routes the browser request through the real Canvas server proxy",
-      "effect_owner": "server.js /api/llm/chat (provider proxy)"
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
+      "effect_owner": "server.js /api/llm/chat (maistro-server forward)"
     },
     {
       "source": "packages/maistro-canvas/frontend/src/lib/llmClient.js",
@@ -3992,18 +4153,19 @@
       "route": "/api/llm/image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "routes the browser request through the real Canvas server proxy",
-      "effect_owner": "server.js /api/llm/image (provider proxy)"
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
+      "effect_owner": "server.js /api/llm/image (maistro-server forward)"
     },
     {
       "source": "packages/maistro-canvas/frontend/src/lib/llmClient.js",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "/api/llm/image-edit",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "routes the browser request through the real Canvas server proxy",
-      "effect_owner": "server.js /api/llm/image-edit (provider proxy)"
+      "disposition": "disabled",
+      "production_enabled": false,
+      "reason": "returns 501 because the governed image gateway has no edit endpoint",
+      "effect_owner": "server.js /api/llm/image-edit refusal",
+      "owner_issue": 56
     },
     {
       "source": "packages/maistro-canvas/frontend/src/lib/llmClient.js",
@@ -4012,8 +4174,18 @@
       "route": "/api/llm/pipeline-image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "routes the browser request through the real Canvas server proxy",
-      "effect_owner": "server.js /api/llm/pipeline-image (provider proxy)"
+      "reason": "forwards the request to the governed maistro-server Canvas hook",
+      "effect_owner": "server.js /api/llm/pipeline-image (maistro-server forward)"
+    },
+    {
+      "source": "packages/maistro-canvas/frontend/server.js",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "${MAISTRO_SERVER_URL}${path}",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "forwards Canvas chat and image requests to maistro-server hook Runs; this process holds no model-provider credentials",
+      "effect_owner": "maistro-server /v2/canvas/chat and /v2/canvas/image"
     }
   ]
 }

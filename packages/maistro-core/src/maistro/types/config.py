@@ -177,6 +177,10 @@ class ModelBindingConfig(BaseModel):
     # Binding can be disabled without deleting it, and resolution then refuses
     # instead of authorizing (#56).
     disabled: bool = False
+    # Designates this Binding as the self-improvement evaluator for its
+    # Workspace/Project (ADR-122826-b452). Kept off the registered Binding, so
+    # an already registered Binding can be designated without redefining it.
+    evaluator: bool = False
     # Non-secret Binding configuration carried onto the registered Binding
     # (#2614): fleet-provisioned rows state which gateway pool a pinned model
     # belongs to, so the persisted ResolvedBinding snapshot records the
@@ -273,8 +277,11 @@ class AgentConfig(BaseModel):
     # Empty by default: configuring a Provider/model does not itself grant any
     # Workspace/Project the right to invoke it.
     model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
-    # Operator-selected run-scoped evaluator Binding; blank refuses scoring.
+    # Operator-selected run-scoped evaluator Binding. Self-improvement
+    # evaluation also uses every ``model_bindings`` entry marked ``evaluator``.
     evaluator_binding: str = ""
+    # Whether boot registers the compatibility model Binding legacy clients use.
+    legacy_model_binding: bool = True
     # Per-pool gateway credentials (#2614): credential reference id -> gateway
     # API key. The default single-pool key is still ``litellm_key`` under
     # ``DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF``; this mapping registers one

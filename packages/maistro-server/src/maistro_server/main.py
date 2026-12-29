@@ -8,6 +8,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
@@ -53,15 +54,19 @@ from maistro_server.abandoned_attempt_recovery import (
 from maistro_server.api import (
     a2a,
     adoption,
+    agent_authority,
     canvas,
     catalog,
     chat_completions,
+    decisions,
     extensions,
     health,
     interactions,
     metrics,
+    model_access,
     models,
     runs,
+    self_improvement,
     strikes,
     tasks,
     user_model,
@@ -81,6 +86,7 @@ from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHe
 from maistro_server.api.rate_limit import RateLimitMiddleware
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
+from maistro_server.graph_hooks import unwire_graph_hooks, wire_graph_hooks
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
 
 if TYPE_CHECKING:
@@ -372,6 +378,34 @@ def _gateway_credential(settings: Settings) -> str:
     )
 
 
+def _provider_data_dir() -> Path:
+    """Durable directory for provider keys and connection records."""
+    configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
+    return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _attach_provider_connections(access: Any, settings: Settings) -> None:
+    """Open the encrypted provider store and bind it to Workspace model access."""
+    if access is None:
+        return
+    from maistro.capabilities.provider_connection import WorkspaceProviderConnections
+    from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
+    from maistro.credentials.store import UserCredentialStore
+
+    data_dir = _provider_data_dir()
+    connections = WorkspaceProviderConnections(
+        UserCredentialStore.open(data_dir),
+        data_dir / "provider-connections.json",
+    )
+    access.attach_connections(connections)
+    access.attach_gateway(
+        GatewayEndpoint(
+            base_url=settings.litellm.base_url,
+            api_key=_gateway_credential(settings),
+        )
+    )
+
+
 async def _stop_canvas_job_runner(handle: Any) -> None:
     """Stop the Canvas runner boundedly, or no-op when none was started."""
     if handle is None:
@@ -502,6 +536,8 @@ def _agent_config(settings: Settings) -> AgentConfig:
         # `llm.summarize` node refuses every Binding in production.
         model_bindings=_model_bindings(),
         evaluator_binding=_evaluator_binding(),
+        # Chat and tasks here use only declared access (#3332, #3333).
+        legacy_model_binding=False,
     )
 
 
@@ -623,17 +659,35 @@ async def _build_container(settings: Settings, pg_pool: Any) -> tuple[Any, Model
     want one starts from a Container that already has it.
     """
     container = await create_container(_agent_config(settings), pg_pool=pg_pool)
+    from maistro.capabilities.admitted_model import AdmittedModelCalls
     from maistro.capabilities.model_chat import ModelChatEgress
     from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
+    from maistro.runs.self_improvement import configured_evaluator_bindings
 
+    endpoint = GatewayEndpoint(
+        base_url=settings.litellm.base_url,
+        api_key=_gateway_credential(settings),
+    )
     governed_egress = ModelChatEgress(
         container.capability_effects,
         registry=container.provider_registry,
         router=container.llm_router,
-        endpoint=GatewayEndpoint(
-            base_url=settings.litellm.base_url,
-            api_key=_gateway_credential(settings),
+        endpoint=endpoint,
+    )
+    evaluators = configured_evaluator_bindings(container.config)
+    governed_egress.admitted = AdmittedModelCalls(
+        container.capability_effects,
+        registry=container.provider_registry,
+        router=container.llm_router,
+        endpoint=endpoint,
+        run_store=container.run_store,
+        binding_ids=tuple(
+            d.binding_id
+            for d in container.config.model_bindings
+            if d.binding_id not in evaluators and not d.disabled
         ),
+        adapters=getattr(container, "provider_adapter_catalog", None),
+        access=container.model_access,
     )
     # `Container.agents` is typed `dict[str, Agent]`, and `Agent` is a concrete
     # base class rather than a protocol — but `Conduit` uses the map
@@ -776,8 +830,29 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Route visibility answers through the same Workspace-membership boundary
     # the Container's stores back (#1152): missing and foreign ids fail closed
     # identically at the one seam.
+    # Delegated Workshop Agent admission and resumption (#2882) re-decide
+    # against the durable grant store the Container selected — the exact
+    # store, not a lookalike — so a revocation is effective immediately and
+    # an absent grant refuses identically to an unknown principal. A
+    # hand-built boundary without a grant store stays fail-closed: delegated
+    # admission is refused, never downgraded to a bare agent id.
+    #
+    # ADR-121426-c8e1 s2: delegated authority additionally requires a signed
+    # capability chain walking to a trusted user root on the conductor seed
+    # path (m/44'/9000'/<user-index>'). No production user-root custody is
+    # wired yet — the seed vault seam does not expose per-user Ed25519 keys
+    # to this process — so no trusted-user-root resolver is injected here
+    # and every delegated admission and resumption fails closed with
+    # `no agent authority` until that prerequisite lands. Manual request
+    # actors are unaffected.
     runs.configure_run_boundary(
-        RunStoreBoundary(run_store, container.workspace_store, container.project_scope_store)
+        RunStoreBoundary(
+            run_store,
+            container.workspace_store,
+            container.project_scope_store,
+            grant_store=container.workshop_agent_grant_store,
+            trusted_user_roots=None,
+        )
     )
     a2a.configure_a2a_admission(
         run_store,
@@ -785,6 +860,13 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # Evaluation dispatches through the same governed egress as every other
+    # model call this server makes (ADR-122826-b452).
+    container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
+    self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
+    access = getattr(container, "model_access", None)
+    _attach_provider_connections(access, settings)
+    model_access.configure_model_access(access)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -805,10 +887,12 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))
     await _configure_user_model(spine_pool)
+    decisions.start_decisions(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that
     # #150 had to build here for want of one.
     chat_completions.configure_container(container)
+    await wire_graph_hooks(app, container, engine)
 
     progress_wh: ProgressWebhookNotifier | None = None
     if settings.task_progress_webhook_url.strip():
@@ -827,8 +911,6 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         return await conductor.run_task(
             task,
             governed_egress=governed_egress,
-            workspace_id=settings.workspace_id,
-            project_id="agent-runtime",
         )
 
     _runner = TaskRunner(
@@ -880,6 +962,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Stop before draining the runner and dropping the spine, so a tick
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
+        await _teardown_phase("decision_refit_stop", decisions.stop_decisions)
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded
         # (`SHUTDOWN_DRAIN_TIMEOUT`), tasks the deadline cancels are marked
@@ -890,6 +973,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # holds no provider calls while idle, and a stuck tick gets the same
         # bounded cancel-and-abandon ladder the composition seam uses.
         await _stop_canvas_job_runner(canvas_runner)
+        unwire_graph_hooks(app)
         container = getattr(app.state, "container", None)
         if container is not None:
             # Best-effort and bounded (#2249): a wedged usage-log flush or a
@@ -908,6 +992,8 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        self_improvement.configure_self_improvement(None)
+        model_access.configure_model_access(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1125,6 +1211,7 @@ _ = (
     adoption.post_decision,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
+app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
 app.include_router(extensions.router, prefix=API_V1_PREFIX)
@@ -1134,6 +1221,7 @@ app.include_router(models.router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
+app.include_router(decisions.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)

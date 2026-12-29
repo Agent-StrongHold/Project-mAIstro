@@ -76,6 +76,9 @@ AUTHORITY_NAMES: Final[frozenset[str]] = frozenset(
         # pack-driven lane graph template by `lane_graph_id`. Optional
         # everywhere; template-driven fan-out fails closed without it.
         "graph_template_store",
+        # Domain services for graph hook steps (#94). The Container owns the
+        # table and the composition root fills it; steps fail closed without one.
+        "hook_services",
     }
 )
 

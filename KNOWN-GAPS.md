@@ -99,28 +99,25 @@ owner or drop it explicitly behind #325's decision — never by accident.
 
 ### Canvas publish and export
 
-Updated by #94 (M3-B4): the `/v2/canvas` product boundary now implements
-publish/export as a governed capability (`design.export`) instead of a 501
-stub. With `app.state.canvas_exporter` wired, `POST /designs/{id}/publish` and
-`GET /designs/{id}/export/{format}` cross the Capability -> Provider ->
-Binding -> Invocation seam, record a governed Invocation, and append an
-immutable export version per accepted state (re-export after an edit yields a
-new version with its own provenance). Supported formats: `png`, `webp`, `jpg`
-(compositor), `html` (plugin-free fixed page), and `pptx` when python-pptx is
-installed (absent dependency is a truthful failure, not fake bytes). `pdf` and
-`svg` are deliberately unsupported and refused with a machine-readable 422 —
-they are out of scope, not "temporarily unavailable". Without a configured
-exporter the endpoints still return a truthful 501; the engine never falls
-back to an ungoverned direct compositor call. Outbound delivery to external
-destinations (print-on-demand, stores, media platforms) remains out of this
-repository; #773 coordinates those connectors, which must consume accepted
-versions through governed capabilities. The legacy `maistro_canvas` package
-routes (mounted at `/api/canvas`) keep their direct encode path as a
-declared-transitional compatibility surface per ADR-045 until the #95 cutover
-retires them.
+Updated by #94 (M3-B4): `/v2/canvas` publish and export run the
+`canvas.export` graph hook. The maistro-server lifespan wires that hook when
+the Canvas store and the Container are available. The default graph
+composites the pinned design state, applies preprocessing options, and then
+exports through the governed `design.export` capability on a canonical
+Run/NodeRun/Attempt. Export history is stored in PostgreSQL. Supported
+formats: `png`, `webp`, `jpg`, `html`, and `pptx` when python-pptx is
+installed. `pdf` and `svg` are deliberately unsupported and refused with a
+machine-readable 422. Layer images must be Canvas blobs in the same Workspace
+or inline data URLs. Without a wired hook the endpoints return a truthful 501.
+Outbound delivery to external destinations (print-on-demand, stores, media
+platforms) remains out of this repository; #773 coordinates those connectors,
+which must consume accepted versions through governed capabilities. The
+legacy `maistro_canvas` package routes (mounted at `/api/canvas`) keep their
+direct encode path as a declared-transitional compatibility surface per
+ADR-045 until the #95 cutover retires them.
 
 Tracking: close this entry fully when the supported paths pass product E2E
-under #773 (Design Studio cutover #95 wires the exporter in deployed stacks).
+under #773.
 
 ### Conductor degraded modes
 

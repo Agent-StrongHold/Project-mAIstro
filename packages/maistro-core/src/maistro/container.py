@@ -125,6 +125,8 @@ from maistro.tasks.admission import WorkspaceRoutingAdmitter
 from maistro.tasks.idempotency import TaskIdempotencyStore, wire_task_idempotency
 from maistro.types.config import AgentConfig
 from maistro.types.errors import AgentError, ConfigError
+from maistro.workspaces.agent_delegation.store import WorkshopAgentGrantStore
+from maistro.workspaces.agent_delegation.wiring import wire_workshop_agent_grant_store
 from maistro.workspaces.backlog.store import BacklogItemStore
 from maistro.workspaces.backlog.wiring import wire_backlog_store
 from maistro.workspaces.backlog_history.store import BacklogHistoryStore
@@ -209,6 +211,7 @@ if TYPE_CHECKING:
     from maistro.runs.consumption import ParkedPause, TickAccounting
     from maistro.runs.model import Attempt
     from maistro.runs.reconciliation import AttemptLifecycleReconciler
+    from maistro.runs.self_improvement import RunEvaluator
     from maistro.runs.store import RunStore
     from maistro.security._types import AuditLog
     from maistro.security.sentinel.authz_types import Principal
@@ -319,6 +322,16 @@ class Container:
     #: seam below — or constructed directly by a consumer that publishes its
     #: own tenant policy over this same store.
     referral_attribution_store: ReferralAttributionStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Workspace-scoped Workshop Agent delegation grants (#2882), on the
+    #: deployment's selected backend. Raw store on purpose: grant and revoke
+    #: re-decide Workspace ADMINISTER inside the store, and admission under a
+    #: grant is the canonical Run admission seam
+    #: (`maistro.runs.store_boundary.RunStoreBoundary`) — the boundary is
+    #: handed this store, so a revoked delegation refuses admission and
+    #: resumption immediately. Delegation is authority only: the agent itself
+    #: is M3 (#804), and unattended use still needs signed capability-chain
+    #: verification, which no grant here asserts.
+    workshop_agent_grant_store: WorkshopAgentGrantStore = None  # type: ignore[assignment]  # wired in create_container
     #: Workspace/Project-scoped BacklogItems (#98), on the Project store's backend.
     backlog_store: BacklogItemStore = None  # type: ignore[assignment]
 
@@ -398,6 +411,9 @@ class Container:
     #: fetch. A Container-owned field so the resolver hands the node the same
     #: instance every other authority comes from.
     discovery_context: Any = field(default_factory=lambda: None)
+    #: Domain services graph hook steps resolve (#94). Empty until the
+    #: composition root provides one; hook steps fail closed without theirs.
+    hook_services: Any = field(default_factory=lambda: _new_hook_services())
     #: Durable home for Schedule definitions and their fire cursors (#231).
     #: The live scheduler reads it, so an occurrence claim survives a restart
     #: and two replicas share one cursor instead of keeping private ones.
@@ -581,6 +597,9 @@ class Container:
     model_chat_binding: Any = None
     model_chat_egress: Any = None
     model_chat_client: Any = None
+    model_access: Any = None
+    # Self-improvement evaluation of finished Runs (ADR-122826-b452).
+    run_evaluator: RunEvaluator | None = None
     # Observability record/replay + PII tier routing (ADR-055).
     record_store: RecordStore = None  # type: ignore[assignment]
     pii_detector: PIIDetector = None  # type: ignore[assignment]
@@ -1515,6 +1534,7 @@ class Container:
             # registry the Container itself lazily boots.
             capability_registry=self.capabilities,
             graph_template_store=self.template_store,
+            hook_services=self.hook_services,
         )
 
     async def recover_abandoned_attempts(
@@ -2765,6 +2785,26 @@ async def _wire_working_memory_backend(
     return await wire_working_memory(db_pool, pg_pool=pg_pool)
 
 
+async def _boot_model_binding(store: Any, binding: Any, enabled: bool) -> Any:
+    """Register the compatibility Binding under one stable id (#3333).
+
+    A revoked compatibility Binding leaves the Container booting without it.
+    """
+    from maistro.capabilities.binding_store import BindingNotFound, register_boot_binding
+
+    if not enabled:
+        return None
+    try:
+        return await register_boot_binding(store, binding)
+    except BindingNotFound:
+        logger.warning("compatibility model Binding %s stays revoked", binding.binding_id)
+        return None
+
+
+def _boot_model_client(client: Any, egress: Any, binding: Any) -> Any:
+    return None if binding is None else client(egress, binding)
+
+
 async def _provision_configured_workspace(
     workspace_store: WorkspaceStore, workspace_id: str
 ) -> None:
@@ -3371,6 +3411,44 @@ async def create_container(
             usage_log=usage_log,
             provider_registry=provider_registry,
         )
+        # The Workspace self-improvement flag is the standing approval for
+        # run-scoped evaluation effects (ADR-122826-b452). Composed before any
+        # consumer holds the context, so every egress over it sees the resolver.
+        from maistro.runs.self_improvement import (
+            RunEvaluator,
+            configured_evaluator_bindings,
+            install_self_improvement_approval,
+        )
+        from maistro.workspaces.self_improvement import SelfImprovementSettings
+
+        self_improvement = SelfImprovementSettings(workspace_store)
+        evaluator_bindings = configured_evaluator_bindings(config)
+        install_self_improvement_approval(
+            capability_effects,
+            settings=self_improvement,
+            runs=run_store,
+            evaluator_bindings=evaluator_bindings,
+        )
+
+        # Workshop Agent delegation grants (#2882) ride the same backend
+        # decision as referral attribution (#2717): a PostgreSQL pool selects
+        # the durable store, creating the grants table at wiring; SQLite
+        # selects its twin; no database selects the in-memory reference with
+        # a loud warning, because an authority that forgets its own
+        # revocations on restart is not the delegated authority #2882 asks
+        # for. Wired after `capability_effects` so the audit envelopes for
+        # grant/revoke/admission append to the canonical EventStore the
+        # process actually publishes through — the same envelope authority
+        # every other canonical event rides — rather than a lookalike store
+        # reconstructed here. `RunStoreBoundary` (main's production
+        # admission fence) is handed this store, so delegated admission and
+        # resumption re-decide against the durable grant on every call.
+        workshop_agent_grant_store = await wire_workshop_agent_grant_store(
+            db_pool,
+            pg_pool=pg_pool,
+            workspace_store=workspace_store,
+            event_store=capability_effects.event_store,
+        )
 
         # --- Governed communication adapters (#2707) -----------------------------
         # An operator-declared ``communication.email`` Binding becomes a real
@@ -3421,12 +3499,15 @@ async def create_container(
         )
 
         model_chat_binding = Binding(
+            binding_id=f"boot-model-chat:{config.workspace_id}",
             workspace_id=config.workspace_id,
             project_id="default",
             capability="model.chat",
             credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
         )
-        await capability_effects.bindings.put(model_chat_binding)
+        model_chat_binding = await _boot_model_binding(
+            capability_effects.bindings, model_chat_binding, config.legacy_model_binding
+        )
         # The deployment's gateway secret, registered under the one reference
         # the composition root ever registers, so the binding above can acquire
         # it through the canonical credential router (#1091). Without a key
@@ -3448,7 +3529,10 @@ async def create_container(
             router=llm_router,
             endpoint=GatewayEndpoint(base_url=config.litellm_url, api_key=config.litellm_key),
         )
-        model_chat_client = GovernedModelChatClient(model_chat_egress, model_chat_binding)
+        model_chat_client = _boot_model_client(
+            GovernedModelChatClient, model_chat_egress, model_chat_binding
+        )
+        from maistro.capabilities.model_access import wire_model_access
 
         # --- Agent-harness DAG node adapters (ADR-062 spawn_harness) -----------
         wired_harness_adapters = _wire_harness_adapters(harness_adapters)
@@ -3564,6 +3648,7 @@ async def create_container(
             campaign_store=campaign_store,
             goal_store=goal_store,
             referral_attribution_store=referral_attribution_store,
+            workshop_agent_grant_store=workshop_agent_grant_store,
             working_log=working_log,
             run_store=run_store,
             run_reader=ScopedRunReader(run_store, workspace_store, project_scope_store),
@@ -3614,6 +3699,14 @@ async def create_container(
             model_chat_binding=model_chat_binding,
             model_chat_egress=model_chat_egress,
             model_chat_client=model_chat_client,
+            model_access=wire_model_access(config, capability_effects, project_scope_store),
+            run_evaluator=RunEvaluator(
+                settings=self_improvement,
+                runs=run_store,
+                effects=capability_effects,
+                egress=model_chat_egress,
+                evaluator_bindings=evaluator_bindings,
+            ),
             discovery_context=discovery_context or _bare_discovery_context(),
             record_store=record_store,
             pii_detector=pii_detector,
@@ -4738,6 +4831,12 @@ def _wire_harness_adapters(
     return dict(overrides or {})
 
 
+def _new_hook_services() -> Any:
+    from maistro.graph.hook_nodes import HookServices
+
+    return HookServices()
+
+
 def build_node_resolver(
     *,
     harness_adapters: dict[str, HarnessAdapter] | None = None,
@@ -4754,6 +4853,7 @@ def build_node_resolver(
     discovery_context: Any | None = None,
     capability_registry: Any = None,
     graph_template_store: Any = None,
+    hook_services: Any = None,
 ) -> Callable[[str, Any], Any]:
     """Build the production durable-executor node resolver.
 
@@ -4852,5 +4952,6 @@ def build_node_resolver(
         # callers keep None and the node refuses template-driven lanes closed
         # rather than silently falling back to the minimal placeholder graph.
         "graph_template_store": graph_template_store,
+        "hook_services": hook_services,
     }
     return _resolver

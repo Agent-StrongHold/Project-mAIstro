@@ -48,9 +48,9 @@ from maistro_canvas.canvas.publishing import (
     DesignExportProvider,
     ExportFailed,
     ExportFormatUnsupported,
+    ExportReceipt,
     ExportRequest,
     ExportResult,
-    ExportRunSpine,
     ExportStore,
     ExportVersion,
     ExportVersionExistsError,
@@ -191,7 +191,22 @@ def _make_exporter(
         binding=_binding(),
         resolver=_resolver(provider),
     )
+    _with_spine(exporter)
     return exporter, store, exports
+
+
+_SPINE = {"run_id": "run-1", "node_run_id": "node-run-1", "attempt_id": "attempt-1"}
+
+
+def _with_spine(exporter: GovernedCanvasExporter) -> GovernedCanvasExporter:
+    """Supply the canonical execution identity the hook node passes in."""
+    original = exporter.export_canvas
+
+    async def export_canvas(*args, **kwargs):
+        return await original(*args, **{**_SPINE, **kwargs})
+
+    exporter.export_canvas = export_canvas  # type: ignore[method-assign]
+    return exporter
 
 
 # ── State pinning ────────────────────────────────────────────────────────
@@ -337,7 +352,7 @@ class TestGovernedExportVersions:
         assert version.export_id
         assert version.invocation_id
         assert version.binding_id == exporter.binding.binding_id
-        assert version.run_id.startswith("canvas-export:")
+        assert version.run_id == "run-1"
         assert version.node_run_id
         assert version.attempt_id
         assert version.state_digest == canvas_state_digest(_canvas(), _layers())
@@ -571,12 +586,16 @@ class TestExportIsolation:
         # A second exporter with a distinct binding so effect scopes differ.
         provider_fast = DesignExportProvider(fast)
         exports_fast = InMemoryExportStore()
-        exporter_fast = GovernedCanvasExporter(
-            provider=provider_fast,
-            invocation_service=InvocationExecutionService(store=InMemoryInvocationStore()),
-            export_store=exports_fast,
-            binding=Binding(workspace_id="ws-1", project_id="proj-1", capability="design.export"),
-            resolver=_resolver(provider_fast),
+        exporter_fast = _with_spine(
+            GovernedCanvasExporter(
+                provider=provider_fast,
+                invocation_service=InvocationExecutionService(store=InMemoryInvocationStore()),
+                export_store=exports_fast,
+                binding=Binding(
+                    workspace_id="ws-1", project_id="proj-1", capability="design.export"
+                ),
+                resolver=_resolver(provider_fast),
+            )
         )
 
         slow_task = asyncio.create_task(
@@ -594,27 +613,33 @@ class TestExportIsolation:
         assert slow_provider.started == 1
         assert fast.composite_calls == 0  # composite handed in, not re-composited
 
-    async def test_run_spine_identity_lands_on_version(self) -> None:
-        recorded: dict[str, str] = {}
-
-        class FakeSpine:
-            async def execute_export(self, *, canvas_id, actor_principal_id, executor):
-                run_id, node_run_id, attempt_id = (
-                    "run-canonical-1",
-                    "node-canonical-1",
-                    "attempt-canonical-1",
-                )
-                invocation, _ = await executor(run_id, node_run_id, attempt_id)
-                recorded["invocation"] = invocation.invocation_id
-                return run_id, node_run_id, attempt_id
-
-        exporter, _invocations, _unused = _make_exporter()
-        exporter._run_spine = FakeSpine()
-        version = await exporter.export_canvas(_canvas(), _layers(), _composite(), fmt="png")
+    async def test_canonical_identity_lands_on_version(self) -> None:
+        exporter, invocations, _unused = _make_exporter()
+        version = await exporter.export_canvas(
+            _canvas(),
+            _layers(),
+            _composite(),
+            fmt="png",
+            run_id="run-canonical-1",
+            node_run_id="node-canonical-1",
+            attempt_id="attempt-canonical-1",
+        )
         assert version.run_id == "run-canonical-1"
         assert version.node_run_id == "node-canonical-1"
         assert version.attempt_id == "attempt-canonical-1"
-        assert version.invocation_id == recorded["invocation"]
+        stored = await invocations.get(version.invocation_id)
+        assert (stored.run_id, stored.node_run_id, stored.attempt_id) == (
+            "run-canonical-1",
+            "node-canonical-1",
+            "attempt-canonical-1",
+        )
+        assert "content" not in stored.result
+
+    async def test_export_without_canonical_identity_is_refused(self) -> None:
+        exporter, invocations, _unused = _make_exporter()
+        with pytest.raises(publishing_mod.ExportError, match="canonical Run"):
+            await exporter.export_canvas(_canvas(), _layers(), _composite(), fmt="png", run_id="")
+        assert invocations.rows == []
 
 
 # ── Media type table ────────────────────────────────────────────────────
@@ -700,8 +725,9 @@ class TestPublishingMutationContracts:
         assert inspect.signature(ExportStore.list_for_canvas).parameters["org_id"].kind is (
             inspect.Parameter.KEYWORD_ONLY
         )
-        assert inspect.signature(ExportRunSpine.execute_export).parameters["canvas_id"].kind is (
-            inspect.Parameter.KEYWORD_ONLY
+        assert (
+            inspect.signature(GovernedCanvasExporter.export_canvas).parameters["run_id"].kind
+            is inspect.Parameter.KEYWORD_ONLY
         )
         assert inspect.signature(InMemoryExportStore.get).parameters["org_id"].kind is (
             inspect.Parameter.KEYWORD_ONLY
@@ -720,16 +746,8 @@ class TestPublishingMutationContracts:
             is inspect.Parameter.KEYWORD_ONLY
         )
 
-        # @runtime_checkable on ExportStore and ExportRunSpine
+        # @runtime_checkable on ExportStore
         assert isinstance(InMemoryExportStore(), ExportStore)
-
-        class _Spine:
-            async def execute_export(
-                self, *, canvas_id: str, actor_principal_id: str | None, executor: object
-            ) -> tuple[str, str, str]:
-                return ("r", "n", "a")
-
-        assert isinstance(_Spine(), ExportRunSpine)
 
         # canvas_state_digest passes sort_keys=True to json.dumps
         seen_sort_keys: list[bool] = []
@@ -884,122 +902,60 @@ class TestPublishingMutationContracts:
 
         ver = await exporter.export_canvas(_canvas(), _layers(), _composite(), fmt="png")
         assert captured_qualities == [90]
-        digest = canvas_state_digest(_canvas(), _layers())
-        assert ver.run_id == f"canvas-export:{_canvas().org_id}:{_canvas().id}:{digest[:16]}"
-        assert len(ver.attempt_id.split(":")[-1]) == 16
+        assert ver.run_id == "run-1"
 
-        # Multi-dispatch spine exercises terminal[-1] vs terminal[0]
-        class DoubleSpine:
-            async def execute_export(self, *, canvas_id, actor_principal_id, executor):
-                inv1, _ = await executor("r-1", "n-1", "a-1")
-                inv2, _ = await executor("r-2", "n-2", "a-2")
-                self.last_id = inv2.invocation_id
-                self.first_id = inv1.invocation_id
-                return "r-2", "n-2", "a-2"
+        def receipt(result: ExportResult, ref: str) -> dict[str, object]:
+            return ExportReceipt(
+                format=result.format,
+                media_type=result.media_type,
+                content_ref=ref,
+                sha256=result.sha256,
+                byte_size=result.byte_size,
+                state_digest=result.state_digest,
+                composite_digest=result.composite_digest,
+                width=result.width,
+                height=result.height,
+            ).model_dump()
 
-        inv_store_2 = InMemoryInvocationStore()
-        provider_2 = DesignExportProvider(StubCompositor())
-        exp_store_2 = InMemoryExportStore()
-        spine2 = DoubleSpine()
-        exporter_2 = GovernedCanvasExporter(
-            provider=provider_2,
-            invocation_service=InvocationExecutionService(store=inv_store_2),
-            export_store=exp_store_2,
-            binding=Binding(workspace_id="ws-1", project_id="proj-1", capability="design.export"),
-            resolver=_resolver(provider_2),
-            run_spine=spine2,
-        )
-        # First dispatch uses run r-1, second uses run r-2 -> distinct invocation_ids
-        ver2 = await exporter_2.export_canvas(_canvas(), _layers(), _composite(), fmt="png")
-        assert spine2.first_id != spine2.last_id
-        assert ver2.invocation_id == spine2.last_id
-
-        # _result_from and _persist_version error/fallback paths
-        bad_result_inv = Invocation.model_construct(
-            invocation_id="inv-bad-res",
-            status=InvocationStatus.COMPLETED,
-            result="not-an-export-result",
-            error="",
-        )
-        with pytest.raises(ExportFailed, match="no export result recorded"):
-            exporter._result_from(bad_result_inv)
-
-        failed_with_res_inv = Invocation.model_construct(
-            invocation_id="inv-fail-res",
-            status=InvocationStatus.FAILED,
-            result=png_res,
-            error="boom-err",
-        )
-        with pytest.raises(ExportFailed, match="boom-err"):
-            exporter._result_from(failed_with_res_inv)
-
-        with pytest.raises(ExportFailed) as exc_none:
-            await exporter._persist_version(
-                canvas=_canvas(),
-                fmt="png",
+        def invocation(inv_id: str, status: InvocationStatus, result: object, error: str = ""):
+            return Invocation.model_construct(
+                invocation_id=inv_id,
+                status=status,
+                result=result,
+                error=error,
                 run_id="r",
                 node_run_id="n",
                 attempt_id="a",
-                invocation=None,
-                published=False,
-                design_project_id="",
             )
-        assert exc_none.value.invocation_status == "unknown"
 
-        with pytest.raises(ExportFailed) as exc_failed:
-            await exporter._persist_version(
-                canvas=_canvas(),
-                fmt="png",
-                run_id="r",
-                node_run_id="n",
-                attempt_id="a",
-                invocation=failed_with_res_inv,
-                published=False,
-                design_project_id="",
+        async def persist(inv: Invocation) -> ExportVersion:
+            return await exporter._persist_version(
+                canvas=_canvas(), fmt="png", invocation=inv, published=False, design_project_id=""
             )
+
+        for bad in ("not-an-export-result", {"format": "png"}):
+            with pytest.raises(ExportFailed, match="no export result recorded"):
+                exporter._result_from(invocation("inv-bad-res", InvocationStatus.COMPLETED, bad))
+
+        ref = await exp_store.put_content(_PNG)
+        failed = invocation("inv-fail-res", InvocationStatus.FAILED, receipt(png_res, ref), "boom")
+        with pytest.raises(ExportFailed, match="boom") as exc_failed:
+            await persist(failed)
         assert exc_failed.value.invocation_status == "failed"
 
-        # format=result.format or fmt (both truthy and empty result.format)
-        empty_fmt_res = ExportResult(
-            format="",
-            media_type="image/png",
-            content=_PNG,
-            state_digest="d",
-            composite_digest="cd",
-            width=10,
-            height=10,
-        )
-        inv_empty_fmt = Invocation.model_construct(
-            invocation_id="inv-empty-fmt",
-            status=InvocationStatus.COMPLETED,
-            result=empty_fmt_res,
-        )
-        v_fallback = await exporter._persist_version(
-            canvas=_canvas(),
-            fmt="png",
-            run_id="r",
-            node_run_id="n",
-            attempt_id="a",
-            invocation=inv_empty_fmt,
-            published=False,
-            design_project_id="",
+        missing = invocation("inv-missing", InvocationStatus.COMPLETED, receipt(png_res, "gone"))
+        with pytest.raises(ExportFailed, match="missing or altered"):
+            await persist(missing)
+
+        empty_fmt = png_res.model_copy(update={"format": ""})
+        v_fallback = await persist(
+            invocation("inv-empty-fmt", InvocationStatus.COMPLETED, receipt(empty_fmt, ref))
         )
         assert v_fallback.format == "png"
 
-        inv_html_fmt = Invocation.model_construct(
-            invocation_id="inv-html-fmt",
-            status=InvocationStatus.COMPLETED,
-            result=html_res,
-        )
-        v_res_fmt = await exporter._persist_version(
-            canvas=_canvas(),
-            fmt="png",
-            run_id="r",
-            node_run_id="n",
-            attempt_id="a",
-            invocation=inv_html_fmt,
-            published=False,
-            design_project_id="",
+        html_ref = await exp_store.put_content(html_res.content)
+        v_res_fmt = await persist(
+            invocation("inv-html-fmt", InvocationStatus.COMPLETED, receipt(html_res, html_ref))
         )
         assert v_res_fmt.format == "html"
 

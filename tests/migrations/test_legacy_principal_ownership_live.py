@@ -524,7 +524,7 @@ def _assert_losslessly_migrated() -> None:
     # past that as `080` — two tables of their own, keyed by user id, with no
     # ownership column — so none of them touches the ownership rows asserted
     # above.
-    assert _versions() == {"080"}
+    assert _versions() == {"081"}
 
 
 class TestMixedDataMigratesLosslessly:
