@@ -19,8 +19,14 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from maistro.runs.evidence_json import json_of, model_of
+from maistro.workspaces.agent_delegation.agents import DelegatedAgents
+from maistro.workspaces.agent_delegation.identity_rows import (
+    PostgresAgentRows,
+    ensure_postgres_schema,
+)
 from maistro.workspaces.agent_delegation.model import (
     GRANT_SCOPE,
+    WORKSPACE_AGENT_PREFIX,
     AgentAuthorityRefused,
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
@@ -29,6 +35,9 @@ from maistro.workspaces.agent_delegation.store import (
     PROOF_ALREADY_SPENT,
     admitted_event,
     grant_event,
+    publish_revocations,
+    require_own_agent,
+    retired_legacy,
     revoke_event,
     validate_delegate_agent,
 )
@@ -165,6 +174,15 @@ class PgWorkshopAgentGrantStore:
         self._pool = pool
         self._workspace_store = workspace_store
         self._event_store = event_store
+        self._agents = DelegatedAgents(
+            PostgresAgentRows(pool, workspace_store),
+            workspace_store=workspace_store,
+            event_store=event_store,
+        )
+
+    @property
+    def agents(self) -> DelegatedAgents:
+        return self._agents
 
     async def ensure_schema(self) -> None:
         """Provision the grants table, attaching the spine FK when it exists.
@@ -185,6 +203,7 @@ class PgWorkshopAgentGrantStore:
                 if await conn.fetchval(_SPINE_FK_PRESENT) is None:
                     await conn.execute(_ATTACH_SPINE_FK)
             await conn.execute(POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA)
+            await ensure_postgres_schema(conn, spine=spine is not None)
 
     async def grant(
         self,
@@ -195,6 +214,7 @@ class PgWorkshopAgentGrantStore:
         provenance: Mapping[str, Any] | None = None,
     ) -> WorkshopAgentGrant:
         cleaned_agent = validate_delegate_agent(agent_principal_id, workspace_id)
+        await require_own_agent(self._agents, cleaned_agent, principal_id, workspace_id)
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
         )
@@ -369,6 +389,27 @@ class PgWorkshopAgentGrantStore:
             )
             if spent is None:
                 raise AgentAuthorityRefused("no agent authority", PROOF_ALREADY_SPENT)
+
+    async def revoke_legacy(self) -> tuple[WorkshopAgentGrant, ...]:
+        """Revoke every active grant held under a legacy Workspace Agent ID."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            rows = await conn.fetch(
+                "SELECT payload FROM canonical_workshop_agent_grants"
+                " WHERE revoked_at IS NULL AND starts_with(agent_principal_id, $1) FOR UPDATE",
+                WORKSPACE_AGENT_PREFIX,
+            )
+            retired = [retired_legacy(model_of(WorkshopAgentGrant, r["payload"])) for r in rows]
+            for grant in retired:
+                await conn.execute(
+                    "UPDATE canonical_workshop_agent_grants"
+                    " SET revoked_at = $1, revoked_by = $2, payload = $3 WHERE grant_id = $4",
+                    grant.revoked_at,
+                    grant.revoked_by,
+                    json_of(grant),
+                    grant.grant_id,
+                )
+        await publish_revocations(self._event_store, retired)
+        return tuple(retired)
 
     async def _lock_and_require_administer(
         self, conn: Any, workspace_id: str, principal_id: str

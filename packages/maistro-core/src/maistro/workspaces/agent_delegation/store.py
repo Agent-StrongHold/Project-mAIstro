@@ -15,10 +15,14 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from maistro.events.envelope import EventEnvelope, EventStore
+from maistro.workspaces.agent_delegation.agents import DelegatedAgents
+from maistro.workspaces.agent_delegation.identity import AgentId, AgentNotFound, is_agent_id
+from maistro.workspaces.agent_delegation.identity_rows import MemoryAgentRows
 from maistro.workspaces.agent_delegation.model import (
     ADMITTED_EVENT_TYPE,
     GRANT_EVENT_TYPE,
     GRANT_SCOPE,
+    LEGACY_RETIRED_BY,
     REVOKE_EVENT_TYPE,
     TASK_SERVICE_PRINCIPAL_ID,
     WORKSPACE_AGENT_PREFIX,
@@ -126,7 +130,37 @@ def validate_delegate_agent(agent_principal_id: str, workspace_id: str) -> str:
         workspace_id
     ):
         raise ValueError("a Workspace Agent principal can only be granted by its own Workspace")
+    if is_agent_id(cleaned):
+        return str(AgentId.parse(cleaned))
     return cleaned
+
+
+async def require_own_agent(
+    agents: DelegatedAgents, agent_id: str, principal_id: str, workspace_id: str
+) -> None:
+    """Stable agent IDs are granted only by their owner, in their own Workspace."""
+    if not is_agent_id(agent_id):
+        return
+    try:
+        agent = await agents.get(principal_id, agent_id)
+    except AgentNotFound:
+        raise ValueError("no such delegated agent for this principal") from None
+    if agent.workspace_id != workspace_id:
+        raise ValueError("a delegated agent can only be granted in its own Workspace")
+    if agent.retired_at is not None:
+        raise ValueError("the agent is retired")
+
+
+def retired_legacy(grant: WorkshopAgentGrant) -> WorkshopAgentGrant:
+    """The revoked form of a grant issued before stable agent IDs (#3372)."""
+    now = max(datetime.now(UTC), grant.granted_at)
+    return grant.model_copy(update={"revoked_at": now, "revoked_by": LEGACY_RETIRED_BY})
+
+
+async def publish_revocations(events: EventStore | None, grants: list[WorkshopAgentGrant]) -> None:
+    if events is not None:
+        for grant in grants:
+            await events.append(revoke_event(grant))
 
 
 @runtime_checkable
@@ -135,6 +169,11 @@ class WorkshopAgentGrantStore(Protocol):
 
     M1 product-local projection: Agent
     """
+
+    @property
+    def agents(self) -> DelegatedAgents:
+        """Delegated agent records on the same backend as these grants."""
+        ...
 
     async def grant(
         self,
@@ -243,6 +282,15 @@ class InMemoryWorkshopAgentGrantStore:
         self._event_store = event_store
         self._grants: dict[str, WorkshopAgentGrant] = {}
         self._spent_proofs: dict[str, int] = {}
+        self._agents = DelegatedAgents(
+            MemoryAgentRows(workspace_store),
+            workspace_store=workspace_store,
+            event_store=event_store,
+        )
+
+    @property
+    def agents(self) -> DelegatedAgents:
+        return self._agents
 
     async def grant(
         self,
@@ -253,6 +301,7 @@ class InMemoryWorkshopAgentGrantStore:
         provenance: Mapping[str, Any] | None = None,
     ) -> WorkshopAgentGrant:
         cleaned_agent = validate_delegate_agent(agent_principal_id, workspace_id)
+        await require_own_agent(self._agents, cleaned_agent, principal_id, workspace_id)
         await self._prune_deleted_workspaces()
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
@@ -429,6 +478,9 @@ __all__ = [
     "WorkshopAgentGrantStore",
     "admitted_event",
     "grant_event",
+    "publish_revocations",
+    "require_own_agent",
+    "retired_legacy",
     "revoke_event",
     "validate_delegate_agent",
 ]
