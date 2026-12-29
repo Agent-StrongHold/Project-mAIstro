@@ -136,11 +136,8 @@ class DelegationLimits(BaseModel):
 
     def excess_over(self, parent: DelegationLimits) -> list[str]:
         """Name each way these limits reach beyond ``parent``."""
-        excess = [
-            name
-            for name in ("permissions", "resources", "tools", "memory_read", "memory_write")
-            if not getattr(self, name) <= getattr(parent, name)
-        ]
+        mine, theirs = self._grants(), parent._grants()
+        excess = [name for name, held in mine.items() if not held <= theirs[name]]
         if not (parent.approvals & self.permissions) <= self.approvals:
             excess.append("approvals")
         if self._overspends(parent):
@@ -150,6 +147,15 @@ class DelegationLimits(BaseModel):
         ):
             excess.append("expires_at")
         return excess
+
+    def _grants(self) -> dict[str, frozenset[str]]:
+        return {
+            "permissions": self.permissions,
+            "resources": self.resources,
+            "tools": self.tools,
+            "memory_read": self.memory_read,
+            "memory_write": self.memory_write,
+        }
 
     def _overspends(self, parent: DelegationLimits) -> bool:
         if self.budget is None or self.budget.amount_minor == 0:

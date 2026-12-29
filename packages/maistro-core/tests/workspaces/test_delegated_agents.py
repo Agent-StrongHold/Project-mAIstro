@@ -328,7 +328,7 @@ async def test_only_the_owner_reaches_a_record(world: World) -> None:
     other = _uid()
     await world.workspaces.set_membership(world.ws, user_id=other, role=WorkspaceRole.OWNER)
     unknown = str(AgentId.mint(other, world.ws, AgentKind.PERSISTENT))
-    for target in (agent.agent_id, unknown):
+    for target in (agent.agent_id, unknown, "bad\x00id"):
         with pytest.raises(AgentNotFound):
             await world.agents.get(other, target)
         with pytest.raises(AgentNotFound):

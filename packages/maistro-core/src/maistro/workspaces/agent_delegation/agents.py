@@ -145,6 +145,12 @@ class DelegatedAgents:
         return child
 
     async def get(self, user_id: str, agent_id: str) -> DelegatedAgent:
+        try:
+            parsed = AgentId.parse(agent_id)
+        except ValueError:
+            raise AgentNotFound("no such agent") from None
+        if parsed.user_id != user_id:
+            raise AgentNotFound("no such agent")
         agent = await self._rows.load(agent_id)
         if agent is None or agent.user_id != user_id:
             raise AgentNotFound("no such agent")

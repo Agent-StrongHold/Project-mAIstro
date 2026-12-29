@@ -54,7 +54,9 @@ class _Body(BaseModel):
 
 class EnsureAgentBody(_Body):
     #: Omit for the persistent agent above all Workspaces.
-    workspace_id: str | None = Field(default=None, min_length=1)
+    workspace_id: str | None = Field(
+        default=None, min_length=1, max_length=256, pattern=r"^[^\x00]+$"
+    )
 
 
 class CreateTaskAgentBody(_Body):
