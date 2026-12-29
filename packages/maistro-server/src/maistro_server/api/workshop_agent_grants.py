@@ -36,6 +36,7 @@ from maistro.workspaces.agent_delegation import (
     WorkshopAgentGrant,
     WorkshopAgentGrantStore,
 )
+from maistro.workspaces.agent_delegation.custody import CustodyError
 from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
@@ -81,6 +82,7 @@ class GrantAgentBody(BaseModel):
 @router.post("", response_model=WorkshopAgentGrant, status_code=status.HTTP_201_CREATED)
 async def grant_workshop_agent(
     workspace_id: str,
+    request: Request,
     auth: RequireAuth,
     workspace_store: Annotated[WorkspaceStore, Depends(get_workspace_store)],
     store: Annotated[WorkshopAgentGrantStore, Depends(get_workshop_agent_grant_store)],
@@ -88,9 +90,15 @@ async def grant_workshop_agent(
 ) -> WorkshopAgentGrant:
     actor = user_id(auth)
     await require_workspace_owner(workspace_store, workspace_id, actor)
+    custody = getattr(getattr(request.app.state, "container", None), "delegation_custody", None)
+    if custody is not None and await custody.opted_out(actor, workspace_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="access is turned off for this Workspace",
+        )
     try:
         agent = await store.agents.ensure_persistent(actor, workspace_id)
-        return await store.grant(
+        grant = await store.grant(
             workspace_id=workspace_id,
             agent_principal_id=agent.agent_id,
             principal_id=actor,
@@ -99,6 +107,22 @@ async def grant_workshop_agent(
             # what and when.
             provenance={"granted_via": "maistro-server/api/workshop_agent_grants"},
         )
+        if custody is not None:
+            try:
+                await custody.issue_chain(grant)
+            except CustodyError as exc:
+                if "turned off" in str(exc):
+                    await store.revoke(
+                        workspace_id=workspace_id,
+                        agent_principal_id=agent.agent_id,
+                        principal_id=actor,
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=str(exc),
+                    ) from exc
+                raise
+        return grant
     except WorkspaceAuthorizationDenied as exc:
         # The store re-decided ADMINISTER and refused (e.g. a demotion landed
         # between the route's check and the store's own): render it the same

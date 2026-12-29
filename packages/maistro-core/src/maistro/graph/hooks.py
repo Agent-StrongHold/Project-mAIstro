@@ -419,6 +419,7 @@ class GraphHooks:
         binding_store: BindingStore,
         grant_store: WorkshopAgentGrantStore | None = None,
         trusted_user_roots: TrustedUserRoots | None = None,
+        delegation_custody: Any = None,
     ) -> None:
         self._templates = template_store
         self._runs = run_store
@@ -434,6 +435,7 @@ class GraphHooks:
             project_store,
             grant_store=grant_store,
             trusted_user_roots=trusted_user_roots,
+            delegation_custody=delegation_custody,
         )
         self._definitions: dict[str, HookDefinition] = {}
         self._write_lock = asyncio.Lock()
@@ -444,10 +446,13 @@ class GraphHooks:
         container: Container,
         *,
         trusted_user_roots: TrustedUserRoots | None = None,
+        delegation_custody: Any = None,
     ) -> GraphHooks:
         """Build hooks over the stores and node resolver a Container owns.
 
         Without ``trusted_user_roots`` every delegated caller is refused.
+        ``delegation_custody`` re-reads a durable opt-out before a delegated
+        hook operation is authorized.
         """
         if container.template_store is None or container.graph_run_store is None:
             raise HookUnavailable("graph hooks need a template store and a graph run store")
@@ -463,6 +468,7 @@ class GraphHooks:
             binding_store=effects.bindings,
             grant_store=container.workshop_agent_grant_store,
             trusted_user_roots=trusted_user_roots,
+            delegation_custody=delegation_custody,
         )
 
     def register(self, definition: HookDefinition) -> None:

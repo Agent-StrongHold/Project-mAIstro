@@ -31,6 +31,8 @@ tests:
   - packages/maistro-core/tests/workspaces/test_workshop_agent_capability.py
   - packages/maistro-server/tests/api/test_workshop_agent_grants_api.py
   - packages/maistro-core/tests/workspaces/test_delegated_agents.py
+  - packages/maistro-core/tests/workspaces/test_delegation_custody.py
+  - packages/maistro-server/tests/api/test_agent_custody_api.py
 ac-modules:
   AC-1: maistro.runs.store_boundary
   AC-2: maistro.workspaces.agent_delegation.capability
@@ -40,6 +42,7 @@ ac-modules:
   AC-6: maistro_server.api.workshop_agent_grants
   AC-7: maistro.graph.hooks
   AC-8: maistro.runs.store_boundary
+  AC-9: maistro.workspaces.agent_delegation.custody
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -85,24 +88,28 @@ The chain (`maistro/workspaces/agent_delegation/capability.py`):
 - **Keys** are Ed25519, carried as hex. There is deliberately no DID, no Lightning identity, no
   prefix guard: the chain authenticates a key lineage, not an external naming system.
 - **Trust** is a user root, resolved through an injected `TrustedUserRoots` protocol. Trust is
-  never caller-supplied; the production boundary ships fail-closed (`trusted_user_roots=None`) and
-  names the custody gap rather than silently accepting roots.
+  never caller-supplied. When deployment key material is configured, `maistro-server` resolves
+  roots from server-held user keys (#3373). Without that material the boundary stays fail-closed
+  and names the custody gap rather than silently accepting roots.
 - **Possession proofs** are bound to the concrete action, grant, Workspace, Project and agent, and
   to either the digest of the admission request (the whole Graph and every admission parameter) or
   the exact Run being resumed. Each proof carries a nonce and a freshness window, and the grant
   store records a digest of it on first use, so the same proof is accepted once across replicas.
 - **Per-link checks** cover signature, expiry and attenuation at every verification.
-- **Provenance is public-identity-only.** No signatures and no private keys are persisted; what is
-  recorded is who delegated to whom, for what, until when. Only the admission boundary writes it.
+- **Provenance is public-identity-only.** The Run records who delegated to whom, for what, until
+  when. It stores no signature and no private key. The custody store keeps the current signed
+  chain so the runtime can renew it; that store is not Run provenance and is never returned by
+  the API.
 - **Revocation rides the existing durable grant store.** Revoking the grant invalidates every chain
   bound to it; there is no second revocation surface to keep in sync.
 
 **Continuation.** Once a delegated Run is admitted, the runtime continues it — initial launch,
 timer wake-ups, recovery and human approvals — without a new agent signature. Each continuation
 re-checks that the same grant is live and that the chain recorded at admission still walks to a
-trusted root, is bound to that grant and Workspace, and has not expired. A caller may instead
-supply a fresh `capability_proof` for the same grant, which is verified and spent like an
-admission proof. Without a `RunStoreBoundary` or a trusted-root resolver, continuation fails
+trusted root, is bound to that grant and Workspace, and has not expired. When that recorded chain
+has expired, continuation may use the current renewed chain of the same grant (#3373). A caller
+may instead supply a fresh `capability_proof` for the same grant, which is verified and spent like
+an admission proof. Without a `RunStoreBoundary` or a trusted-root resolver, continuation fails
 closed.
 
 **Graph hooks.** `maistro.graph.hooks.GraphHooks` builds the Graph and admission parameters
@@ -126,13 +133,16 @@ ADR-092326-7ed7, which this amendment leaves in place.
 - [x] **AC-2**: A chain link whose capability set or expiry exceeds its parent's is refused.
 - [x] **AC-3**: A chain issued for a revoked grant is refused after the same agent is granted again.
 - [x] **AC-4**: An admission proof is refused for a different request and is accepted only once.
-- [x] **AC-5**: Runtime recovery continues a delegated Run under its recorded chain while the grant
-  is live and the chain is valid, and refuses once either is not.
+- [x] **AC-5**: Runtime recovery continues a delegated Run under its recorded chain, or under the
+  current renewed chain of the same grant, while the grant is live, and refuses once the grant is not.
 - [x] **AC-6**: The grant API derives the agent from the Workspace and rejects a caller-chosen id.
 - [x] **AC-7**: Graph hooks configured without trusted user roots refuse every delegated
   operation even when a live grant exists.
 - [x] **AC-8**: Admission under a stable agent ID requires the stored record behind it to be
   live and permit running.
+- [x] **AC-9**: A configured deployment resolves trusted user roots from server-held keys, renews
+  an expired chain of the same grant, and leaves delegation refused when deployment key material
+  is missing.
 
 ## Alternatives considered
 
@@ -158,8 +168,8 @@ ADR-092326-7ed7, which this amendment leaves in place.
 - Effect-boundary re-evaluation, approval-to-payload-digest binding, and `expires_at` /
   `capabilities` columns on the grant row remain open and are tracked on the W1 lane (#3231);
   this decision covers the signed chain only.
-- Trusted-user-root custody is an explicit production gap until a custody mechanism is wired; the
-  boundary fails closed in the meantime, which is the correct default.
+- Trusted-user-root custody is server-held when deployment key material is configured (#3373).
+  Without that material the boundary still fails closed.
 - The conformance suite runs across three backends with conductor-seed roots on
   `m/44'/9000'/<index>'`, plus a pure verifier suite and an HTTP round trip that proves a live
   grant without a chain refuses.

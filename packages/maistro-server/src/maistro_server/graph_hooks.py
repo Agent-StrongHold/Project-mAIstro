@@ -38,7 +38,10 @@ async def wire_graph_hooks(app: Any, container: Any, engine: Any = None) -> Grap
     if container.template_store is None or container.graph_run_store is None:
         logger.info("graph_hooks_unavailable", detail="container has no graph stores")
         return None
-    hooks = await GraphHooks.from_container(container)
+    custody = getattr(container, "delegation_custody", None)
+    hooks = await GraphHooks.from_container(
+        container, trusted_user_roots=custody, delegation_custody=custody
+    )
     app.state.graph_hooks = hooks
     store = getattr(app.state, "canvas_store", None)
     if store is None:

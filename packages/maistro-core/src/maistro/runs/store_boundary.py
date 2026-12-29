@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
     from maistro.workspaces.agent_delegation.store import WorkshopAgentGrantStore
     from maistro.workspaces.store import WorkspaceStore
 
+logger = logging.getLogger(__name__)
+
 
 class RunStoreBoundary:
     def __init__(
@@ -42,12 +45,14 @@ class RunStoreBoundary:
         grant_store: WorkshopAgentGrantStore | None = None,
         trusted_user_roots: TrustedUserRoots | None = None,
         service_principal_ids: Collection[str] = (TASK_SERVICE_PRINCIPAL_ID,),
+        delegation_custody: Any = None,
     ) -> None:
         self._run_store = run_store
         self._workspace_store = workspace_store
         self._project_store = project_store
         self._grant_store = grant_store
         self._trusted_user_roots = trusted_user_roots
+        self._delegation_custody = delegation_custody
         self._service_principals = frozenset(service_principal_ids) | {TASK_SERVICE_PRINCIPAL_ID}
 
     def _reader(self) -> ScopedRunReader:
@@ -214,6 +219,48 @@ class RunStoreBoundary:
             raise ValueError(
                 "delegated_agent_principal_id cannot be combined with manual actor_principal_id or authorization"
             )
+        try:
+            return await self._admit_delegated_run(
+                graph,
+                delegated_agent_principal_id=delegated_agent_principal_id,
+                capability_proof=capability_proof,
+                cached_grant=cached_grant,
+                parent_run_id=parent_run_id,
+                parent_node_run_id=parent_node_run_id,
+                allow_cross_project=allow_cross_project,
+                persona_id=persona_id,
+                provenance=provenance,
+                retention_expires_at=retention_expires_at,
+                initial_status=effective_status,
+                goal_id=goal_id,
+                goal_revision=goal_revision,
+            )
+        except AgentAuthorityRefused as exc:
+            await self._record_refusal(
+                workspace_id=graph.workspace_id,
+                project_id=graph.project_id,
+                agent_principal_id=delegated_agent_principal_id,
+                reason=exc.status,
+            )
+            raise
+
+    async def _admit_delegated_run(
+        self,
+        graph: Graph,
+        *,
+        delegated_agent_principal_id: str,
+        capability_proof: CapabilityProof | None,
+        cached_grant: WorkshopAgentGrant | None,
+        parent_run_id: str | None,
+        parent_node_run_id: str | None,
+        allow_cross_project: bool,
+        persona_id: str | None,
+        provenance: dict[str, Any] | None,
+        retention_expires_at: datetime | None,
+        initial_status: RunStatus,
+        goal_id: str | None,
+        goal_revision: int | None,
+    ) -> Run:
         grant, resolved_auth = await self.resolve_workshop_agent_authorization(
             workspace_id=graph.workspace_id,
             project_id=graph.project_id,
@@ -225,6 +272,20 @@ class RunStoreBoundary:
             admission_digest,
         )
 
+        capability_proof = await self._proof_for_admission(
+            grant,
+            capability_proof,
+            graph=graph,
+            parent_run_id=parent_run_id,
+            parent_node_run_id=parent_node_run_id,
+            allow_cross_project=allow_cross_project,
+            persona_id=persona_id,
+            provenance=provenance,
+            retention_expires_at=retention_expires_at,
+            initial_status=initial_status,
+            goal_id=goal_id,
+            goal_revision=goal_revision,
+        )
         chain_record = await self._verify_agent_capability(
             grant,
             capability_proof=capability_proof,
@@ -239,7 +300,7 @@ class RunStoreBoundary:
                 persona_id=persona_id,
                 provenance=provenance,
                 retention_expires_at=retention_expires_at,
-                initial_status=effective_status,
+                initial_status=initial_status,
                 goal_id=goal_id,
                 goal_revision=goal_revision,
             ),
@@ -261,7 +322,7 @@ class RunStoreBoundary:
             authorization=resolved_auth,
             provenance=admitted_provenance,
             retention_expires_at=retention_expires_at,
-            initial_status=effective_status,
+            initial_status=initial_status,
             goal_id=goal_id,
             goal_revision=goal_revision,
         )
@@ -303,6 +364,29 @@ class RunStoreBoundary:
         grant_id = run.provenance.get(GRANT_PROVENANCE_KEY)
         if grant_id is None:
             return run
+        try:
+            return await self._resume_delegated_run(
+                run, grant_id=grant_id, capability_proof=capability_proof
+            )
+        except AgentAuthorityRefused as exc:
+            granted_by = run.provenance.get("workshop_agent_granted_by")
+            await self._record_refusal(
+                workspace_id=run.workspace_id,
+                project_id=run.project_id,
+                agent_principal_id=run.actor_principal_id or "",
+                reason=exc.status,
+                run_id=run.run_id,
+                granted_by=granted_by if isinstance(granted_by, str) else "",
+            )
+            raise
+
+    async def _resume_delegated_run(
+        self,
+        run: Run,
+        *,
+        grant_id: object,
+        capability_proof: CapabilityProof | None,
+    ) -> Run:
         if not isinstance(grant_id, str) or not grant_id.strip():
             raise AgentAuthorityRefused("no agent authority", "malformed grant provenance on Run")
         actor = require_admitted_actor(run.actor_principal_id)
@@ -313,7 +397,12 @@ class RunStoreBoundary:
             grant_id=grant_id,
         )
         if capability_proof is None:
-            self._verify_recorded_capability(grant, run)
+            await self._refresh_roots(grant)
+            try:
+                self._verify_recorded_capability(grant, run)
+            except AgentAuthorityRefused:
+                if not await self._renewed_chain_still_covers(grant, run):
+                    raise
             return run
         from maistro.workspaces.agent_delegation.capability import ACTION_RESUME_RUN
 
@@ -323,7 +412,7 @@ class RunStoreBoundary:
             action=ACTION_RESUME_RUN,
             workspace_id=run.workspace_id,
             project_id=run.project_id,
-            run_id=run_id,
+            run_id=run.run_id,
         )
         return run
 
@@ -378,6 +467,40 @@ class RunStoreBoundary:
             required=required,
         )
         return grant, chain_record
+
+    async def _record_refusal(
+        self,
+        *,
+        workspace_id: str,
+        project_id: str,
+        agent_principal_id: str,
+        reason: str,
+        run_id: str | None = None,
+        granted_by: str = "",
+    ) -> None:
+        store = self._grant_store
+        record = getattr(store, "record_refusal", None)
+        if record is None:
+            return
+        if not granted_by and store is not None and agent_principal_id:
+            try:
+                grant = await store.get_active_for_agent(agent_principal_id)
+            except Exception:
+                grant = None
+            if grant is not None:
+                granted_by = grant.granted_by
+        try:
+            await record(
+                workspace_id=workspace_id,
+                agent_principal_id=agent_principal_id,
+                reason=reason,
+                granted_by=granted_by,
+                project_id=project_id,
+                run_id=run_id,
+            )
+        except Exception:
+            # The refusal itself stays closed even when the audit append fails.
+            logger.exception("delegated refusal audit failed")
 
     def _validate_workshop_agent_id(self, agent_principal_id: str) -> str:
         if not isinstance(agent_principal_id, str) or not agent_principal_id.strip():
@@ -441,6 +564,37 @@ class RunStoreBoundary:
             )
         except WorkspaceAuthorizationDenied:
             raise AgentAuthorityRefused("no agent authority") from None
+        custody = self._delegation_custody
+        if custody is not None and await custody.opted_out(grant.granted_by, grant.workspace_id):
+            raise AgentAuthorityRefused("no agent authority")
+
+    async def _proof_for_admission(
+        self,
+        grant: WorkshopAgentGrant,
+        capability_proof: CapabilityProof | None,
+        **admission: Any,
+    ) -> CapabilityProof | None:
+        """Mint a proof with the server-held agent key when the caller brought none."""
+        if capability_proof is not None or self._delegation_custody is None:
+            return capability_proof
+        from maistro.workspaces.agent_delegation.capability import (
+            ACTION_ADMIT_RUN,
+            admission_digest,
+        )
+
+        graph = admission.pop("graph")
+        minted: CapabilityProof = await self._delegation_custody.admit_proof(
+            grant,
+            action=ACTION_ADMIT_RUN,
+            project_id=graph.project_id,
+            request_digest=admission_digest(graph, **admission),
+        )
+        return minted
+
+    async def _refresh_roots(self, grant: WorkshopAgentGrant) -> None:
+        reload = getattr(self._trusted_user_roots, "reload_trusted_roots", None)
+        if reload is not None:
+            await reload(grant.granted_by)
 
     def _trusted_roots_for(self, grant: WorkshopAgentGrant) -> frozenset[bytes]:
         if self._trusted_user_roots is None:
@@ -449,6 +603,34 @@ class RunStoreBoundary:
                 "no trusted user-root resolver is configured for delegated authority",
             )
         return self._trusted_user_roots.trusted_root_keys(grant.granted_by)
+
+    async def _renewed_chain_still_covers(self, grant: WorkshopAgentGrant, run: Run) -> bool:
+        """Continue a paused Run under the current chain of the same grant."""
+        if self._delegation_custody is None:
+            return False
+        from maistro.workspaces.agent_delegation.capability import (
+            CapabilityChainRefused,
+            verify_recorded_chain,
+        )
+
+        await self._refresh_roots(grant)
+        try:
+            await self._delegation_custody.renew_chain(grant)
+        except Exception:
+            return False
+        record = await self._delegation_custody.current_chain_record(grant.grant_id)
+        try:
+            verify_recorded_chain(
+                record,
+                trusted_root_keys=self._trusted_roots_for(grant),
+                grant_id=grant.grant_id,
+                workspace_id=run.workspace_id,
+                agent_principal_id=grant.agent_principal_id,
+                now=int(time.time()),
+            )
+        except CapabilityChainRefused:
+            return False
+        return True
 
     def _verify_recorded_capability(self, grant: WorkshopAgentGrant, run: Run) -> None:
         """Fail closed unless the chain recorded at admission is still valid."""
@@ -507,6 +689,7 @@ class RunStoreBoundary:
             verify_capability_possession,
         )
 
+        await self._refresh_roots(grant)
         roots = self._trusted_roots_for(grant)
         if capability_proof is None:
             raise AgentAuthorityRefused(

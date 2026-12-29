@@ -23,14 +23,30 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Changed
+
+- **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.
+
 ### Added
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
   on `GraphHooks` and the Canvas hook helpers. Inspecting and proposing need
-  the new `hook.inspect` and `hook.propose` capabilities. Production still
-  refuses delegates until trusted user-root keys are wired (ADR-122826-8b40).
+  the new `hook.inspect` and `hook.propose` capabilities. Server-held chains
+  grant those capabilities, and a deployment with trusted user-root keys
+  configured admits the proofs. Missing key material still refuses them
+  (ADR-122826-8b40).
+
+- **maistro-server ticks durable events (#3334).** The server process now runs `Container.process_durable_events` on a cadence and stops it at shutdown, so canonical Events whose bridge append failed reach the durable log and trigger dispatch runs. Startup fails if the cadence cannot start.
+
+- **Server-held delegation keys, chain renewal and access opt-out (#3373).**
+  With `MAISTRO_DELEGATION_KEY` or `MAISTRO_DELEGATION_KEY_FILE` set, the
+  server holds encrypted Ed25519 keys, signs admission proofs, and renews
+  24-hour chains. Missing or wrong key material leaves delegation refused.
+  `/v1/agent-keys` and `/v1/workspaces/{id}/agent-access` expose public keys,
+  rotation and a durable opt-out. Default-on access stays off until
+  permission limits and the starting autonomy level are enforced.
 - **Workspace provider keys and live model discovery (no linked issue:
   follow-up to Workspace model access).** A Workspace owner can connect an
   OpenAI-compatible provider key, prove it against that provider's `/models`

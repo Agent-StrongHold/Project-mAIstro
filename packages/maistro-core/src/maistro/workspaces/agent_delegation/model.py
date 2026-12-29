@@ -41,6 +41,7 @@ GRANT_SCOPE = "workspace"
 GRANT_EVENT_TYPE = "workshop_agent.delegation_granted"
 REVOKE_EVENT_TYPE = "workshop_agent.delegation_revoked"
 ADMITTED_EVENT_TYPE = "workshop_agent.run_admitted"
+REFUSED_EVENT_TYPE = "workshop_agent.admission_refused"
 
 #: Signed actions for graph hook operations that create no Run (ADR-122826-8b40).
 ACTION_PREPARE_HOOK = "prepare-hook"
@@ -150,6 +151,7 @@ __all__ = [
     "GRANT_PROVENANCE_KEY",
     "GRANT_SCOPE",
     "LEGACY_RETIRED_BY",
+    "REFUSED_EVENT_TYPE",
     "REVOKE_EVENT_TYPE",
     "TASK_SERVICE_PRINCIPAL_ID",
     "WORKSPACE_AGENT_PREFIX",

@@ -106,6 +106,8 @@ the call with fresh identifiers. Until this decision, hooks refused every delega
 
 ### Neutral
 
-- Production still wires no trusted user-root resolver, so delegated hook operations remain
-  refused there. HTTP routes continue to serve only the signed-in user.
+- A deployment with trusted user-root keys configured verifies delegated hook
+  proofs. Missing key material still refuses them. Chains issued before hook
+  capabilities were added keep only `run` until they renew. HTTP routes
+  continue to serve only the signed-in user.
 - This replaces the interim refusal of delegated hook callers in ADR-121426-c8e1.
