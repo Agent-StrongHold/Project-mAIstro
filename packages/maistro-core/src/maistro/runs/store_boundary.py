@@ -410,6 +410,9 @@ class RunStoreBoundary:
             )
         except WorkspaceAuthorizationDenied:
             raise AgentAuthorityRefused("no agent authority") from None
+        custody = self._delegation_custody
+        if custody is not None and await custody.opted_out(grant.granted_by, grant.workspace_id):
+            raise AgentAuthorityRefused("no agent authority")
 
     async def _proof_for_admission(
         self,

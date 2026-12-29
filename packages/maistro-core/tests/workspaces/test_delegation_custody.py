@@ -645,7 +645,12 @@ async def test_a_renewal_that_stores_nothing_is_refused(
     async def gone(_grant_id: str) -> None:
         return None
 
-    monkeypatch.setattr(world.custody._rows, "replace_chain", lose)
+    if world.kind == "postgres":
+        from maistro.workspaces.agent_delegation.custody_rows import _PgCustody
+
+        monkeypatch.setattr(_PgCustody, "replace_chain", lose)
+    else:
+        monkeypatch.setattr(world.custody._rows, "replace_chain", lose)
     monkeypatch.setattr(world.custody, "current_chain", gone)
     with pytest.raises(CustodyError, match="did not produce"):
         await world.custody.renew_chain(grant)
@@ -654,16 +659,21 @@ async def test_a_renewal_that_stores_nothing_is_refused(
 async def test_a_key_insert_that_stores_nothing_is_refused(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def refuse(_row: Any) -> bool:
+    async def refuse(*_args: Any, **_kwargs: Any) -> bool:
         return False
 
-    monkeypatch.setattr(world.custody._rows, "insert_key", refuse)
+    target: Any = world.custody._rows
+    if world.kind == "postgres":
+        from maistro.workspaces.agent_delegation.custody_rows import _PgCustody
+
+        target = _PgCustody
+    monkeypatch.setattr(target, "insert_key", refuse)
     with pytest.raises(CustodyError, match="could not be stored"):
         await world.custody.ensure_user_key(_uid("fresh"))
     monkeypatch.undo()
     existing = await world.custody.ensure_user_key(world.user)
-    monkeypatch.setattr(world.custody._rows, "insert_key", refuse)
-    raced = await world.custody._insert_key("user", world.user)
+    monkeypatch.setattr(target, "insert_key", refuse)
+    raced = await world.custody._insert_key("user", world.user, world.custody._rows)
     assert raced.public_key == existing.public_key
 
 
@@ -707,6 +717,90 @@ async def test_expired_resume_refuses_when_renewal_raises(
     monkeypatch.setattr(world.custody, "renew_chain", boom)
     with pytest.raises(AgentAuthorityRefused):
         await boundary.require_run_resumption(run.run_id)
+
+
+async def test_opt_out_revokes_task_grants_and_blocks_a_later_grant(world: World) -> None:
+    from maistro.workspaces.agent_delegation.agents import DEFAULT_LIMITS
+    from maistro.workspaces.agent_delegation.identity import DelegationLimits
+
+    parent = await world.grants.agents.ensure_persistent(world.user, world.ws)
+    parent = await world.grants.agents.update(
+        world.user,
+        parent.agent_id,
+        DelegationLimits(permissions=("run",), may_delegate=True),
+        expected_revision=parent.revision,
+    )
+    task = await world.grants.agents.create_task(
+        world.user, parent_id=parent.agent_id, task_id="t-opt", limits=DEFAULT_LIMITS
+    )
+    persistent = await world.grant()
+    task_grant = await world.grants.grant(
+        workspace_id=world.ws, agent_principal_id=task.agent_id, principal_id=world.user
+    )
+    runs = InMemoryRunStore(project_store=world.projects, workspace_store=world.workspaces)
+    boundary = world.boundary(runs)
+    run = await boundary.create_run(
+        world.graph(), delegated_agent_principal_id=task_grant.agent_principal_id
+    )
+
+    await world.custody.set_access(world.user, world.ws, enabled=False)
+    assert await world.grants.get_active(world.ws, persistent.agent_principal_id) is None
+    assert await world.grants.get_active(world.ws, task.agent_id) is None
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.require_run_resumption(run.run_id)
+
+    restored = await world.grants.grant(
+        workspace_id=world.ws, agent_principal_id=task.agent_id, principal_id=world.user
+    )
+    assert restored.active
+    with pytest.raises(AgentAuthorityRefused):
+        await boundary.create_run(world.graph(), delegated_agent_principal_id=task.agent_id)
+
+
+async def test_postgres_custody_writes_finish_on_a_single_connection() -> None:
+    dsn = _dsn()
+    import asyncpg
+
+    from maistro.projects.pg_scope_store import PgProjectScopeStore
+    from maistro.workspaces.agent_delegation.custody_rows import CUSTODY_SCHEMA
+    from maistro.workspaces.pg_store import PgWorkspaceStore
+
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=1)
+    try:
+        projects = PgProjectScopeStore(pool)
+        workspaces = PgWorkspaceStore(pool, project_store=projects)
+        events = PgEventStore(pool)
+        await events.ensure_schema()
+        await pool.execute(CUSTODY_SCHEMA)
+        for table in ("delegation_chains", "delegation_keys", "delegation_opt_outs"):
+            await pool.execute(f"DELETE FROM {table}")
+        user = _uid()
+        workspace = await workspaces.create(creator_user_id=user, name="W")
+        grants = await wire_workshop_agent_grant_store(
+            None, pg_pool=pool, workspace_store=workspaces, event_store=events
+        )
+        custody = await wire_delegation_custody(
+            None,
+            pg_pool=pool,
+            grant_store=grants,
+            workspace_store=workspaces,
+            event_store=events,
+            deployment_key=Fernet.generate_key(),
+        )
+        assert custody is not None
+        await asyncio.wait_for(custody.ensure_user_key(user), timeout=10)
+        rotated = await asyncio.wait_for(custody.rotate_user_key(user), timeout=10)
+        assert rotated.public_key
+        agent = await grants.agents.ensure_persistent(user, workspace.workspace_id)
+        grant = await grants.grant(
+            workspace_id=workspace.workspace_id,
+            agent_principal_id=agent.agent_id,
+            principal_id=user,
+        )
+        chain = await asyncio.wait_for(custody.issue_chain(grant), timeout=10)
+        assert chain
+    finally:
+        await pool.close()
 
 
 async def test_wire_without_key_material_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:

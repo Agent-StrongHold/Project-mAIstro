@@ -195,13 +195,11 @@ class DelegationCustody:
 
     async def rotate_user_key(self, user_id: str) -> PublicKeyView:
         retire_after = (_now() + timedelta(seconds=CHAIN_TTL_SECONDS)).isoformat()
-        async with self._rows.write(f"user:{user_id}"):
-            current = await self._current("user", user_id)
+        async with self._rows.write(f"user:{user_id}") as rows:
+            current = await self._current("user", user_id, rows)
             if current is not None:
-                await self._rows.retire_key(
-                    current.key_id, status="retiring", retire_after=retire_after
-                )
-            created = await self._insert_key("user", user_id)
+                await rows.retire_key(current.key_id, status="retiring", retire_after=retire_after)
+            created = await self._insert_key("user", user_id, rows)
         await self._audit(ROTATED_EVENT, user_id, {"public_key": created.public_key})
         await self.reload_trusted_roots(user_id)
         return created
@@ -262,23 +260,26 @@ class DelegationCustody:
             user_id, workspace_id, WorkspaceAction.ADMINISTER
         )
         if enabled:
-            async with self._rows.write(f"access:{user_id}:{workspace_id}"):
-                await self._rows.set_opt_out(user_id, workspace_id, None)
+            async with self._rows.write(f"access:{user_id}:{workspace_id}") as rows:
+                await rows.set_opt_out(user_id, workspace_id, None)
             await self._audit(OPT_IN_EVENT, user_id, {"workspace_id": workspace_id})
             if default_on_enabled():
                 await self._ensure_workspace_access(user_id, workspace_id)
             return
-        async with self._rows.write(f"access:{user_id}:{workspace_id}"):
-            await self._rows.set_opt_out(user_id, workspace_id, _now().isoformat())
-        agent = await self._grants.agents.ensure_persistent(user_id, workspace_id)
-        active = await self._grants.get_active(workspace_id, agent.agent_id)
-        if active is not None and active.granted_by == user_id:
-            await self._grants.revoke(
-                workspace_id=workspace_id,
-                agent_principal_id=agent.agent_id,
-                principal_id=user_id,
-            )
+        async with self._rows.write(f"access:{user_id}:{workspace_id}") as rows:
+            await rows.set_opt_out(user_id, workspace_id, _now().isoformat())
+        await self._revoke_workspace_grants(user_id, workspace_id)
         await self._audit(OPT_OUT_EVENT, user_id, {"workspace_id": workspace_id})
+
+    async def _revoke_workspace_grants(self, user_id: str, workspace_id: str) -> None:
+        """Revoke every live grant this user issued in the Workspace, including task agents."""
+        for grant in await self._grants.list(workspace_id, principal_id=user_id):
+            if grant.active and grant.granted_by == user_id:
+                await self._grants.revoke(
+                    workspace_id=workspace_id,
+                    agent_principal_id=grant.agent_principal_id,
+                    principal_id=user_id,
+                )
 
     async def reconcile_user(self, user_id: str) -> None:
         """Grant default access in owned Workspaces the user has not turned off."""
@@ -348,12 +349,12 @@ class DelegationCustody:
         bool,
         bool,
     ]:
-        async with self._rows.write(f"chain:{grant.grant_id}"):
-            existing = await self._rows.chain(grant.grant_id)
+        async with self._rows.write(f"chain:{grant.grant_id}") as rows:
+            existing = await rows.chain(grant.grant_id)
             kept = _reusable(existing, now=now, renew=renew)
             if kept is not None:
                 return kept, None, False, existing is not None
-            minted = await self._mint(grant, now)
+            minted = await self._mint(grant, now, rows)
             generation = 1 if existing is None else existing.generation + 1
             row = ChainRow(
                 grant.grant_id,
@@ -362,12 +363,14 @@ class DelegationCustody:
                 json.dumps([_link_dict(link) for link in minted], separators=(",", ":")),
             )
             expected = None if existing is None else existing.generation
-            wrote = await self._rows.replace_chain(row, expected=expected)
+            wrote = await rows.replace_chain(row, expected=expected)
             return None, minted, wrote, existing is not None
 
-    async def _mint(self, grant: Any, now: int) -> tuple[SignedCapabilityLink, ...]:
-        user = await self._current_required("user", grant.granted_by)
-        agent = await self._current_required("agent", grant.agent_principal_id)
+    async def _mint(
+        self, grant: Any, now: int, rows: CustodyBackend
+    ) -> tuple[SignedCapabilityLink, ...]:
+        user = await self._current_required("user", grant.granted_by, rows)
+        agent = await self._current_required("agent", grant.agent_principal_id, rows)
         from maistro.workspaces.agent_delegation.capability import CAP_RUN, issue_capability_link
 
         user_private = self._decrypt(user.encrypted_private)
@@ -386,10 +389,10 @@ class DelegationCustody:
 
     async def _ensure_key(self, kind: SubjectKind, subject: str) -> PublicKeyView:
         created: PublicKeyView | None = None
-        async with self._rows.write(f"{kind}:{subject}"):
-            current = await self._current(kind, subject)
+        async with self._rows.write(f"{kind}:{subject}") as rows:
+            current = await self._current(kind, subject, rows)
             if current is None:
-                created = await self._insert_key(kind, subject)
+                created = await self._insert_key(kind, subject, rows)
             else:
                 return PublicKeyView(kind, subject, current.public_key, current.status, None)
         assert created is not None
@@ -400,7 +403,9 @@ class DelegationCustody:
         )
         return created
 
-    async def _insert_key(self, kind: SubjectKind, subject: str) -> PublicKeyView:
+    async def _insert_key(
+        self, kind: SubjectKind, subject: str, rows: CustodyBackend
+    ) -> PublicKeyView:
         from nacl.signing import SigningKey
 
         signing = SigningKey.generate()
@@ -415,21 +420,26 @@ class DelegationCustody:
             created_at=_now().isoformat(),
             retire_after=None,
         )
-        if not await self._rows.insert_key(row):
-            current = await self._current(kind, subject)
+        if not await rows.insert_key(row):
+            current = await self._current(kind, subject, rows)
             if current is None:
                 raise CustodyError("delegation key could not be stored")
             return PublicKeyView(kind, subject, current.public_key, current.status, None)
         return PublicKeyView(kind, subject, public, "current", None)
 
-    async def _current(self, kind: str, subject: str) -> KeyRow | None:
-        for row in await self._rows.keys(kind, subject):
+    async def _current(
+        self, kind: str, subject: str, rows: CustodyBackend | None = None
+    ) -> KeyRow | None:
+        backend = self._rows if rows is None else rows
+        for row in await backend.keys(kind, subject):
             if row.status == "current":
                 return row
         return None
 
-    async def _current_required(self, kind: str, subject: str) -> KeyRow:
-        row = await self._current(kind, subject)
+    async def _current_required(
+        self, kind: str, subject: str, rows: CustodyBackend | None = None
+    ) -> KeyRow:
+        row = await self._current(kind, subject, rows)
         if row is None:
             raise CustodyError("delegation key is missing")
         return row
@@ -450,8 +460,8 @@ class DelegationCustody:
             if row.status != "retiring" or row.retire_after is None:
                 continue
             if datetime.fromisoformat(row.retire_after) <= now:
-                async with self._rows.write(f"user:{user_id}"):
-                    await self._rows.retire_key(
+                async with self._rows.write(f"user:{user_id}") as rows:
+                    await rows.retire_key(
                         row.key_id, status="retired", retire_after=row.retire_after
                     )
 

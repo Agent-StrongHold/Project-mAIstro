@@ -100,6 +100,14 @@ async def test_grant_issues_a_chain_when_custody_is_configured(api: Api) -> None
     assert chain is not None
 
 
+async def test_grant_refuses_while_access_is_off(api: Api) -> None:
+    await api.call("PUT", f"/workspaces/{api.ws}/agent-access", json={"access": "off"})
+    refused = await api.http.post(f"/workspaces/{api.ws}/workshop-agent-grants", json={})
+    assert refused.status_code == 409
+    agent = await api.grants.agents.ensure_persistent(api.user, api.ws)
+    assert await api.grants.get_active(api.ws, agent.agent_id) is None
+
+
 async def test_access_errors_are_mapped(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     async def conflict(*_args: Any, **_kwargs: Any) -> None:
         raise CustodyError("access is turned off for this Workspace")
