@@ -25,6 +25,13 @@ or placeholder-only section.
 
 ### Added
 
+- **Server-held delegation keys, chain renewal and access opt-out (#3373).**
+  With `MAISTRO_DELEGATION_KEY` or `MAISTRO_DELEGATION_KEY_FILE` set, the
+  server holds encrypted Ed25519 keys, signs admission proofs, and renews
+  24-hour chains. Missing or wrong key material leaves delegation refused.
+  `/v1/agent-keys` and `/v1/workspaces/{id}/agent-access` expose public keys,
+  rotation and a durable opt-out. Default-on access stays off until
+  permission limits and the starting autonomy level are enforced.
 - **Stable delegated agent IDs and authority records (#3372).**
   `/v1/delegated-agents` issues `maistro-agent:{user}:{workspace}:{type}:{uuid}`
   IDs and stores each agent's limits durably. Only the owning user can read or

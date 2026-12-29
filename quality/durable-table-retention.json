@@ -1850,6 +1850,45 @@
       "notes": "Stable delegated agent IDs and their authority records (#3372), created by runtime DDL on both backends. Workspace-scoped rows cascade with their Workspace. The one root row per user and retired task rows are kept so issued IDs stay attributable and are never reused."
     },
     {
+      "table": "delegation_keys",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/custody_rows.py",
+      "data_class": "security_evidence",
+      "retention": "indefinite_by_decision",
+      "deletion_path": null,
+      "issue": "#3373",
+      "notes": "Server-held delegation keys (#3373). Private material is stored only as Fernet ciphertext. Rotated user keys stay as retiring or retired rows so chains issued before rotation remain attributable until the trust window ends. Created by runtime DDL on both backends."
+    },
+    {
+      "table": "delegation_chains",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/custody_rows.py",
+      "data_class": "runtime_state",
+      "retention": "indefinite_by_decision",
+      "deletion_path": null,
+      "issue": "#3373",
+      "notes": "The current signed capability chain for each grant (#3373). One row per grant, replaced in place on renewal. A revoked grant cannot renew or admit, so the leftover row authorizes nothing. Created by runtime DDL on both backends."
+    },
+    {
+      "table": "delegation_opt_outs",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/custody_rows.py",
+      "data_class": "security_evidence",
+      "retention": "indefinite_by_decision",
+      "deletion_path": "maistro.workspaces.agent_delegation.custody:DelegationCustody.set_access",
+      "issue": "#3373",
+      "notes": "Durable record that a user turned agent access off in a Workspace (#3373). Reconciliation never deletes the row. Only the owning user turning access back on removes it."
+    },
+    {
       "table": "decision_preference_heads",
       "backends": [
         "postgres",

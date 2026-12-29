@@ -81,6 +81,7 @@ class GrantAgentBody(BaseModel):
 @router.post("", response_model=WorkshopAgentGrant, status_code=status.HTTP_201_CREATED)
 async def grant_workshop_agent(
     workspace_id: str,
+    request: Request,
     auth: RequireAuth,
     workspace_store: Annotated[WorkspaceStore, Depends(get_workspace_store)],
     store: Annotated[WorkshopAgentGrantStore, Depends(get_workshop_agent_grant_store)],
@@ -90,7 +91,7 @@ async def grant_workshop_agent(
     await require_workspace_owner(workspace_store, workspace_id, actor)
     try:
         agent = await store.agents.ensure_persistent(actor, workspace_id)
-        return await store.grant(
+        grant = await store.grant(
             workspace_id=workspace_id,
             agent_principal_id=agent.agent_id,
             principal_id=actor,
@@ -99,6 +100,10 @@ async def grant_workshop_agent(
             # what and when.
             provenance={"granted_via": "maistro-server/api/workshop_agent_grants"},
         )
+        custody = getattr(getattr(request.app.state, "container", None), "delegation_custody", None)
+        if custody is not None:
+            await custody.issue_chain(grant)
+        return grant
     except WorkspaceAuthorizationDenied as exc:
         # The store re-decided ADMINISTER and refused (e.g. a demotion landed
         # between the route's check and the store's own): render it the same
