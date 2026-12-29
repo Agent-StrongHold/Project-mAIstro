@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Added
 
+- **maistro-server ticks durable events (#3334).** The server process now runs `Container.process_durable_events` on a cadence and stops it at shutdown, so canonical Events whose bridge append failed reach the durable log and trigger dispatch runs. Startup fails if the cadence cannot start.
+
 - **Signed Workshop Agent delegation (#3242).** Delegated Run admission now
   requires a single-use, signed capability proof bound to the live grant and
   the exact admission request. Workspace owners grant, list and revoke their
