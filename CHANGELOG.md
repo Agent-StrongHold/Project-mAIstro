@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Gateway results omit provider response headers (#3352).** Model call results no longer store `_provider_response_headers`. Response hooks still receive those headers from the call itself.
+
 ### Changed
 
 - **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.

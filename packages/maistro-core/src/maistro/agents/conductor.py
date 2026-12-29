@@ -312,7 +312,9 @@ async def _call_gateway(
             response = httpx.Response(status, request=request)
             raise httpx.HTTPStatusError(str(exc), request=request, response=response) from exc
         raise
-    response_headers = data.pop("_provider_response_headers", {})
+    from maistro.capabilities.providers.llm_gateway import last_gateway_response_headers
+
+    response_headers = last_gateway_response_headers()
     response = httpx.Response(
         200,
         headers=response_headers if isinstance(response_headers, dict) else {},
