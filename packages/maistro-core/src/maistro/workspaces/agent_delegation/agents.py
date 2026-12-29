@@ -36,7 +36,7 @@ UPDATED_EVENT = "delegated_agent.updated"
 RETIRED_EVENT = "delegated_agent.retired"
 
 #: What a Workspace grant has always meant. Finer permissions arrive with #3374.
-DEFAULT_LIMITS = DelegationLimits(permissions=frozenset({RUN_PERMISSION}))
+DEFAULT_LIMITS = DelegationLimits(permissions=(RUN_PERMISSION,))
 
 
 def _new(user_id: str, workspace_id: str | None, kind: AgentKind, **fields: Any) -> DelegatedAgent:
@@ -91,7 +91,7 @@ def _require_children_within(
 ) -> None:
     now = datetime.now(UTC)
     for child in agents:
-        if child.parent_agent_id != agent_id or child.kind is not AgentKind.TASK:
+        if child.parent_id != agent_id or child.kind != "task":
             continue
         if child.retired_at is not None or child.limits.expired(now):
             continue
@@ -122,20 +122,20 @@ class DelegatedAgents:
         return await self._ensure(user_id, workspace_id, root.agent_id, DEFAULT_LIMITS)
 
     async def create_task(
-        self, user_id: str, *, parent_agent_id: str, task_id: str, limits: DelegationLimits
+        self, user_id: str, *, parent_id: str, task_id: str, limits: DelegationLimits
     ) -> DelegatedAgent:
         _require_future(limits)
-        scope = await self.get(user_id, parent_agent_id)
+        scope = await self.get(user_id, parent_id)
         if scope.workspace_id is None:
             raise ValueError("a task agent needs a parent inside a Workspace")
         async with self._rows.write(user_id, scope.workspace_id) as tx:
-            parent = await self._owned(tx, user_id, parent_agent_id, WorkspaceAction.ADMINISTER)
+            parent = await self._owned(tx, user_id, parent_id, WorkspaceAction.ADMINISTER)
             _require_within(parent, limits)
             child = _new(
                 user_id,
                 parent.workspace_id,
-                AgentKind.TASK,
-                parent_agent_id=parent_agent_id,
+                "task",
+                parent_id=parent_id,
                 task_id=task_id,
                 limits=limits,
             )
@@ -180,9 +180,9 @@ class DelegatedAgents:
         scope = await self.get(user_id, agent_id)
         async with self._rows.write(user_id, scope.workspace_id) as tx:
             agent = await self._live(tx, user_id, agent_id, expected_revision)
-            if agent.kind is AgentKind.TASK:
+            if agent.kind == "task":
                 parent = await self._owned(
-                    tx, user_id, str(agent.parent_agent_id), WorkspaceAction.ADMINISTER
+                    tx, user_id, str(agent.parent_id), WorkspaceAction.ADMINISTER
                 )
                 _require_within(parent, limits)
             _require_children_within(await tx.owned(user_id), agent_id, limits)
@@ -203,7 +203,7 @@ class DelegatedAgents:
     ) -> DelegatedAgent:
         """End a task agent and every task agent below it."""
         scope = await self.get(user_id, agent_id)
-        if scope.kind is not AgentKind.TASK:
+        if scope.kind != "task":
             raise ValueError("only task agents are retired; revoke a persistent agent's grant")
         async with self._rows.write(user_id, scope.workspace_id) as tx:
             agent = await self._live(tx, user_id, agent_id, expected_revision)
@@ -213,7 +213,7 @@ class DelegatedAgents:
             pending = [agent]
             while pending:
                 current = pending.pop()
-                pending += [a for a in candidates if a.parent_agent_id == current.agent_id]
+                pending += [a for a in candidates if a.parent_id == current.agent_id]
                 done = current.model_copy(
                     update={"retired_at": now, "updated_at": now, "revision": current.revision + 1}
                 )
@@ -240,17 +240,15 @@ class DelegatedAgents:
         while True:
             if current is None or not _allows(current, permission, now, child):
                 raise AgentAuthorityRefused("no agent authority", "agent authority not live")
-            if current.kind is AgentKind.PERSISTENT:
+            if current.kind == "persistent":
                 return agent
             child = current
-            current = await self._rows.load(str(current.parent_agent_id))
+            current = await self._rows.load(str(current.parent_id))
 
     async def _ensure(
         self, user_id: str, workspace_id: str | None, parent: str | None, limits: DelegationLimits
     ) -> DelegatedAgent:
-        candidate = _new(
-            user_id, workspace_id, AgentKind.PERSISTENT, parent_agent_id=parent, limits=limits
-        )
+        candidate = _new(user_id, workspace_id, "persistent", parent_id=parent, limits=limits)
         event = _event(CREATED_EVENT, candidate)
         async with self._rows.write(user_id, workspace_id) as tx:
             if workspace_id is not None:
@@ -260,7 +258,7 @@ class DelegatedAgents:
                 candidate = next(
                     a
                     for a in await tx.owned(user_id)
-                    if a.kind is AgentKind.PERSISTENT
+                    if a.kind == "persistent"
                     and a.workspace_id == workspace_id
                     and a.retired_at is None
                 )

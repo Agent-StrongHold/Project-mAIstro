@@ -16,7 +16,7 @@ from maistro.sqlite_schema import (
     execute_schema_script,
     serialized_schema_upgrade,
 )
-from maistro.workspaces.agent_delegation.identity import AgentKind, DelegatedAgent
+from maistro.workspaces.agent_delegation.identity import DelegatedAgent
 from maistro.workspaces.authorization import WorkspaceAction, WorkspaceAuthorizer
 from maistro.workspaces.store_boundary import require_workspace_action_on
 
@@ -105,7 +105,7 @@ def _columns(agent: DelegatedAgent) -> tuple[Any, ...]:
         agent.agent_id,
         agent.user_id,
         agent.workspace_id,
-        agent.kind.value,
+        agent.kind,
         agent.created_at.isoformat(),
         int(agent.retired_at is None),
         agent.model_dump_json(),
@@ -136,8 +136,8 @@ class MemoryAgentRows:
                 self._rows = {k: v for k, v in self._rows.items() if v.workspace_id != ws}
 
     async def insert(self, agent: DelegatedAgent) -> bool:
-        if agent.kind is AgentKind.PERSISTENT and any(
-            row.kind is AgentKind.PERSISTENT
+        if agent.kind == "persistent" and any(
+            row.kind == "persistent"
             and row.retired_at is None
             and (row.user_id, row.workspace_id) == (agent.user_id, agent.workspace_id)
             for row in self._rows.values()

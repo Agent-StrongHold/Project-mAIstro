@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 from maistro.workspaces.agent_delegation import InMemoryWorkshopAgentGrantStore
-from maistro_server.api import delegated_agents
+from maistro_server.api import agent_authority
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.principal import Principal
 
@@ -45,7 +45,7 @@ class Api:
                 workspace_store=self.workspaces
             )
         )
-        app.include_router(delegated_agents.router)
+        app.include_router(agent_authority.router)
         app.dependency_overrides[verify_api_key] = lambda: Principal(
             user_id=self.user, roles=frozenset({"user"})
         )
@@ -79,7 +79,7 @@ async def test_owner_manages_agents(api: Api) -> None:
     await api.call("PUT", f"{path}/limits", 409, json=body)
     await api.call("PUT", f"{path}/limits", 422, json={"expected_revision": 2, "limits": {}})
 
-    task = {"parent_agent_id": agent["agent_id"], "task_id": "t", "limits": _limits()}
+    task = {"parent_id": agent["agent_id"], "task_id": "t", "limits": _limits()}
     child = await api.call("POST", "/tasks", 201, json=task)
     await api.call("POST", "/tasks", 400, json={**task, "task_id": " "})
     await api.call("POST", "/tasks", 400, json={**task, "limits": _limits(permissions=["admin"])})

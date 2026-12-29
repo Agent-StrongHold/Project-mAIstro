@@ -3434,7 +3434,7 @@
       "effect_owner": "workshop agent grant store + event store audit"
     },
     {
-      "source": "packages/maistro-server/src/maistro_server/api/delegated_agents.py",
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
       "method": "POST",
       "route": "/persistent",
       "handler": "ensure_persistent_agent",
@@ -3444,7 +3444,7 @@
       "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
     },
     {
-      "source": "packages/maistro-server/src/maistro_server/api/delegated_agents.py",
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
       "method": "POST",
       "route": "/tasks",
       "handler": "create_task_agent",
@@ -3454,7 +3454,7 @@
       "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
     },
     {
-      "source": "packages/maistro-server/src/maistro_server/api/delegated_agents.py",
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
       "method": "PUT",
       "route": "/{agent_id}/limits",
       "handler": "update_delegated_agent",
@@ -3464,7 +3464,7 @@
       "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
     },
     {
-      "source": "packages/maistro-server/src/maistro_server/api/delegated_agents.py",
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
       "method": "DELETE",
       "route": "/{agent_id}",
       "handler": "retire_delegated_agent",

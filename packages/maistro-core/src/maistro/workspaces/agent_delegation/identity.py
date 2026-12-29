@@ -15,20 +15,16 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 AGENT_ID_PREFIX = "maistro-agent:"
 RUN_PERMISSION = "run"
 _MAX_PART = 256
 
 
-class AgentKind(StrEnum):
-    PERSISTENT = "persistent"
-    TASK = "task"
-
+AgentKind = Literal["persistent", "task"]
 
 _SAFE = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-.")
 
@@ -60,8 +56,10 @@ class AgentId:
         _require_part(self.user_id, "user")
         if self.workspace_id is not None:
             _require_part(self.workspace_id, "workspace")
-        elif self.kind is not AgentKind.PERSISTENT:
+        elif self.kind != "persistent":
             raise ValueError("only a persistent agent can exist outside a Workspace")
+        if self.kind not in ("persistent", "task"):
+            raise ValueError("unknown agent kind")
         if uuid.UUID(self.uid).hex != self.uid:
             raise ValueError("agent ID uuid must be 32 lowercase hex characters")
 
@@ -76,14 +74,14 @@ class AgentId:
         if len(parts) != 5:
             raise ValueError("not a delegated agent ID")
         _, user, workspace, kind, uid = parts
-        parsed = cls(_decode(user), _decode(workspace) or None, AgentKind(kind), uid)
+        parsed = cls(_decode(user), _decode(workspace) or None, cast(AgentKind, kind), uid)
         if str(parsed) != value:
             raise ValueError("delegated agent ID is not in canonical form")
         return parsed
 
     def __str__(self) -> str:
         workspace = _encode(self.workspace_id or "")
-        return f"{AGENT_ID_PREFIX}{_encode(self.user_id)}:{workspace}:{self.kind.value}:{self.uid}"
+        return f"{AGENT_ID_PREFIX}{_encode(self.user_id)}:{workspace}:{self.kind}:{self.uid}"
 
 
 def is_agent_id(value: str) -> bool:
@@ -92,7 +90,13 @@ def is_agent_id(value: str) -> bool:
 
 
 _Name = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[^\x00]*[^\s\x00][^\x00]*$")]
-_Names = Annotated[frozenset[_Name], Field(max_length=128)]
+
+
+def _canonical(names: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(sorted(set(names)))
+
+
+_Names = Annotated[tuple[_Name, ...], Field(max_length=128), AfterValidator(_canonical)]
 
 
 class Budget(BaseModel):
@@ -114,22 +118,16 @@ class DelegationLimits(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    permissions: _Names = frozenset()
-    resources: _Names = frozenset()
-    tools: _Names = frozenset()
-    memory_read: _Names = frozenset()
-    memory_write: _Names = frozenset()
+    permissions: _Names = ()
+    resources: _Names = ()
+    tools: _Names = ()
+    memory_read: _Names = ()
+    memory_write: _Names = ()
     #: Actions that need the user's approval even though they are permitted.
-    approvals: _Names = frozenset()
+    approvals: _Names = ()
     budget: Budget | None = None
     may_delegate: bool = False
     expires_at: AwareDatetime | None = None
-
-    @field_serializer(
-        "permissions", "resources", "tools", "memory_read", "memory_write", "approvals"
-    )
-    def _sorted(self, names: frozenset[str]) -> list[str]:
-        return sorted(names)
 
     def expired(self, now: datetime) -> bool:
         return self.expires_at is not None and now >= self.expires_at
@@ -138,7 +136,7 @@ class DelegationLimits(BaseModel):
         """Name each way these limits reach beyond ``parent``."""
         mine, theirs = self._grants(), parent._grants()
         excess = [name for name, held in mine.items() if not held <= theirs[name]]
-        if not (parent.approvals & self.permissions) <= self.approvals:
+        if not (set(parent.approvals) & set(self.permissions)) <= set(self.approvals):
             excess.append("approvals")
         if self._overspends(parent):
             excess.append("budget")
@@ -148,13 +146,13 @@ class DelegationLimits(BaseModel):
             excess.append("expires_at")
         return excess
 
-    def _grants(self) -> dict[str, frozenset[str]]:
+    def _grants(self) -> dict[str, set[str]]:
         return {
-            "permissions": self.permissions,
-            "resources": self.resources,
-            "tools": self.tools,
-            "memory_read": self.memory_read,
-            "memory_write": self.memory_write,
+            "permissions": set(self.permissions),
+            "resources": set(self.resources),
+            "tools": set(self.tools),
+            "memory_read": set(self.memory_read),
+            "memory_write": set(self.memory_write),
         }
 
     def _overspends(self, parent: DelegationLimits) -> bool:
@@ -172,7 +170,7 @@ class DelegatedAgent(BaseModel):
     user_id: str
     workspace_id: str | None
     kind: AgentKind
-    parent_agent_id: str | None = None
+    parent_id: str | None = None
     task_id: _Name | None = None
     limits: DelegationLimits = DelegationLimits()
     revision: int = Field(default=1, ge=1)
@@ -180,8 +178,7 @@ class DelegatedAgent(BaseModel):
     updated_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
     retired_at: AwareDatetime | None = None
 
-    @model_validator(mode="after")
-    def _consistent(self) -> DelegatedAgent:
+    def model_post_init(self, context: Any, /) -> None:
         parsed = AgentId.parse(self.agent_id)
         if (parsed.user_id, parsed.workspace_id, parsed.kind) != (
             self.user_id,
@@ -189,11 +186,10 @@ class DelegatedAgent(BaseModel):
             self.kind,
         ):
             raise ValueError("agent ID does not match the record")
-        if (self.workspace_id is None) != (self.parent_agent_id is None):
+        if (self.workspace_id is None) != (self.parent_id is None):
             raise ValueError("every agent inside a Workspace has a parent, and only those")
-        if (self.kind is AgentKind.TASK) != (self.task_id is not None):
+        if (self.kind == "task") != (self.task_id is not None):
             raise ValueError("a task agent, and only a task agent, names a task")
-        return self
 
 
 class AgentNotFound(LookupError):

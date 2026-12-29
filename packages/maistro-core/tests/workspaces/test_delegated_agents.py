@@ -34,7 +34,6 @@ from maistro.workspaces.agent_delegation.agents import (
 )
 from maistro.workspaces.agent_delegation.identity import (
     AgentId,
-    AgentKind,
     AgentNotFound,
     AgentRevisionConflict,
     Budget,
@@ -104,7 +103,7 @@ class World:
 
     async def child(self, parent: DelegatedAgent, **changes: Any) -> DelegatedAgent:
         return await self.agents.create_task(
-            self.user, parent_agent_id=parent.agent_id, task_id="t-1", limits=_limits(**changes)
+            self.user, parent_id=parent.agent_id, task_id="t-1", limits=_limits(**changes)
         )
 
     async def resolve(self, agent_id: str, **changes: str) -> DelegatedAgent:
@@ -200,7 +199,7 @@ async def world(request: Any, tmp_path: Any) -> Any:
 @pytest.mark.parametrize("part", ["alice", "a:b", "a/b_3A", "auth0|x y", "100%", "zoë", "_"])
 @pytest.mark.parametrize("scoped", [True, False])
 def test_ids_round_trip(part: str, scoped: bool) -> None:
-    minted = AgentId.mint(part, part if scoped else None, AgentKind.PERSISTENT)
+    minted = AgentId.mint(part, part if scoped else None, "persistent")
     text = str(minted)
     assert text.count(":") == 4 and "/" not in text and "%" not in text
     assert is_agent_id(text)
@@ -209,8 +208,8 @@ def test_ids_round_trip(part: str, scoped: bool) -> None:
 
 def test_shifted_separators_give_different_ids() -> None:
     uid = uuid4().hex
-    left = AgentId("a:b", "c", AgentKind.TASK, uid)
-    right = AgentId("a", "b:c", AgentKind.TASK, uid)
+    left = AgentId("a:b", "c", "task", uid)
+    right = AgentId("a", "b:c", "task", uid)
     assert str(left) != str(right)
 
 
@@ -239,13 +238,13 @@ def test_malformed_ids_are_refused(bad: str) -> None:
 
 
 def test_record_must_agree_with_its_id() -> None:
-    agent_id = str(AgentId.mint("u", "w", AgentKind.PERSISTENT))
+    agent_id = str(AgentId.mint("u", "w", "persistent"))
     good = {"agent_id": agent_id, "user_id": "u", "workspace_id": "w", "kind": "persistent"}
-    assert DelegatedAgent(**good, parent_agent_id="root")
+    assert DelegatedAgent(**good, parent_id="root")
     for change in (
-        {"parent_agent_id": "root", "user_id": "v"},
+        {"parent_id": "root", "user_id": "v"},
         {},
-        {"parent_agent_id": "root", "task_id": "t"},
+        {"parent_id": "root", "task_id": "t"},
     ):
         with pytest.raises(ValueError):
             DelegatedAgent(**{**good, **change})
@@ -294,7 +293,7 @@ async def test_one_persistent_agent_per_scope_across_races_and_reopen(world: Wor
     assert agent.limits == DEFAULT_LIMITS
 
     root = await world.peer.ensure_persistent(world.user)
-    assert root.agent_id == agent.parent_agent_id
+    assert root.agent_id == agent.parent_id
     assert root.workspace_id is None and root.limits == DelegationLimits()
     assert await world.peer.ensure_persistent(world.user, world.ws) == agent
     assert [a.agent_id for a in await world.peer.list(world.user)] == [
@@ -327,7 +326,7 @@ async def test_only_the_owner_reaches_a_record(world: World) -> None:
     agent = await world.agents.ensure_persistent(world.user, world.ws)
     other = _uid()
     await world.workspaces.set_membership(world.ws, user_id=other, role=WorkspaceRole.OWNER)
-    unknown = str(AgentId.mint(other, world.ws, AgentKind.PERSISTENT))
+    unknown = str(AgentId.mint(other, world.ws, "persistent"))
     for target in (agent.agent_id, unknown, "bad\x00id"):
         with pytest.raises(AgentNotFound):
             await world.agents.get(other, target)
@@ -358,7 +357,7 @@ async def test_deleted_workspace_takes_its_agents(world: World) -> None:
     await world.child(parent)
     await world.workspaces.delete(world.ws, principal_id=world.user)
     remaining = await world.agents.list(world.user)
-    assert [a.agent_id for a in remaining] == [parent.parent_agent_id]
+    assert [a.agent_id for a in remaining] == [parent.parent_id]
 
 
 async def test_task_agents_stay_within_their_parent(world: World) -> None:
@@ -372,7 +371,7 @@ async def test_task_agents_stay_within_their_parent(world: World) -> None:
         await world.child(parent, tools=frozenset({"curl"}))
 
     child = await world.child(parent)
-    assert (child.task_id, child.parent_agent_id) == ("t-1", parent.agent_id)
+    assert (child.task_id, child.parent_id) == ("t-1", parent.agent_id)
     with pytest.raises(ValueError, match="resources"):
         await world.agents.update(
             world.user, child.agent_id, _limits(resources=frozenset({"*"})), expected_revision=1
@@ -409,7 +408,7 @@ async def test_retiring_a_task_agent_ends_its_descendants(world: World) -> None:
             workspace_id=world.ws, agent_principal_id=child.agent_id, principal_id=world.user
         )
     active = {a.agent_id for a in await world.peer.list(world.user)}
-    assert active == {parent.parent_agent_id, parent.agent_id, sibling.agent_id}
+    assert active == {parent.parent_id, parent.agent_id, sibling.agent_id}
     assert len(await world.peer.list(world.user, include_retired=True)) == 5
     assert [e.type for e in await world.audit()].count(RETIRED_EVENT) == 2
     await world.agents.retire(world.user, sibling.agent_id, expected_revision=1)
@@ -423,9 +422,9 @@ async def test_resolution_trusts_only_the_live_record(world: World) -> None:
     child = await world.child(parent, approvals=frozenset({"files.write"}))
     assert (await world.resolve(child.agent_id)).agent_id == child.agent_id
     parsed = AgentId.parse(child.agent_id)
-    forged = str(AgentId(world.user, world.ws, AgentKind.PERSISTENT, parsed.uid))
+    forged = str(AgentId(world.user, world.ws, "persistent", parsed.uid))
     stranger = _uid()
-    transplanted = str(AgentId(stranger, world.ws, AgentKind.TASK, parsed.uid))
+    transplanted = str(AgentId(stranger, world.ws, "task", parsed.uid))
     for target, change in (
         (forged, {}),
         (transplanted, {"user_id": stranger}),

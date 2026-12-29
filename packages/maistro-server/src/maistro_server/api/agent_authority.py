@@ -60,7 +60,7 @@ class EnsureAgentBody(_Body):
 
 
 class CreateTaskAgentBody(_Body):
-    parent_agent_id: str
+    parent_id: str
     task_id: str = Field(min_length=1, max_length=256)
     limits: DelegationLimits
 
@@ -105,7 +105,7 @@ async def create_task_agent(body: CreateTaskAgentBody, auth: RequireAuth, agents
     return await _answer(
         agents.create_task(
             user_id(auth),
-            parent_agent_id=body.parent_agent_id,
+            parent_id=body.parent_id,
             task_id=body.task_id,
             limits=body.limits,
         )

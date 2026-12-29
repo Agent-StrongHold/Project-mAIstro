@@ -51,7 +51,7 @@ from maistro.workspaces.agent_delegation.capability import (
     build_capability_proof,
     issue_capability_link,
 )
-from maistro.workspaces.agent_delegation.identity import AgentId, AgentKind
+from maistro.workspaces.agent_delegation.identity import AgentId
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.principal import Principal
@@ -379,7 +379,7 @@ async def test_caller_cannot_choose_another_workspaces_agent(api) -> None:
     assert (issued.user_id, issued.workspace_id, issued.kind) == (
         "mallory",
         own,
-        AgentKind.PERSISTENT,
+        "persistent",
     )
     assert await grants.list(victim, principal_id="alice") == []
     assert all(a.user_id == "mallory" for a in await grants.agents.list("mallory"))
