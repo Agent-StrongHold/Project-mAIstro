@@ -3434,6 +3434,46 @@
       "effect_owner": "workshop agent grant store + event store audit"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/delegated_agents.py",
+      "method": "POST",
+      "route": "/persistent",
+      "handler": "ensure_persistent_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "returns or creates the caller's persistent agent record (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/delegated_agents.py",
+      "method": "POST",
+      "route": "/tasks",
+      "handler": "create_task_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a task agent inside the limits of its parent agent (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/delegated_agents.py",
+      "method": "PUT",
+      "route": "/{agent_id}/limits",
+      "handler": "update_delegated_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces the limits of the caller's own agent under a revision check (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/delegated_agents.py",
+      "method": "DELETE",
+      "route": "/{agent_id}",
+      "handler": "retire_delegated_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "retires the caller's task agent and its descendants (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
       "method": "POST",
       "route": "/admin/strikes/{target_user_id}/unlock",

@@ -56,6 +56,7 @@ from maistro_server.api import (
     canvas,
     catalog,
     chat_completions,
+    delegated_agents,
     extensions,
     health,
     interactions,
@@ -1155,6 +1156,7 @@ _ = (
     adoption.post_decision,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
+app.include_router(delegated_agents.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
 app.include_router(extensions.router, prefix=API_V1_PREFIX)

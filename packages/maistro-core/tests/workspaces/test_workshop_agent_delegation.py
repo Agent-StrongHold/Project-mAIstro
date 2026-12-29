@@ -80,6 +80,9 @@ from maistro.workspaces.agent_delegation.capability import (
     build_capability_proof,
     issue_capability_link,
 )
+from maistro.workspaces.agent_delegation.identity_rows import (
+    DELEGATED_AGENTS_SCHEMA_NO_SPINE,
+)
 from maistro.workspaces.agent_delegation.pg_store import (
     POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA,
 )
@@ -1810,6 +1813,12 @@ class _RecordingConnection:
     async def execute(self, statement: str) -> None:
         self._statements.append(statement)
 
+    def transaction(self) -> _RecordingConnection:
+        return self
+
+    async def fetch(self, query: str, *args: object) -> list[object]:
+        return []
+
     async def fetchval(self, query: str) -> None:
         """The spine probe answers like a bare pool: no canonical_workspaces."""
         return None
@@ -1896,6 +1905,7 @@ class TestWorkshopAgentGrantWiring:
         assert pool.statements == [
             POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE,
             POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA,
+            DELEGATED_AGENTS_SCHEMA_NO_SPINE,
         ]
 
     async def test_a_supplied_pg_pool_wins_over_the_sqlite_conn(self) -> None:
@@ -1909,6 +1919,7 @@ class TestWorkshopAgentGrantWiring:
         assert pool.statements == [
             POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE,
             POSTGRES_WORKSHOP_AGENT_SPENT_PROOFS_SCHEMA,
+            DELEGATED_AGENTS_SCHEMA_NO_SPINE,
         ]
 
     async def test_wire_grant_store_persistence_failure_is_never_downgraded_to_memory(

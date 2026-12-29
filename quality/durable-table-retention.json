@@ -1837,6 +1837,19 @@
       "notes": "Digests of spent Workshop Agent capability proofs (ADR-121426-c8e1), so each proof is accepted once. Created by runtime DDL on both backends. Every consume_capability_proof call deletes expired rows in the same transaction, and rows cascade with their grant. Rows hold only a digest, the grant id and an expiry."
     },
     {
+      "table": "delegated_agents",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/identity_rows.py",
+      "data_class": "security_evidence",
+      "retention": "indefinite_by_decision",
+      "deletion_path": null,
+      "issue": "#3372",
+      "notes": "Stable delegated agent IDs and their authority records (#3372), created by runtime DDL on both backends. Workspace-scoped rows cascade with their Workspace. The one root row per user and retired task rows are kept so issued IDs stay attributable and are never reused."
+    },
+    {
       "table": "decision_preference_heads",
       "backends": [
         "postgres",

@@ -25,6 +25,15 @@ or placeholder-only section.
 
 ### Added
 
+- **Stable delegated agent IDs and authority records (#3372).**
+  `/v1/delegated-agents` issues `maistro-agent:{user}:{workspace}:{type}:{uuid}`
+  IDs and stores each agent's limits durably. Only the owning user can read or
+  change them. `POST /workspaces/{workspace_id}/workshop-agent-grants` now
+  grants the caller's agent under that ID, admission requires a live record
+  that permits `run`, and earlier `workspace-agent:` grants are revoked at
+  startup. Other limits are recorded and bounded here; enforcing them on each
+  action follows in #3374.
+
 - **Signed Workshop Agent delegation (#3242).** Delegated Run admission now
   requires a single-use, signed capability proof bound to the live grant and
   the exact admission request. Workspace owners grant, list and revoke their

@@ -51,6 +51,7 @@ from maistro.workspaces.agent_delegation.capability import (
     build_capability_proof,
     issue_capability_link,
 )
+from maistro.workspaces.agent_delegation.identity import AgentId, AgentKind
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.principal import Principal
@@ -170,7 +171,7 @@ async def test_owner_grants_member_lists_duplicate_conflicts(
     app, client, workspaces, _, grants, _events = api
     _as_user(app, "alice")
     workspace_id = _workspace(client)
-    agent = workspace_agent_principal_id(workspace_id)
+    agent = (await grants.agents.ensure_persistent("alice", workspace_id)).agent_id
     await workspaces.set_membership(workspace_id, user_id="bob", role=WorkspaceRole.MEMBER)
 
     grant = _grant(client, workspace_id)
@@ -229,18 +230,14 @@ async def test_revoke_answers_one_uniform_404_for_absent_and_revoked(api) -> Non
     app, client, _, _, _, _ = api
     _as_user(app, "alice")
     workspace_id = _workspace(client)
-    _grant(client, workspace_id)
+    agent = _grant(client, workspace_id)["agent_principal_id"]
 
-    revoked = client.delete(
-        f"/workspaces/{workspace_id}/workshop-agent-grants/{workspace_agent_principal_id(workspace_id)}"
-    )
+    revoked = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/{agent}")
     assert revoked.status_code == 204, revoked.text
 
     # A revoked grant and a never-granted agent answer identically: the
     # refusal cannot disclose that a grant ever existed.
-    twice = client.delete(
-        f"/workspaces/{workspace_id}/workshop-agent-grants/{workspace_agent_principal_id(workspace_id)}"
-    )
+    twice = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/{agent}")
     never = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/agent-9")
     assert twice.status_code == 404, twice.text
     assert never.status_code == 404, never.text
@@ -253,7 +250,7 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
     app, client, workspaces, projects, grants, events = api
     _as_user(app, "alice")
     workspace_id = _workspace(client)
-    agent = workspace_agent_principal_id(workspace_id)
+    agent = (await grants.agents.ensure_persistent("alice", workspace_id)).agent_id
     root = await projects.root_for_workspace(workspace_id)
     custody = _Custody()
     custody.register_user("alice")
@@ -305,9 +302,7 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
     assert admitted.actor_id == agent
     assert admitted.causation_id == grant["grant_id"]
 
-    revoked = client.delete(
-        f"/workspaces/{workspace_id}/workshop-agent-grants/{workspace_agent_principal_id(workspace_id)}"
-    )
+    revoked = client.delete(f"/workspaces/{workspace_id}/workshop-agent-grants/{agent}")
     assert revoked.status_code == 204, revoked.text
 
     # Admission under the revoked grant is refused, exactly as an unknown
@@ -380,8 +375,15 @@ async def test_caller_cannot_choose_another_workspaces_agent(api) -> None:
         json={"agent_principal_id": workspace_agent_principal_id(victim)},
     )
     assert response.status_code == 422, response.text
-    assert _grant(client, own)["agent_principal_id"] == workspace_agent_principal_id(own)
-    assert await grants.get_active_for_agent(workspace_agent_principal_id(victim)) is None
+    issued = AgentId.parse(_grant(client, own)["agent_principal_id"])
+    assert (issued.user_id, issued.workspace_id, issued.kind) == (
+        "mallory",
+        own,
+        AgentKind.PERSISTENT,
+    )
+    assert await grants.list(victim, principal_id="alice") == []
+    assert all(a.user_id == "mallory" for a in await grants.agents.list("mallory"))
+    assert await grants.agents.list("alice") == []
     _as_user(app, "alice")
     assert _grant(client, victim)["granted_by"] == "alice"
 
