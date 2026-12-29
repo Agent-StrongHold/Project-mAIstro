@@ -3226,6 +3226,16 @@
     {
       "source": "packages/maistro-server/src/maistro_server/api/runs.py",
       "method": "POST",
+      "route": "/{run_id}/retry",
+      "handler": "retry_run",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "retries one owner-visible interrupted Run as a new Attempt on the same Run",
+      "effect_owner": "maistro.container.Container.retry_interrupted_run"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/runs.py",
+      "method": "POST",
       "route": "/{run_id}/cancel",
       "handler": "cancel_run",
       "disposition": "canonical",

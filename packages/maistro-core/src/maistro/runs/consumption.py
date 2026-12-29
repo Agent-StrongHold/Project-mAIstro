@@ -217,6 +217,33 @@ class ScheduleAttemptExecutor:
             )
         return await self._settled(run.run_id)
 
+    async def retry_interrupted(self, run: Run) -> Run:
+        """Retry a crash-parked NodeRun with a fresh Attempt on the same Run.
+
+        Unlike `resume`, this is not continuing a recorded pause. The previous
+        Attempt was reclaimed, so the node starts again under the same logical
+        NodeRun. The caller has already decided the repeat is safe.
+        """
+        spec = self._single_node(run)
+        node_runs = await self._runs.list_node_runs(run.run_id)
+        if len(node_runs) != 1:
+            raise RunIntegrityError(
+                f"Run {run.run_id!r} cannot be retried: it has {len(node_runs)} NodeRuns"
+            )
+        inputs = self._inputs(run, spec)
+        ctx = self._context(run, spec)
+        with contextlib.suppress(ScheduleExecutionFailed):
+            await self._service.retry_node(
+                node_runs[0].node_run_id,
+                inputs,
+                ctx,
+                executor=self._node_executor(run, spec, inputs),
+                executor_id=SCHEDULE_EXECUTOR_ID,
+                timeout_s=self._timeout_s,
+                context_factory=_with_attempt_identity,
+            )
+        return await self._settled(run.run_id)
+
     async def _settled(self, run_id: str) -> Run:
         settled = await self._runs.get_run(run_id)
         if settled is None:

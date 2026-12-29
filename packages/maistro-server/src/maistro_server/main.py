@@ -848,6 +848,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The handles these APIs return must resolve against the exact stores the
     # Container selected, not lookalike stores reconstructed by the server.
     runs.configure_run_store(run_store)
+    runs.configure_run_retry(container)
     # Route visibility answers through the same Workspace-membership boundary
     # the Container's stores back (#1152): missing and foreign ids fail closed
     # identically at the one seam.
@@ -934,6 +935,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
             governed_egress=governed_egress,
         )
 
+    container.interrupted_task_executor = runner_executor
     _runner = TaskRunner(
         queue,
         executor=runner_executor,
@@ -1015,6 +1017,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _drain_queue_singleton()
         reset_task_queue()
         runs.configure_run_store(None)
+        runs.configure_run_retry(None)
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
