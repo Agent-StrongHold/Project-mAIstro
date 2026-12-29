@@ -25,6 +25,13 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace provider keys and live model discovery (no linked issue:
+  follow-up to Workspace model access).** A Workspace owner can connect an
+  OpenAI-compatible provider key, prove it against that provider's `/models`
+  catalog, and list the models it serves. Chat spends the connected key when
+  one is present. Keys are stored encrypted and never returned
+  (ADR-122926-4d81).
+
 - **Signed Workshop Agent delegation (#3242).** Delegated Run admission now
   requires a single-use, signed capability proof bound to the live grant and
   the exact admission request. Workspace owners grant, list and revoke their

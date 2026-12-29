@@ -8,6 +8,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
@@ -372,6 +373,34 @@ def _gateway_credential(settings: Settings) -> str:
             master_alias=settings.litellm.master_key,
         )
         or ""
+    )
+
+
+def _provider_data_dir() -> Path:
+    """Durable directory for provider keys and connection records."""
+    configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
+    return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _attach_provider_connections(access: Any, settings: Settings) -> None:
+    """Open the encrypted provider store and bind it to Workspace model access."""
+    if access is None:
+        return
+    from maistro.capabilities.provider_connection import WorkspaceProviderConnections
+    from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
+    from maistro.credentials.store import UserCredentialStore
+
+    data_dir = _provider_data_dir()
+    connections = WorkspaceProviderConnections(
+        UserCredentialStore.open(data_dir),
+        data_dir / "provider-connections.json",
+    )
+    access.attach_connections(connections)
+    access.attach_gateway(
+        GatewayEndpoint(
+            base_url=settings.litellm.base_url,
+            api_key=_gateway_credential(settings),
+        )
     )
 
 
@@ -833,7 +862,9 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
     self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
-    model_access.configure_model_access(getattr(container, "model_access", None))
+    access = getattr(container, "model_access", None)
+    _attach_provider_connections(access, settings)
+    model_access.configure_model_access(access)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the

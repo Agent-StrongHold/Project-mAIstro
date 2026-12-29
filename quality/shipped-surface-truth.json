@@ -3004,6 +3004,36 @@
       "effect_owner": "maistro.capabilities.model_access.WorkspaceModelAccess.revoke_grant (canonical Binding store)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "PUT",
+      "route": "/provider",
+      "handler": "connect_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "verifies a Workspace provider key against the live model catalog, then stores it encrypted",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.connect (encrypted credential store)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "POST",
+      "route": "/provider/test",
+      "handler": "test_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "probes a provider catalog without storing the submitted key",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.probe (approved gateway HTTP seam)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "DELETE",
+      "route": "/provider",
+      "handler": "disconnect_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "deletes a Workspace provider key and its connection record",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.forget (encrypted credential store)"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/projects.py",
       "method": "DELETE",
       "route": "/{project_id}",

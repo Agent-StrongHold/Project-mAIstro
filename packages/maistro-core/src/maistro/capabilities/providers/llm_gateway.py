@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
+import ssl
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -826,6 +827,114 @@ def _json_body(response: Any) -> dict[str, object]:
     return body
 
 
+class DiscoveryFailure(BaseModel):
+    """Why a live catalog could not be read. Never carries a URL, key, or body."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: str
+    message: str
+
+
+class ModelDiscovery(BaseModel):
+    """A live model catalog, or the classified reason it is not live."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    models: tuple[str, ...] = ()
+    discovered: bool = False
+    source: str = "gateway"
+    error: DiscoveryFailure | None = None
+
+
+def _discovery_failure(kind: str, message: str) -> ModelDiscovery:
+    return ModelDiscovery(error=DiscoveryFailure(kind=kind, message=message))
+
+
+def _tls_failure(exc: BaseException | None) -> bool:
+    seen = 0
+    while exc is not None and seen < 6:
+        if isinstance(exc, ssl.SSLError):
+            return True
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+    return False
+
+
+def _catalog_ids(payload: object) -> tuple[str, ...] | None:
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return None
+    found: set[str] = set()
+    for entry in payload["data"]:
+        if not isinstance(entry, dict):
+            return None
+        raw = entry.get("id", entry.get("model", ""))
+        if raw:
+            found.add(str(raw))
+    return tuple(sorted(found))
+
+
+def _status_kind(status: int) -> str:
+    if status in (401, 403):
+        return "auth"
+    if status == 404:
+        return "not_found"
+    if status >= 500:
+        return "server"
+    return "http"
+
+
+async def discover_gateway_models(endpoint: GatewayEndpoint) -> ModelDiscovery:
+    """Read the OpenAI-compatible ``/models`` catalog for one endpoint.
+
+    This is Provider setup, not a model completion. The request uses the same
+    approved HTTP seam as chat, and the result never includes the credential,
+    the destination URL, or the upstream response body.
+    """
+
+    if not endpoint.base_url.strip():
+        return _discovery_failure(
+            "not_configured", "No model provider is connected for this Workspace."
+        )
+    try:
+        async with shared_client(timeout=15.0) as client:
+            response = await client.get(
+                f"{endpoint._base}/models", headers=endpoint.authorization_header()
+            )
+    except httpx.UnsupportedProtocol:
+        return _discovery_failure("policy", "The provider URL uses a scheme that is not allowed.")
+    except httpx.TransportError as exc:
+        if _tls_failure(exc):
+            return _discovery_failure(
+                "tls", "TLS certificate verification failed while contacting the provider."
+            )
+        return _discovery_failure(
+            "connectivity", "Could not reach the provider (connection error or timeout)."
+        )
+    except httpx.HTTPError:
+        return _discovery_failure(
+            "connectivity", "Could not reach the provider (connection error or timeout)."
+        )
+    if response.status_code >= 400:
+        kind = _status_kind(response.status_code)
+        return _discovery_failure(
+            kind, f"The provider rejected model discovery (HTTP {response.status_code})."
+        )
+    try:
+        ids = _catalog_ids(response.json())
+    except (TypeError, ValueError):
+        ids = None
+    if ids is None:
+        return _discovery_failure(
+            "malformed", "The provider response could not be parsed as a model catalog."
+        )
+    if not ids:
+        return _discovery_failure(
+            "empty", "The provider answered but returned an empty model catalog."
+        )
+    return ModelDiscovery(models=ids, discovered=True, source="gateway", error=None)
+
+
 async def probe_adapter_health(adapter: Any) -> bool:
     """Run one adapter-declared unauthenticated health probe.
 
@@ -873,12 +982,15 @@ __all__ = [
     "DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF",
     "MODEL_CHAT_CAPABILITY",
     "MODEL_GATEWAY_CREDENTIAL_PROVIDER",
+    "DiscoveryFailure",
     "GatewayEndpoint",
     "LlmAuthError",
     "LlmGatewayProvider",
     "LlmHttpError",
     "ModelChatRequest",
+    "ModelDiscovery",
     "ProviderRegistrationError",
+    "discover_gateway_models",
     "execute_model_chat",
     "probe_adapter_health",
     "register_provider_models",

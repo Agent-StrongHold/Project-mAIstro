@@ -27,10 +27,18 @@ from maistro.capabilities.binding_store import (
     ListableBindingStore,
 )
 from maistro.capabilities.model_chat import ALLOWED_MODELS_KEY
+from maistro.capabilities.provider_connection import (
+    WORKSPACE_PROVIDER_CREDENTIAL_REF,
+    WorkspaceProviderConnections,
+)
 from maistro.capabilities.providers.llm_gateway import (
     DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
     MODEL_CHAT_CAPABILITY,
     MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+    DiscoveryFailure,
+    GatewayEndpoint,
+    ModelDiscovery,
+    discover_gateway_models,
 )
 from maistro.credentials.router import CredentialScopeError
 from maistro.credentials.types import CredentialRecord
@@ -39,6 +47,10 @@ from maistro.types.config import AgentConfig
 if TYPE_CHECKING:
     from maistro.capabilities.effect_context import CapabilityEffectContext
     from maistro.projects.scope_store import ProjectScopeStore
+
+PROVIDER_BASE_URL_KEY = "provider_base_url"
+PROVIDER_ORGANIZATION_KEY = "provider_organization"
+PROVIDER_PROJECT_KEY = "provider_project"
 
 _GRANT = MODEL_ACCESS_PREFIX + "grant:"
 _USE = MODEL_ACCESS_PREFIX + "use:"
@@ -115,6 +127,20 @@ class WorkspaceModelAccess:
         self._effects = effects
         self._projects = projects
         self._keys = {ref: key for ref, key in keys.items() if key}
+        self._connections: WorkspaceProviderConnections | None = None
+        self._gateway: GatewayEndpoint | None = None
+
+    def attach_connections(self, connections: WorkspaceProviderConnections | None) -> None:
+        """Use Workspace-owned provider keys when a Workspace has connected one."""
+        self._connections = connections
+
+    def attach_gateway(self, endpoint: GatewayEndpoint | None) -> None:
+        """Fall back to the deployment gateway when a Workspace has no connection."""
+        self._gateway = endpoint
+
+    @property
+    def connections(self) -> WorkspaceProviderConnections | None:
+        return self._connections
 
     @property
     def _store(self) -> ListableBindingStore:
@@ -150,8 +176,7 @@ class WorkspaceModelAccess:
         """Approve model access for a Workspace."""
         if not granted_by.strip():
             raise ValueError("a grant needs the approving principal")
-        ref = DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF
-        self._key(ref)
+        ref = self._grant_ref(workspace_id)
         root = await self._root(workspace_id)
         await self._check_projects(workspace_id, {*terms.project_ids, *terms.project_models})
         record = Binding(
@@ -185,8 +210,7 @@ class WorkspaceModelAccess:
             raise ModelAccessNotGranted("no model access is granted for this Workspace and Project")
         covering.sort(key=lambda r: (prefer not in _terms(r).models_for(project_id), r.created_at))
         grant = covering[0]
-        ref = grant.credential_refs[0]
-        key = self._key(ref)
+        ref, key, provider = self._spend(workspace_id, grant.credential_refs[0])
         self._effects.credentials.add(
             workspace_id=workspace_id,
             project_id=project_id,
@@ -195,19 +219,57 @@ class WorkspaceModelAccess:
             ),
         )
         digest = hashlib.sha256(project_id.encode()).hexdigest()[:16]
+        config: dict[str, object] = {
+            MODEL_ACCESS_GRANT_KEY: grant.binding_id,
+            ALLOWED_MODELS_KEY: list(_terms(grant).models_for(project_id)),
+        }
+        if provider is not None:
+            config[PROVIDER_BASE_URL_KEY] = provider.base_url
+            config[PROVIDER_ORGANIZATION_KEY] = provider.organization
+            config[PROVIDER_PROJECT_KEY] = provider.project
         return await self._store.put(
             Binding(
                 binding_id=f"{_USE}{grant.binding_id.removeprefix(_GRANT)}:{digest}",
                 workspace_id=workspace_id,
                 project_id=project_id,
                 capability=MODEL_CHAT_CAPABILITY,
-                config={
-                    MODEL_ACCESS_GRANT_KEY: grant.binding_id,
-                    ALLOWED_MODELS_KEY: list(_terms(grant).models_for(project_id)),
-                },
-                credential_refs=grant.credential_refs,
+                config=config,
+                credential_refs=(ref,),
                 created_at=grant.created_at,
             )
+        )
+
+    def _grant_ref(self, workspace_id: str) -> str:
+        if self._connections is not None and self._connections.connected(workspace_id):
+            return WORKSPACE_PROVIDER_CREDENTIAL_REF
+        self._key(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF)
+        return DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF
+
+    def _spend(
+        self, workspace_id: str, recorded_ref: str
+    ) -> tuple[str, str, GatewayEndpoint | None]:
+        if self._connections is not None and self._connections.connected(workspace_id):
+            endpoint = self._connections.endpoint(workspace_id)
+            return WORKSPACE_PROVIDER_CREDENTIAL_REF, endpoint.api_key, endpoint
+        return recorded_ref, self._key(recorded_ref), None
+
+    def workspace_has_provider(self, workspace_id: str) -> bool:
+        return self._connections is not None and self._connections.connected(workspace_id)
+
+    async def discover_models(self, workspace_id: str) -> ModelDiscovery:
+        """List models from the Workspace provider, else the deployment gateway."""
+        if self.workspace_has_provider(workspace_id):
+            assert self._connections is not None
+            found = await self._connections.discover(workspace_id)
+            return found.model_copy(update={"source": "workspace"})
+        if self._gateway is not None and self._gateway.base_url.strip():
+            return await discover_gateway_models(self._gateway)
+        return ModelDiscovery(
+            source="none",
+            error=DiscoveryFailure(
+                kind="not_configured",
+                message="No model provider is connected for this Workspace.",
+            ),
         )
 
 

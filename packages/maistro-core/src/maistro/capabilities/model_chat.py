@@ -187,6 +187,19 @@ def _undeclared_capability(
     )
 
 
+def _provider_endpoint(binding: Binding, provider: CredentialBackedProvider) -> dict[str, str]:
+    """Spend the Binding credential, and its Workspace provider address when set."""
+    update = {"api_key": provider.credential.api_key}
+    base_url = binding.config.get("provider_base_url")
+    if isinstance(base_url, str) and base_url.strip():
+        update["base_url"] = base_url
+        organization = binding.config.get("provider_organization")
+        project = binding.config.get("provider_project")
+        update["organization"] = organization if isinstance(organization, str) else ""
+        update["project"] = project if isinstance(project, str) else ""
+    return update
+
+
 def granted_models(binding: Binding) -> list[str]:
     """Models a Workspace grant restricts this Binding to; empty if unrestricted."""
     if not binding.binding_id.startswith(MODEL_ACCESS_PREFIX):
@@ -657,7 +670,7 @@ class ModelChatEgress:
                 raise TypeError(f"credential routed a non-gateway provider: {base!r}")
             if setup is not None:
                 await setup()
-            endpoint = self._endpoint.model_copy(update={"api_key": provider.credential.api_key})
+            endpoint = self._endpoint.model_copy(update=_provider_endpoint(binding, provider))
             return await execute_model_chat(base, payload, endpoint=endpoint, on_chunk=on_chunk)
 
         routing = self._effects.credential_routing()
