@@ -113,3 +113,20 @@ async def test_backend_context_injects_one_postgres_event_store(
         assert row == 1
     finally:
         await pool.close()
+
+
+async def test_postgres_bindings_list_one_scope(pg_pool) -> None:
+    from uuid import uuid4
+
+    from maistro.capabilities.binding import Binding
+    from maistro.capabilities.binding_store import PgBindingStore
+
+    if pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    store = PgBindingStore(pg_pool)
+    await store.ensure_schema()
+    workspace = f"ws-{uuid4().hex}"
+    mine = await store.put(Binding(workspace_id=workspace, project_id="p", capability="c"))
+    await store.put(Binding(workspace_id=workspace, project_id="q", capability="c"))
+    listed = await store.list_in_scope(workspace_id=workspace, project_id="p", capability="c")
+    assert listed == [mine]

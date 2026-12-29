@@ -307,6 +307,12 @@ RUN rm -rf /app/venv/lib/python3.13/site-packages/pip* \
 # one already exists, so directories stay traversable and venv/bin + the
 # static docker CLI keep running; nothing becomes group/world-writable.
 RUN chmod -R a+rX /app
+# Provider keys are written at startup. UID 65532 has no writable home, so the
+# image owns this directory and the server is pointed at it.
+RUN mkdir -p /var/lib/maistro/provider \
+    && chown 65532:65532 /var/lib/maistro/provider \
+    && chmod 700 /var/lib/maistro/provider
+ENV MAISTRO_DATA_DIR=/var/lib/maistro/provider
 EXPOSE 8000
 STOPSIGNAL SIGTERM
 # Drop to an unprivileged numeric uid for runtime.

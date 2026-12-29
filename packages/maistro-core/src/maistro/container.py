@@ -597,6 +597,7 @@ class Container:
     model_chat_binding: Any = None
     model_chat_egress: Any = None
     model_chat_client: Any = None
+    model_access: Any = None
     # Self-improvement evaluation of finished Runs (ADR-122826-b452).
     run_evaluator: RunEvaluator | None = None
     # Observability record/replay + PII tier routing (ADR-055).
@@ -2784,6 +2785,26 @@ async def _wire_working_memory_backend(
     return await wire_working_memory(db_pool, pg_pool=pg_pool)
 
 
+async def _boot_model_binding(store: Any, binding: Any, enabled: bool) -> Any:
+    """Register the compatibility Binding under one stable id (#3333).
+
+    A revoked compatibility Binding leaves the Container booting without it.
+    """
+    from maistro.capabilities.binding_store import BindingNotFound, register_boot_binding
+
+    if not enabled:
+        return None
+    try:
+        return await register_boot_binding(store, binding)
+    except BindingNotFound:
+        logger.warning("compatibility model Binding %s stays revoked", binding.binding_id)
+        return None
+
+
+def _boot_model_client(client: Any, egress: Any, binding: Any) -> Any:
+    return None if binding is None else client(egress, binding)
+
+
 async def _provision_configured_workspace(
     workspace_store: WorkspaceStore, workspace_id: str
 ) -> None:
@@ -3478,12 +3499,15 @@ async def create_container(
         )
 
         model_chat_binding = Binding(
+            binding_id=f"boot-model-chat:{config.workspace_id}",
             workspace_id=config.workspace_id,
             project_id="default",
             capability="model.chat",
             credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
         )
-        await capability_effects.bindings.put(model_chat_binding)
+        model_chat_binding = await _boot_model_binding(
+            capability_effects.bindings, model_chat_binding, config.legacy_model_binding
+        )
         # The deployment's gateway secret, registered under the one reference
         # the composition root ever registers, so the binding above can acquire
         # it through the canonical credential router (#1091). Without a key
@@ -3505,7 +3529,10 @@ async def create_container(
             router=llm_router,
             endpoint=GatewayEndpoint(base_url=config.litellm_url, api_key=config.litellm_key),
         )
-        model_chat_client = GovernedModelChatClient(model_chat_egress, model_chat_binding)
+        model_chat_client = _boot_model_client(
+            GovernedModelChatClient, model_chat_egress, model_chat_binding
+        )
+        from maistro.capabilities.model_access import wire_model_access
 
         # --- Agent-harness DAG node adapters (ADR-062 spawn_harness) -----------
         wired_harness_adapters = _wire_harness_adapters(harness_adapters)
@@ -3672,6 +3699,7 @@ async def create_container(
             model_chat_binding=model_chat_binding,
             model_chat_egress=model_chat_egress,
             model_chat_client=model_chat_client,
+            model_access=wire_model_access(config, capability_effects, project_scope_store),
             run_evaluator=RunEvaluator(
                 settings=self_improvement,
                 runs=run_store,

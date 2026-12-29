@@ -90,6 +90,28 @@ def test_postgres_18_mount_and_pgdata_move_together() -> None:
     )
 
 
+def test_engine_image_provisions_a_writable_provider_directory() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    prod = yaml.safe_load((ROOT / "deploy" / "docker-compose.prod.yml").read_text(encoding="utf-8"))
+    engine = compose["services"]["maistro-engine"]
+    replica = prod["services"]["maistro-server-1"]
+
+    assert "MAISTRO_DATA_DIR=/var/lib/maistro/provider" in dockerfile
+    assert "mkdir -p /var/lib/maistro/provider" in dockerfile
+    assert "chown 65532:65532 /var/lib/maistro/provider" in dockerfile
+    assert "MAISTRO_DATA_DIR=/var/lib/maistro/provider" in engine["environment"]
+    assert "engine-provider-data:/var/lib/maistro/provider" in engine["volumes"]
+    assert "engine-provider-data" in compose["volumes"]
+    staging = (ROOT / "deploy" / "staging" / "docker-compose.staging.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "engine-provider-data:" in staging
+    assert replica["environment"]["MAISTRO_DATA_DIR"] == "/var/lib/maistro/provider"
+    assert "provider-data:/var/lib/maistro/provider" in replica["volumes"]
+    assert "provider-data" in prod["volumes"]
+
+
 def test_engine_compose_passes_every_required_auth_value() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     environment = compose["services"]["maistro-engine"]["environment"]

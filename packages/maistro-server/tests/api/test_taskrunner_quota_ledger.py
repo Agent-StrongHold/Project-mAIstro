@@ -20,28 +20,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from maistro.capabilities.providers.llm_gateway import (
-    DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
-    MODEL_GATEWAY_CREDENTIAL_PROVIDER,
-)
-from maistro.credentials.types import CredentialRecord
+from maistro.capabilities.model_access import ModelAccessTerms
+from maistro.graph.definitions import Graph, Node
 from maistro.quota.usage_log import (
     InMemoryUsageLog,
     get_default_usage_log,
     set_default_usage_log,
 )
+from maistro.runs.model import RunStatus
 from maistro.tasks.models import TaskCreate
 from maistro_server.main import lifespan
-
-
-class _FakeLoop:
-    """Minimal event-loop stand-in for lifespan signal registration."""
-
-    def __init__(self) -> None:
-        self.add_signal_handler = MagicMock()
-
-    async def run_in_executor(self, _executor: Any, func: Any) -> Any:
-        return func()
 
 
 class _FakeGatewayResponse:
@@ -93,6 +81,7 @@ async def _runner_with_real_container(
     `_build_container` really built.
     """
     monkeypatch.setenv("MAISTRO_DRY_RUN", "0")
+    monkeypatch.setenv("MAISTRO_LLM_API_KEY", "test-gateway-key")
     monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
     _FakeGatewayClient.response_body = dict(gateway_body)
     _FakeGatewayClient.seen = []
@@ -108,6 +97,7 @@ async def _runner_with_real_container(
         queue: Any, executor: Any, progress_webhook: Any = None, attempts: Any = None
     ):
         captured["executor"] = executor
+        captured["attempts"] = attempts
         runner = MagicMock()
         runner.start = AsyncMock()
         runner.stop = AsyncMock()
@@ -122,27 +112,31 @@ async def _runner_with_real_container(
             patch("maistro.memory.store.reset_engine_cache"),
             patch("maistro.tools.sandbox.server.cleanup_all_containers", AsyncMock()),
             patch("maistro_server.main.TaskRunner", side_effect=_capture_runner),
-            patch("asyncio.get_running_loop") as mock_loop,
         ):
-            mock_loop.return_value = _FakeLoop()
             async with lifespan(test_app):
                 container = test_app.state.container
-                # The deployment's gateway key, registered in the scope the
-                # conductor's Binding authorizes — exactly what
-                # `bootstrap_model_bindings` does for a deployment that declares
-                # model bindings. Without it the governed call refuses before any
-                # HTTP, which is the fail-closed contract, not a bug.
-                container.capability_effects.credentials.add(
-                    workspace_id="default",
-                    project_id="agent-runtime",
-                    record=CredentialRecord(
-                        key_id=DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
-                        provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
-                        api_key="test-gateway-key",
-                    ),
+                # Access is granted at runtime; the server supplies the credential.
+                await container.model_access.grant(
+                    "default", ModelAccessTerms(models=("m",)), granted_by="admin"
                 )
+                root = await container.project_scope_store.root_for_workspace("default")
+
+                async def execute(task: TaskCreate) -> Any:
+                    graph = Graph(
+                        workspace_id="default",
+                        project_id=root.project_id,
+                        name="g",
+                        nodes=[Node(node_id="n", node_type="agent")],
+                    )
+                    run = await container.run_store.create_run(
+                        graph, actor_principal_id="dev", initial_status=RunStatus.QUEUED
+                    )
+                    return await captured["attempts"].execute(
+                        run.run_id, task, captured["executor"]
+                    )
+
                 with patch.object(httpx, "AsyncClient", _FakeGatewayClient):
-                    yield captured["executor"], container
+                    yield execute, container
     finally:
         set_default_usage_log(previous_log)
 
