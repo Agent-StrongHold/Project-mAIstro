@@ -59,6 +59,10 @@ CHAIN_PROVENANCE_KEY = "workshop_agent_chain"
 WORKSPACE_AGENT_PREFIX = "workspace-agent:"
 
 
+#: Recorded as ``revoked_by`` on legacy grants retired by the move to stable IDs.
+LEGACY_RETIRED_BY = "system:agent-id-migration-3372"
+
+
 def workspace_agent_principal_id(workspace_id: str) -> str:
     """The Workspace Agent principal that belongs to ``workspace_id``."""
     return f"{WORKSPACE_AGENT_PREFIX}{workspace_id}"
@@ -145,6 +149,7 @@ __all__ = [
     "GRANT_EVENT_TYPE",
     "GRANT_PROVENANCE_KEY",
     "GRANT_SCOPE",
+    "LEGACY_RETIRED_BY",
     "REVOKE_EVENT_TYPE",
     "TASK_SERVICE_PRINCIPAL_ID",
     "WORKSPACE_AGENT_PREFIX",

@@ -30,6 +30,7 @@ tests:
   - packages/maistro-core/tests/workspaces/test_workshop_agent_delegation.py
   - packages/maistro-core/tests/workspaces/test_workshop_agent_capability.py
   - packages/maistro-server/tests/api/test_workshop_agent_grants_api.py
+  - packages/maistro-core/tests/workspaces/test_delegated_agents.py
 ac-modules:
   AC-1: maistro.runs.store_boundary
   AC-2: maistro.workspaces.agent_delegation.capability
@@ -38,6 +39,7 @@ ac-modules:
   AC-5: maistro.runs.store_boundary
   AC-6: maistro_server.api.workshop_agent_grants
   AC-7: maistro.graph.hooks
+  AC-8: maistro.runs.store_boundary
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -108,10 +110,14 @@ inside a trigger call, so a caller cannot sign an admission proof for them in ad
 ADR-122826-8b40 defines how a delegate signs them. A hooks instance configured without
 trusted user roots still refuses every delegated operation, even when a live grant exists.
 
-**Grant API.** `POST /{workspace_id}/workshop-agent-grants` takes no agent id. The server derives
-`workspace-agent:{workspace_id}`, the one Workspace Agent identity of ADR-092326-7ed7, and the
-grant store refuses that namespace for any other Workspace. A caller therefore cannot claim
-another Workspace's agent or learn whether an agent id is in use elsewhere.
+**Grant API.** `POST /{workspace_id}/workshop-agent-grants` takes no agent id. The server issues
+the caller's persistent agent in that Workspace (#3372), identified as
+`maistro-agent:{user}:{workspace}:{type}:{uuid}`, and the caller cannot claim another agent's id.
+A grant in that namespace comes only from the record's owner and only in its
+own Workspace, and admission and continuation require the record to be live and permit `run`.
+Grants issued earlier under `workspace-agent:{workspace_id}` are revoked when the grant store is
+wired and stay readable as history. That identifier remains the roster identity described in
+ADR-092326-7ed7, which this amendment leaves in place.
 
 ## Acceptance Criteria
 
@@ -125,6 +131,8 @@ another Workspace's agent or learn whether an agent id is in use elsewhere.
 - [x] **AC-6**: The grant API derives the agent from the Workspace and rejects a caller-chosen id.
 - [x] **AC-7**: Graph hooks configured without trusted user roots refuse every delegated
   operation even when a live grant exists.
+- [x] **AC-8**: Admission under a stable agent ID requires the stored record behind it to be
+  live and permit running.
 
 ## Alternatives considered
 

@@ -114,11 +114,13 @@ Subagents start with a **clean context**. Put durable notes under [`.cursor/cont
 
 ## Learned User Preferences
 
+- Recorded owner decisions: [docs/architecture/OWNER-DECISIONS.md](docs/architecture/OWNER-DECISIONS.md).
+
 - Treat all engineering changes, defaults, and PRs as production public-release work rather than homelab workarounds or personal gateway wiring.
 - Prefer dynamic model discovery from configured gateways/providers over hardcoded or static model lists.
 - Verify Workspaces/UI changes against the real browser UI backed by a full stack (reachable Postgres + engine), not only pytest or a degraded host-only backend.
-- Sequence release work as v1.0 = Workspaces/Workshop UI (`M3`) + trustworthy execution spine and single governed model egress (`M1`), v1.1 (`M2`) = security cage (Warden/Sentinel), persistent workspace agent, memory, and builders, and v1.2 = deferred tracks (Factory, External HITL, Lightning/Wallets, Evolution).
-- Preserve the `M`-series GitHub milestone structure (`M1`/`M3` for v1.0, `M2` for v1.1, and `v1.2 — Deferred` for deferred work).
+- Sequence release work as v1.0 = Workspaces/Workshop UI (`M3`) + trustworthy execution spine and single governed model egress (`M1`) + the persistent Agent, its memory and the M2 security work it depends on (owner decision 2026-12-29, [OWNER-DECISIONS.md](docs/architecture/OWNER-DECISIONS.md)), v1.1 = the rest of the M2 security cage (Warden/Sentinel) and builders, and v1.2 = deferred tracks (Factory, External HITL, Lightning/Wallets, Evolution).
+- Preserve the `M`-series GitHub milestone structure (`M1`/`M3` for v1.0, `M2` for v1.1 except the Agent-dependent security work pulled into v1.0, and `v1.2 — Deferred` for deferred work).
 - Use date-based hash IDs (`ADR-MMDDYY-XXXX` / `SPEC-MMDDYY-XXXX` per `ADR-062026-9b30`) for all new ADRs and specs; never use sequential `ADR-NNN` or `SPEC-NNN` numbering.
 - Model Workshop's outer shell as a clean Chrome-style top tab strip with no global left nav bar (individual surfaces may opt into an internal sidebar), keeping `Know`, `Do`, `Write`, `Make`, and `Build` as user-deletable, editable starter tab templates on top of composable custom tabs.
 - Keep Workshop domain-neutral by default: treat PM Fleet (Jira/Confluence/Airtable) and Sorrel as single-persona scenarios rather than hardcoded default UI, and expose connectors and grouped Template Packs (e.g., Socials, Artist, Engineering, PM, Shop) as opt-in Library addons disabled until installed.

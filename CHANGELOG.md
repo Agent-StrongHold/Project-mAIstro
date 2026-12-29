@@ -31,6 +31,14 @@ or placeholder-only section.
   on `GraphHooks` and the Canvas hook helpers. Inspecting and proposing need
   the new `hook.inspect` and `hook.propose` capabilities. Production still
   refuses delegates until trusted user-root keys are wired (ADR-122826-8b40).
+- **Stable delegated agent IDs and authority records (#3372).**
+  `/v1/delegated-agents` issues `maistro-agent:{user}:{workspace}:{type}:{uuid}`
+  IDs and stores each agent's limits durably. Only the owning user can read or
+  change them. `POST /workspaces/{workspace_id}/workshop-agent-grants` now
+  grants the caller's agent under that ID, admission requires a live record
+  that permits `run`, and earlier `workspace-agent:` grants are revoked at
+  startup. Other limits are recorded and bounded here; enforcing them on each
+  action follows in #3374.
 - **Decision learning and setup guidance (#3369).** `maistro-server` serves setup cards at
   `GET /v1/decisions/setup-cards` and `POST /v1/decisions/setup-cards/select`. Callers
   record exposure and responses under `/v1/decisions/{decision_id}` and inspect or
