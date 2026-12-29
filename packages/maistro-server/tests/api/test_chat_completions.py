@@ -50,7 +50,6 @@ from maistro_server.api.chat_completions import (
     _answer_of,
     _auth_context,
     _close_if_open,
-    _extract_user_message,
     _left_for_recovery,
     _route,
     _stream_conductor_response,
@@ -102,32 +101,6 @@ def client() -> TestClient:
 
 def _output(answer: str = "the answer") -> ConductorOutput:
     return ConductorOutput(final_answer=answer, success=True)
-
-
-class TestExtractUserMessage:
-    def test_extracts_last_user_message(self) -> None:
-        req = ChatCompletionRequest(
-            messages=[
-                ChatMessage(role="system", content="be helpful"),
-                ChatMessage(role="user", content="first"),
-                ChatMessage(role="assistant", content="reply"),
-                ChatMessage(role="user", content="second"),
-            ]
-        )
-        assert _extract_user_message(req) == "second"
-
-    def test_defaults_when_no_user_message(self) -> None:
-        req = ChatCompletionRequest(messages=[ChatMessage(role="system", content="x")])
-        assert _extract_user_message(req) == "No task specified"
-
-    def test_skips_user_message_with_none_content(self) -> None:
-        req = ChatCompletionRequest(
-            messages=[
-                ChatMessage(role="user", content="real"),
-                ChatMessage(role="user", content=None),
-            ]
-        )
-        assert _extract_user_message(req) == "real"
 
 
 class TestNonStreamingChatCompletions:
@@ -520,16 +493,6 @@ async def test_chat_completions_mutation_contracts(monkeypatch: pytest.MonkeyPat
     for fn in (_admit_turn, _route, _stream_conductor_response, _stream_turn):
         assert inspect.signature(fn).parameters["request_id"].kind is kw
     assert inspect.signature(_answer).parameters["finish_reason"].kind is kw
-
-    # _extract_user_message (L176: non-interned "user" + role > "user")
-    non_interned_user = "".join(["u", "s", "e", "r"])
-    req_roles = ChatCompletionRequest(
-        messages=[
-            ChatMessage(role=non_interned_user, content="real-user"),
-            ChatMessage(role="z_system", content="not-user"),
-        ]
-    )
-    assert _extract_user_message(req_roles) == "real-user"
 
     # _auth_context (L192)
     assert _auth_context(None) is None
