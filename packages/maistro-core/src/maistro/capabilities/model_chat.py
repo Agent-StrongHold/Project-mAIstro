@@ -31,6 +31,11 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 
 from maistro.capabilities.binding import Binding, ResolvedCapabilityProvider
+from maistro.capabilities.binding_store import (
+    MODEL_ACCESS_PREFIX,
+    BindingScopeDenied,
+    require_live_grant,
+)
 from maistro.capabilities.credential_routing import CredentialBackedProvider
 from maistro.capabilities.invocation import (
     Invocation,
@@ -72,6 +77,8 @@ if TYPE_CHECKING:
 
 
 _DEFAULT_PROJECT_ID = "default"
+#: Binding config key listing the only models a Workspace grant allows.
+ALLOWED_MODELS_KEY = "allowed_models"
 _MODEL_EXECUTION_CONTEXT: ContextVar[dict[str, str] | None] = ContextVar(
     "model_execution_context", default=None
 )
@@ -178,6 +185,25 @@ def _undeclared_capability(
         f"model {provider.name!r} on adapter {provider.spec.adapter_id!r} does not declare "
         f"{', '.join(missing)}; unsupported features fail explicitly"
     )
+
+
+def granted_models(binding: Binding) -> list[str]:
+    """Models a Workspace grant restricts this Binding to; empty if unrestricted."""
+    if not binding.binding_id.startswith(MODEL_ACCESS_PREFIX):
+        return []
+    return list(binding.config.get(ALLOWED_MODELS_KEY) or [])
+
+
+def _granted_request(binding: Binding, request: ModelChatRequest) -> ModelChatRequest:
+    """Hold a request inside the models its Workspace grant allows."""
+    allowed = granted_models(binding)
+    if not allowed:
+        return request
+    if not request.model:
+        return request.model_copy(update={"model": allowed[0]})
+    if request.model not in allowed:
+        raise BindingScopeDenied(f"model {request.model!r} is not granted in this Project")
+    return request
 
 
 def resolve_model_chat_provider(
@@ -564,6 +590,13 @@ class ModelChatEgress:
         self._router = router
         self._endpoint = endpoint
         self._adapters = adapters if adapters is not None else default_adapter_catalog()
+        self.admitted: AdmittedModelCalls | None = None
+
+    async def _granted(self, binding: Binding, request: ModelChatRequest) -> ModelChatRequest:
+        if not binding.binding_id.startswith(MODEL_ACCESS_PREFIX):
+            return request
+        await require_live_grant(self._effects.bindings, binding)
+        return _granted_request(binding, request)
 
     async def complete(
         self,
@@ -593,6 +626,7 @@ class ModelChatEgress:
         dedup, policy, usage, and terminalization are untouched — so a stream
         consumer cannot end up with effects the ledger does not own.
         """
+        request = await self._granted(binding, request)
         scope_kind, actor_id = _model_effect_scope(
             binding, run_id, node_run_id, attempt_id, actor_id
         )

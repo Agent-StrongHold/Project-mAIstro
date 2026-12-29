@@ -2984,6 +2984,26 @@
       "effect_owner": "extension install store + owned-resource janitor + transition audit trail"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "POST",
+      "route": "",
+      "handler": "grant_model_access",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records an administrator's model access grant for a Workspace",
+      "effect_owner": "maistro.capabilities.model_access.WorkspaceModelAccess.grant (canonical Binding store)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "DELETE",
+      "route": "/{grant_id}",
+      "handler": "revoke_model_access",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "revokes a Workspace model access grant",
+      "effect_owner": "maistro.capabilities.model_access.WorkspaceModelAccess.revoke_grant (canonical Binding store)"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/projects.py",
       "method": "DELETE",
       "route": "/{project_id}",

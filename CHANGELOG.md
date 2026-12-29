@@ -268,6 +268,13 @@ or placeholder-only section.
   supported profile grants.
 ### Changed
 
+- **Workspace model access (#3332, #3333).** `maistro-server` chat and tasks now use
+  model access granted for the Run's Workspace. A deployment administrator grants it with
+  `POST /v1/workspaces/{workspace_id}/model-access`, optionally limited to Projects and
+  models; members read grants and owners can revoke them. Until a grant exists, chat
+  answers 403. The compatibility Binding other compositions create now keeps one stable
+  id, and task execution binds `run_id` for logs (ADR-122926-d90d).
+
 - **M1 parity closeout no longer gates on deferred Evolve (#459).** The
   `cross-product-parity` suite and the strict M1 release closeout now cover
   Builders, inspection and schedules. Evolve is deferred to v1.2 (#51), so its

@@ -60,6 +60,7 @@ from maistro_server.api import (
     health,
     interactions,
     metrics,
+    model_access,
     models,
     runs,
     self_improvement,
@@ -504,6 +505,8 @@ def _agent_config(settings: Settings) -> AgentConfig:
         # `llm.summarize` node refuses every Binding in production.
         model_bindings=_model_bindings(),
         evaluator_binding=_evaluator_binding(),
+        # Chat and tasks here use only declared access (#3332, #3333).
+        legacy_model_binding=False,
     )
 
 
@@ -625,17 +628,35 @@ async def _build_container(settings: Settings, pg_pool: Any) -> tuple[Any, Model
     want one starts from a Container that already has it.
     """
     container = await create_container(_agent_config(settings), pg_pool=pg_pool)
+    from maistro.capabilities.admitted_model import AdmittedModelCalls
     from maistro.capabilities.model_chat import ModelChatEgress
     from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
+    from maistro.runs.self_improvement import configured_evaluator_bindings
 
+    endpoint = GatewayEndpoint(
+        base_url=settings.litellm.base_url,
+        api_key=_gateway_credential(settings),
+    )
     governed_egress = ModelChatEgress(
         container.capability_effects,
         registry=container.provider_registry,
         router=container.llm_router,
-        endpoint=GatewayEndpoint(
-            base_url=settings.litellm.base_url,
-            api_key=_gateway_credential(settings),
+        endpoint=endpoint,
+    )
+    evaluators = configured_evaluator_bindings(container.config)
+    governed_egress.admitted = AdmittedModelCalls(
+        container.capability_effects,
+        registry=container.provider_registry,
+        router=container.llm_router,
+        endpoint=endpoint,
+        run_store=container.run_store,
+        binding_ids=tuple(
+            d.binding_id
+            for d in container.config.model_bindings
+            if d.binding_id not in evaluators and not d.disabled
         ),
+        adapters=getattr(container, "provider_adapter_catalog", None),
+        access=container.model_access,
     )
     # `Container.agents` is typed `dict[str, Agent]`, and `Agent` is a concrete
     # base class rather than a protocol — but `Conduit` uses the map
@@ -812,6 +833,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
     self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
+    model_access.configure_model_access(getattr(container, "model_access", None))
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -855,8 +877,6 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         return await conductor.run_task(
             task,
             governed_egress=governed_egress,
-            workspace_id=settings.workspace_id,
-            project_id="agent-runtime",
         )
 
     _runner = TaskRunner(
@@ -938,6 +958,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
         self_improvement.configure_self_improvement(None)
+        model_access.configure_model_access(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
