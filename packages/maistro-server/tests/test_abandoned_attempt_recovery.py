@@ -68,6 +68,97 @@ async def test_tick_calls_the_container_recovery_sweep() -> None:
     assert seen == [100]
 
 
+async def test_tick_ignores_a_retry_that_is_not_awaitable() -> None:
+    class Container:
+        async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+            return 1
+
+        def retry_interrupted_runs(self, *, limit: int = 100) -> int:
+            return 1
+
+    assert await tick_abandoned_attempt_recovery(Container()) == 1
+
+
+async def test_tick_retries_interrupted_runs_after_the_sweep() -> None:
+    order: list[str] = []
+
+    class Container:
+        async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+            order.append("recover")
+            return 1
+
+        async def retry_interrupted_runs(self, *, limit: int = 100) -> int:
+            order.append("retry")
+            return 1
+
+    assert await tick_abandoned_attempt_recovery(Container()) == 1
+    retry = cadence._retry_task
+    assert retry is not None
+    await retry
+    assert order == ["recover", "retry"]
+
+
+async def test_a_hung_retry_does_not_block_the_next_reclaim_sweep() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    sweeps = 0
+
+    class Container:
+        async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+            nonlocal sweeps
+            sweeps += 1
+            return 0
+
+        async def retry_interrupted_runs(self, *, limit: int = 100) -> int:
+            started.set()
+            await release.wait()
+            return 1
+
+    assert await tick_abandoned_attempt_recovery(Container()) == 0
+    await asyncio.wait_for(started.wait(), timeout=1)
+    assert await tick_abandoned_attempt_recovery(Container()) == 0
+    assert sweeps == 2
+    release.set()
+    retry = cadence._retry_task
+    assert retry is not None
+    await retry
+
+
+async def test_a_failed_retry_pass_is_logged_and_the_sweep_still_counts(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Container:
+        async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+            return 2
+
+        async def retry_interrupted_runs(self, *, limit: int = 100) -> int:
+            raise RuntimeError("retry store unavailable")
+
+    assert await tick_abandoned_attempt_recovery(Container()) == 2
+    retry = cadence._retry_task
+    assert retry is not None
+    await retry
+    assert "interrupted_run_retry_failed" in caplog.text
+
+
+async def test_stop_cancels_a_retry_that_is_still_running() -> None:
+    started = asyncio.Event()
+
+    class Container:
+        async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+            return 0
+
+        async def retry_interrupted_runs(self, *, limit: int = 100) -> int:
+            started.set()
+            await asyncio.Event().wait()
+            return 0
+
+    assert await tick_abandoned_attempt_recovery(Container()) == 0
+    await asyncio.wait_for(started.wait(), timeout=1)
+    await stop_abandoned_attempt_recovery()
+    assert cadence._retry_task is None
+
+
 async def test_tick_logs_store_failure_and_is_retryable(caplog: pytest.LogCaptureFixture) -> None:
     class Container:
         async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:

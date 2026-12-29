@@ -33,6 +33,7 @@ _INTERVAL_S = 10.0
 _STOP_TIMEOUT_S = 5.0
 _LIMIT = 100
 _task: asyncio.Task[None] | None = None
+_retry_task: asyncio.Task[None] | None = None
 _stopping: asyncio.Event | None = None
 
 #: The recovery-visibility alarm (#338, #2677). ``recover_abandoned_attempts``
@@ -76,6 +77,7 @@ async def tick_abandoned_attempt_recovery(container: Any, *, limit: int = _LIMIT
         return 0
     try:
         settled = await result
+        _schedule_interrupted_retry(container, limit=limit)
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -199,6 +201,34 @@ def evaluate_recovery_sweep_health(
     return True
 
 
+def _schedule_interrupted_retry(container: Any, *, limit: int) -> None:
+    """Start one retry pass without holding the reclaim cadence.
+
+    A retried Run can run for a long time. Awaiting it here would stop the
+    next lease sweep, so the pass runs beside the cadence and a second pass
+    waits until the first one finishes.
+    """
+    global _retry_task
+    retry = getattr(container, "retry_interrupted_runs", None)
+    if not callable(retry):
+        return
+    if _retry_task is not None and not _retry_task.done():
+        return
+    retried = retry(limit=limit)
+    if not inspect.isawaitable(retried):
+        return
+
+    async def _run_retry() -> None:
+        try:
+            await retried
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("interrupted_run_retry_failed")
+
+    _retry_task = asyncio.create_task(_run_retry(), name="maistro-interrupted-run-retry")
+
+
 async def _run(container: Any, stopping: asyncio.Event) -> None:
     while not stopping.is_set():
         await tick_abandoned_attempt_recovery(container)
@@ -230,11 +260,26 @@ def start_abandoned_attempt_recovery(container: Any) -> bool:
     return not _task.done()
 
 
+async def _stop_interrupted_retry() -> None:
+    """Cancel a retry pass that is still running when the cadence stops."""
+    global _retry_task
+    task = _retry_task
+    if task is None:
+        return
+    if not task.done():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    if _retry_task is task:
+        _retry_task = None
+
+
 async def stop_abandoned_attempt_recovery() -> None:
     """Wake the cadence and join it; cancel a tick that exceeds the deadline."""
     global _task, _stopping, _started_monotonic
     task, stopping = _task, _stopping
     if task is None:
+        await _stop_interrupted_retry()
         return
 
     def clear_join_state() -> None:
@@ -245,6 +290,7 @@ async def stop_abandoned_attempt_recovery() -> None:
 
     if task.done():
         clear_join_state()
+        await _stop_interrupted_retry()
         return
     if stopping is not None:
         stopping.set()
@@ -253,6 +299,7 @@ async def stop_abandoned_attempt_recovery() -> None:
     except asyncio.CancelledError:
         if task.cancelled():
             clear_join_state()
+            await _stop_interrupted_retry()
         else:
             # The caller's join was cancelled, not the cadence. Preserve the
             # task handle so a later shutdown can still wait for it.
@@ -262,8 +309,10 @@ async def stop_abandoned_attempt_recovery() -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await task
         clear_join_state()
+        await _stop_interrupted_retry()
     else:
         clear_join_state()
+        await _stop_interrupted_retry()
 
 
 __all__ = [
