@@ -87,6 +87,10 @@ from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHe
 from maistro_server.api.rate_limit import RateLimitMiddleware
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
+from maistro_server.durable_event_tick import (
+    start_durable_event_tick,
+    stop_durable_event_tick,
+)
 from maistro_server.graph_hooks import unwire_graph_hooks, wire_graph_hooks
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
 
@@ -729,6 +733,21 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _require_durable_event_tick(container: Any) -> None:
+    """Start the durable-event cadence or refuse to serve (#3334).
+
+    Nothing called `process_durable_events`, so a canonical Event whose bridge
+    append failed never reached the durable log and trigger dispatch never ran.
+    The tick is replica-safe and idempotent; a cadence that failed to register
+    would silently bring back that gap, so startup fails instead.
+    """
+    if not start_durable_event_tick(container):
+        raise RuntimeError(
+            "durable-event tick failed to start; unbridged canonical Events "
+            "would never reach the durable log (#3334)"
+        )
+
+
 @asynccontextmanager
 async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start/stop the background task runner with the app lifecycle."""
@@ -938,6 +957,10 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
             "abandoned-Attempt recovery cadence failed to start; lapsed "
             "leases would orphan RUNNING Attempts forever (#2677)"
         )
+    # Durable events (#3334): nothing called `process_durable_events`, so a
+    # canonical Event whose bridge append failed never reached the durable log
+    # and trigger dispatch never ran. The tick is replica-safe and idempotent.
+    _require_durable_event_tick(container)
     # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
     # shipped server process owns a live claim/lease/reap loop over the same
     # durable generation_jobs queue the Canvas surfaces write to, so admitted
@@ -965,6 +988,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Stop before draining the runner and dropping the spine, so a tick
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
+        await stop_durable_event_tick()
         await _teardown_phase("decision_refit_stop", decisions.stop_decisions)
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded
