@@ -60,7 +60,7 @@ The chain is Goal, Task, Run, NodeRun, Attempt, Invocation. A Task may have seve
 
 ### Identity
 
-The Workspace Agent of ADR-092326-7ed7 and the user-owned persistent agent are one durable Agent, with an instance for each context. IDs and delegation follow #3372 and #3373.
+The Workspace Agent of ADR-092326-7ed7 and the user-owned persistent agent are one durable Agent, with an instance for each context. IDs and delegation follow #3372 and #3373. #2882 is superseded: its grant record is recreated on the stable agent ID and authority record, and its admission, revocation, resumption and audit criteria are recreated on #3373. Narrowing or revoking authority stops later effects in a running job (#3374).
 
 ### Delegation
 
