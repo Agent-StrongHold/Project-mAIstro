@@ -38,6 +38,7 @@ On a default install, chat on `maistro-server` fails. The gateway key and the ca
 ### Model access
 
 - The user sets up their project on first run. A fresh install has no external model access until a user approves a provider.
+- In M1 that setup is the API: the user connects a provider and grants access. A fresh install says a provider needs to be connected. Workshop setup screens come in M3.
 - Approval creates a durable Binding. Access applies to the whole Workspace, with optional limits per Project.
 - Every model call resolves the Binding that applies to its Run's Workspace and Project. The runtime no longer creates Bindings on its own, at boot or per call.
 - Without access, the server starts normally and explains that a provider needs to be connected.

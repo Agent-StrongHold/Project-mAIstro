@@ -76,7 +76,7 @@ The Workspace Agent of ADR-092326-7ed7 and the user-owned persistent agent are o
 
 ### Milestone split
 
-M1 delivers the Agent foundation, durable turn admission, the conversation loop that answers and starts graphs, and graph execution on `maistro-server`, proven by an API client. Contracts and isolation for whatever M1 stores come first. Workshop screens, Goal creation by the Agent, confirmations and planning follow in M3.
+M1 delivers the Agent foundation, durable turn admission, the conversation loop that answers and starts graphs, and graph execution on `maistro-server`, proven by an API client. In M1 the Agent may answer and start a graph only when the user asked for that work; anything beyond that asks. The earned-autonomy learning ladder stays after M1. Contracts and isolation for whatever M1 stores come first. Workshop screens, Goal creation by the Agent, confirmations and planning follow in M3.
 
 ## Relationship to earlier decisions
 

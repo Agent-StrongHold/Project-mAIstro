@@ -50,9 +50,12 @@ async def test_default_server_serves_chat_and_tasks_once_access_is_granted(
     url = "/v1/workspaces/default/model-access"
     async with _client(app) as http, lifespan(app):
         assert app.state.container.model_chat_binding is None
-        assert (await http.post("/v1/chat/completions", json=CHAT)).status_code == 403
+        refused = await http.post("/v1/chat/completions", json=CHAT)
+        assert refused.status_code == 403
+        assert "provider needs to be connected" in refused.json()["error"]["message"]
         streamed = await http.post("/v1/chat/completions", json={**CHAT, "stream": True})
         assert "model_access_required" in streamed.text and not used
+        assert "provider needs to be connected" in streamed.text
 
         created = await http.post(url, json={"models": ["granted"]})
         assert created.status_code == 201
@@ -74,6 +77,55 @@ async def test_default_server_serves_chat_and_tasks_once_access_is_granted(
         gone = await http.delete(f"{url}/{created.json()['grant_id']}")
         assert gone.status_code == 204
         assert (await http.post("/v1/chat/completions", json=CHAT)).status_code == 403
+
+
+async def test_setup_path_connects_a_provider_without_a_deployment_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """M1 setup is the API: connect a provider, grant access, then call a model."""
+    from maistro.http import override_transport
+    from maistro_server.main import app
+
+    monkeypatch.setenv("MAISTRO_DRY_RUN", "0")
+    monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
+    monkeypatch.delenv("MAISTRO_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LITELLM_API_KEY", raising=False)
+    monkeypatch.delenv("LITELLM_PROXY_KEY", raising=False)
+    monkeypatch.setenv("MAISTRO_DATA_DIR", str(tmp_path))
+    key = "setup-provider-key"
+    base = "http://models.example"
+    content = json.dumps(
+        {"plan": {"summary": "s", "subtasks": []}, "final_answer": "served", "success": True}
+    )
+    used: list[str] = []
+
+    async def execute(provider: Any, request: Any, **kw: Any) -> dict[str, Any]:
+        used.append(kw["endpoint"].api_key)
+        return {"model": request.model, "choices": [{"message": {"content": content}}]}
+
+    def catalog(request: Any) -> Any:
+        if str(request.url).endswith("/models"):
+            if request.headers.get("Authorization") != f"Bearer {key}":
+                return httpx.Response(401, json={"error": "denied"})
+            return httpx.Response(200, json={"data": [{"id": "frontier"}]})
+        return httpx.Response(404)
+
+    monkeypatch.setattr("maistro.capabilities.model_chat.execute_model_chat", execute)
+    url = "/v1/workspaces/default/model-access"
+    async with _client(app) as http, lifespan(app):
+        refused = await http.post("/v1/chat/completions", json=CHAT)
+        assert refused.status_code == 403
+        assert "provider needs to be connected" in refused.json()["error"]["message"]
+        with override_transport(httpx.MockTransport(catalog)):
+            connected = await http.put(f"{url}/provider", json={"base_url": base, "api_key": key})
+            assert connected.status_code == 200, connected.text
+            assert key not in connected.text
+            granted = await http.post(url, json={"models": ["frontier"]})
+            assert granted.status_code == 201, granted.text
+            answer = await http.post("/v1/chat/completions", json={**CHAT, "model": "frontier"})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["choices"][0]["message"]["content"] == "served"
+        assert used == [key]
 
 
 @pytest.fixture
