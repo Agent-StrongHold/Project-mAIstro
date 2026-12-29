@@ -23,9 +23,9 @@ or placeholder-only section.
 
 ## [Unreleased]
 
-### Security
+### Fixed
 
-- **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
+- **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
 
 ### Changed
 
@@ -204,6 +204,8 @@ or placeholder-only section.
   is added.
 
 ### Security
+
+- **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
 
 - **Move the research image's Node driver donor to 26.15.1 (#3363).** Grype
   flagged CVE-2026-143945 (CRITICAL) on the 26.15.0 Node binary overlaid onto
