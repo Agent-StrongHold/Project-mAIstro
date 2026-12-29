@@ -29,6 +29,8 @@ or placeholder-only section.
 
 ### Added
 
+- **maistro-server ticks durable events (#3334).** The server process now runs `Container.process_durable_events` on a cadence and stops it at shutdown, so canonical Events whose bridge append failed reach the durable log and trigger dispatch runs. Startup fails if the cadence cannot start.
+
 - **Server-held delegation keys, chain renewal and access opt-out (#3373).**
   With `MAISTRO_DELEGATION_KEY` or `MAISTRO_DELEGATION_KEY_FILE` set, the
   server holds encrypted Ed25519 keys, signs admission proofs, and renews
@@ -36,6 +38,7 @@ or placeholder-only section.
   `/v1/agent-keys` and `/v1/workspaces/{id}/agent-access` expose public keys,
   rotation and a durable opt-out. Default-on access stays off until
   permission limits and the starting autonomy level are enforced.
+
 - **Workspace provider keys and live model discovery (no linked issue:
   follow-up to Workspace model access).** A Workspace owner can connect an
   OpenAI-compatible provider key, prove it against that provider's `/models`
