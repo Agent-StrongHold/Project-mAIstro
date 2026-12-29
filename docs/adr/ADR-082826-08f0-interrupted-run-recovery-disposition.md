@@ -27,6 +27,7 @@ contracts:
 tests:
   - packages/maistro-core/tests/graph/durable_runs/test_recovery_disposition.py
   - packages/maistro-core/tests/runs/test_recovery_events.py
+  - packages/maistro-core/tests/runs/test_interrupted_retry.py
   - packages/maistro-core/tests/test_container_wiring.py
   - packages/maistro-core/tests/test_container_chat_runs.py
 ac-modules:
@@ -137,6 +138,23 @@ parked it or a person paused it. The decision is now announced on the canonical
 Event stream after it is persisted (#462), which is the half of that issue's
 observability criterion the gauges do not answer — they count stranded work,
 they do not say what was decided about any of it.
+
+### Amendment, 2026-12-29
+
+A parked interrupted Run is no longer waiting for a retry owner that does not
+exist (#3336). `Container.retry_interrupted_runs` retries work whose replay
+contract is safe, a limited number of times, after rechecking that the acting
+principal still belongs to the Workspace, and the retried call re-enters the
+existing budget reservation. An unclear outside effect is checked with the
+provider when an adapter is registered; otherwise the Run asks. A
+non-retryable node or an exhausted retry budget asks instead of repeating.
+An abandoned interactive chat is marked interrupted. The user can retry
+explicitly, which opens a new Attempt on the same Run. An unanswered question
+expires and terminalizes the Run without approving a repeat. Silence is not
+consent.
+
+The lease sweep still parks. Retry is a separate tick, so reclaim stays
+idempotent and a failure park is not resumed as if it were a timer.
 
 ## Consequences
 

@@ -68,6 +68,22 @@ async def test_tick_calls_the_container_recovery_sweep() -> None:
     assert seen == [100]
 
 
+async def test_tick_retries_interrupted_runs_after_the_sweep() -> None:
+    order: list[str] = []
+
+    class Container:
+        async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+            order.append("recover")
+            return 1
+
+        async def retry_interrupted_runs(self, *, limit: int = 100) -> int:
+            order.append("retry")
+            return 1
+
+    assert await tick_abandoned_attempt_recovery(Container()) == 1
+    assert order == ["recover", "retry"]
+
+
 async def test_tick_logs_store_failure_and_is_retryable(caplog: pytest.LogCaptureFixture) -> None:
     class Container:
         async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:

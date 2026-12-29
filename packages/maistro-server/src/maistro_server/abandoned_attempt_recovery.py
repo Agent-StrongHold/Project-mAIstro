@@ -76,6 +76,11 @@ async def tick_abandoned_attempt_recovery(container: Any, *, limit: int = _LIMIT
         return 0
     try:
         settled = await result
+        retry = getattr(container, "retry_interrupted_runs", None)
+        if callable(retry):
+            retried = retry(limit=limit)
+            if inspect.isawaitable(retried):
+                await retried
     except asyncio.CancelledError:
         raise
     except Exception:

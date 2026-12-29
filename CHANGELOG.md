@@ -25,6 +25,13 @@ or placeholder-only section.
 
 ### Added
 
+- **Bounded retry of interrupted Runs (#3336).** A Run parked by crash
+  recovery is retried a limited number of times when repeating it is safe.
+  An unclear outside effect or an abandoned chat asks instead of repeating,
+  and an unanswered question expires without approving a retry. The owner
+  can retry explicitly with `POST /v1/runs/{run_id}/retry`, which opens a
+  new Attempt on the same Run.
+
 - **Workspace provider keys and live model discovery (no linked issue:
   follow-up to Workspace model access).** A Workspace owner can connect an
   OpenAI-compatible provider key, prove it against that provider's `/models`
