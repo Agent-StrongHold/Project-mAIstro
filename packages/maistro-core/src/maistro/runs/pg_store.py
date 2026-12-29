@@ -959,9 +959,9 @@ class PgRunStore:
             if attempt_row is None:
                 raise AttemptNotFound(eval_score.attempt_id)
             validate_eval_score_spine(
-                run=Run.model_validate(run_row["payload"]),
-                node_run=NodeRun.model_validate(node_run_row["payload"]),
-                attempt=Attempt.model_validate(attempt_row["payload"]),
+                run=model_of(Run, run_row["payload"]),
+                node_run=model_of(NodeRun, node_run_row["payload"]),
+                attempt=model_of(Attempt, attempt_row["payload"]),
             )
             await conn.execute(
                 """INSERT INTO canonical_run_eval_scores
