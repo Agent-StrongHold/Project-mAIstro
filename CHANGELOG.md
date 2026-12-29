@@ -27,6 +27,10 @@ or placeholder-only section.
 
 - **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.
 
+- **Editing a pull request body leaves the in-flight CI run alone.** The edit
+  still re-runs the closure guard. It no longer cancels `docker-build` and the
+  other specialized jobs that Integration Scope requires on that commit.
+
 ### Added
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
