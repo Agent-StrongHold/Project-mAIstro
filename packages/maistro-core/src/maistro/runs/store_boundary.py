@@ -42,12 +42,14 @@ class RunStoreBoundary:
         grant_store: WorkshopAgentGrantStore | None = None,
         trusted_user_roots: TrustedUserRoots | None = None,
         service_principal_ids: Collection[str] = (TASK_SERVICE_PRINCIPAL_ID,),
+        delegation_custody: Any = None,
     ) -> None:
         self._run_store = run_store
         self._workspace_store = workspace_store
         self._project_store = project_store
         self._grant_store = grant_store
         self._trusted_user_roots = trusted_user_roots
+        self._delegation_custody = delegation_custody
         self._service_principals = frozenset(service_principal_ids) | {TASK_SERVICE_PRINCIPAL_ID}
 
     def _reader(self) -> ScopedRunReader:
@@ -225,6 +227,20 @@ class RunStoreBoundary:
             admission_digest,
         )
 
+        capability_proof = await self._proof_for_admission(
+            grant,
+            capability_proof,
+            graph=graph,
+            parent_run_id=parent_run_id,
+            parent_node_run_id=parent_node_run_id,
+            allow_cross_project=allow_cross_project,
+            persona_id=persona_id,
+            provenance=provenance,
+            retention_expires_at=retention_expires_at,
+            initial_status=effective_status,
+            goal_id=goal_id,
+            goal_revision=goal_revision,
+        )
         chain_record = await self._verify_agent_capability(
             grant,
             capability_proof=capability_proof,
@@ -313,7 +329,12 @@ class RunStoreBoundary:
             grant_id=grant_id,
         )
         if capability_proof is None:
-            self._verify_recorded_capability(grant, run)
+            await self._refresh_roots(grant)
+            try:
+                self._verify_recorded_capability(grant, run)
+            except AgentAuthorityRefused:
+                if not await self._renewed_chain_still_covers(grant, run):
+                    raise
             return run
         from maistro.workspaces.agent_delegation.capability import ACTION_RESUME_RUN
 
@@ -389,6 +410,37 @@ class RunStoreBoundary:
             )
         except WorkspaceAuthorizationDenied:
             raise AgentAuthorityRefused("no agent authority") from None
+        custody = self._delegation_custody
+        if custody is not None and await custody.opted_out(grant.granted_by, grant.workspace_id):
+            raise AgentAuthorityRefused("no agent authority")
+
+    async def _proof_for_admission(
+        self,
+        grant: WorkshopAgentGrant,
+        capability_proof: CapabilityProof | None,
+        **admission: Any,
+    ) -> CapabilityProof | None:
+        """Mint a proof with the server-held agent key when the caller brought none."""
+        if capability_proof is not None or self._delegation_custody is None:
+            return capability_proof
+        from maistro.workspaces.agent_delegation.capability import (
+            ACTION_ADMIT_RUN,
+            admission_digest,
+        )
+
+        graph = admission.pop("graph")
+        minted: CapabilityProof = await self._delegation_custody.admit_proof(
+            grant,
+            action=ACTION_ADMIT_RUN,
+            project_id=graph.project_id,
+            request_digest=admission_digest(graph, **admission),
+        )
+        return minted
+
+    async def _refresh_roots(self, grant: WorkshopAgentGrant) -> None:
+        reload = getattr(self._trusted_user_roots, "reload_trusted_roots", None)
+        if reload is not None:
+            await reload(grant.granted_by)
 
     def _trusted_roots_for(self, grant: WorkshopAgentGrant) -> frozenset[bytes]:
         if self._trusted_user_roots is None:
@@ -397,6 +449,34 @@ class RunStoreBoundary:
                 "no trusted user-root resolver is configured for delegated authority",
             )
         return self._trusted_user_roots.trusted_root_keys(grant.granted_by)
+
+    async def _renewed_chain_still_covers(self, grant: WorkshopAgentGrant, run: Run) -> bool:
+        """Continue a paused Run under the current chain of the same grant."""
+        if self._delegation_custody is None:
+            return False
+        from maistro.workspaces.agent_delegation.capability import (
+            CapabilityChainRefused,
+            verify_recorded_chain,
+        )
+
+        await self._refresh_roots(grant)
+        try:
+            await self._delegation_custody.renew_chain(grant)
+        except Exception:
+            return False
+        record = await self._delegation_custody.current_chain_record(grant.grant_id)
+        try:
+            verify_recorded_chain(
+                record,
+                trusted_root_keys=self._trusted_roots_for(grant),
+                grant_id=grant.grant_id,
+                workspace_id=run.workspace_id,
+                agent_principal_id=grant.agent_principal_id,
+                now=int(time.time()),
+            )
+        except CapabilityChainRefused:
+            return False
+        return True
 
     def _verify_recorded_capability(self, grant: WorkshopAgentGrant, run: Run) -> None:
         """Fail closed unless the chain recorded at admission is still valid."""
@@ -452,6 +532,7 @@ class RunStoreBoundary:
             verify_capability_possession,
         )
 
+        await self._refresh_roots(grant)
         roots = self._trusted_roots_for(grant)
         if capability_proof is None:
             raise AgentAuthorityRefused(
