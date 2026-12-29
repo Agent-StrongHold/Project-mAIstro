@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +95
+  packages/maistro-core/tests: +98
   packages/maistro-server/tests: +8
 ---
 
@@ -9,7 +9,8 @@ inventory-delta:
 - `tests/workspaces/test_delegation_custody.py` (+95): key custody, renewal,
   rotation, opt-out, resumed admission, and refusal audit on memory, SQLite
   and PostgreSQL. The four admission-audit cases are collected once per
-  backend. The opt-out case is collected once per backend, and the
+  backend. The refusal-failure case is also collected once per backend.
+  The opt-out case is collected once per backend, and the
   single-connection PostgreSQL write is collected once.
 - `tests/api/test_agent_custody_api.py` (+8): public key rotation, access
   opt-out, the grant route issuing a chain, a grant refused while access

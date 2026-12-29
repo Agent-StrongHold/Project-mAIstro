@@ -972,3 +972,62 @@ async def test_admission_proof_is_spent_once_under_server_held_keys(world: World
             delegated_agent_principal_id=grant.agent_principal_id,
             capability_proof=proof,
         )
+
+
+class _FlakyGrantStore:
+    def __init__(self, inner: Any, *, lookup_fails: bool = False, audit_fails: bool = False):
+        self._inner = inner
+        self._lookup_fails = lookup_fails
+        self._audit_fails = audit_fails
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def get_active_for_agent(self, agent_principal_id: str) -> Any:
+        if self._lookup_fails:
+            raise RuntimeError("grant lookup failed")
+        return await self._inner.get_active_for_agent(agent_principal_id)
+
+    async def record_refusal(self, **kwargs: Any) -> Any:
+        if self._audit_fails:
+            raise RuntimeError("refusal audit failed")
+        return await self._inner.record_refusal(**kwargs)
+
+
+async def test_refusal_stays_closed_when_lookup_or_audit_fails(world: World) -> None:
+    runs = InMemoryRunStore(project_store=world.projects, workspace_store=world.workspaces)
+    lookup = RunStoreBoundary(
+        runs,
+        world.workspaces,
+        world.projects,
+        grant_store=_FlakyGrantStore(world.grants, lookup_fails=True),
+        trusted_user_roots=world.custody,
+        delegation_custody=world.custody,
+    )
+    await lookup._record_refusal(
+        workspace_id=world.ws,
+        project_id=world.project,
+        agent_principal_id="maistro-agent:missing",
+        reason="no agent authority",
+    )
+    audit = RunStoreBoundary(
+        runs,
+        world.workspaces,
+        world.projects,
+        grant_store=_FlakyGrantStore(world.grants, audit_fails=True),
+        trusted_user_roots=world.custody,
+        delegation_custody=world.custody,
+    )
+    await audit._record_refusal(
+        workspace_id=world.ws,
+        project_id=world.project,
+        agent_principal_id="maistro-agent:missing",
+        reason="no agent authority",
+    )
+    refused = [
+        event
+        for event in await world.events.list_stream(f"workspace:{world.ws}")
+        if event.type == "workshop_agent.admission_refused"
+    ]
+    assert refused
+    assert refused[-1].payload["granted_by"] == ""

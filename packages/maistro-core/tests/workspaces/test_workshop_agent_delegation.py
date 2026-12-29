@@ -1260,6 +1260,14 @@ class TestWorkshopAgentDelegationConformance:
         )
         assert revoked.grant_id == grant.grant_id
         assert revoked.active is False
+        assert (
+            await quiet.record_refusal(
+                workspace_id=ws.workspace_id,
+                agent_principal_id=agent,
+                reason="no agent authority",
+            )
+            is None
+        )
 
     async def test_workspace_delete_releases_agent_for_redelegation(
         self, harness: _Harness
