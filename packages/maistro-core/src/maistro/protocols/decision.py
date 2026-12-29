@@ -61,5 +61,5 @@ class PreferenceStore(Protocol):
     async def reset_user(self, user_id: str) -> None: ...
 
     async def list_feedback_since(
-        self, user_id: str, *, limit: int = 500
+        self, user_id: str, *, limit: int | None = 500
     ) -> list[FeedbackEvent]: ...
