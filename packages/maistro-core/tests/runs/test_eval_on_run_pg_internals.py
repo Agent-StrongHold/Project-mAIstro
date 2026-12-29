@@ -228,6 +228,18 @@ def _store(pool: _EvalPool) -> PgRunStore:
     return PgRunStore(pool, project_store=InMemoryProjectScopeStore())  # type: ignore[arg-type]
 
 
+async def test_record_eval_score_decodes_jsonb_returned_as_text() -> None:
+    """A pool without a JSON codec hands JSONB back as text (#3359)."""
+    pool, failing = await _pool_with_spine()
+    pool.runs = {key: json.dumps(value) for key, value in pool.runs.items()}  # type: ignore[misc]
+    pool.node_runs = {key: json.dumps(value) for key, value in pool.node_runs.items()}  # type: ignore[misc]
+    pool.attempts = {key: json.dumps(value) for key, value in pool.attempts.items()}  # type: ignore[misc]
+
+    recorded = await _store(pool).record_eval_score(failing)
+
+    assert recorded == failing
+
+
 async def test_the_insert_persists_the_whole_record_under_its_eval_id() -> None:
     """The durable payload is the score itself, keyed by every spine id."""
     pool, failing = await _pool_with_spine()
