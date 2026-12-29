@@ -2834,6 +2834,46 @@
       "effect_owner": "Run admit + conductor routing (stream or full)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/setup-cards/select",
+      "handler": "select_setup_card",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records the setup card decision for the caller",
+      "effect_owner": "maistro.decisions.setup_cards.SetupGuide.select -> DecisionEngine.decide"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "DELETE",
+      "route": "/preferences",
+      "handler": "reset_preferences",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "deletes the caller's decisions, responses and learned preferences",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.reset"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/{decision_id}/shown",
+      "handler": "mark_decision_shown",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records when the caller first saw a decision",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.mark_shown"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/{decision_id}/responses",
+      "handler": "respond_to_decision",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records the caller's response to their own decision once per action",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.respond"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
       "method": "POST",
       "route": "/inspections",

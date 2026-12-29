@@ -56,6 +56,7 @@ from maistro_server.api import (
     canvas,
     catalog,
     chat_completions,
+    decisions,
     extensions,
     health,
     interactions,
@@ -854,6 +855,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))
     await _configure_user_model(spine_pool)
+    decisions.start_decisions(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that
     # #150 had to build here for want of one.
@@ -928,6 +930,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Stop before draining the runner and dropping the spine, so a tick
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
+        await _teardown_phase("decision_refit_stop", decisions.stop_decisions)
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded
         # (`SHUTDOWN_DRAIN_TIMEOUT`), tasks the deadline cancels are marked
@@ -1185,6 +1188,7 @@ app.include_router(models.router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
+app.include_router(decisions.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)
