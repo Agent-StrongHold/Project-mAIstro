@@ -95,9 +95,7 @@ async def test_custody_routes_refuse_when_unconfigured_or_foreign(api: Api) -> N
 
 
 async def test_grant_issues_a_chain_when_custody_is_configured(api: Api) -> None:
-    granted = await api.call(
-        "POST", f"/workspaces/{api.ws}/workshop-agent-grants", 201, json={}
-    )
+    granted = await api.call("POST", f"/workspaces/{api.ws}/workshop-agent-grants", 201, json={})
     chain = await api.custody.current_chain(granted["grant_id"])
     assert chain is not None
 
