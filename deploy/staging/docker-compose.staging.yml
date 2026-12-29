@@ -93,4 +93,5 @@ services:
 volumes:
   pgdata:
   workspace-data:
+  engine-provider-data:
   conductor-data:

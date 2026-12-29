@@ -1837,6 +1837,19 @@
       "notes": "Digests of spent Workshop Agent capability proofs (ADR-121426-c8e1), so each proof is accepted once. Created by runtime DDL on both backends. Every consume_capability_proof call deletes expired rows in the same transaction, and rows cascade with their grant. Rows hold only a digest, the grant id and an expiry."
     },
     {
+      "table": "delegated_agents",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/identity_rows.py",
+      "data_class": "security_evidence",
+      "retention": "indefinite_by_decision",
+      "deletion_path": null,
+      "issue": "#3372",
+      "notes": "Stable delegated agent IDs and their authority records (#3372), created by runtime DDL on both backends. Workspace-scoped rows cascade with their Workspace. The one root row per user and retired task rows are kept so issued IDs stay attributable and are never reused."
+    },
+    {
       "table": "decision_preference_heads",
       "backends": [
         "postgres",
@@ -1847,7 +1860,7 @@
       "retention": "undecided",
       "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
       "issue": "#325",
-      "notes": "Per-user learned routing preference head (ADR-121626-ebe5): one row per user, overwritten in place under an optimistic version check, so it is bounded by the user population rather than by time. Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. Deleted only when the user resets their learned preferences (reset_user; PgPreferenceStore.reset_user does the same on the other backend) - an explicit delete, not a retention sweep, so a user who never resets keeps the row for the life of the deployment."
+      "notes": "Per-user learned routing preference head (ADR-121626-ebe5): one row per user, overwritten in place under an optimistic version check, so it is bounded by the user population rather than by time. Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. Deleted only when the user resets their learned preferences (reset_user; PgPreferenceStore.reset_user does the same on the other backend) - an explicit delete, not a retention sweep, so a user who never resets keeps the row for the life of the deployment. General per-family decision learning (ADR-122826-b70a) shares this table under the \"urn:maistro:learning:\" key namespace through maistro.persistence.pg_decision_learning, and LearningStore.reset deletes those rows for one owner."
     },
     {
       "table": "decision_feedback_events",
@@ -1860,7 +1873,7 @@
       "retention": "undecided",
       "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
       "issue": "#325",
-      "notes": "Append-only per-user routing feedback (override, pin, not-this, silent approval) with the propensity and features the preference refit replays (ADR-121626-ebe5). Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. The refit reads only the newest rows per user, but nothing prunes the older ones: the only DELETE is the user's own reset (reset_user on both backends), which removes that user's events with their head. No retention sweep, so rows accumulate until a horizon is decided on #325."
+      "notes": "Append-only per-user routing feedback (override, pin, not-this, silent approval) with the propensity and features the preference refit replays (ADR-121626-ebe5). Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. Nothing prunes rows: the only DELETE is the user's own reset (reset_user on both backends), which removes that user's events with their head. No retention sweep, so rows accumulate until a horizon is decided on #325. General per-family decision learning (ADR-122826-b70a) shares this table under the \"urn:maistro:learning:\" key namespace through maistro.persistence.pg_decision_learning, and LearningStore.reset deletes those rows for one owner."
     }
   ]
 }

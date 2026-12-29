@@ -205,6 +205,7 @@ class TaskAttemptExecutor:
         # here along with the Run's scope (#1063).
         with bind_execution_context(
             request_id=str(run.provenance.get(REQUEST_ID_KEY, "")),
+            run_id=run.run_id,
             workspace_id=run.workspace_id,
             project_id=run.project_id,
         ):

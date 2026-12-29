@@ -32,7 +32,9 @@ from maistro.agents.circuit_breaker import (
 )
 from maistro.agents.prompts import CONDUCTOR_SYSTEM
 from maistro.agents.types import ConductorOutput, LLMProviderError, PlanOutput, SubTask
+from maistro.capabilities.admitted_model import AdmittedModelCalls
 from maistro.capabilities.binding import Binding
+from maistro.capabilities.binding_store import BindingResolutionError
 from maistro.capabilities.invocation import EffectNotApplied
 from maistro.capabilities.model_chat import (
     ModelChatEgress,
@@ -140,6 +142,18 @@ async def _governed_completion(
     call and recorded on the ledger, never the fabricated placeholder tuples
     this path replaced.
     """
+    admitted = getattr(governed_egress, "admitted", None)
+    if isinstance(admitted, AdmittedModelCalls):
+        return _content(
+            (
+                await admitted.complete(
+                    request=_request(call, user_prompt, max_tokens),
+                    effect_key=f"conductor-llm-{invocation_number}",
+                    identity=invocation_identity,
+                    model_is_preference=True,
+                )
+            ).body
+        )
     run_id, node_run_id, attempt_id = invocation_identity or _derived_identity()
     result = await governed_egress.complete(
         binding=Binding(
@@ -152,17 +166,24 @@ async def _governed_completion(
         node_run_id=node_run_id,
         attempt_id=attempt_id,
         effect_key=f"conductor-llm-{invocation_number}",
-        request=ModelChatRequest(
-            model=call.model,
-            messages=[
-                {"role": "system", "content": call.system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            max_tokens=max_tokens,
-            response_format={"type": "json_object"},
-        ),
+        request=_request(call, user_prompt, max_tokens),
     )
-    body = result.body
+    return _content(result.body)
+
+
+def _request(call: ConductorCall, user_prompt: str, max_tokens: int) -> ModelChatRequest:
+    return ModelChatRequest(
+        model=call.model,
+        messages=[
+            {"role": "system", "content": call.system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        max_tokens=max_tokens,
+        response_format={"type": "json_object"},
+    )
+
+
+def _content(body: dict[str, Any]) -> str:
     choices = body.get("choices")
     if not isinstance(choices, list) or not choices:
         raise LLMProviderError("conductor: governed gateway returned no choices")
@@ -391,6 +412,25 @@ async def _admit_call(
     return call, domain
 
 
+def _record_failure(bank: DomainCircuitBank, domain: Any, exc: Exception) -> None:
+    # Absent model authority says nothing about gateway health.
+    if not isinstance(exc, BindingResolutionError):
+        bank.record_failure(domain)
+
+
+async def _granted_call(
+    call: ConductorCall,
+    governed_egress: ModelChatEgress | None,
+    invocation_identity: tuple[str, str, str] | None,
+) -> ConductorCall:
+    """Substitute the model a Workspace grant will serve before circuit admission."""
+    admitted = getattr(governed_egress, "admitted", None)
+    if not isinstance(admitted, AdmittedModelCalls):
+        return call
+    served = await admitted.served_model(call.model, invocation_identity)
+    return call if served == call.model else replace(call, model=served)
+
+
 async def _run_with_retry(
     call: ConductorCall,
     prompt: str,
@@ -418,6 +458,7 @@ async def _run_with_retry(
     blocked call fails with :class:`CircuitOpenError`, as before.
     """
     bank = circuits if circuits is not None else llm_circuits
+    call = await _granted_call(call, governed_egress, invocation_identity)
     call, domain = await _admit_call(call, bank, router)
 
     last_exc: Exception | None = None
@@ -476,7 +517,7 @@ async def _run_with_retry(
             else:
                 # A non-retryable response came from the routed upstream, not
                 # from the shared endpoint — scope it to this provider only.
-                bank.record_failure(domain)
+                _record_failure(bank, domain, exc)
                 llm_errors_total.inc(error_type="non_retryable")
                 raise
 

@@ -72,8 +72,12 @@ services:
       LITELLM_API_KEY: "${LITELLM_API_KEY:?Set LITELLM_API_KEY in .env — the gateway key}"
       LITELLM_PROXY_KEY: "${LITELLM_API_KEY:?Set LITELLM_API_KEY in .env — the gateway key}"
       FILE_STORE_PATH: /var/lib/maistro/files
+      # Shared by both replicas so a Workspace provider key survives replacement
+      # and is visible to the other replica. The image owns the directory.
+      MAISTRO_DATA_DIR: /var/lib/maistro/provider
     volumes:
       - file-store:/var/lib/maistro/files
+      - provider-data:/var/lib/maistro/provider
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -319,4 +323,5 @@ volumes:
   wal-archive:
   redis-data:
   file-store:
+  provider-data:
   conductor-data:

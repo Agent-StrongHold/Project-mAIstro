@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
+from maistro.workspaces.agent_delegation.identity import RUN_PERMISSION, is_agent_id
 from maistro.workspaces.agent_delegation.model import (
     CHAIN_PROVENANCE_KEY,
     GRANT_PROVENANCE_KEY,
@@ -129,6 +130,13 @@ class RunStoreBoundary:
         await self._verify_grant_scope_and_chain(
             grant, workspace_id=workspace_id, project_id=project_id
         )
+        if self._grant_store is not None and is_agent_id(cleaned_agent):
+            await self._grant_store.agents.resolve(
+                cleaned_agent,
+                user_id=grant.granted_by,
+                workspace_id=grant.workspace_id,
+                permission=RUN_PERMISSION,
+            )
         from maistro.runs.access import RunAuthorization
         from maistro.security.sentinel.authz_types import Principal
 

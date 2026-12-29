@@ -80,6 +80,19 @@ def test_record_gateway_rate_limit_parses_retry_after_and_falls_back() -> None:
     assert gw._GATEWAY_RATE_LIMITS.is_rate_limited(gw._GATEWAY_RATE_LIMIT_SCOPE)
 
 
+def test_rate_limit_on_one_provider_does_not_block_another() -> None:
+    from maistro.capabilities.providers import llm_gateway as gw
+
+    _record_gateway_rate_limit(
+        SimpleNamespace(headers={"Retry-After": "30"}),
+        scope="https://provider-a.example",
+    )
+    assert gw._GATEWAY_RATE_LIMITS.is_rate_limited("https://provider-a.example")
+    _raise_if_gateway_rate_limited("https://provider-b.example")
+    with pytest.raises(LlmHttpError, match="llm_rate_limited"):
+        _raise_if_gateway_rate_limited("https://provider-a.example")
+
+
 def test_raise_if_gateway_rate_limited_fails_closed() -> None:
     from maistro.capabilities.providers import llm_gateway as gw
 

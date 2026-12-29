@@ -59,6 +59,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from maistro.agents.types import LLMProviderError
+from maistro.capabilities.binding_store import BindingResolutionError
 from maistro.constants import STREAM_CHUNK_SIZE
 from maistro.runs.chat_refusal import CHAT_TURN_RETRY_AFTER_S, ChatTurnRefused
 from maistro.runs.concurrency import RunConcurrencyExceeded
@@ -71,6 +72,7 @@ from maistro_server.api.principal import Principal
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/v1", tags=["openai-compat"])
+_NO_MODEL_ACCESS = "No usable model access is granted for this Workspace"
 
 #: OpenAI's own finish_reason for a refusal, so a client that already handles
 #: moderation needs no Maistro-specific case.
@@ -468,6 +470,12 @@ async def _stream_turn(
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
         return
+    except BindingResolutionError:
+        logger.warning("chat_completions_model_access_refused")
+        error_event = {"error": {"type": "model_access_required", "message": _NO_MODEL_ACCESS}}
+        yield f"data: {json.dumps(error_event)}\n\n"
+        yield "data: [DONE]\n\n"
+        return
     except ChatTurnRefused:
         # Refused before dispatch, after the 200 headers went out: the only
         # place left to say "retry" is the stream itself.
@@ -537,6 +545,9 @@ async def chat_completions(
         # sanitizes the same way).
         logger.exception("chat_completions_llm_error", user_msg=user_msg[:100])
         raise HTTPException(status_code=502, detail="LLM provider error") from exc
+    except BindingResolutionError as exc:
+        logger.warning("chat_completions_model_access_refused")
+        raise HTTPException(status_code=403, detail=_NO_MODEL_ACCESS) from exc
     except ChatTurnRefused as exc:
         logger.warning("chat_completions_turn_refused", user_msg=user_msg[:100], exc_info=True)
         raise _unavailable(exc.retry_after_s) from exc

@@ -31,6 +31,11 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 
 from maistro.capabilities.binding import Binding, ResolvedCapabilityProvider
+from maistro.capabilities.binding_store import (
+    MODEL_ACCESS_PREFIX,
+    BindingScopeDenied,
+    require_live_grant,
+)
 from maistro.capabilities.credential_routing import CredentialBackedProvider
 from maistro.capabilities.invocation import (
     Invocation,
@@ -72,6 +77,8 @@ if TYPE_CHECKING:
 
 
 _DEFAULT_PROJECT_ID = "default"
+#: Binding config key listing the only models a Workspace grant allows.
+ALLOWED_MODELS_KEY = "allowed_models"
 _MODEL_EXECUTION_CONTEXT: ContextVar[dict[str, str] | None] = ContextVar(
     "model_execution_context", default=None
 )
@@ -178,6 +185,38 @@ def _undeclared_capability(
         f"model {provider.name!r} on adapter {provider.spec.adapter_id!r} does not declare "
         f"{', '.join(missing)}; unsupported features fail explicitly"
     )
+
+
+def _provider_endpoint(binding: Binding, provider: CredentialBackedProvider) -> dict[str, str]:
+    """Spend the Binding credential, and its Workspace provider address when set."""
+    update = {"api_key": provider.credential.api_key}
+    base_url = binding.config.get("provider_base_url")
+    if isinstance(base_url, str) and base_url.strip():
+        update["base_url"] = base_url
+        organization = binding.config.get("provider_organization")
+        project = binding.config.get("provider_project")
+        update["organization"] = organization if isinstance(organization, str) else ""
+        update["project"] = project if isinstance(project, str) else ""
+    return update
+
+
+def granted_models(binding: Binding) -> list[str]:
+    """Models a Workspace grant restricts this Binding to; empty if unrestricted."""
+    if not binding.binding_id.startswith(MODEL_ACCESS_PREFIX):
+        return []
+    return list(binding.config.get(ALLOWED_MODELS_KEY) or [])
+
+
+def _granted_request(binding: Binding, request: ModelChatRequest) -> ModelChatRequest:
+    """Hold a request inside the models its Workspace grant allows."""
+    allowed = granted_models(binding)
+    if not allowed:
+        return request
+    if not request.model:
+        return request.model_copy(update={"model": allowed[0]})
+    if request.model not in allowed:
+        raise BindingScopeDenied(f"model {request.model!r} is not granted in this Project")
+    return request
 
 
 def resolve_model_chat_provider(
@@ -564,6 +603,13 @@ class ModelChatEgress:
         self._router = router
         self._endpoint = endpoint
         self._adapters = adapters if adapters is not None else default_adapter_catalog()
+        self.admitted: AdmittedModelCalls | None = None
+
+    async def _granted(self, binding: Binding, request: ModelChatRequest) -> ModelChatRequest:
+        if not binding.binding_id.startswith(MODEL_ACCESS_PREFIX):
+            return request
+        await require_live_grant(self._effects.bindings, binding)
+        return _granted_request(binding, request)
 
     async def complete(
         self,
@@ -593,6 +639,7 @@ class ModelChatEgress:
         dedup, policy, usage, and terminalization are untouched — so a stream
         consumer cannot end up with effects the ledger does not own.
         """
+        request = await self._granted(binding, request)
         scope_kind, actor_id = _model_effect_scope(
             binding, run_id, node_run_id, attempt_id, actor_id
         )
@@ -623,7 +670,7 @@ class ModelChatEgress:
                 raise TypeError(f"credential routed a non-gateway provider: {base!r}")
             if setup is not None:
                 await setup()
-            endpoint = self._endpoint.model_copy(update={"api_key": provider.credential.api_key})
+            endpoint = self._endpoint.model_copy(update=_provider_endpoint(binding, provider))
             return await execute_model_chat(base, payload, endpoint=endpoint, on_chunk=on_chunk)
 
         routing = self._effects.credential_routing()

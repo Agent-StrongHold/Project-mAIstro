@@ -128,9 +128,11 @@ class InMemoryPreferenceStore:
             key: draft for key, draft in self._session_drafts.items() if key[0] != user_id
         }
 
-    async def list_feedback_since(self, user_id: str, *, limit: int = 500) -> list[FeedbackEvent]:
+    async def list_feedback_since(
+        self, user_id: str, *, limit: int | None = 500
+    ) -> list[FeedbackEvent]:
         items = [e for e in self._feedback if e.user_id == user_id]
-        return items[-limit:]
+        return items if limit is None else items[-limit:]
 
 
 _SQLITE_HEAD_SCHEMA = """
@@ -234,14 +236,16 @@ class SqlitePreferenceStore(InMemoryPreferenceStore):
         await self._conn.commit()
         await super().append_feedback(event)
 
-    async def list_feedback_since(self, user_id: str, *, limit: int = 500) -> list[FeedbackEvent]:
+    async def list_feedback_since(
+        self, user_id: str, *, limit: int | None = 500
+    ) -> list[FeedbackEvent]:
         await self.ensure_schema()
         cursor = await self._conn.execute(
             """SELECT user_id, session_id, family, option_id, kind, reward, propensity,
                       features_json, recorded_at, metadata_json
                FROM decision_feedback_events WHERE user_id = ?
                ORDER BY recorded_at DESC LIMIT ?""",
-            (user_id, limit),
+            (user_id, -1 if limit is None else limit),
         )
         rows = list(await cursor.fetchall())
         events: list[FeedbackEvent] = []

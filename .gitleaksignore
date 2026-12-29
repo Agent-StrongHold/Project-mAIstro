@@ -278,3 +278,7 @@ fb322ab221607c0ea6fb0be541f4087c9f1839e8:tests/migrations/test_task_admission_ge
 # disposition strictly to commit 1fbb7d28d3, path, rule, and line 19; later
 # edits to ATTEMPT-RETRO.md remain fully scanned.
 1fbb7d28d36953504a2724a6030a72aa6de7e3a4:ATTEMPT-RETRO.md:generic-api-key:19
+
+# test_setup_cards.py @ 2e4c1ca8: synthetic placeholder used to assert that setup
+# question text is not stored. Never a real credential; replaced at HEAD.
+2e4c1ca80af2788107b8587dd1f454de237c0422:packages/maistro-core/tests/decisions/test_setup_cards.py:generic-api-key:14

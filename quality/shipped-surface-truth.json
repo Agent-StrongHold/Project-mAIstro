@@ -2834,6 +2834,46 @@
       "effect_owner": "Run admit + conductor routing (stream or full)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/setup-cards/select",
+      "handler": "select_setup_card",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records the setup card decision for the caller",
+      "effect_owner": "maistro.decisions.setup_cards.SetupGuide.select -> DecisionEngine.decide"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "DELETE",
+      "route": "/preferences",
+      "handler": "reset_preferences",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "deletes the caller's decisions, responses and learned preferences",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.reset"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/{decision_id}/shown",
+      "handler": "mark_decision_shown",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records when the caller first saw a decision",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.mark_shown"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
+      "method": "POST",
+      "route": "/{decision_id}/responses",
+      "handler": "respond_to_decision",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records the caller's response to their own decision once per action",
+      "effect_owner": "maistro.decisions.engine.DecisionEngine.respond"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
       "method": "POST",
       "route": "/inspections",
@@ -2982,6 +3022,56 @@
       "production_enabled": true,
       "reason": "uninstalls the record (terminal for authority) while preserving every historical record and transition as queryable evidence; owned-resource cleanup runs before the transition (#954)",
       "effect_owner": "extension install store + owned-resource janitor + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "POST",
+      "route": "",
+      "handler": "grant_model_access",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records an administrator's model access grant for a Workspace",
+      "effect_owner": "maistro.capabilities.model_access.WorkspaceModelAccess.grant (canonical Binding store)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "DELETE",
+      "route": "/{grant_id}",
+      "handler": "revoke_model_access",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "revokes a Workspace model access grant",
+      "effect_owner": "maistro.capabilities.model_access.WorkspaceModelAccess.revoke_grant (canonical Binding store)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "PUT",
+      "route": "/provider",
+      "handler": "connect_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "verifies a Workspace provider key against the live model catalog, then stores it encrypted",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.connect (encrypted credential store)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "POST",
+      "route": "/provider/test",
+      "handler": "test_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "probes a provider catalog without storing the submitted key",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.probe (approved gateway HTTP seam)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
+      "method": "DELETE",
+      "route": "/provider",
+      "handler": "disconnect_provider",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "deletes a Workspace provider key and its connection record",
+      "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.forget (encrypted credential store)"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/projects.py",
@@ -3432,6 +3522,46 @@
       "production_enabled": true,
       "reason": "revokes the live grant; delegated admission and resumption refuse from the next decision onward; absent and revoked answer one no-disclosure 404",
       "effect_owner": "workshop agent grant store + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
+      "method": "POST",
+      "route": "/persistent",
+      "handler": "ensure_persistent_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "returns or creates the caller's persistent agent record (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
+      "method": "POST",
+      "route": "/tasks",
+      "handler": "create_task_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a task agent inside the limits of its parent agent (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
+      "method": "PUT",
+      "route": "/{agent_id}/limits",
+      "handler": "update_delegated_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces the limits of the caller's own agent under a revision check (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_authority.py",
+      "method": "DELETE",
+      "route": "/{agent_id}",
+      "handler": "retire_delegated_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "retires the caller's task agent and its descendants (#3372); owner-only, admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/strikes.py",

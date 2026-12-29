@@ -13,6 +13,7 @@ restart does not manufacture a new authorization universe for governed effects.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -47,6 +48,13 @@ CREATE TABLE IF NOT EXISTS capability_binding_revocations (
     revoked_at REAL NOT NULL
 );
 """
+
+
+#: Reserved ids and config key for Workspace model access (ADR-122926-d90d).
+#: A derived per-Project Binding authorizes only while its grant is live.
+MODEL_ACCESS_PREFIX = "model-access:"
+MODEL_ACCESS_CAPABILITY = "model.access"
+MODEL_ACCESS_GRANT_KEY = "model_access_grant"
 
 
 class BindingResolutionError(RuntimeError):
@@ -118,6 +126,15 @@ class RevocableBindingStore(BindingStore, Protocol):
     async def revoke(self, binding_id: str) -> None: ...
 
 
+@runtime_checkable
+class ListableBindingStore(RevocableBindingStore, Protocol):
+    """A BindingStore that can enumerate one scope's Bindings."""
+
+    async def list_in_scope(
+        self, *, workspace_id: str, project_id: str, capability: str
+    ) -> list[Binding]: ...
+
+
 async def register_boot_binding(bindings: BindingStore, binding: Binding) -> Binding:
     """Register a composition-time Binding once, and again on every restart.
 
@@ -140,11 +157,21 @@ async def register_boot_binding(bindings: BindingStore, binding: Binding) -> Bin
 
     Revocation survives this: a revoked identity is absent from ``get`` and
     refused by ``put``, so a restart cannot re-grant what an operator withdrew.
+
+    Two processes can both observe an empty store and then insert the same
+    stable id. The loser sees either a uniqueness failure or an immutable
+    conflict caused only by ``created_at``. Re-reading and applying the same
+    definition check lets that boot reuse the winner's record.
     """
 
     existing = await bindings.get(binding.binding_id)
     if existing is None:
-        return await bindings.put(binding)
+        try:
+            return await bindings.put(binding)
+        except (ValueError, sqlite3.IntegrityError):
+            existing = await bindings.get(binding.binding_id)
+            if existing is None:
+                raise
     if existing.model_copy(update={"created_at": binding.created_at}) != binding:
         raise ValueError(
             f"Binding {binding.binding_id!r} is registered with a different definition; "
@@ -194,6 +221,20 @@ def _scope_checked(
     return binding
 
 
+async def require_live_grant(store: BindingStore, binding: Binding) -> None:
+    """Refuse a derived model-access Binding whose Workspace grant is gone."""
+    if not binding.binding_id.startswith(MODEL_ACCESS_PREFIX):
+        return
+    if binding.capability == MODEL_ACCESS_CAPABILITY:
+        return
+    grant_id = str(binding.config.get(MODEL_ACCESS_GRANT_KEY) or "")
+    grant = await store.get(grant_id) if grant_id else None
+    if grant is None or grant.disabled or grant.capability != MODEL_ACCESS_CAPABILITY:
+        raise BindingNotFound(f"Workspace model access behind {binding.binding_id!r} is revoked")
+    if grant.workspace_id != binding.workspace_id:
+        raise BindingScopeDenied("Workspace model access belongs to another Workspace")
+
+
 async def _resolve(
     store: BindingStore,
     binding_id: str,
@@ -219,6 +260,7 @@ async def _resolve(
         raise BindingNotFound(f"Binding {binding_id!r} is not registered")
     if binding.disabled:
         raise BindingDisabled(f"Binding {binding_id!r} is disabled and cannot authorize effects")
+    await require_live_grant(store, binding)
     return _scope_checked(
         binding,
         binding_id=binding_id,
@@ -290,6 +332,16 @@ class InMemoryBindingStore:
         async with self._lock:
             self._items.pop(binding_id, None)
             self._revoked.add(binding_id)
+
+    async def list_in_scope(
+        self, *, workspace_id: str, project_id: str, capability: str
+    ) -> list[Binding]:
+        scope = (workspace_id, project_id, capability)
+        return [
+            b.model_copy(deep=True)
+            for _, b in sorted(self._items.items())
+            if (b.workspace_id, b.project_id, b.capability) == scope
+        ]
 
     async def get(self, binding_id: str) -> Binding | None:
         item = self._items.get(binding_id)
@@ -391,6 +443,16 @@ class SqliteBindingStore:
                 await self._conn.rollback()
                 raise
             await self._conn.commit()
+
+    async def list_in_scope(
+        self, *, workspace_id: str, project_id: str, capability: str
+    ) -> list[Binding]:
+        cursor = await self._conn.execute(
+            "SELECT payload_json FROM capability_bindings WHERE workspace_id = ? "
+            "AND project_id = ? AND capability = ? ORDER BY binding_id",
+            (workspace_id, project_id, capability),
+        )
+        return [Binding.model_validate_json(str(r[0])) for r in await cursor.fetchall()]
 
     async def get(self, binding_id: str) -> Binding | None:
         cursor = await self._conn.execute(
@@ -521,6 +583,18 @@ class PgBindingStore:
                 "DELETE FROM capability_bindings WHERE binding_id = $1",
                 binding_id,
             )
+
+    async def list_in_scope(
+        self, *, workspace_id: str, project_id: str, capability: str
+    ) -> list[Binding]:
+        rows = await self._pool.fetch(
+            "SELECT payload_json FROM capability_bindings WHERE workspace_id = $1 "
+            "AND project_id = $2 AND capability = $3 ORDER BY binding_id",
+            workspace_id,
+            project_id,
+            capability,
+        )
+        return [Binding.model_validate_json(str(r[0])) for r in rows]
 
     async def get(self, binding_id: str) -> Binding | None:
         payload = await self._pool.fetchval(
