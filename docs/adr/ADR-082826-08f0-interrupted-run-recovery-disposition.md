@@ -148,13 +148,19 @@ principal still belongs to the Workspace, and the retried call re-enters the
 existing budget reservation. An unclear outside effect is checked with the
 provider when an adapter is registered; otherwise the Run asks. A
 non-retryable node or an exhausted retry budget asks instead of repeating.
-An abandoned interactive chat is marked interrupted. The user can retry
-explicitly, which opens a new Attempt on the same Run. An unanswered question
-expires and terminalizes the Run without approving a repeat. Silence is not
-consent.
+An abandoned interactive chat is marked interrupted. The turn input is not
+retained on the Run, so an explicit chat retry is refused rather than
+replayed from session history. The user can retry other interrupted work
+explicitly, which opens a new Attempt on the same Run. That consent belongs
+to the recovered Attempt it answered, and a later crash asks again. An
+unanswered question expires and terminalizes the Run without approving a
+repeat. Silence is not consent.
 
 The lease sweep still parks. Retry is a separate tick, so reclaim stays
-idempotent and a failure park is not resumed as if it were a timer.
+idempotent and a failure park is not resumed as if it were a timer. The
+server starts that retry beside the reclaim cadence, so a long retry does
+not stop the next lease sweep. Retried task Attempts keep the task lease.
+Durable Graph Runs stay with their own executor.
 
 ## Consequences
 

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +17
-  packages/maistro-server/tests: +6
+  packages/maistro-core/tests: +21
+  packages/maistro-server/tests: +9
 ---
 # 3336-interrupted-run-retry
 

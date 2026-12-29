@@ -159,7 +159,9 @@ async def test_an_abandoned_chat_stays_parked_and_records_the_question() -> None
     assert run is not None and run.status is RunStatus.WAITING
     attempts = await container.run_store.list_attempts(node_run_id)
     assert len(attempts) == 1
-    question = await container.canonical_event_publisher.store.get(recovery_question_id(run_id))
+    question = await container.canonical_event_publisher.store.get(
+        recovery_question_id(run_id, attempts[0].attempt_id)
+    )
     assert question is not None
     assert question.payload["reason"] == "interrupted_chat"
 
@@ -191,11 +193,13 @@ async def test_an_explicit_retry_opens_a_new_attempt_on_the_same_run() -> None:
     )
     assert await container.retry_interrupted_runs(now=_NOW) == 1
 
-    await container.retry_interrupted_run(run_id, now=_NOW)
+    with pytest.raises(RuntimeError, match="turn input was not retained"):
+        await container.retry_interrupted_run(run_id, now=_NOW)
 
     attempts = await container.run_store.list_attempts(node_run_id)
-    assert len(attempts) == 2
-    assert attempts[1].ordinal == 2
+    assert len(attempts) == 1
+    run = await container.run_store.get_run(run_id)
+    assert run is not None and run.status is RunStatus.WAITING
 
 
 @pytest.mark.asyncio
@@ -364,8 +368,10 @@ async def test_recovery_helpers_cover_the_refusal_paths(monkeypatch: pytest.Monk
 
 @pytest.mark.asyncio
 async def test_chat_and_task_retries_use_their_own_dispatch() -> None:
+    from maistro.graph.types import ConductorOutput
     from maistro.runs.sources import CHAT_SOURCE, TASK_QUEUE_SOURCE
     from maistro.tasks.admission import TASK_PAYLOAD_KEY
+    from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL
 
     container = await create_container(AgentConfig(router_api_key="test-key"))
     run_id, _node_run_id = await _parked_schedule_run(
@@ -373,25 +379,15 @@ async def test_chat_and_task_retries_use_their_own_dispatch() -> None:
     )
     run = await container.run_store.get_run(run_id)
     assert run is not None
-    assert await container._retry_interrupted_chat(run, "session_id") is False
+    with pytest.raises(RuntimeError, match="turn input was not retained"):
+        await container._dispatch_interrupted_retry(run)
 
-    routed: list[str] = []
-
-    async def _route(
-        messages: list[dict[str, str]], *, session_id: str, run: object
-    ) -> dict[str, str]:
-        routed.append(session_id)
-        return {"ok": "yes"}
-
-    container.route_request = _route  # type: ignore[method-assign]
-    await container.session_store.append_messages("sess-1", [{"role": "user", "content": "hello"}])
-    chat = run.model_copy(
-        update={"provenance": {"session_id": "sess-1", "admission_source": CHAT_SOURCE}}
+    task_id, task_node_id = await _parked_schedule_run(
+        container, node_type="transform.alias_keys", source=TASK_QUEUE_SOURCE
     )
-    assert await container._retry_interrupted_chat(chat, "session_id") is True
-    assert routed == ["sess-1"]
-
-    task = run.model_copy(
+    task = await container.run_store.get_run(task_id)
+    assert task is not None
+    task = task.model_copy(
         update={
             "provenance": {
                 "admission_source": TASK_QUEUE_SOURCE,
@@ -399,21 +395,118 @@ async def test_chat_and_task_retries_use_their_own_dispatch() -> None:
             }
         }
     )
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="no task executor"):
         await container._dispatch_interrupted_retry(task)
 
-    calls: list[str] = []
+    async def _execute(work_item: object) -> ConductorOutput:
+        return ConductorOutput(final_answer="retried", success=True)
 
-    async def _execute(self: object, run_id: str, request: object, executor: object) -> None:
-        calls.append(run_id)
-
-    container.interrupted_task_executor = object()
+    container.interrupted_task_executor = _execute
     from maistro.tasks.execution import TaskAttemptExecutor
+    from maistro.tasks.models import TaskCreate
 
-    original = TaskAttemptExecutor.execute
-    TaskAttemptExecutor.execute = _execute  # type: ignore[method-assign]
-    try:
-        await container._dispatch_interrupted_retry(task)
-    finally:
-        TaskAttemptExecutor.execute = original  # type: ignore[method-assign]
-    assert calls == [run_id]
+    # The parked fixture has no task payload on the stored Run. The dispatcher
+    # reads the payload from the Run it is given, and the executor reloads the
+    # same Run id to open the replacement Attempt.
+    await container._retry_interrupted_task(task, TASK_PAYLOAD_KEY, TaskAttemptExecutor, TaskCreate)
+    attempts = await container.run_store.list_attempts(task_node_id)
+    assert len(attempts) == 2
+    lease = attempts[1].execution_lease
+    assert lease is not None and lease.expires_at is not None
+    assert lease.expires_at - lease.issued_at == DEFAULT_TASK_LEASE_TTL
+    finished = await container.run_store.get_run(task_id)
+    assert finished is not None and finished.status is RunStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_a_prior_retry_answer_does_not_authorize_the_next_crash() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    run_id, node_run_id = await _parked_schedule_run(
+        container, node_type="agent", source=SCHEDULE_SOURCE
+    )
+    assert await container.retry_interrupted_runs(now=_NOW) == 1
+
+    async def _hang(run: object) -> None:
+        store = container.run_store
+        node_run = await store.get_node_run(node_run_id)
+        assert node_run is not None
+        await store.transition_run(run_id, RunStatus.RUNNING)
+        await store.transition_node_run(node_run_id, RunStatus.RUNNING)
+        await store.create_attempt(
+            node_run_id, lease_holder="hang-retry", lease_ttl=timedelta(seconds=30)
+        )
+
+    container._dispatch_interrupted_retry = _hang  # type: ignore[method-assign]
+    await container.retry_interrupted_run(run_id, now=_NOW)
+    hanging = (await container.run_store.list_attempts(node_run_id))[-1]
+    lease = hanging.execution_lease
+    assert lease is not None and lease.expires_at is not None
+    assert (
+        await container.recover_abandoned_attempts(now=lease.expires_at + timedelta(seconds=1)) == 1
+    )
+
+    assert await container.retry_interrupted_runs(now=_NOW) == 1
+    run = await container.run_store.get_run(run_id)
+    assert run is not None and run.status is RunStatus.WAITING
+    assert len(await container.run_store.list_attempts(node_run_id)) == 2
+    question = await container.canonical_event_publisher.store.get(
+        recovery_question_id(run_id, hanging.attempt_id)
+    )
+    assert question is not None
+
+
+@pytest.mark.asyncio
+async def test_a_durable_graph_run_is_not_retried_as_a_schedule() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    run_id, node_run_id = await _parked_schedule_run(
+        container, node_type="transform.alias_keys", source="durable_graph"
+    )
+
+    assert await container.retry_interrupted_runs(now=_NOW) == 1
+
+    run = await container.run_store.get_run(run_id)
+    assert run is not None and run.status is RunStatus.WAITING
+    assert len(await container.run_store.list_attempts(node_run_id)) == 1
+    with pytest.raises(RuntimeError, match="original executor"):
+        await container.retry_interrupted_run(run_id, now=_NOW)
+
+
+@pytest.mark.asyncio
+async def test_one_undecidable_run_does_not_stop_the_retry_tick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    bad_id, _bad_node = await _parked_schedule_run(
+        container, node_type="transform.alias_keys", source=SCHEDULE_SOURCE
+    )
+    good_id, good_node = await _parked_schedule_run(
+        container, node_type="transform.alias_keys", source=SCHEDULE_SOURCE
+    )
+    original = container._decide_interrupted_run
+
+    async def _decide(run: object, *, now: object, explicit: bool) -> bool:
+        if getattr(run, "run_id", None) == bad_id:
+            raise RuntimeError("owner refused")
+        return await original(run, now=now, explicit=explicit)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(container, "_decide_interrupted_run", _decide)
+    assert await container.retry_interrupted_runs(now=_NOW) == 1
+    good = await container.run_store.get_run(good_id)
+    assert good is not None and good.status is RunStatus.COMPLETED
+    assert len(await container.run_store.list_attempts(good_node)) == 2
+
+
+@pytest.mark.asyncio
+async def test_expiry_finishes_a_run_whose_node_already_timed_out() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    run_id, node_run_id = await _parked_schedule_run(
+        container, node_type="agent", source=SCHEDULE_SOURCE
+    )
+    await container.run_store.transition_node_run(
+        node_run_id, RunStatus.TIMED_OUT, error="recovery_question_expired"
+    )
+
+    assert await container.retry_interrupted_runs(now=_NOW) == 1
+
+    run = await container.run_store.get_run(run_id)
+    assert run is not None and run.status is RunStatus.TIMED_OUT

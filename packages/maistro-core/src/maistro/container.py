@@ -2330,7 +2330,14 @@ class Container:
         for run in await self._interrupted_candidates():
             if changed >= limit:
                 break
-            if await self._decide_interrupted_run(run, now=moment, explicit=False):
+            try:
+                decided = await self._decide_interrupted_run(run, now=moment, explicit=False)
+            except Exception:
+                # One Run whose owner cannot redispatch it must not stop the
+                # rest of the tick. The next tick sees the same parked Run.
+                logger.warning("interrupted Run %s was not decided", run.run_id, exc_info=True)
+                continue
+            if decided:
                 changed += 1
         return changed
 
@@ -2376,14 +2383,22 @@ class Container:
         from maistro.runs.recovered_disposition import is_typed_recovered_attempt
         from maistro.runs.sources import ADMISSION_SOURCE
 
+        if await self._finish_stranded_expiry(run, now=now):
+            return True
         parked = await self._interrupted_park(run)
         if parked is None:
             return False
         node_run, attempts = parked
         recovered = attempts[-1]
-        question = await self._recovery_event(recovery_question_id(run.run_id))
-        answer = await self._recovery_event(recovery_answer_id(run.run_id))
-        answered = explicit or (answer is not None and answer.payload.get("decision") == "retry")
+        question = await self._recovery_event(
+            recovery_question_id(run.run_id, recovered.attempt_id)
+        )
+        answer = await self._recovery_event(recovery_answer_id(run.run_id, recovered.attempt_id))
+        answered = explicit or (
+            answer is not None
+            and answer.payload.get("decision") == "retry"
+            and answer.payload.get("attempt_id") == recovered.attempt_id
+        )
         action = classify_interrupted_recovery(
             admission_source=_admission_source(run, ADMISSION_SOURCE),
             replay=self._replay_semantics(run),
@@ -2397,6 +2412,7 @@ class Container:
             answered_retry=answered,
             now=now,
         )
+        action = self._owned_retry_action(run, action, explicit=explicit)
         return await self._apply_recovery_action(
             run,
             node_run_id=node_run.node_run_id,
@@ -2555,7 +2571,7 @@ class Container:
         await publisher.emit(
             EventEnvelope(
                 type=RECOVERY_QUESTION_EVENT,
-                event_id=recovery_question_id(run.run_id),
+                event_id=recovery_question_id(run.run_id, attempt_id),
                 workspace_id=run.workspace_id,
                 project_id=run.project_id,
                 run_id=run.run_id,
@@ -2574,60 +2590,110 @@ class Container:
     async def _record_recovery_answer(self, run: Run, *, now: datetime) -> None:
         from maistro.events.envelope import EventEnvelope
         from maistro.runs.interrupted_retry import RECOVERY_ANSWER_EVENT, recovery_answer_id
+        from maistro.runs.recovered_disposition import is_typed_recovered_attempt
 
         publisher = self.canonical_event_publisher
         if publisher is None:
             return
+        node_runs = await self.run_store.list_node_runs(run.run_id)
+        if len(node_runs) != 1:
+            return
+        attempts = await self.run_store.list_attempts(node_runs[0].node_run_id)
+        if not attempts or not is_typed_recovered_attempt(attempts[-1]):
+            return
+        attempt_id = attempts[-1].attempt_id
         await publisher.emit(
             EventEnvelope(
                 type=RECOVERY_ANSWER_EVENT,
-                event_id=recovery_answer_id(run.run_id),
+                event_id=recovery_answer_id(run.run_id, attempt_id),
                 workspace_id=run.workspace_id,
                 project_id=run.project_id,
                 run_id=run.run_id,
                 correlation_id=run.run_id,
                 source="maistro.container.retry_interrupted_run",
-                payload={"decision": "retry", "answered_at": now.isoformat()},
+                payload={
+                    "decision": "retry",
+                    "answered_at": now.isoformat(),
+                    "attempt_id": attempt_id,
+                },
             )
         )
 
     async def _expire_recovery_question(self, run: Run, node_run_id: str, *, now: datetime) -> None:
         reason = "recovery_question_expired"
-        await self.run_store.transition_node_run(node_run_id, RunStatus.TIMED_OUT, error=reason)
+        # The Run transition is the durable decision, and the store settles
+        # every open NodeRun in that same write. Timing the NodeRun out first
+        # can strand a WAITING Run that recovery no longer recognizes, because
+        # a terminal NodeRun is not a parked recovery.
         await self.run_store.transition_run(run.run_id, RunStatus.TIMED_OUT, error=reason, at=now)
 
+    async def _finish_stranded_expiry(self, run: Run, *, now: datetime) -> bool:
+        """Finish expiry when the NodeRun timed out and the Run did not."""
+        if run.status not in {RunStatus.WAITING, RunStatus.PAUSED}:
+            return False
+        node_runs = await self.run_store.list_node_runs(run.run_id)
+        if len(node_runs) != 1 or node_runs[0].status is not RunStatus.TIMED_OUT:
+            return False
+        await self.run_store.transition_run(
+            run.run_id, RunStatus.TIMED_OUT, error="recovery_question_expired", at=now
+        )
+        return True
+
+    def _owned_retry_action(self, run: Run, action: Any, *, explicit: bool) -> Any:
+        """Ask when this Container is not the Run's execution owner.
+
+        A durable Graph Run can look like a single safe node and still need
+        its launch inputs and continuation. The schedule consumer owns only
+        schedule and goal Runs, and a task retry needs the task executor.
+        An explicit retry keeps the refusal instead of turning it into a
+        fresh question.
+        """
+        from maistro.runs.consumption import CONSUMABLE_SOURCES
+        from maistro.runs.interrupted_retry import RecoveryAction
+        from maistro.runs.sources import ADMISSION_SOURCE, TASK_QUEUE_SOURCE
+
+        if explicit or action is not RecoveryAction.RETRY:
+            return action
+        source = _admission_source(run, ADMISSION_SOURCE)
+        if source in CONSUMABLE_SOURCES:
+            return action
+        if source == TASK_QUEUE_SOURCE and self.interrupted_task_executor is not None:
+            return action
+        return RecoveryAction.ASK
+
     async def _dispatch_interrupted_retry(self, run: Run) -> None:
-        from maistro.runs.chat_admission import SESSION_ID_KEY
-        from maistro.runs.consumption import ScheduleAttemptExecutor
-        from maistro.runs.sources import ADMISSION_SOURCE, CHAT_SOURCE, TASK_QUEUE_SOURCE
+        from maistro.runs.consumption import CONSUMABLE_SOURCES, ScheduleAttemptExecutor
+        from maistro.runs.sources import (
+            ADMISSION_SOURCE,
+            CHAT_SOURCE,
+            TASK_QUEUE_SOURCE,
+        )
         from maistro.tasks.admission import TASK_PAYLOAD_KEY
         from maistro.tasks.execution import TaskAttemptExecutor
         from maistro.tasks.models import TaskCreate
 
         source = run.provenance.get(ADMISSION_SOURCE)
-        if source == CHAT_SOURCE and await self._retry_interrupted_chat(run, SESSION_ID_KEY):
-            return
+        if source == CHAT_SOURCE:
+            raise RuntimeError(
+                f"Run {run.run_id!r} is an interrupted chat whose turn input was not retained"
+            )
         if source == TASK_QUEUE_SOURCE:
             await self._retry_interrupted_task(
                 run, TASK_PAYLOAD_KEY, TaskAttemptExecutor, TaskCreate
             )
             return
+        if source not in CONSUMABLE_SOURCES:
+            raise RuntimeError(
+                f"Run {run.run_id!r} is owned by its original executor, not the schedule retry path"
+            )
         executor = ScheduleAttemptExecutor(self.run_store, node_resolver=self.node_resolver())
         await executor.retry_interrupted(run)
-
-    async def _retry_interrupted_chat(self, run: Run, session_key: str) -> bool:
-        session_id = run.provenance.get(session_key)
-        if not isinstance(session_id, str) or not session_id or self.session_store is None:
-            return False
-        history = await self.session_store.get_history(session_id)
-        if not history:
-            return False
-        await self.route_request([dict(item) for item in history], session_id=session_id, run=run)
-        return True
 
     async def _retry_interrupted_task(
         self, run: Run, payload_key: str, executor_cls: Any, request_cls: Any
     ) -> None:
+        from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL
+
         payload = run.provenance.get(payload_key)
         executor = self.interrupted_task_executor
         if not isinstance(payload, dict) or executor is None:
@@ -2635,7 +2701,9 @@ class Container:
         request = request_cls.model_validate(
             {key: payload[key] for key in request_cls.model_fields if key in payload}
         )
-        await executor_cls(self.run_store).execute(run.run_id, request, executor)
+        await executor_cls(self.run_store, lease_ttl=DEFAULT_TASK_LEASE_TTL).execute(
+            run.run_id, request, executor
+        )
 
     async def _parked_candidates(self) -> list[Run]:
         """Every parked Run this tick will consider, oldest first.

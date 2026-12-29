@@ -33,8 +33,9 @@ or placeholder-only section.
   recovery is retried a limited number of times when repeating it is safe.
   An unclear outside effect or an abandoned chat asks instead of repeating,
   and an unanswered question expires without approving a retry. The owner
-  can retry explicitly with `POST /v1/runs/{run_id}/retry`, which opens a
-  new Attempt on the same Run.
+  can retry schedule and task Runs explicitly with `POST /v1/runs/{run_id}/retry`,
+  which opens a new Attempt on the same Run. An interrupted chat retry is
+  refused because the turn input is not retained.
 
 - **maistro-server ticks durable events (#3334).** The server process now runs `Container.process_durable_events` on a cadence and stops it at shutdown, so canonical Events whose bridge append failed reach the durable log and trigger dispatch runs. Startup fails if the cadence cannot start.
 

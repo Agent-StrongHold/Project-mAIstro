@@ -43,14 +43,14 @@ class RecoveryAction(StrEnum):
     IGNORE = "ignore"
 
 
-def recovery_question_id(run_id: str) -> str:
-    """Stable identity of the one recovery question for a Run."""
-    return sha256(f"{RECOVERY_QUESTION_EVENT}:{run_id}".encode()).hexdigest()
+def recovery_question_id(run_id: str, attempt_id: str) -> str:
+    """Stable identity of the recovery question for one interrupted Attempt."""
+    return sha256(f"{RECOVERY_QUESTION_EVENT}:{run_id}:{attempt_id}".encode()).hexdigest()
 
 
-def recovery_answer_id(run_id: str) -> str:
-    """Stable identity of the user's answer to that question."""
-    return sha256(f"{RECOVERY_ANSWER_EVENT}:{run_id}".encode()).hexdigest()
+def recovery_answer_id(run_id: str, attempt_id: str) -> str:
+    """Stable identity of the user's answer for one interrupted Attempt."""
+    return sha256(f"{RECOVERY_ANSWER_EVENT}:{run_id}:{attempt_id}".encode()).hexdigest()
 
 
 def classify_interrupted_recovery(
