@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Hierarchy sees the server's conductor agent (#3361).** `maistro-server` now updates the Container agent map in place, so the hierarchy closure resolves the conductor instead of an empty map.
+
 ### Changed
 
 - **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.

@@ -30,7 +30,7 @@ from maistro.security._types import ANONYMOUS_AUTH, GateResult
 from maistro.security.sentinel.policy import Sentinel
 from maistro.security.warden.detector import Warden
 from maistro.tasks.models import TaskCreate
-from maistro.types.agent import AgentResponse
+from maistro.types.agent import AgentIdentity, AgentResponse
 
 if TYPE_CHECKING:
     from maistro.providers.protocols import LLMRouter
@@ -84,6 +84,7 @@ class ConductorAgent:
         # the gate deliberately treats as context, not input (#776).
         self._warden = warden or Warden()
         self._sentinel = sentinel or Sentinel(warden=self._warden, permission_table={})
+        self.identity = AgentIdentity(name=CONDUCTOR_AGENT_NAME)
 
     async def handle(
         self,
