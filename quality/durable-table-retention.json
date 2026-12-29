@@ -1824,6 +1824,19 @@
       "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 079 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
     },
     {
+      "table": "workshop_agent_spent_proofs",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/pg_store.py",
+      "data_class": "runtime_state",
+      "retention": "ttl_purge",
+      "deletion_path": "maistro.workspaces.agent_delegation.pg_store:PgWorkshopAgentGrantStore.consume_capability_proof",
+      "issue": "#3242",
+      "notes": "Digests of spent Workshop Agent capability proofs (ADR-121426-c8e1), so each proof is accepted once. Created by runtime DDL on both backends. Every consume_capability_proof call deletes expired rows in the same transaction, and rows cascade with their grant. Rows hold only a digest, the grant id and an expiry."
+    },
+    {
       "table": "decision_preference_heads",
       "backends": [
         "postgres",

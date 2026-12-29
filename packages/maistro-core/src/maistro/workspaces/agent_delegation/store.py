@@ -21,9 +21,11 @@ from maistro.workspaces.agent_delegation.model import (
     GRANT_SCOPE,
     REVOKE_EVENT_TYPE,
     TASK_SERVICE_PRINCIPAL_ID,
+    WORKSPACE_AGENT_PREFIX,
     AgentAuthorityRefused,
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
+    workspace_agent_principal_id,
 )
 from maistro.workspaces.authorization import (
     WorkspaceAction,
@@ -33,6 +35,9 @@ from maistro.workspaces.store import WorkspaceStore
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+
+PROOF_ALREADY_SPENT = "capability proof was already used"
 
 
 def grant_event(grant: WorkshopAgentGrant) -> EventEnvelope:
@@ -108,8 +113,8 @@ def admitted_event(
     )
 
 
-def validate_delegate_agent(agent_principal_id: str) -> str:
-    """Reject blank principals and the Conductor task-service principal."""
+def validate_delegate_agent(agent_principal_id: str, workspace_id: str) -> str:
+    """Reject blank principals, the task-service principal and foreign Workspace Agents."""
     if not isinstance(agent_principal_id, str) or not agent_principal_id.strip():
         raise ValueError("agent_principal_id must be a non-empty string")
     cleaned = agent_principal_id.strip()
@@ -117,6 +122,10 @@ def validate_delegate_agent(agent_principal_id: str) -> str:
         raise ValueError(
             "the task-service principal is not a Workshop Agent and cannot hold a grant"
         )
+    if cleaned.startswith(WORKSPACE_AGENT_PREFIX) and cleaned != workspace_agent_principal_id(
+        workspace_id
+    ):
+        raise ValueError("a Workspace Agent principal can only be granted by its own Workspace")
     return cleaned
 
 
@@ -201,6 +210,22 @@ class WorkshopAgentGrantStore(Protocol):
         """Append the canonical persisted audit EventEnvelope for an admitted Run."""
         ...
 
+    async def consume_capability_proof(
+        self,
+        grant: WorkshopAgentGrant,
+        proof_id: str,
+        *,
+        expires_at: int,
+        now: int,
+    ) -> None:
+        """Spend one capability proof under a still-live grant.
+
+        Raises :class:`AgentAuthorityRefused` when the grant is no longer
+        live or the proof was already spent. Records expire with the proof's
+        freshness window and are pruned on later calls.
+        """
+        ...
+
 
 class InMemoryWorkshopAgentGrantStore:
     """Reference implementation of :class:`WorkshopAgentGrantStore`.
@@ -217,6 +242,7 @@ class InMemoryWorkshopAgentGrantStore:
         self._workspace_store = workspace_store
         self._event_store = event_store
         self._grants: dict[str, WorkshopAgentGrant] = {}
+        self._spent_proofs: dict[str, int] = {}
 
     async def grant(
         self,
@@ -226,7 +252,7 @@ class InMemoryWorkshopAgentGrantStore:
         principal_id: str,
         provenance: Mapping[str, Any] | None = None,
     ) -> WorkshopAgentGrant:
-        cleaned_agent = validate_delegate_agent(agent_principal_id)
+        cleaned_agent = validate_delegate_agent(agent_principal_id, workspace_id)
         await self._prune_deleted_workspaces()
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
@@ -367,6 +393,25 @@ class InMemoryWorkshopAgentGrantStore:
             admitted_event(grant, project_id=project_id, run_id=run_id)
         )
 
+    async def consume_capability_proof(
+        self,
+        grant: WorkshopAgentGrant,
+        proof_id: str,
+        *,
+        expires_at: int,
+        now: int,
+    ) -> None:
+        await self._prune_deleted_workspaces()
+        live = self._grants.get(grant.grant_id)
+        if live is None or not live.active:
+            raise AgentAuthorityRefused("no agent authority")
+        self._spent_proofs = {
+            spent: expiry for spent, expiry in self._spent_proofs.items() if expiry >= now
+        }
+        if proof_id in self._spent_proofs:
+            raise AgentAuthorityRefused("no agent authority", PROOF_ALREADY_SPENT)
+        self._spent_proofs[proof_id] = expires_at
+
     def _find_active(self, workspace_id: str, agent_principal_id: str) -> WorkshopAgentGrant | None:
         for grant in self._grants.values():
             if (
@@ -379,6 +424,7 @@ class InMemoryWorkshopAgentGrantStore:
 
 
 __all__ = [
+    "PROOF_ALREADY_SPENT",
     "InMemoryWorkshopAgentGrantStore",
     "WorkshopAgentGrantStore",
     "admitted_event",

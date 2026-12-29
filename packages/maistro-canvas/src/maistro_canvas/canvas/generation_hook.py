@@ -3,8 +3,9 @@
 Canvas chat and image generation run the same way as every other product
 effect: a hook trigger admits a canonical Run, and each model call crosses
 the governed Binding/Invocation boundary on that Run's NodeRun and Attempt.
-Callers, including the persistent Workshop Agent, trigger and improve these
-hooks through :class:`~maistro.graph.hooks.GraphHooks`.
+Callers trigger and improve these hooks through
+:class:`~maistro.graph.hooks.GraphHooks`, which refuses delegated Workshop
+Agent callers until hooks accept signed capability proofs.
 """
 
 from __future__ import annotations
