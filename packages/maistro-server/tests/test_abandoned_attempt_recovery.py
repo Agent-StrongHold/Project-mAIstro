@@ -68,6 +68,17 @@ async def test_tick_calls_the_container_recovery_sweep() -> None:
     assert seen == [100]
 
 
+async def test_tick_ignores_a_retry_that_is_not_awaitable() -> None:
+    class Container:
+        async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+            return 1
+
+        def retry_interrupted_runs(self, *, limit: int = 100) -> int:
+            return 1
+
+    assert await tick_abandoned_attempt_recovery(Container()) == 1
+
+
 async def test_tick_retries_interrupted_runs_after_the_sweep() -> None:
     order: list[str] = []
 

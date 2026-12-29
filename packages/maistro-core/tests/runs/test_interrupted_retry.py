@@ -213,3 +213,207 @@ async def test_retry_asks_when_the_acting_principal_left_the_workspace() -> None
     run = await container.run_store.get_run(run_id)
     assert run is not None and run.status is RunStatus.WAITING
     assert len(await container.run_store.list_attempts(node_run_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_open_question_is_left_alone_on_the_next_tick() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    run_id, _node_run_id = await _parked_schedule_run(
+        container, node_type="agent", source=SCHEDULE_SOURCE
+    )
+    assert await container.retry_interrupted_runs(now=_NOW) == 1
+    assert await container.retry_interrupted_runs(now=_NOW) == 0
+    run = await container.run_store.get_run(run_id)
+    assert run is not None and run.status is RunStatus.WAITING
+
+
+@pytest.mark.asyncio
+async def test_retrying_a_missing_run_is_refused() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    with pytest.raises(KeyError):
+        await container.retry_interrupted_run("missing-run", now=_NOW)
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_retry_of_unparked_work_changes_nothing() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    run_id, node_run_id = await _parked_schedule_run(
+        container, node_type="transform.alias_keys", source=SCHEDULE_SOURCE
+    )
+    await container.retry_interrupted_runs(now=_NOW)
+    settled = await container.retry_interrupted_run(run_id, now=_NOW)
+    assert settled.status is RunStatus.COMPLETED
+    assert len(await container.run_store.list_attempts(node_run_id)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_tick_limit_stops_after_one_decision() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await _parked_schedule_run(container, node_type="agent", source=SCHEDULE_SOURCE)
+    await _parked_schedule_run(container, node_type="agent", source=SCHEDULE_SOURCE)
+    assert await container.retry_interrupted_runs(limit=1, now=_NOW) == 1
+
+
+@pytest.mark.asyncio
+async def test_recovery_helpers_cover_the_refusal_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from maistro.container import _question_deadline
+    from maistro.graph.nodes.base import ReplaySemantics
+    from maistro.runs.consumption import ScheduleAttemptExecutor
+    from maistro.runs.model import RunStatus as Status
+    from maistro.runs.store import RunIntegrityError
+
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    run_id, node_run_id = await _parked_schedule_run(
+        container, node_type="transform.alias_keys", source=SCHEDULE_SOURCE
+    )
+    run = await container.run_store.get_run(run_id)
+    assert run is not None
+
+    assert _question_deadline(None) is None
+    assert _question_deadline(SimpleNamespace(payload={"deadline": 1})) is None
+
+    running = run.model_copy(update={"status": Status.RUNNING})
+    assert await container._interrupted_park(running) is None
+
+    container.workspace_store = None
+    assert await container._retry_authority_holds(run) is True
+    container.workspace_store = SimpleNamespace()
+    assert await container._retry_authority_holds(run) is True
+
+    container.capability_effects = None
+    assert await container._invocation_statuses(run_id, "attempt", _NOW) == ()
+    await container._reconcile_attempt_invocations([], run_id, "attempt", _NOW)
+
+    class _Row:
+        def __init__(self) -> None:
+            self.run_id = "other"
+            self.attempt_id = "attempt"
+            self.binding = SimpleNamespace(provider_name="")
+            self.invocation_id = "inv"
+
+    assert container._adapter_for_invocation(_Row(), run_id, "attempt") is None
+    row = _Row()
+    row.run_id = run_id
+    assert container._adapter_for_invocation(row, run_id, "attempt") is None
+
+    seen: list[str] = []
+
+    class _Service:
+        async def reconcile_with_provider(
+            self, invocation_id: str, adapter: object, *, stale_before: object
+        ) -> None:
+            seen.append(invocation_id)
+
+    container.capability_effects = SimpleNamespace(invocations=_Service(), invocation_store=None)
+    container.provider_reconciliation_adapters = {"openai": object()}
+    matched = _Row()
+    matched.run_id = run_id
+    matched.attempt_id = "attempt"
+    matched.binding = SimpleNamespace(provider_name="openai")
+    skipped = _Row()
+    await container._reconcile_attempt_invocations([skipped, matched], run_id, "attempt", _NOW)
+    assert seen == ["inv"]
+
+    container.canonical_event_publisher = None
+    assert await container._recovery_event("missing") is None
+    await container._record_recovery_question(
+        run,
+        node_run_id=node_run_id,
+        attempt_id="attempt",
+        reason="recovery_question",
+        deadline=_NOW,
+    )
+    await container._record_recovery_answer(run, now=_NOW)
+
+    multi = run.model_copy(
+        update={
+            "graph": run.graph,
+        }
+    )
+    # A graph with two nodes is not retryable by the single-node consumer.
+    graph = run.graph.materialize()
+    graph.nodes.append(graph.nodes[0].model_copy(update={"node_id": "other"}))
+    multi = run.model_copy(update={"graph": type(run.graph).from_graph(graph)})
+    assert container._replay_semantics(multi) is ReplaySemantics.NON_RETRYABLE
+
+    class _Bad:
+        replay_semantics = "not-a-contract"
+
+    monkeypatch.setattr(container, "node_resolver", lambda: lambda *_args, **_kwargs: _Bad())
+    assert container._replay_semantics(run) is ReplaySemantics.NON_RETRYABLE
+
+    class _Keyless:
+        replay_semantics = ReplaySemantics.EFFECT_KEY
+
+    monkeypatch.setattr(container, "node_resolver", lambda: lambda *_args, **_kwargs: _Keyless())
+    assert container._replay_semantics(run) is ReplaySemantics.NON_RETRYABLE
+
+    executor = ScheduleAttemptExecutor(container.run_store, node_resolver=container.node_resolver())
+    node_run = await container.run_store.get_node_run(node_run_id)
+    assert node_run is not None
+
+    async def _two_node_runs(_run_id: str) -> list[object]:
+        return [node_run, node_run]
+
+    monkeypatch.setattr(container.run_store, "list_node_runs", _two_node_runs)
+    with pytest.raises(RunIntegrityError):
+        await executor.retry_interrupted(run)
+
+
+@pytest.mark.asyncio
+async def test_chat_and_task_retries_use_their_own_dispatch() -> None:
+    from maistro.runs.sources import CHAT_SOURCE, TASK_QUEUE_SOURCE
+    from maistro.tasks.admission import TASK_PAYLOAD_KEY
+
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    run_id, _node_run_id = await _parked_schedule_run(
+        container, node_type="transform.alias_keys", source=CHAT_SOURCE
+    )
+    run = await container.run_store.get_run(run_id)
+    assert run is not None
+    assert await container._retry_interrupted_chat(run, "session_id") is False
+
+    routed: list[str] = []
+
+    async def _route(
+        messages: list[dict[str, str]], *, session_id: str, run: object
+    ) -> dict[str, str]:
+        routed.append(session_id)
+        return {"ok": "yes"}
+
+    container.route_request = _route  # type: ignore[method-assign]
+    await container.session_store.append_messages("sess-1", [{"role": "user", "content": "hello"}])
+    chat = run.model_copy(
+        update={"provenance": {"session_id": "sess-1", "admission_source": CHAT_SOURCE}}
+    )
+    assert await container._retry_interrupted_chat(chat, "session_id") is True
+    assert routed == ["sess-1"]
+
+    task = run.model_copy(
+        update={
+            "provenance": {
+                "admission_source": TASK_QUEUE_SOURCE,
+                TASK_PAYLOAD_KEY: {"description": "retry"},
+            }
+        }
+    )
+    with pytest.raises(RuntimeError):
+        await container._dispatch_interrupted_retry(task)
+
+    calls: list[str] = []
+
+    async def _execute(self: object, run_id: str, request: object, executor: object) -> None:
+        calls.append(run_id)
+
+    container.interrupted_task_executor = object()
+    from maistro.tasks.execution import TaskAttemptExecutor
+
+    original = TaskAttemptExecutor.execute
+    TaskAttemptExecutor.execute = _execute  # type: ignore[method-assign]
+    try:
+        await container._dispatch_interrupted_retry(task)
+    finally:
+        TaskAttemptExecutor.execute = original  # type: ignore[method-assign]
+    assert calls == [run_id]
