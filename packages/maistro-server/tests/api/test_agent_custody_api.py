@@ -14,10 +14,11 @@ from fastapi import FastAPI
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.workspaces import InMemoryWorkspaceStore
 from maistro.workspaces.agent_delegation import InMemoryWorkshopAgentGrantStore
-from maistro.workspaces.agent_delegation.custody import wire_delegation_custody
-from maistro_server.api import agent_custody
+from maistro.workspaces.agent_delegation.custody import CustodyError, wire_delegation_custody
+from maistro_server.api import agent_custody, workshop_agent_grants
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.principal import Principal
+from maistro_server.api.workspace_access import configure_workspace_store
 
 OWNER = "auth0|alice/1"
 
@@ -35,6 +36,7 @@ class Api:
         )
         self.app = app
         app.include_router(agent_custody.router)
+        app.include_router(workshop_agent_grants.router, prefix="/workspaces")
         app.dependency_overrides[verify_api_key] = lambda: Principal(
             user_id=self.user, roles=frozenset({"user"})
         )
@@ -42,6 +44,7 @@ class Api:
         self.ws = ""
 
     async def start(self) -> None:
+        configure_workspace_store(self.workspaces)
         self.ws = (await self.workspaces.create(creator_user_id=OWNER, name="W")).workspace_id
         self.custody = await wire_delegation_custody(
             None,
@@ -78,3 +81,35 @@ async def test_owner_can_turn_access_off(api: Api) -> None:
     assert await api.call("GET", path) == {"access": "on"}
     assert await api.call("PUT", path, json={"access": "off"}) == {"access": "off"}
     assert await api.call("GET", path) == {"access": "off"}
+    assert await api.call("PUT", path, json={"access": "on"}) == {"access": "on"}
+
+
+async def test_custody_routes_refuse_when_unconfigured_or_foreign(api: Api) -> None:
+    api.app.state.container.delegation_custody = None
+    await api.call("GET", "/agent-keys", 503)
+    api.app.state.container.delegation_custody = api.custody
+    other = (await api.workspaces.create(creator_user_id="bob", name="B")).workspace_id
+    await api.call("GET", f"/workspaces/{other}/agent-access", 404)
+    await api.call("PUT", f"/workspaces/{api.ws}/agent-access", 422, json={"access": "maybe"})
+    await api.call("PUT", f"/workspaces/{other}/agent-access", 404, json={"access": "off"})
+
+
+async def test_grant_issues_a_chain_when_custody_is_configured(api: Api) -> None:
+    granted = await api.call(
+        "POST", f"/workspaces/{api.ws}/workshop-agent-grants", 201, json={}
+    )
+    chain = await api.custody.current_chain(granted["grant_id"])
+    assert chain is not None
+
+
+async def test_access_errors_are_mapped(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def conflict(*_args: Any, **_kwargs: Any) -> None:
+        raise CustodyError("access is turned off for this Workspace")
+
+    async def invalid(*_args: Any, **_kwargs: Any) -> None:
+        raise ValueError("bad access")
+
+    monkeypatch.setattr(api.custody, "set_access", conflict)
+    await api.call("PUT", f"/workspaces/{api.ws}/agent-access", 409, json={"access": "off"})
+    monkeypatch.setattr(api.custody, "set_access", invalid)
+    await api.call("PUT", f"/workspaces/{api.ws}/agent-access", 400, json={"access": "off"})

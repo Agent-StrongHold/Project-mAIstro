@@ -243,24 +243,19 @@ class SqliteCustodyRows:
         return [_key_from(row) for row in found]
 
     async def insert_key(self, row: KeyRow) -> bool:
-        import sqlite3
-
-        try:
-            cursor = await self._conn.execute(
-                _KEY_INSERT.format("?, ?, ?, ?, ?, ?, ?, ?"),
-                (
-                    row.key_id,
-                    row.subject_kind,
-                    row.subject_id,
-                    row.public_key,
-                    row.encrypted_private,
-                    row.status,
-                    row.created_at,
-                    row.retire_after,
-                ),
-            )
-        except sqlite3.IntegrityError:
-            return False
+        cursor = await self._conn.execute(
+            _KEY_INSERT.format("?, ?, ?, ?, ?, ?, ?, ?"),
+            (
+                row.key_id,
+                row.subject_kind,
+                row.subject_id,
+                row.public_key,
+                row.encrypted_private,
+                row.status,
+                row.created_at,
+                row.retire_after,
+            ),
+        )
         return bool(cursor.rowcount == 1)
 
     async def retire_key(self, key_id: str, *, status: str, retire_after: str | None) -> None:
@@ -318,22 +313,17 @@ class _PgCustody:
         return [_key_from(tuple(row)) for row in rows]
 
     async def insert_key(self, row: KeyRow) -> bool:
-        try:
-            result = await self._db.execute(
-                _KEY_INSERT.format("$1, $2, $3, $4, $5, $6, $7, $8"),
-                row.key_id,
-                row.subject_kind,
-                row.subject_id,
-                row.public_key,
-                row.encrypted_private,
-                row.status,
-                row.created_at,
-                row.retire_after,
-            )
-        except Exception as exc:
-            if type(exc).__name__ == "UniqueViolationError":
-                return False
-            raise
+        result = await self._db.execute(
+            _KEY_INSERT.format("$1, $2, $3, $4, $5, $6, $7, $8"),
+            row.key_id,
+            row.subject_kind,
+            row.subject_id,
+            row.public_key,
+            row.encrypted_private,
+            row.status,
+            row.created_at,
+            row.retire_after,
+        )
         return bool(result == "INSERT 0 1")
 
     async def retire_key(self, key_id: str, *, status: str, retire_after: str | None) -> None:

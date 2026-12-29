@@ -393,12 +393,11 @@ class DelegationCustody:
             else:
                 return PublicKeyView(kind, subject, current.public_key, current.status, None)
         assert created is not None
-        if created.status == "current":
-            await self._audit(
-                ISSUED_EVENT,
-                subject,
-                {"subject_kind": kind, "public_key": created.public_key},
-            )
+        await self._audit(
+            ISSUED_EVENT,
+            subject,
+            {"subject_kind": kind, "public_key": created.public_key},
+        )
         return created
 
     async def _insert_key(self, kind: SubjectKind, subject: str) -> PublicKeyView:
