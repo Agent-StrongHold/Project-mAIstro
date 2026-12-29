@@ -33,6 +33,7 @@ from maistro.workspaces.agent_delegation.custody_rows import (
     PostgresCustodyRows,
     SqliteCustodyRows,
 )
+from maistro.workspaces.agent_delegation.identity import AgentId, is_agent_id
 from maistro.workspaces.agent_delegation.model import WorkshopAgentAlreadyDelegated
 from maistro.workspaces.authorization import WorkspaceAction, WorkspaceAuthorizer
 
@@ -200,7 +201,11 @@ class DelegationCustody:
             if current is not None:
                 await rows.retire_key(current.key_id, status="retiring", retire_after=retire_after)
             created = await self._insert_key("user", user_id, rows)
-        await self._audit(ROTATED_EVENT, user_id, {"public_key": created.public_key})
+        await self._audit(
+            ROTATED_EVENT,
+            user_id,
+            {"public_key": created.public_key, "user_id": user_id},
+        )
         await self.reload_trusted_roots(user_id)
         return created
 
@@ -262,14 +267,18 @@ class DelegationCustody:
         if enabled:
             async with self._rows.write(f"access:{user_id}:{workspace_id}") as rows:
                 await rows.set_opt_out(user_id, workspace_id, None)
-            await self._audit(OPT_IN_EVENT, user_id, {"workspace_id": workspace_id})
+            await self._audit(
+                OPT_IN_EVENT, user_id, {"workspace_id": workspace_id, "user_id": user_id}
+            )
             if default_on_enabled():
                 await self._ensure_workspace_access(user_id, workspace_id)
             return
         async with self._rows.write(f"access:{user_id}:{workspace_id}") as rows:
             await rows.set_opt_out(user_id, workspace_id, _now().isoformat())
         await self._revoke_workspace_grants(user_id, workspace_id)
-        await self._audit(OPT_OUT_EVENT, user_id, {"workspace_id": workspace_id})
+        await self._audit(
+            OPT_OUT_EVENT, user_id, {"workspace_id": workspace_id, "user_id": user_id}
+        )
 
     async def _revoke_workspace_grants(self, user_id: str, workspace_id: str) -> None:
         """Revoke every live grant this user issued in the Workspace, including task agents."""
@@ -333,7 +342,15 @@ class DelegationCustody:
             event = CHAIN_RENEWED_EVENT if renewed else CHAIN_ISSUED_EVENT
             expires = minted[0].exp
             await self._audit(
-                event, grant.granted_by, {"grant_id": grant.grant_id, "expires_at": expires}
+                event,
+                grant.granted_by,
+                {
+                    "grant_id": grant.grant_id,
+                    "expires_at": expires,
+                    "workspace_id": grant.workspace_id,
+                    "agent_principal_id": grant.agent_principal_id,
+                    "granted_by": grant.granted_by,
+                },
             )
             return minted
         winner = await self.current_chain(grant.grant_id)
@@ -396,11 +413,20 @@ class DelegationCustody:
             else:
                 return PublicKeyView(kind, subject, current.public_key, current.status, None)
         assert created is not None
-        await self._audit(
-            ISSUED_EVENT,
-            subject,
-            {"subject_kind": kind, "public_key": created.public_key},
-        )
+        payload: dict[str, object] = {
+            "subject_kind": kind,
+            "subject_id": subject,
+            "public_key": created.public_key,
+        }
+        if kind == "agent" and is_agent_id(subject):
+            parsed = AgentId.parse(subject)
+            payload["user_id"] = parsed.user_id
+            payload["agent_principal_id"] = subject
+            if parsed.workspace_id is not None:
+                payload["workspace_id"] = parsed.workspace_id
+        elif kind == "user":
+            payload["user_id"] = subject
+        await self._audit(ISSUED_EVENT, subject, payload)
         return created
 
     async def _insert_key(

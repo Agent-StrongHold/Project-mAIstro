@@ -269,6 +269,31 @@ class SqliteWorkshopAgentGrantStore:
             admitted_event(grant, project_id=project_id, run_id=run_id)
         )
 
+    async def record_refusal(
+        self,
+        *,
+        workspace_id: str,
+        agent_principal_id: str,
+        reason: str,
+        granted_by: str = "",
+        project_id: str | None = None,
+        run_id: str | None = None,
+    ) -> EventEnvelope | None:
+        if self._event_store is None:
+            return None
+        from maistro.workspaces.agent_delegation.store import refused_event
+
+        return await self._event_store.append(
+            refused_event(
+                workspace_id=workspace_id,
+                agent_principal_id=agent_principal_id,
+                reason=reason,
+                granted_by=granted_by,
+                project_id=project_id,
+                run_id=run_id,
+            )
+        )
+
     async def consume_capability_proof(
         self,
         grant: WorkshopAgentGrant,

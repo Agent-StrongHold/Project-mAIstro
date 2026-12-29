@@ -11,6 +11,7 @@ and agent principal.
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -23,6 +24,7 @@ from maistro.workspaces.agent_delegation.model import (
     GRANT_EVENT_TYPE,
     GRANT_SCOPE,
     LEGACY_RETIRED_BY,
+    REFUSED_EVENT_TYPE,
     REVOKE_EVENT_TYPE,
     TASK_SERVICE_PRINCIPAL_ID,
     WORKSPACE_AGENT_PREFIX,
@@ -83,6 +85,36 @@ def revoke_event(grant: WorkshopAgentGrant) -> EventEnvelope:
             "granted_by": grant.granted_by,
             "revoked_by": grant.revoked_by,
             "revoked_at": grant.revoked_at.isoformat(),
+        },
+    )
+
+
+def refused_event(
+    *,
+    workspace_id: str,
+    agent_principal_id: str,
+    reason: str,
+    granted_by: str = "",
+    project_id: str | None = None,
+    run_id: str | None = None,
+) -> EventEnvelope:
+    """Build the canonical audit envelope for a refused delegated admission or resumption."""
+    return EventEnvelope(
+        type=REFUSED_EVENT_TYPE,
+        event_id=f"workshop-agent-refuse-{uuid.uuid4().hex}",
+        workspace_id=workspace_id,
+        project_id=project_id or "",
+        run_id=run_id or "",
+        correlation_id=run_id or agent_principal_id or workspace_id,
+        source="maistro.workspaces.agent_delegation",
+        actor_id=agent_principal_id or "unknown",
+        payload={
+            "workspace_id": workspace_id,
+            "agent_principal_id": agent_principal_id,
+            "granted_by": granted_by,
+            "project_id": project_id,
+            "run_id": run_id,
+            "reason": reason,
         },
     )
 
@@ -247,6 +279,19 @@ class WorkshopAgentGrantStore(Protocol):
         run_id: str,
     ) -> EventEnvelope | None:
         """Append the canonical persisted audit EventEnvelope for an admitted Run."""
+        ...
+
+    async def record_refusal(
+        self,
+        *,
+        workspace_id: str,
+        agent_principal_id: str,
+        reason: str,
+        granted_by: str = "",
+        project_id: str | None = None,
+        run_id: str | None = None,
+    ) -> EventEnvelope | None:
+        """Append the canonical audit EventEnvelope for a refused admission or resumption."""
         ...
 
     async def consume_capability_proof(
@@ -440,6 +485,29 @@ class InMemoryWorkshopAgentGrantStore:
             return None
         return await self._event_store.append(
             admitted_event(grant, project_id=project_id, run_id=run_id)
+        )
+
+    async def record_refusal(
+        self,
+        *,
+        workspace_id: str,
+        agent_principal_id: str,
+        reason: str,
+        granted_by: str = "",
+        project_id: str | None = None,
+        run_id: str | None = None,
+    ) -> EventEnvelope | None:
+        if self._event_store is None:
+            return None
+        return await self._event_store.append(
+            refused_event(
+                workspace_id=workspace_id,
+                agent_principal_id=agent_principal_id,
+                reason=reason,
+                granted_by=granted_by,
+                project_id=project_id,
+                run_id=run_id,
+            )
         )
 
     async def consume_capability_proof(
