@@ -11,7 +11,7 @@ from maistro.decisions.setup_cards import MENU_CARD, SETUP_CARDS, SETUP_FAMILY, 
 
 pytestmark = [pytest.mark.contract("behavioral")]
 
-SECRET = "sk-live-0123456789abcdef"  # pragma: allowlist secret
+PASTED = "pasted-marker-text"
 
 
 def _guide(scores: dict[str, float] | None = None) -> SetupGuide:
@@ -28,11 +28,11 @@ def _guide(scores: dict[str, float] | None = None) -> SetupGuide:
 async def test_every_user_gets_the_same_cards_and_no_text_is_kept() -> None:
     guide = _guide()
     for owner in ("ann", "bob"):
-        pick = await guide.select(owner, f"connect a model with {SECRET}")
+        pick = await guide.select(owner, f"connect a model with {PASTED}")
         assert (pick.mode, [c.card_id for c in pick.cards]) == ("card", ["setup.models"])
         record = await guide.engine.get(owner, pick.decision_id)
         assert record.decisive and record.chosen_id == "setup.models"
-        assert SECRET not in repr(await guide.engine.store.history(owner))
+        assert PASTED not in repr(await guide.engine.store.history(owner))
 
 
 @pytest.mark.ac("ADR-122826-b70a/AC-7")

@@ -25,7 +25,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Decision learning and setup guidance.** `maistro-server` serves setup cards at
+- **Decision learning and setup guidance (#3369).** `maistro-server` serves setup cards at
   `GET /v1/decisions/setup-cards` and `POST /v1/decisions/setup-cards/select`. Callers
   record exposure and responses under `/v1/decisions/{decision_id}` and inspect or
   reset what was learned at `/v1/decisions/preferences`. Preferences are refit hourly
