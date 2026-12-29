@@ -332,6 +332,9 @@ class Container:
     #: is M3 (#804), and unattended use still needs signed capability-chain
     #: verification, which no grant here asserts.
     workshop_agent_grant_store: WorkshopAgentGrantStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Server-held delegation keys (#3373). None when deployment key material
+    #: is absent, which keeps delegated admission refused.
+    delegation_custody: Any = None
     #: Workspace/Project-scoped BacklogItems (#98), on the Project store's backend.
     backlog_store: BacklogItemStore = None  # type: ignore[assignment]
 
@@ -3449,6 +3452,15 @@ async def create_container(
             workspace_store=workspace_store,
             event_store=capability_effects.event_store,
         )
+        from maistro.workspaces.agent_delegation.custody import wire_delegation_custody
+
+        delegation_custody = await wire_delegation_custody(
+            db_pool,
+            pg_pool=pg_pool,
+            grant_store=workshop_agent_grant_store,
+            workspace_store=workspace_store,
+            event_store=capability_effects.event_store,
+        )
 
         # --- Governed communication adapters (#2707) -----------------------------
         # An operator-declared ``communication.email`` Binding becomes a real
@@ -3649,6 +3661,7 @@ async def create_container(
             goal_store=goal_store,
             referral_attribution_store=referral_attribution_store,
             workshop_agent_grant_store=workshop_agent_grant_store,
+            delegation_custody=delegation_custody,
             working_log=working_log,
             run_store=run_store,
             run_reader=ScopedRunReader(run_store, workspace_store, project_scope_store),
