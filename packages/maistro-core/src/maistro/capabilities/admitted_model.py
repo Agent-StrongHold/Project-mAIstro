@@ -17,13 +17,18 @@ from typing import TYPE_CHECKING, Any
 
 from maistro.capabilities.binding import Binding
 from maistro.capabilities.binding_store import BindingResolutionError
-from maistro.capabilities.model_chat import ModelCallResult, ModelChatEgress
+from maistro.capabilities.model_chat import (
+    ModelCallResult,
+    ModelChatEgress,
+    granted_models,
+)
 from maistro.capabilities.provider_adapters import ProviderAdapterCatalog
 from maistro.capabilities.providers.llm_gateway import MODEL_CHAT_CAPABILITY
 from maistro.observability.correlation import current_execution_context
 
 if TYPE_CHECKING:
     from maistro.capabilities.effect_context import CapabilityEffectContext
+    from maistro.capabilities.model_access import WorkspaceModelAccess
     from maistro.capabilities.providers.llm_gateway import GatewayEndpoint, ModelChatRequest
     from maistro.providers.protocols import LLMProviderRegistry, LLMRouter
     from maistro.runs.model import Attempt, NodeRun, Run
@@ -72,7 +77,9 @@ class AdmittedModelCalls:
         run_store: RunStore,
         binding_ids: tuple[str, ...],
         adapters: ProviderAdapterCatalog | None = None,
+        access: WorkspaceModelAccess | None = None,
     ) -> None:
+        self._access = access
         self._effects = effects
         self._registry = registry
         self._router = router
@@ -102,6 +109,7 @@ class AdmittedModelCalls:
         binding_id: str,
         *,
         required_workspace_id: str | None = None,
+        prefer: str = "",
     ) -> tuple[Binding, str, tuple[str, str, str], datetime | None]:
         from maistro.runs.store import RunIntegrityError
         from maistro.runs.store_boundary import require_admitted_actor
@@ -121,7 +129,8 @@ class AdmittedModelCalls:
         if required_workspace_id is not None and run.workspace_id != required_workspace_id:
             raise RunIntegrityError("Agent definition workspace does not match its admitted Run")
         actor = require_admitted_actor(run.actor_principal_id)
-        binding = await self._binding(
+        binding = await self._select(
+            prefer,
             binding_id,
             workspace_id=run.workspace_id,
             project_id=run.project_id,
@@ -129,8 +138,51 @@ class AdmittedModelCalls:
         )
         return binding, actor, selected, attempt.deadline_at
 
+    async def _granted(
+        self, binding_id: str, workspace_id: str, project_id: str, node_id: str, prefer: str
+    ) -> Binding | None:
+        """Workspace access, used when no Project-specific Binding is declared."""
+        if self._access is None or binding_id:
+            return None
+        for configured_id in self._binding_ids:
+            declared = await self._effects.bindings.get(configured_id)
+            if declared is not None and _covers(declared, workspace_id, project_id, node_id):
+                return None
+        return await self._access.binding_for(workspace_id, project_id, prefer)
+
+    async def _select(
+        self, prefer: str, binding_id: str, *, workspace_id: str, project_id: str, node_id: str
+    ) -> Binding:
+        granted = await self._granted(binding_id, workspace_id, project_id, node_id, prefer)
+        return granted or await self._binding(
+            binding_id, workspace_id=workspace_id, project_id=project_id, node_id=node_id
+        )
+
+    async def served_model(self, model: str, identity: tuple[str, str, str] | None = None) -> str:
+        """The model a grant will actually send for this preference.
+
+        Scope comes from the admitted Run, the same way ``complete`` resolves
+        it. A call that cannot be authorized yet keeps the requested model so
+        the later governed call still reports the real refusal.
+        """
+        from maistro.capabilities.providers.llm_gateway import ModelChatRequest
+        from maistro.runs.store import RunIntegrityError
+
+        try:
+            binding, _actor, _selected, _deadline = await self._authorize(
+                identity, "", prefer=model
+            )
+        except (BindingResolutionError, RunIntegrityError):
+            return model
+        return _preferred(binding, ModelChatRequest(model=model, messages=[]), True).model
+
     async def _binding(
-        self, binding_id: str, *, workspace_id: str, project_id: str, node_id: str
+        self,
+        binding_id: str,
+        *,
+        workspace_id: str,
+        project_id: str,
+        node_id: str,
     ) -> Binding:
         if binding_id and binding_id not in self._binding_ids:
             raise BindingResolutionError("model Binding was not declared by this composition")
@@ -178,10 +230,14 @@ class AdmittedModelCalls:
         binding_id: str = "",
         timeout_s: float | None = None,
         required_workspace_id: str | None = None,
+        model_is_preference: bool = False,
     ) -> ModelCallResult:
+        """Run one governed call; ``model_is_preference`` lets a grant substitute
+        its first allowed model when the requested one is not granted."""
         binding, actor, selected, deadline_at = await self._authorize(
-            identity, binding_id, required_workspace_id=required_workspace_id
+            identity, binding_id, required_workspace_id=required_workspace_id, prefer=request.model
         )
+        request = _preferred(binding, request, model_is_preference)
         egress, timeout = self._egress(timeout_s, deadline_at)
         # Provider adapters retain their own transport limits. The outer bound
         # also enforces this consumer's deadline for that path; cancellation
@@ -213,7 +269,7 @@ class AdmittedModelCalls:
         physical path. Consumers that stop early must close this iterator.
         """
         binding, actor, selected, deadline_at = await self._authorize(
-            identity, binding_id, required_workspace_id=required_workspace_id
+            identity, binding_id, required_workspace_id=required_workspace_id, prefer=request.model
         )
         egress, timeout = self._egress(timeout_s, deadline_at)
         streamed = request.model_copy(update={"stream": True})
@@ -261,6 +317,13 @@ class AdmittedModelCalls:
                 await pump
         for chunk in _empty_delivery_replay(delivered, result):
             yield chunk
+
+
+def _preferred(binding: Binding, request: ModelChatRequest, flexible: bool) -> ModelChatRequest:
+    allowed = granted_models(binding)
+    if flexible and allowed and request.model not in allowed:
+        return request.model_copy(update={"model": allowed[0]})
+    return request
 
 
 def _empty_delivery_replay(delivered: int, result: ModelCallResult | None) -> list[dict[str, Any]]:

@@ -31,6 +31,15 @@ or placeholder-only section.
   on `GraphHooks` and the Canvas hook helpers. Inspecting and proposing need
   the new `hook.inspect` and `hook.propose` capabilities. Production still
   refuses delegates until trusted user-root keys are wired (ADR-122826-8b40).
+- **Workspace provider keys and live model discovery (no linked issue:
+  follow-up to Workspace model access).** A Workspace owner can connect an
+  OpenAI-compatible provider key, prove it against that provider's `/models`
+  catalog, and list the models it serves. Chat spends the connected key when
+  one is present. Keys are stored encrypted and never returned
+  (ADR-122926-4d81). The shipped image keeps those keys in
+  `/var/lib/maistro/provider`. A user-supplied provider URL is checked by
+  outbound policy and is not added to the process-wide allowlist.
+
 - **Stable delegated agent IDs and authority records (#3372).**
   `/v1/delegated-agents` issues `maistro-agent:{user}:{workspace}:{type}:{uuid}`
   IDs and stores each agent's limits durably. Only the owning user can read or
@@ -39,6 +48,7 @@ or placeholder-only section.
   that permits `run`, and earlier `workspace-agent:` grants are revoked at
   startup. Other limits are recorded and bounded here; enforcing them on each
   action follows in #3374.
+
 - **Decision learning and setup guidance (#3369).** `maistro-server` serves setup cards at
   `GET /v1/decisions/setup-cards` and `POST /v1/decisions/setup-cards/select`. Callers
   record exposure and responses under `/v1/decisions/{decision_id}` and inspect or
@@ -288,6 +298,15 @@ or placeholder-only section.
   ceilings, and separates defaults, enforced minima, and the overrides no
   supported profile grants.
 ### Changed
+
+- **Workspace model access (#3332, #3333).** `maistro-server` chat and tasks now use
+  model access granted for the Run's Workspace. A deployment administrator grants it with
+  `POST /v1/workspaces/{workspace_id}/model-access`, optionally limited to Projects and
+  models; members read grants and owners can revoke them. Until a grant exists, chat
+  answers 403. An unrestricted grant matches any requested model, and the conductor
+  admits the circuit domain of the model a grant will serve. The compatibility Binding
+  other compositions create now keeps one stable id, and task execution binds `run_id`
+  for logs (ADR-122926-d90d).
 
 - **M1 parity closeout no longer gates on deferred Evolve (#459).** The
   `cross-product-parity` suite and the strict M1 release closeout now cover

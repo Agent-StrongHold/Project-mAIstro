@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Iterator
 
 import pytest
 
 os.environ.setdefault("MAISTRO_DRY_RUN", "1")
+# Provider keys persist under this directory. Tests must not write the
+# developer's real home, and each process gets its own store.
+os.environ.setdefault("MAISTRO_DATA_DIR", tempfile.mkdtemp(prefix="maistro-test-data-"))
 # Above the declared security floor (SPEC-082226-2a10); the suite states the
 # unsafe/dev override rather than being exempted from the check.
 os.environ.setdefault("ALLOW_UNSAFE_RESOURCE_OVERRIDES", "true")
