@@ -13,6 +13,7 @@ restart does not manufacture a new authorization universe for governed effects.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -156,11 +157,21 @@ async def register_boot_binding(bindings: BindingStore, binding: Binding) -> Bin
 
     Revocation survives this: a revoked identity is absent from ``get`` and
     refused by ``put``, so a restart cannot re-grant what an operator withdrew.
+
+    Two processes can both observe an empty store and then insert the same
+    stable id. The loser sees either a uniqueness failure or an immutable
+    conflict caused only by ``created_at``. Re-reading and applying the same
+    definition check lets that boot reuse the winner's record.
     """
 
     existing = await bindings.get(binding.binding_id)
     if existing is None:
-        return await bindings.put(binding)
+        try:
+            return await bindings.put(binding)
+        except (ValueError, sqlite3.IntegrityError):
+            existing = await bindings.get(binding.binding_id)
+            if existing is None:
+                raise
     if existing.model_copy(update={"created_at": binding.created_at}) != binding:
         raise ValueError(
             f"Binding {binding.binding_id!r} is registered with a different definition; "
