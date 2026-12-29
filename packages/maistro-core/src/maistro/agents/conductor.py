@@ -418,6 +418,19 @@ def _record_failure(bank: DomainCircuitBank, domain: Any, exc: Exception) -> Non
         bank.record_failure(domain)
 
 
+async def _granted_call(
+    call: ConductorCall,
+    governed_egress: ModelChatEgress | None,
+    invocation_identity: tuple[str, str, str] | None,
+) -> ConductorCall:
+    """Substitute the model a Workspace grant will serve before circuit admission."""
+    admitted = getattr(governed_egress, "admitted", None)
+    if not isinstance(admitted, AdmittedModelCalls):
+        return call
+    served = await admitted.served_model(call.model, invocation_identity)
+    return call if served == call.model else replace(call, model=served)
+
+
 async def _run_with_retry(
     call: ConductorCall,
     prompt: str,
@@ -445,6 +458,7 @@ async def _run_with_retry(
     blocked call fails with :class:`CircuitOpenError`, as before.
     """
     bank = circuits if circuits is not None else llm_circuits
+    call = await _granted_call(call, governed_egress, invocation_identity)
     call, domain = await _admit_call(call, bank, router)
 
     last_exc: Exception | None = None

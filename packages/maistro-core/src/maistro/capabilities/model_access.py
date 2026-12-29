@@ -183,7 +183,7 @@ class WorkspaceModelAccess:
         covering = [r for r in await self._records(workspace_id) if _terms(r).covers(project_id)]
         if not covering:
             raise ModelAccessNotGranted("no model access is granted for this Workspace and Project")
-        covering.sort(key=lambda r: (prefer not in _terms(r).models_for(project_id), r.created_at))
+        covering.sort(key=lambda r: (_misses(_terms(r), project_id, prefer), r.created_at))
         grant = covering[0]
         ref = grant.credential_refs[0]
         key = self._key(ref)
@@ -209,6 +209,12 @@ class WorkspaceModelAccess:
                 created_at=grant.created_at,
             )
         )
+
+
+def _misses(terms: ModelAccessTerms, project_id: str, prefer: str) -> bool:
+    """Whether ``prefer`` is outside this grant. An empty model list allows every model."""
+    allowed = terms.models_for(project_id)
+    return bool(prefer) and bool(allowed) and prefer not in allowed
 
 
 def _age(grant: ModelAccessGrant) -> datetime:
