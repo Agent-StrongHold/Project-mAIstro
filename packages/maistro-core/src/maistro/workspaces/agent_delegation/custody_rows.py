@@ -296,7 +296,13 @@ class SqliteCustodyRows:
     async def write(self, subject: str) -> AsyncIterator[SqliteCustodyRows]:
         del subject
         async with connection_transaction_lock(self._conn):
-            await self._conn.execute("BEGIN IMMEDIATE")
+            # Cancellation can leave BEGIN queued on the worker after the await
+            # returns, so the rollback guard has to cover the BEGIN itself.
+            try:
+                await self._conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                await self._conn.rollback()
+                raise
             try:
                 yield self
                 await self._conn.commit()
