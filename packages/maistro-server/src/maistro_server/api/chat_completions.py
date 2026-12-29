@@ -72,7 +72,7 @@ from maistro_server.api.principal import Principal
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/v1", tags=["openai-compat"])
-_NO_MODEL_ACCESS = "No usable model access is granted for this Workspace"
+_NO_MODEL_ACCESS = "A provider needs to be connected."
 
 #: OpenAI's own finish_reason for a refusal, so a client that already handles
 #: moderation needs no Maistro-specific case.
