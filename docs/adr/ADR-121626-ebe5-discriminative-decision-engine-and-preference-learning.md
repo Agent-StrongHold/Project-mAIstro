@@ -30,6 +30,7 @@ related:
   - maistro-engine#SPEC-121626-d7f3
   - maistro-engine#SPEC-121626-b26a
   - maistro-engine#ADR-121626-c306
+  - maistro-engine#ADR-122826-b70a
 supersedes: []
 blocks: []
 blocked-by: []
@@ -50,6 +51,9 @@ owners:
 ---
 
 # ADR-121626-ebe5: Discriminative decision engine and per-user preference learning
+
+> [ADR-122826-b70a](ADR-122826-b70a-general-decision-learning-from-user-actions.md) proposes widening this
+> record to every user decision and replacing conflict pruning with full-history training.
 
 ## Context
 
