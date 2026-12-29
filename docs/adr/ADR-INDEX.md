@@ -253,9 +253,17 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-121926-d5af | v1 | Proposed | 2026-12-19 | — | — | Core owns execution and packages supply operations. |
 | ADR-121926-e6f9 | v1 | Proposed | 2026-12-19 | — | — | Portable operation descriptions with host enforced transport. |
 | ADR-121926-e83d | v1 | Proposed | 2026-12-19 | — | — | Independent checkout forge and tracker bindings. |
+| ADR-122826-a298 | v1 | Proposed | 2026-12-28 | — | — | Agent delegation and earned autonomy — stable agent IDs, server-held keys, default-on access and feedback-calibrated autonomy. |
 | ADR-122826-b452 | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | The Workspace self-improvement flag is the approval for run-scoped evaluation effects. |
 | ADR-122826-b70a | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | Decision scoring and preference learning cover every user decision — full-history training, silence as weak approval, and shared setup cards. |
+| ADR-122926-3062 | v1 | Proposed | 2026-12-29 | — | — | M1 closes on a seven-part proof suite and an invariant audit. |
+| ADR-122926-7d6f | v1 | Proposed | 2026-12-29 | — | — | Shared operations served over the transport that fits. |
+| ADR-122926-89d3 | v1 | Proposed | 2026-12-29 | — | — | Admission checks access itself, and legacy egress leaves M1. |
+| ADR-122926-901d | v1 | Proposed | 2026-12-29 | — | — | Interrupted Runs recover when safe, and System workers do maintenance. |
+| ADR-122926-98a4 | v1 | Proposed | 2026-12-29 | — | — | Canvas generation runs only through hooks and Runs on durable scoped assets. |
+| ADR-122926-9d21 | v1 | Proposed | 2026-12-29 | — | — | Model access comes from user setup, and budgets are user-managed limits. |
 | ADR-122926-d90d | v1 | Accepted | 2026-12-29 | 2026-12-29 | — | Model access is granted per Workspace with optional Project limits. |
+| ADR-122926-d99a | v1 | Proposed | 2026-12-29 | — | — | One Agent for the user, Subagents in graphs, and Task as a planned step. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*
