@@ -253,6 +253,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-121926-d5af | v1 | Proposed | 2026-12-19 | — | — | Core owns execution and packages supply operations. |
 | ADR-121926-e6f9 | v1 | Proposed | 2026-12-19 | — | — | Portable operation descriptions with host enforced transport. |
 | ADR-121926-e83d | v1 | Proposed | 2026-12-19 | — | — | Independent checkout forge and tracker bindings. |
+| ADR-122826-8b40 | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | Delegated graph hook operations require signed, capability-scoped proofs. |
 | ADR-122826-a298 | v1 | Proposed | 2026-12-28 | — | — | Agent delegation and earned autonomy — stable agent IDs, server-held keys, default-on access and feedback-calibrated autonomy. |
 | ADR-122826-b452 | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | The Workspace self-improvement flag is the approval for run-scoped evaluation effects. |
 | ADR-122826-b70a | v1 | Accepted | 2026-12-28 | 2026-12-28 | — | Decision scoring and preference learning cover every user decision — full-history training, silence as weak approval, and shared setup cards. |

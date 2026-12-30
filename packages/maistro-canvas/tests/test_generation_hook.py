@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -450,3 +451,55 @@ async def test_invalid_chat_input_is_refused_before_admission(env: Env) -> None:
             actor_principal_id="alice",
         )
     assert env.gateway.requests == []
+
+
+async def _delegate(container: Any, workspace: str) -> tuple[Any, Any]:
+    """Signed delegation over test custody; returns trusted hooks and the delegate."""
+    from nacl.signing import SigningKey
+
+    from maistro.graph.hooks import HookDelegate
+    from maistro.identity import ConductorSeed
+    from maistro.workspaces.agent_delegation.capability import (
+        CAP_RUN,
+        InMemoryTrustedUserRoots,
+        issue_capability_link,
+    )
+
+    seed, path, key = ConductorSeed.generate(), "m/44'/9000'/0'", SigningKey.generate()
+    root = seed.public_key(path).hex()
+    grant = await container.workshop_agent_grant_store.grant(
+        workspace_id=workspace, agent_principal_id="bot", principal_id="alice"
+    )
+    link = issue_capability_link(
+        lambda m: seed.sign(path, m),
+        iss=root,
+        sub=bytes(key.verify_key).hex(),
+        cap={CAP_RUN},
+        grant_id=grant.grant_id,
+        workspace_id=workspace,
+        agent_principal_id="bot",
+        exp=int(time.time()) + 600,
+    )
+
+    async def prove(request: Any) -> Any:
+        return request.sign(lambda m: bytes(key.sign(m).signature), [link])
+
+    trusted = await GraphHooks.from_container(
+        container, trusted_user_roots=InMemoryTrustedUserRoots({"alice": [root]})
+    )
+    return trusted, HookDelegate("bot", prove)
+
+
+async def test_signed_delegate_runs_generation(env: Env) -> None:
+    trusted, delegate = await _delegate(env.container, env.ws)
+    trusted.register(canvas_chat_hook())
+    result = await trigger_generation(
+        trusted,
+        CANVAS_CHAT_HOOK,
+        {"messages": [{"role": "user", "content": "draw a fox"}], "model": "fast-model"},
+        workspace_id=env.ws,
+        delegate=delegate,
+    )
+    assert result.owner_principal_id == "alice"
+    run = await env.container.run_store.get_run(result.run_id)
+    assert run.actor_principal_id == "bot"
