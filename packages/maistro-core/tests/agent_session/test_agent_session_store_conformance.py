@@ -533,3 +533,87 @@ async def test_duplicate_session_id_is_refused(backend) -> None:
         await store.create_session(
             user_id=f"u-{uuid4().hex[:6]}", workspace_id="w-x", session_id=session_id
         )
+
+
+async def test_model_refuses_blank_audit_fields() -> None:
+    from maistro.agent_session.model import AgentAction, AgentRunLedgerEntry, AgentSession
+
+    with pytest.raises(ValueError, match="must not be blank"):
+        AgentSession(user_id=" ", workspace_id="ws")
+    with pytest.raises(ValueError, match="kind must not be blank"):
+        AgentAction(
+            session_id="s",
+            user_id="u",
+            kind="  ",
+            outcome=ActionOutcome.SUCCEEDED,
+        )
+    with pytest.raises(ValueError, match="graph hashes must not be blank"):
+        AgentRunLedgerEntry(
+            session_id="s",
+            baseline_graph_hash="",
+            candidate_graph_hash=" ",
+            verdict=LedgerVerdict.DISCARDED,
+        )
+    with pytest.raises(ValueError, match="baseline_graph_hash"):
+        AgentRunLedgerEntry(
+            session_id="s",
+            baseline_graph_hash="  ",
+            candidate_graph_hash="abc",
+            verdict=LedgerVerdict.DISCARDED,
+        )
+    genesis = AgentRunLedgerEntry(
+        session_id="s",
+        baseline_graph_hash="",
+        candidate_graph_hash="abc",
+        verdict=LedgerVerdict.DISCARDED,
+    )
+    assert genesis.baseline_graph_hash == ""
+
+
+async def test_sqlite_focus_write_refuses_a_session_closed_after_the_precheck(tmp_path) -> None:
+    import aiosqlite
+
+    from maistro.agent_session.sqlite_store import SqliteAgentSessionStore
+
+    conn = await aiosqlite.connect(tmp_path / "focus-race.db")
+    store = SqliteAgentSessionStore(conn)
+    await store.ensure_schema()
+    session = await store.create_session(user_id="u-race", workspace_id="w-race")
+    original = store._require_mutable
+
+    async def close_after_precheck(session_id: str) -> AgentSession:
+        current = await original(session_id)
+        await conn.execute(
+            "UPDATE agent_sessions SET status = 'closed' WHERE session_id = ?",
+            (session_id,),
+        )
+        await conn.commit()
+        return current
+
+    store._require_mutable = close_after_precheck  # type: ignore[method-assign]
+    try:
+        with pytest.raises((InvalidTransition, SessionNotFound)):
+            await store.update_focus(session.session_id, {"goal": "late"})
+        with pytest.raises((InvalidTransition, SessionNotFound)):
+            await store.set_status(session.session_id, AgentSessionStatus.PAUSED)
+    finally:
+        await conn.close()
+
+
+async def test_duplicate_ledger_entry_id_is_refused(backend) -> None:
+    session = await _session(backend)
+    store = await backend.store()
+    entry = await store.record_ledger_entry(
+        session_id=session.session_id,
+        baseline_graph_hash="",
+        candidate_graph_hash="hash-1",
+        verdict=LedgerVerdict.PROMOTED,
+    )
+    with pytest.raises(AgentSessionError):
+        await store.record_ledger_entry(
+            session_id=session.session_id,
+            baseline_graph_hash="hash-1",
+            candidate_graph_hash="hash-2",
+            verdict=LedgerVerdict.PROMOTED,
+            entry_id=entry.entry_id,
+        )
