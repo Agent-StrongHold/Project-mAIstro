@@ -115,13 +115,17 @@ def failure_category(exc: BaseException) -> str:
 
     Matched on the exception type rather than its message for the same reason
     the message is not recorded: the type is ours, the message is whatever the
-    provider sent.
+    provider sent. Gateway timeouts, HTTP failures, and an unreachable gateway
+    are included so a chat Run does not record them as internal errors.
     """
-    from maistro.agents.types import LLMProviderError
+    import httpx
 
-    if isinstance(exc, TimeoutError):
+    from maistro.agents.types import LLMProviderError
+    from maistro.capabilities.invocation import EffectNotApplied
+
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
         return TIMEOUT_FAILURE
-    if isinstance(exc, LLMProviderError):
+    if isinstance(exc, (LLMProviderError, EffectNotApplied, httpx.HTTPError)):
         return UPSTREAM_FAILURE
     return INTERNAL_FAILURE
 

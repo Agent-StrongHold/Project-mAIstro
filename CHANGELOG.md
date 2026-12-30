@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Chat Runs classify gateway failures (#3351).** A gateway timeout is recorded as a timeout. A gateway HTTP error, auth rejection, or unreachable gateway is recorded as an upstream failure.
+
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
 
 ### Changed

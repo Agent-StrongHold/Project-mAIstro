@@ -640,6 +640,41 @@ class TestFailureCategory:
             UPSTREAM_FAILURE
         )
 
+    def test_a_gateway_timeout_is_a_timeout(self) -> None:
+        import httpx
+
+        assert failure_category(httpx.ReadTimeout("waited 30s for https://provider.internal")) == (
+            TIMEOUT_FAILURE
+        )
+
+    def test_a_gateway_server_error_is_an_upstream_failure(self) -> None:
+        from maistro.capabilities.providers.llm_gateway import LlmHttpError
+
+        assert (
+            failure_category(LlmHttpError("llm_http_error status=503", status_code=503))
+            == UPSTREAM_FAILURE
+        )
+
+    def test_an_unreachable_gateway_is_an_upstream_failure(self) -> None:
+        from maistro.capabilities.invocation import EffectNotApplied
+
+        assert (
+            failure_category(
+                EffectNotApplied(
+                    "model gateway unreachable, no effect occurred: https://provider.internal"
+                )
+            )
+            == UPSTREAM_FAILURE
+        )
+
+    def test_a_gateway_auth_rejection_is_an_upstream_failure(self) -> None:
+        from maistro.capabilities.providers.llm_gateway import LlmAuthError
+
+        assert (
+            failure_category(LlmAuthError("llm_auth_failed status=401", status_code=401))
+            == UPSTREAM_FAILURE
+        )
+
     def test_anything_else_is_internal(self) -> None:
         assert failure_category(ValueError("boom")) == INTERNAL_FAILURE
 
@@ -647,10 +682,22 @@ class TestFailureCategory:
         """The property, stated directly rather than left to the three cases
         above to imply. A future category added without this in mind would be
         the leak coming back."""
+        import httpx
+
         from maistro.agents.types import LLMProviderError
+        from maistro.capabilities.invocation import EffectNotApplied
+        from maistro.capabilities.providers.llm_gateway import LlmAuthError, LlmHttpError
 
         secret = "https://provider.internal/v1 key=sk-secret"
-        for exc in (TimeoutError(secret), LLMProviderError(secret), ValueError(secret)):
+        for exc in (
+            TimeoutError(secret),
+            httpx.ReadTimeout(secret),
+            LLMProviderError(secret),
+            LlmHttpError(secret, status_code=503),
+            LlmAuthError(secret, status_code=401),
+            EffectNotApplied(secret),
+            ValueError(secret),
+        ):
             assert "sk-secret" not in failure_category(exc)
 
 
