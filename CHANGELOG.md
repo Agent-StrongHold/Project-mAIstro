@@ -33,6 +33,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Hierarchy sees the server's conductor agent (#3361).** `maistro-server` now updates the Container agent map in place, so the hierarchy closure resolves the conductor instead of an empty map.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.

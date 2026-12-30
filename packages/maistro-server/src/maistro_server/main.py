@@ -700,17 +700,18 @@ async def _build_container(settings: Settings, pg_pool: Any) -> tuple[Any, Model
     # `ConductorAgent` provides exactly that and deliberately does not subclass
     # `BaseAgent`, which would bring a second strategy stack and a second
     # extraction pass over an answer `run_task` has already produced.
-    container.agents = cast(
-        "dict[str, Agent]",
-        {
-            CONDUCTOR_AGENT_NAME: ConductorAgent(
-                governed_egress=governed_egress,
-                workspace_id=settings.workspace_id,
-                router=container.llm_router,
-                warden=container.warden,
-                sentinel=container.sentinel,
-            )
-        },
+    # The hierarchy closure captured this dict at Container creation. Replacing
+    # the dict left that closure looking at an empty map (#3361).
+    container.agents.clear()
+    container.agents[CONDUCTOR_AGENT_NAME] = cast(
+        "Agent",
+        ConductorAgent(
+            governed_egress=governed_egress,
+            workspace_id=settings.workspace_id,
+            router=container.llm_router,
+            warden=container.warden,
+            sentinel=container.sentinel,
+        ),
     )
     await logger.ainfo("container_wired", agents=sorted(container.agents))
     return container, governed_egress

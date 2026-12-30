@@ -294,6 +294,10 @@ class TestInstalledGatewayCredential:
         assert endpoints, "the composition point built no credentialed endpoint"
         assert {endpoint.api_key for endpoint in endpoints} == {"external-gateway-key"}
         assert sorted(container.agents) == [main.CONDUCTOR_AGENT_NAME]
+        identity, _skills = await container.hierarchy._agent_source.resolve(
+            main.CONDUCTOR_AGENT_NAME
+        )
+        assert identity.name == main.CONDUCTOR_AGENT_NAME
 
     def test_an_operator_key_outranks_the_gateway_aliases(
         self, _clean_boot_env: None, monkeypatch: pytest.MonkeyPatch
@@ -389,3 +393,7 @@ class TestInstalledGatewayCredential:
         assert endpoints, "the composition point built no credentialed endpoint"
         assert {endpoint.api_key for endpoint in endpoints} == {"operator-model-key"}
         assert sorted(container.agents) == [main.CONDUCTOR_AGENT_NAME]
+        identity, _skills = await container.hierarchy._agent_source.resolve(
+            main.CONDUCTOR_AGENT_NAME
+        )
+        assert identity.name == main.CONDUCTOR_AGENT_NAME
