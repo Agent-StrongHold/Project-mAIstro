@@ -22,9 +22,7 @@ related:
 supersedes: []
 blocks: []
 blocked-by: []
-contracts:
-  - boundary
-  - behavioral
+contracts: []        # kinds declared here once the cutover checks land their marked tests
 tests: []
 layer: UserClient
 owners:
