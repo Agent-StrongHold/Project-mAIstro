@@ -463,10 +463,13 @@ class TestRecordedChain:
         kwargs.update(overrides)
         verify_recorded_chain(record, **kwargs)
 
+    @pytest.mark.ac("ADR-122826-8b40/AC-3")
     def test_recorded_chain_rechecks_root_grant_and_expiry(self) -> None:
         chain = _Chain()
         record = chain_provenance((chain.root_link(),))
         self._check(chain, record)
+        with pytest.raises(CapabilityChainRefused, match="does not grant"):
+            self._check(chain, chain_provenance((chain.root_link(cap={"hook.inspect"}),)))
         with pytest.raises(CapabilityChainRefused, match="trusted user root"):
             self._check(chain, record, trusted_root_keys=frozenset())
         with pytest.raises(CapabilityChainRefused, match="live grant"):
@@ -540,8 +543,8 @@ class TestProvenanceAndIssuance:
         right = possession_message(**{**fields, "workspace_id": "a", "project_id": "b:c"})
         assert left != right
 
-    def test_root_capabilities_vocabulary_is_run_only(self) -> None:
-        assert frozenset({CAP_RUN}) == ROOT_CAPABILITIES
+    def test_root_capabilities_vocabulary(self) -> None:
+        assert frozenset({CAP_RUN, "hook.inspect", "hook.propose"}) == ROOT_CAPABILITIES
 
     def test_conductor_seed_roots_are_deterministic_per_path(self) -> None:
         # ADR-021: same seed + same path -> same key: trusted roots resolve

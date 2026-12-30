@@ -43,6 +43,11 @@ REVOKE_EVENT_TYPE = "workshop_agent.delegation_revoked"
 ADMITTED_EVENT_TYPE = "workshop_agent.run_admitted"
 REFUSED_EVENT_TYPE = "workshop_agent.admission_refused"
 
+#: Signed actions for graph hook operations that create no Run (ADR-122826-8b40).
+ACTION_PREPARE_HOOK = "prepare-hook"
+ACTION_INSPECT_HOOK = "inspect-hook"
+ACTION_PROPOSE_HOOK = "propose-hook"
+
 #: The provenance key an admitted Run carries naming the grant it was admitted
 #: under, so a later resume can re-decide against the durable grant.
 GRANT_PROVENANCE_KEY = "workshop_agent_grant_id"
@@ -137,6 +142,9 @@ class WorkshopAgentAlreadyDelegated(ValueError):
 
 
 __all__ = [
+    "ACTION_INSPECT_HOOK",
+    "ACTION_PREPARE_HOOK",
+    "ACTION_PROPOSE_HOOK",
     "ADMITTED_EVENT_TYPE",
     "CHAIN_PROVENANCE_KEY",
     "GRANT_EVENT_TYPE",
