@@ -603,6 +603,8 @@ def _normalize_legacy_scope(memory: EpisodicMemory) -> None:
     if named_project:
         memory.scope = MemoryScopeRef(type=MemoryScope.PROJECT, project_id=named_project)
         return
+    if legacy is MemoryScope.PROJECT:
+        raise InvalidMemoryScope("project-scoped memory requires a non-empty project_id")
     kept = legacy if legacy in (MemoryScope.GLOBAL, MemoryScope.SYSTEM) else MemoryScope.GLOBAL
     memory.scope = MemoryScopeRef(type=kept)
 

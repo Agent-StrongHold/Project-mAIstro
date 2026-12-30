@@ -107,7 +107,7 @@ def _require_owner(memory: EpisodicMemory) -> str:
     return owner
 
 
-def _ownership_rekey(conn: Any) -> Any:
+async def _ownership_rekey(conn: Any) -> None:
     """Re-key existing rows to the ownership shape, idempotently.
 
     The belt-and-braces twin of migration 084's data pass (the migration is
@@ -127,7 +127,7 @@ def _ownership_rekey(conn: Any) -> Any:
       exists* (skipped entirely when the table does not). Rows whose user
       never got an agent stay NULL: fail closed, do not guess.
     """
-    yield conn.execute(
+    await conn.execute(
         "UPDATE episodic_memories"
         " SET scope = CASE WHEN project_id IS NOT NULL AND project_id != ''"
         " THEN 'project' ELSE 'global' END"
@@ -135,27 +135,27 @@ def _ownership_rekey(conn: Any) -> Any:
         " OR (scope = 'global' AND project_id IS NOT NULL AND project_id != '')"
         " OR (scope = 'project' AND (project_id IS NULL OR project_id = ''))"
     )
-    yield conn.execute(
+    await conn.execute(
         "UPDATE episodic_memories"
         " SET provenance = jsonb_build_object('contributors', jsonb_build_array(user_id),"
         " 'evidence_refs', '[]'::jsonb)"
         " WHERE provenance IS NULL AND user_id IS NOT NULL AND user_id != ''"
     )
-    yield conn.execute(
+    await conn.execute(
         "UPDATE episodic_memories"
         " SET provenance = jsonb_build_object('contributors', '[]'::jsonb,"
         " 'evidence_refs', '[]'::jsonb, 'marker', 'unowned')"
         " WHERE provenance IS NULL AND (user_id IS NULL OR user_id = '')"
         " AND (agent_id IS NULL OR agent_id = '')"
     )
-    agents = yield conn.fetchval("SELECT to_regclass('public.persistent_agents')")
+    agents = await conn.fetchval("SELECT to_regclass('public.persistent_agents')")
     if agents is not None:
-        yield conn.execute(
+        await conn.execute(
             "UPDATE episodic_memories e SET agent_id = pa.agent_id"
+            " FROM persistent_agents pa"
             " WHERE (e.agent_id IS NULL OR e.agent_id = '')"
             " AND e.user_id IS NOT NULL AND e.user_id != ''"
-            " AND EXISTS (SELECT 1 FROM persistent_agents pa"
-            " WHERE pa.owner_type = 'user' AND pa.owner_id = e.user_id)"
+            " AND pa.owner_type = 'user' AND pa.owner_id = e.user_id"
         )
 
 
@@ -213,8 +213,7 @@ class PgEpisodicStore:
                 "CREATE INDEX IF NOT EXISTS idx_episodic_memories_agent_id"
                 " ON episodic_memories (agent_id)"
             )
-            for step in _ownership_rekey(conn):
-                await step
+            await _ownership_rekey(conn)
 
     async def store(self, memory: EpisodicMemory, *, actor: Actor = Actor.AGENT) -> str:
         """Store a memory, naming the execution that produced it. Returns its
@@ -420,23 +419,30 @@ class PgEpisodicStore:
             if project_id is None:
                 rows = await conn.fetch(
                     f"{_SELECT} WHERE (agent_id IS NULL OR agent_id = '')"  # pi-lens-ignore: python-sql-injection -- _SELECT is this module's constant; the only dynamic value is the LIMIT, bound as $1
-                    " ORDER BY memory_id LIMIT $1",
+                    " ORDER BY memory_id LIMIT $1 FOR UPDATE",
                     limit,
                 )
             else:
                 rows = await conn.fetch(
                     f"{_SELECT} WHERE (agent_id IS NULL OR agent_id = '')"  # pi-lens-ignore: python-sql-injection -- _SELECT is this module's constant; every value is bound
-                    " AND scope = 'project' AND project_id = $2 ORDER BY memory_id LIMIT $1",
+                    " AND scope = 'project' AND project_id = $2 ORDER BY memory_id LIMIT $1"
+                    " FOR UPDATE",
                     limit,
                     project_id,
                 )
+            claimed = 0
             for row in rows:
                 record = from_row(row)
                 record.agent_id = owner
-                await conn.execute(
-                    _UPSERT, *to_row(record, text_timestamps=False)
-                )  # pi-lens-ignore: python-sql-injection -- static module literal; every value is a bound parameter
-            return len(rows)
+                status = await conn.execute(
+                    "UPDATE episodic_memories SET agent_id = $1"
+                    " WHERE memory_id = $2 AND (agent_id IS NULL OR agent_id = '')",
+                    owner,
+                    record.memory_id,
+                )
+                if status.endswith("1"):
+                    claimed += 1
+            return claimed
 
     async def delete_contributions(self, principal_id: str) -> int:
         """Remove one principal's attribution from every row citing them.

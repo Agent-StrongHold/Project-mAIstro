@@ -84,6 +84,39 @@ async def test_same_user_promotion_audits_once_and_yields_active_fact() -> None:
     assert [f.fact_id for f in await store.list_for_user("alice")] == [fact.fact_id]
 
 
+async def test_owner_global_memory_can_be_self_promoted() -> None:
+    store = InMemoryUserModelStore()
+    memory = _memory(
+        "alice",
+        "prefers quiet rooms",
+        scope=MemoryScope.GLOBAL,
+        project_id="",
+        shared=False,
+    )
+
+    fact = await promote_evidence(
+        memory,
+        acting_user_id="alice",
+        store=store,
+        audit_log=InMemoryAuditLog(),
+        workspace_id="ws-a",
+    )
+
+    assert fact.state is FactState.ACTIVE
+    assert memory.scope.type is MemoryScope.GLOBAL
+
+
+async def test_shared_memory_cannot_be_self_promoted() -> None:
+    memory = _memory("alice", "team note", shared=True)
+    with pytest.raises(PromotionRefusedError, match="shared beyond one user"):
+        await promote_evidence(
+            memory,
+            acting_user_id="alice",
+            store=InMemoryUserModelStore(),
+            audit_log=InMemoryAuditLog(),
+        )
+
+
 async def test_promoting_another_users_memory_is_refused_and_audited() -> None:
     store = InMemoryUserModelStore()
     audit = InMemoryAuditLog()
@@ -119,7 +152,7 @@ async def test_unowned_memory_or_blank_actor_is_refused(user_id: str | None, act
 @pytest.mark.parametrize(
     ("content", "overrides"),
     [
-        ("prefers primes", {"scope": MemoryScope.GLOBAL, "project_id": ""}),
+        ("prefers primes", {"scope": MemoryScope.SYSTEM, "project_id": ""}),
         ("prefers primes", {"deleted": True}),
         ("prefers primes", {"flagged_for_review": True}),
         ("   ", {}),

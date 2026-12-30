@@ -110,6 +110,8 @@ def _fingerprint(memory: EpisodicMemory) -> str:
         memory.team_id,
         memory.agent_id or "",
         memory.user_id or "",
+        "\x1f".join(memory.provenance.contributors),
+        "\x1f".join(memory.provenance.evidence_refs),
         _scope_key(memory.scope),
         memory.project_id,
         memory.source,

@@ -91,6 +91,15 @@ class _Auditor:
         return facts[0]
 
 
+def _shared_beyond_one_user(memory: EpisodicMemory, scope: MemoryScope) -> bool:
+    """GLOBAL is the owner's private memory. Sharing is the flag, not the rank."""
+    return bool(memory.shared) or scope in {
+        MemoryScope.SYSTEM,
+        MemoryScope.ORGANIZATION,
+        MemoryScope.TEAM,
+    }
+
+
 def _refusal(memory: EpisodicMemory, acting_user_id: str) -> PromotionRefusedError | None:
     if not acting_user_id or memory.user_id != acting_user_id:
         return CrossUserPromotionError(
@@ -101,7 +110,7 @@ def _refusal(memory: EpisodicMemory, acting_user_id: str) -> PromotionRefusedErr
     scope = memory.scope.type if isinstance(memory.scope, MemoryScopeRef) else memory.scope
     if not isinstance(scope, MemoryScope) or scope not in SCOPE_RANK:
         return PromotionRefusedError("memory scope is not a promotable ownership scope")
-    if SCOPE_RANK[scope] > SCOPE_RANK[MemoryScope.USER]:
+    if _shared_beyond_one_user(memory, scope):
         return PromotionRefusedError(
             f"{scope} memory is shared beyond one user and cannot be self-promoted"
         )

@@ -9,6 +9,7 @@ from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.scopes import MemoryAccess, matches_scope
 from maistro.types.memory import (
     EpisodicMemory,
+    InvalidMemoryScope,
     MemoryOwnerRequired,
     MemoryProvenance,
     MemoryScope,
@@ -69,6 +70,19 @@ class TestAgentOwnershipScope:
             weight=0.4,
         )
         assert matches_scope(mem, _access(agent_id="agent-proj-a", project_id="proj-a"))
+
+    def test_project_scope_without_a_project_id_is_refused(self):
+        with pytest.raises(
+            InvalidMemoryScope, match="project-scoped memory requires a non-empty project_id"
+        ):
+            EpisodicMemory(
+                memory_id="m-project",
+                scope=MemoryScope.PROJECT,
+                agent_id="agent-proj-a",
+                content="missing project",
+                tier=MemoryTier.OBSERVATION,
+                weight=0.4,
+            )
 
     def test_global_memory_cross_project_still_visible(self, agent_access):
         """Global scope is not project-bound; the agent's own globals are visible everywhere."""

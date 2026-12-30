@@ -27,7 +27,7 @@ import pytest
 
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.scopes import MemoryAccess
-from maistro.memory.types import EpisodicMemory, MemoryScope, MemoryTier
+from maistro.memory.types import EpisodicMemory, MemoryProvenance, MemoryScope, MemoryTier
 from maistro.memory.working.dreaming import collect_candidates
 from maistro.memory.working.extraction import GovernedEntityExtractor
 from maistro.memory.working.indexed import WorkspaceWorkingMemoryProjection
@@ -166,6 +166,20 @@ class TestHydration:
         assert [
             h.memory.memory_id for h in await projection.recall_lexical("kafka", access=_access())
         ] == ["m1"]
+
+    async def test_provenance_only_change_updates_the_projection(self) -> None:
+        projection = _projection()
+        original = _mem("postgres needs pgvector", memory_id="m1")
+        original.provenance = MemoryProvenance(contributors=["u1"], evidence_refs=["ev-1"])
+        await projection.hydrate([original])
+        revised = _mem("postgres needs pgvector", memory_id="m1")
+        revised.provenance = MemoryProvenance(contributors=["u1"], evidence_refs=["ev-2"])
+
+        report = await projection.hydrate([revised])
+
+        assert report.updated == 1
+        recalled = await projection.recall_lexical("postgres", access=_access())
+        assert recalled[0].memory.provenance.evidence_refs == ["ev-2"]
 
     async def test_deleted_durable_record_leaves_projection_on_rehydrate(self) -> None:
         projection = _projection()

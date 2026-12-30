@@ -217,6 +217,19 @@ class SqliteEpisodicStore:
                 " AND (agent_id IS NULL OR agent_id = '')",
                 (json.dumps({"contributors": [], "evidence_refs": [], "marker": "unowned"}),),
             )
+            agent_table = await self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'persistent_agents'"
+            )
+            if await agent_table.fetchone() is not None:
+                await self._conn.execute(
+                    "UPDATE episodic_memories SET agent_id = ("
+                    " SELECT pa.agent_id FROM persistent_agents pa"
+                    " WHERE pa.owner_type = 'user' AND pa.owner_id = episodic_memories.user_id"
+                    ") WHERE (agent_id IS NULL OR agent_id = '')"
+                    " AND user_id IS NOT NULL AND user_id != ''"
+                    " AND EXISTS (SELECT 1 FROM persistent_agents pa"
+                    " WHERE pa.owner_type = 'user' AND pa.owner_id = episodic_memories.user_id)"
+                )
             await self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_episodic_scope_weight "
                 "ON episodic_memories (agent_id, scope, weight DESC)"
@@ -411,10 +424,14 @@ class SqliteEpisodicStore:
                     " AND scope = 'project' AND project_id = ? ORDER BY memory_id LIMIT ?",
                     (project_id, limit),
                 )
+            claimed = 0
             for record in rows:
-                record.agent_id = owner
-                await self._conn.execute(_UPSERT, to_row(record, text_timestamps=True))
-            claimed = len(rows)
+                cursor = await self._conn.execute(
+                    "UPDATE episodic_memories SET agent_id = ?"
+                    " WHERE memory_id = ? AND (agent_id IS NULL OR agent_id = '')",
+                    (owner, record.memory_id),
+                )
+                claimed += cursor.rowcount
         except BaseException:
             await self._conn.rollback()
             raise
