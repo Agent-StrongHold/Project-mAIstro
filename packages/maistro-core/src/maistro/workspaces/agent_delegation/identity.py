@@ -126,6 +126,8 @@ class DelegationLimits(BaseModel):
     #: Actions that need the user's approval even though they are permitted.
     approvals: _Names = ()
     budget: Budget | None = None
+    #: Model spend stays unlimited while this is unset. A set value is cents.
+    model_budget_cents: int | None = Field(default=None, ge=0, le=10**15)
     may_delegate: bool = False
     expires_at: AwareDatetime | None = None
 
@@ -140,6 +142,10 @@ class DelegationLimits(BaseModel):
             excess.append("approvals")
         if self._overspends(parent):
             excess.append("budget")
+        if parent.model_budget_cents is not None and (
+            self.model_budget_cents is None or self.model_budget_cents > parent.model_budget_cents
+        ):
+            excess.append("model_budget_cents")
         if parent.expires_at is not None and (
             self.expires_at is None or self.expires_at > parent.expires_at
         ):

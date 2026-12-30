@@ -35,6 +35,13 @@ or placeholder-only section.
 
 ### Changed
 
+- **Delegated agent effects check the live authority record (#3374).** A
+  Workshop Agent effect outside its permissions, tools, resources or memory
+  is refused before it runs. Always-ask actions, unclassified actions, and
+  real-money spend with no budget or over budget ask for approval. Model
+  spend stays unlimited until a model budget is set. Narrowing the record
+  stops the next effect, and a task agent's spend draws on its parent.
+
 - **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.
 
 - **Editing a pull request body leaves the in-flight CI run alone (#3370).** The

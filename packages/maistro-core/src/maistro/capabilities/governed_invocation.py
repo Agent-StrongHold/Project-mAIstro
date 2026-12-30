@@ -148,12 +148,14 @@ class GovernedInvocationExecutionService:
         policy_evaluator: PolicyEvaluator,
         approval_store: ApprovalStore | None = None,
         standing_approval: StandingApprovalResolver | None = None,
+        agent_gate: Any = None,
     ) -> None:
         self._invocations = invocation_service
         self._events = event_store
         self._policy = policy_evaluator
         self._approvals = approval_store
         self._standing_approval = standing_approval
+        self._agent_gate = agent_gate
 
     def with_policy_evaluator(
         self, policy_evaluator: PolicyEvaluator
@@ -165,6 +167,7 @@ class GovernedInvocationExecutionService:
             policy_evaluator=policy_evaluator,
             approval_store=self._approvals,
             standing_approval=self._standing_approval,
+            agent_gate=self._agent_gate,
         )
 
     def install_standing_approval(self, resolver: StandingApprovalResolver) -> None:
@@ -176,6 +179,11 @@ class GovernedInvocationExecutionService:
         """
         if self._standing_approval is None:
             self._standing_approval = resolver
+
+    def install_agent_gate(self, gate: Any) -> None:
+        """Install the delegated-agent effect gate once, at composition time."""
+        if self._agent_gate is None:
+            self._agent_gate = gate
 
     async def latest_effect(
         self,
@@ -310,6 +318,29 @@ class GovernedInvocationExecutionService:
                 raise ValueError("run scope cannot carry node_run_id or attempt_id")
             return f"run:{run_id}:{effect_key}"
         return effect_scope
+
+    async def _agent_effect(
+        self,
+        *,
+        actor_id: str,
+        effect_key: str,
+        request: Any,
+        capability: str,
+        scope: str,
+    ) -> Any:
+        if self._agent_gate is None or not actor_id:
+            return None
+        from maistro.workspaces.agent_delegation.identity import is_agent_id
+
+        if not is_agent_id(actor_id):
+            return None
+        return await self._agent_gate.decide(
+            actor_id,
+            effect_key=effect_key,
+            request=request,
+            capability=capability,
+            scope=scope,
+        )
 
     async def _evaluate_policy(
         self,
@@ -510,11 +541,26 @@ class GovernedInvocationExecutionService:
             effect_key=effect_key,
             effect_scope=effect_scope,
         )
+        agent_decision = await self._agent_effect(
+            actor_id=actor_id,
+            effect_key=effect_key,
+            request=request,
+            capability=binding.capability,
+            scope=run_id,
+        )
         verdict, policy_event = await self._evaluate_policy(
             binding=binding,
             request=request,
             context=context,
         )
+        if agent_decision is not None and agent_decision.outcome == "ask":
+            verdict = PolicyVerdict(
+                Decision.REQUIRE_APPROVAL,
+                reason=agent_decision.reason,
+                rule="agent.always-ask",
+            )
+        elif agent_decision is not None and agent_decision.outcome == "refuse":
+            raise InvocationDenied(agent_decision.reason)
         policy_event = await self._authorize_scope_approval(
             scope_kind=scope_kind,
             binding=binding,
@@ -560,6 +606,17 @@ class GovernedInvocationExecutionService:
             invocation,
             causation_id=policy_event.event_id,
         )
+        if (
+            agent_decision is not None
+            and self._agent_gate is not None
+            and invocation.status.value == "completed"
+        ):
+            await self._agent_gate.record(
+                agent_decision,
+                agent_id=actor_id,
+                invocation_id=invocation.invocation_id,
+                scope=run_id,
+            )
         return invocation
 
     async def _append_policy_event(
