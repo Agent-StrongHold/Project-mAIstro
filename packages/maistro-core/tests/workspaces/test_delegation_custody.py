@@ -280,6 +280,9 @@ async def test_keys_and_chains_survive_a_second_connection(world: World) -> None
 async def test_concurrent_renewal_keeps_one_chain(world: World) -> None:
     grant = await world.grant()
     first = await world.custody.issue_chain(grant)
+    from maistro.workspaces.agent_delegation.capability import ROOT_CAPABILITIES
+
+    assert first[0].cap == ROOT_CAPABILITIES
     row = await world.custody._rows.chain(grant.grant_id)
     assert row is not None
     async with world.custody._rows.write(f"chain:{grant.grant_id}"):

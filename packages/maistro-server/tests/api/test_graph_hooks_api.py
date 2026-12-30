@@ -270,6 +270,10 @@ async def test_wiring_variants(api: Api) -> None:
     assert await wire_graph_hooks(bare, SimpleNamespace(template_store=None)) is None
     unwire_graph_hooks(bare)
     assert await wire_graph_hooks(bare, api.container) is not None
+    wired = bare.state.graph_hooks
+    custody = getattr(api.container, "delegation_custody", None)
+    assert wired._boundary._trusted_user_roots is custody
+    assert wired._boundary._delegation_custody is custody
     bare.state.canvas_store = CanvasStore()
     await wire_graph_hooks(bare, api.container)
     assert getattr(bare.state, "canvas_exporter", None) is None
