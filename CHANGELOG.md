@@ -23,6 +23,11 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- Canonical user records, Agent session stores, and persistent Agent identity stores, with PostgreSQL migrations `082` and `083`. The persistent-agent specification is updated so later owner decisions govern where the 2026-12-21 text disagrees. (#3379, #3282)
+
+
 ### Security
 
 - **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
