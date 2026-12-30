@@ -33,6 +33,7 @@ from maistro.graph.hooks import (
     GraphHooks,
     HookCaller,
     HookDefinition,
+    HookDelegate,
     HookInputInvalid,
     HookResult,
 )
@@ -482,28 +483,22 @@ class CanvasExportHook:
         workspace_id: str,
         project_id: str | None = None,
         actor_principal_id: str | None = None,
-        delegated_agent_principal_id: str | None = None,
+        delegate: HookDelegate | None = None,
     ) -> CanvasExportOutcome:
-        caller = await self.hooks.authorize(
-            workspace_id=workspace_id,
-            project_id=project_id,
-            actor_principal_id=actor_principal_id,
-            delegated_agent_principal_id=delegated_agent_principal_id,
-        )
         result = await self.hooks.trigger(
             CANVAS_EXPORT_HOOK,
             workspace_id=workspace_id,
-            project_id=caller.project_id,
+            project_id=project_id,
             inputs=request,
             actor_principal_id=actor_principal_id,
-            delegated_agent_principal_id=delegated_agent_principal_id,
+            delegate=delegate,
         )
         if result.status is not RunStatus.COMPLETED or result.output is None:
             raise ExportHookFailed(result)
         version = await self.export_store.get(
             str(request["canvas_id"]),
             str(result.output["export_id"]),
-            org_id=caller.owner_principal_id,
+            org_id=result.owner_principal_id,
         )
         if version is None:
             raise ExportHookFailed(result)
