@@ -647,6 +647,14 @@ class TestFailureCategory:
             TIMEOUT_FAILURE
         )
 
+    def test_a_gateway_connection_error_is_an_upstream_failure(self) -> None:
+        import httpx
+
+        assert (
+            failure_category(httpx.ConnectError("gateway unreachable https://provider.internal"))
+            == UPSTREAM_FAILURE
+        )
+
     def test_a_gateway_server_error_is_an_upstream_failure(self) -> None:
         from maistro.capabilities.providers.llm_gateway import LlmHttpError
 
