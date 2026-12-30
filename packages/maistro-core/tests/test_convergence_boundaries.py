@@ -22,6 +22,7 @@ class ChatBoundaryTests(IsolatedAsyncioTestCase):
         self.owner._close_chat_run = Container._close_chat_run.__get__(self.owner)
         self.owner._release_chat_dispatch = Container._release_chat_dispatch.__get__(self.owner)
         self.owner._prepare_chat_dispatch = Container._prepare_chat_dispatch.__get__(self.owner)
+        self.owner._chat_memory_agent_id = AsyncMock(return_value="agent-1")
 
     async def test_context_is_prepared_once_before_dispatch(self) -> None:
         messages = [{"role": "user", "content": "hello"}]
@@ -42,7 +43,10 @@ class ChatBoundaryTests(IsolatedAsyncioTestCase):
             patch("maistro.container.chat_turn_outcome", return_value={}),
         ):
             result = await Container.route_request(self.owner, messages)
-        read.assert_awaited_once_with(self.owner.working_memory, "workspace", messages)
+        read.assert_awaited_once_with(
+            self.owner.working_memory, "workspace", messages, agent_id="agent-1"
+        )
+        self.owner._chat_memory_agent_id.assert_awaited_once()
         send = self.owner.conduit.route_request
         send.assert_awaited_once()
         self.assertEqual(send.await_args.kwargs["context_messages"], (block,))
@@ -53,7 +57,7 @@ class ChatBoundaryTests(IsolatedAsyncioTestCase):
     async def test_disconnect_during_context(self) -> None:
         started = asyncio.Event()
 
-        async def block(*args: object) -> None:
+        async def block(*args: object, **kwargs: object) -> None:
             started.set()
             await asyncio.Event().wait()
 
