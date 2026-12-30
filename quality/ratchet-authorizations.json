@@ -1090,6 +1090,281 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#2826",
       "reason": "GitVersionControl is the plain-git backend of the maistro.protocols.version_control VersionControl protocol; it creates and opens the Builder's working copies. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_vcs_git.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
+    },
+    "packages/maistro-core/src/maistro/agent_session/model.py::unused variable 'AWAITING_CONFIRMATION'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This enum member is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/model.py::unused variable 'PROMOTED'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This enum member is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/model.py::unused variable 'DISCARDED'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This enum member is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/model.py::unused variable 'ESCALATED'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This enum member is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/model.py::unused method '_owner_not_blank'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/model.py::unused method '_kind_not_blank'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/model.py::unused method '_hash_not_blank'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/model.py::unused method '_baseline_is_hash_or_genesis'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/pg_store.py::unused method 'create_session'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/pg_store.py::unused method 'list_sessions_by_user'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/pg_store.py::unused method 'update_focus'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/pg_store.py::unused method 'record_action'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/pg_store.py::unused method 'list_actions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/pg_store.py::unused method 'record_ledger_entry'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/pg_store.py::unused method 'list_ledger'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/sqlite_store.py::unused method 'create_session'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/sqlite_store.py::unused method 'list_sessions_by_user'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/sqlite_store.py::unused method 'update_focus'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/sqlite_store.py::unused method 'record_action'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/sqlite_store.py::unused method 'list_actions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/sqlite_store.py::unused method 'record_ledger_entry'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/sqlite_store.py::unused method 'list_ledger'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/store.py::unused method 'create_session'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/store.py::unused method 'list_sessions_by_user'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/store.py::unused method 'update_focus'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/store.py::unused method 'record_action'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/store.py::unused method 'list_actions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/store.py::unused method 'record_ledger_entry'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agent_session/store.py::unused method 'list_ledger'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/model.py::unused method '_id_not_blank'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/model.py::unused method '_identity_not_blank'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/model.py::unused method '_ref_is_a_ref_or_unbound'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/model.py::unused property 'is_live'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This property is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/pg_store.py::unused method 'ensure_personal_agent'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/pg_store.py::unused method 'list_for_owner'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/sqlite_store.py::unused method 'ensure_personal_agent'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/sqlite_store.py::unused method 'list_for_owner'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/store.py::unused method 'ensure_personal_agent'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/agents/persistent/store.py::unused method 'list_for_owner'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/model.py::unused variable 'DELETED'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This enum member is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/model.py::unused method '_username_not_blank'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/model.py::unused method '_derive_username_key'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/model.py::unused method '_role_known'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This model validator is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/pg_store.py::unused method 'list_users'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/pg_store.py::unused method 'set_password'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/pg_store.py::unused method 'update_settings'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/pg_store.py::unused method 'update_profile'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/sqlite_store.py::unused method 'list_users'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/sqlite_store.py::unused method 'set_password'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/sqlite_store.py::unused method 'update_settings'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/sqlite_store.py::unused method 'update_profile'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/store.py::unused method 'list_users'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/store.py::unused method 'set_password'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/store.py::unused method 'update_settings'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/users/store.py::unused method 'update_profile'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
     }
   },
   "model-egress": {
