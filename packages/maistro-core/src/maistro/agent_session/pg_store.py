@@ -1,12 +1,11 @@
 """PostgreSQL persistence for the persistent agent's state.
 
 The durable twin of `sqlite_store.py` and of ``InMemoryAgentSessionStore``,
-run against the same conformance suite. There is no Alembic migration in
-this slice: ``ensure_agent_session_schema`` owns the DDL the way
-``ensure_user_schema`` mirrors migration 081 — a database that never ran a
-migration chain still gets the real durable tables, never a substitute
-schema nobody migrates. The SQLite twin holds the same table catalogue under
-its own dialect.
+run against the same conformance suite. For a managed deployment the tables
+come from Alembic migration ``084_agent_sessions``;
+``ensure_agent_session_schema`` mirrors that DDL for tests and
+single-command runs that never applied the chain. The SQLite twin holds the
+same table catalogue under its own dialect.
 
 Layout follows the other canonical stores: the columns every read filters or
 orders on are real columns (``session_id``, ``user_id``, ``workspace_id``,
@@ -50,7 +49,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     import asyncpg
 
 #: The tables the PostgreSQL agent-session store answers through. This slice
-#: owns their DDL via ``_PG_SCHEMA`` below; no Alembic migration exists yet.
+#: owns their DDL via ``_PG_SCHEMA`` below, mirroring migration 084.
 AGENT_SESSION_PG_TABLES: Final = ("agent_sessions", "agent_actions", "agent_run_ledger")
 
 #: Matched against ``UniqueViolationError.constraint_name`` so a lost
@@ -60,7 +59,7 @@ ACTIONS_PK_CONSTRAINT = "agent_actions_pkey"
 LEDGER_PK_CONSTRAINT = "agent_run_ledger_pkey"
 
 #: The agent-session tables' DDL, mirroring ``sqlite_store._SCHEMA`` table
-#: for table (same discipline as users/pg_store.py mirrors migration 081).
+#: for table (same discipline as users/pg_store.py mirrors migration 082).
 _PG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_sessions (
     session_id TEXT PRIMARY KEY,

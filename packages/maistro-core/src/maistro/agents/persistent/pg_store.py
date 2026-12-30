@@ -4,7 +4,7 @@ The durable twin of `sqlite_store.py` and of ``InMemoryPersistentAgentStore``,
 run against the same conformance suite. For a managed deployment the table
 comes from Alembic migration ``083_persistent_agents``;
 ``ensure_persistent_agent_schema`` mirrors that DDL for tests and
-single-command dev runs the way ``ensure_user_schema`` mirrors migration 081
+single-command dev runs the way ``ensure_user_schema`` mirrors migration 082
 — a database that never ran the chain still gets the real durable table,
 never a substitute schema nobody migrates. The two DDL sources are held to
 one catalogue by
@@ -75,7 +75,7 @@ AGENTS_PK_CONSTRAINT = "persistent_agents_pkey"
 
 #: The persistent-agent table's DDL, mirroring
 #: ``alembic/versions/083_persistent_agents.py`` statement for statement
-#: (same discipline as users/pg_store.py mirrors migration 081).
+#: (same discipline as users/pg_store.py mirrors migration 082).
 _PG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS persistent_agents (
     agent_id TEXT PRIMARY KEY,

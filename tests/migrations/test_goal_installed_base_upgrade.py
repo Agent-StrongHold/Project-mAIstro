@@ -92,11 +92,13 @@ GOAL_REVISION = "063"
 #: that as ``077``, the discriminated invocation scope revision (#56) appends
 #: past that as ``078``, Workspace-scoped Workshop Agent delegation grants
 #: (#2882) append past that as ``079``, and the decision preference heads and
-#: feedback events (ADR-121626-ebe5) append past that as ``080``. The Goal
-#: revision above stays the installed-base
-#: identity this file protects; the head moves every time a reviewed revision
-#: lands after it.
-CHAIN_HEAD = "081"
+#: feedback events (ADR-121626-ebe5) append past that as ``080``, and the
+#: durable Canvas export history (#94) appends past that as ``081``. Canonical
+#: users and session owners (#3379) append as ``082``, persistent Agent
+#: identity (#3282) as ``083``, and Agent session tables (#3379) as ``084``.
+#: The Goal revision above stays the installed-base identity this file
+#: protects; the head moves every time a reviewed revision lands after it.
+CHAIN_HEAD = "084"
 
 GOAL_TABLES = ("canonical_goals", "canonical_goal_revisions", "canonical_goal_transitions")
 USER_MODEL_TABLES = ("user_model_facts", "user_model_statement_keys")
@@ -495,7 +497,10 @@ class TestTheMergedIdentities:
         assert revisions["078"].down_revision == "077"
         assert revisions["079"].down_revision == "078"
         assert revisions["080"].down_revision == "079"
-        assert revisions[CHAIN_HEAD].down_revision == "080"
+        assert revisions["081"].down_revision == "080"
+        assert revisions["082"].down_revision == "081"
+        assert revisions["083"].down_revision == "082"
+        assert revisions[CHAIN_HEAD].down_revision == "083"
         assert script_directory.get_heads() == [CHAIN_HEAD]
         # The filenames carry the merged identities too — a renamed file
         # and a moved id are the same silent reassignment in two clothes.

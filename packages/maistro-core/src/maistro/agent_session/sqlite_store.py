@@ -4,9 +4,8 @@ Same convention as `users/sqlite_store.py`: an injected ``aiosqlite``
 connection, plain typed columns for everything that filters or orders, a JSON
 payload column the model round-trips through, and an ``ensure_schema()`` under
 the shared ``serialized_schema_upgrade`` discipline. The PostgreSQL tables come
-from this store's mirrored DDL (``pg_store.py``); there is no Alembic
-migration in this slice — the durable tables exist for tests and
-single-command dev runs the way ``ensure_user_schema`` does.
+from migration ``084_agent_sessions``, mirrored by this store's DDL and by
+``pg_store.py`` for databases that never ran the chain.
 
 Three tables:
 

@@ -522,9 +522,12 @@ def _assert_losslessly_migrated() -> None:
     # that as `079` — its own table, no ownership column touched — and the
     # decision preference heads and feedback events (ADR-121626-ebe5) append
     # past that as `080` — two tables of their own, keyed by user id, with no
-    # ownership column — so none of them touches the ownership rows asserted
-    # above.
-    assert _versions() == {"081"}
+    # ownership column — and the durable Canvas export history (#94) appends
+    # past that as `081`. Canonical users and session owners (#3379) append
+    # as `082`, persistent Agent identity (#3282) as `083`, and Agent session
+    # tables (#3379) as `084`. None of those revisions rewrites the ownership
+    # rows asserted above.
+    assert _versions() == {"084"}
 
 
 class TestMixedDataMigratesLosslessly:

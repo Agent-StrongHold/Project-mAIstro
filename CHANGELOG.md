@@ -25,7 +25,7 @@ or placeholder-only section.
 
 ### Added
 
-- Canonical user records, Agent session stores, and persistent Agent identity stores, with PostgreSQL migrations `082` and `083`. The persistent-agent specification is updated so later owner decisions govern where the 2026-12-21 text disagrees. (#3379, #3282)
+- Canonical user records, Agent session stores, and persistent Agent identity stores, with PostgreSQL migrations `082`, `083`, and `084`. The persistent-agent specification is updated so later owner decisions govern where the 2026-12-21 text disagrees. (#3379, #3282)
 
 
 ### Security
@@ -35,6 +35,8 @@ or placeholder-only section.
 ### Fixed
 
 - **User and Agent session writes keep concurrent changes (#3379).** A password change no longer restores older settings, a focus update no longer clears a pause, a refused SQLite user write no longer holds the store lock, and PostgreSQL `produced_runs` binds the owner pair it queries.
+
+- **Session-store migration checks include owner bindings (#3379).** The quota and session migration suite now applies revision `082`, and the chain-head checks follow `084`. The six new durable tables are inventoried for retention.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
