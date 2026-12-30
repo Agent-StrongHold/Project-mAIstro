@@ -52,6 +52,9 @@ pytestmark = pytest.mark.skipif(
 #: dropped and another added, which is precisely the change that wants reading.
 EXPECTED_TABLES = frozenset(
     {
+        "agent_actions",
+        "agent_run_ledger",
+        "agent_sessions",
         "agents",
         "asset_definitions",
         "asset_instances",
@@ -106,6 +109,7 @@ EXPECTED_TABLES = frozenset(
         # because a Run whose Project vanished is the orphan the foreign keys
         # exist to refuse.
         "canonical_attempts",
+        "canonical_users",
         "canonical_event_log",
         "canonical_node_runs",
         "canonical_project_memberships",
@@ -207,6 +211,7 @@ EXPECTED_TABLES = frozenset(
         # `conductor` (068, #1095). The chain asserts on the live catalog, so a
         # migration that leaves a table behind must see it named here — the
         # suite failed until it did, which is the check working.
+        "persistent_agents",
         "principal_identity_mappings",
         # A version and the label pointing at it were one row until 022; a
         # version may carry several labels, which that shape had no room for
@@ -235,6 +240,7 @@ EXPECTED_TABLES = frozenset(
         "schedule_deletions",
         "security_rate_limits",
         "security_strikes",
+        "session_owners",
         "security_violations",
         # A turn's at-most-once marker, a row of its own since 023: one turn
         # writes several messages, so the key that admits a turn once cannot
