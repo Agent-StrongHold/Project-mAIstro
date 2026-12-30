@@ -505,6 +505,67 @@ async def test_role_defaults_to_member_and_rejects_unknown(backend) -> None:
     assert (await _user(backend, role="admin")).role == "admin"
     with pytest.raises(ValueError):
         User(username="x", role="superuser")
+    with pytest.raises(ValueError, match="username must not be blank"):
+        User(username="   ")
+    with pytest.raises(ValueError):
+        User.model_validate({"username": 1, "role": "member"})
+    existing = User(username="kept", role="member")
+    assert User.model_validate(existing).username == "kept"
+    assert User._derive_username_key(existing) is existing
+
+
+async def test_legacy_password_is_rehashed_on_login(backend) -> None:
+    user = await _user(backend, password="testpass")
+    store = await backend.store()
+    legacy = "$2b$12$hmpbR.C6bkLEJ4d9PYzoqOthlZNKk.WOSjXnLxHpC0Y3S6sgdYfPq"
+    raw = await store.get(user.id)
+    assert raw is not None
+    # The store hashes on write, so plant the legacy hash through the same
+    # password door the login path rehashes.
+    await store.set_password(user.id, "testpass")
+    planted = await store.get(user.id)
+    assert planted is not None
+    planted_hash = planted.password_hash
+    # Replace the stored hash with a bcrypt legacy value the verifier accepts.
+    if hasattr(store, "_conn"):
+        payload = planted.model_copy(update={"password_hash": legacy})
+        from maistro.users.sqlite_store import json_of
+
+        await store._conn.execute(
+            "UPDATE canonical_users SET payload = ? WHERE id = ?",
+            (json_of(payload), user.id),
+        )
+        await store._conn.commit()
+    elif hasattr(store, "_pool"):
+        payload = planted.model_copy(update={"password_hash": legacy})
+        from maistro.users.pg_store import json_of as pg_json
+
+        async with store._pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE canonical_users SET payload = $1::jsonb WHERE id = $2",
+                pg_json(payload),
+                user.id,
+            )
+    else:
+        store._users[user.id] = planted.model_copy(update={"password_hash": legacy})
+    logged_in = await store.authenticate(user.username, "testpass")
+    assert logged_in.password_hash != legacy
+    assert planted_hash != logged_in.password_hash
+
+
+async def test_profile_update_can_change_one_field(backend) -> None:
+    user = await _user(backend, display_name="Ada", email="ada@example.test")
+    store = await backend.store()
+    named = await store.update_profile(user.id, display_name="Ada L")
+    assert named.display_name == "Ada L"
+    assert named.email == "ada@example.test"
+    mailed = await store.update_profile(user.id, email="ada.l@example.test")
+    assert mailed.display_name == "Ada L"
+    assert mailed.email == "ada.l@example.test"
+    unchanged = await store.set_status(user.id, mailed.status)
+    assert unchanged.status is mailed.status
+    with pytest.raises(UserNotFound):
+        await store.set_status(f"missing-{uuid4().hex}", UserStatus.DISABLED)
 
 
 async def test_permissions_are_data_and_round_trip(backend) -> None:
