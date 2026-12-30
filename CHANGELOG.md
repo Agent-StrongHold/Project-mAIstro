@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Security
+
+- **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
+
 ### Fixed
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
