@@ -2138,6 +2138,11 @@
       "issue": "#53",
       "reason": "Pre-existing parallel principal type carrying role/roles, measured when Workspace cutover P0.1 landed its ratchet. Granted as starting debt only; it converges onto maistro.identity.Principal under cutover lane P0.1."
     },
+    "parallel_principal_class::packages/maistro-core/src/maistro/users/model.py::User": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3379",
+      "reason": "Canonical User is the M1 human principal record. It carries a platform role because account administration and just-in-time elevation need that field on the stored user, while Workspace authority stays on WorkspaceMembership. The principal-identity ratchet treats any class with a role field as a parallel principal surface. This grant lands before the identity stores so that change cannot authorize its own new surface. The follow-up PR records the tolerated violation in quality/principal-identity-baseline.json."
+    },
     "state_user_access::packages/hive-conductor/backend/middleware/auth.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
