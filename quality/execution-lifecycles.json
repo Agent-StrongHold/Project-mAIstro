@@ -18,6 +18,10 @@
       "classification": "DOMAIN",
       "rationale": "Not the same thing as the Invocation above despite the identical class name: this is an event handler's at-most-once record per (trigger_id, event_id) under ADR-086, so replay retries the same row. The name collision is confusing and worth renaming, but the lifecycle is legitimately its own."
     },
+    "maistro.agent_session.model::ActionOutcome": {
+      "classification": "RECEIPT",
+      "rationale": "The recorded outcome of one Agent action. It is an audit receipt, not an execution spine: the Run remains the execution identity."
+    },
     "maistro.graph.phases::NodePhase": {
       "classification": "DOMAIN",
       "rationale": "Graph traversal phase, which ADR-062 and #44 keep in GraphExecutionState precisely so traversal state stays separate from execution lifecycle. It must not become the authority for whether work succeeded -- that is NodeRun's."
