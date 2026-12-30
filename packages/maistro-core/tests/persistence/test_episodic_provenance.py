@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from maistro.memory.exposure import MemoryExposureMode
+from maistro.memory.scopes import MemoryAccess
 from maistro.observability.correlation import bind_execution_context
 from maistro.types.memory import EpisodicMemory, MemoryScope
 
@@ -29,6 +30,7 @@ pytestmark = [pytest.mark.contract("behavioral")]
 def _memory(memory_id: str, **fields: Any) -> EpisodicMemory:
     fields.setdefault("content", f"episode {memory_id}")
     fields.setdefault("org_id", "org-1")
+    fields.setdefault("agent_id", "agent-1")
     fields.setdefault("scope", MemoryScope.ORGANIZATION)
     return EpisodicMemory(memory_id=memory_id, **fields)
 
@@ -137,7 +139,10 @@ class TestAMemoryNamesItsProducer:
         store = episodic[0] if isinstance(episodic, tuple) else episodic
         await store.store(_memory("m-outside"))
 
-        found = await store.retrieve("episode", org_id="org-1")
+        found = await store.retrieve(
+            "episode",
+            access=MemoryAccess(agent_id="agent-1", principal_id="agent-1"),
+        )
         assert found
         assert all(m.run_id == "" for m in found)
 
@@ -303,8 +308,14 @@ class TestAnOlderSqliteFileIsUpgradedInPlace:
 
         # The old row is readable through the store, and a new write names its
         # Run — both on the same upgraded file.
-        [old] = await store.list_by_scope(org_id="org-1")
-        assert old.content == "older episode"
+        # An upgraded ownerless row stays invisible until it is claimed.
+        assert await store.list_by_scope(
+            access=MemoryAccess(agent_id="agent-1", principal_id="agent-1")
+        ) == []
+        cursor = await conn.execute(
+            "SELECT content FROM episodic_memories WHERE memory_id = 'old-1'"
+        )
+        assert await cursor.fetchone() == ("older episode",)
         with bind_execution_context(run_id="r-after"):
             await store.store(_memory("new-1"))
         [new] = await store.produced_by("r-after", org_id="org-1")

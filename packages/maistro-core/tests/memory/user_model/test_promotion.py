@@ -119,7 +119,7 @@ async def test_unowned_memory_or_blank_actor_is_refused(user_id: str | None, act
 @pytest.mark.parametrize(
     ("content", "overrides"),
     [
-        ("prefers primes", {"scope": MemoryScope.TEAM}),
+        ("prefers primes", {"scope": MemoryScope.GLOBAL, "project_id": ""}),
         ("prefers primes", {"deleted": True}),
         ("prefers primes", {"flagged_for_review": True}),
         ("   ", {}),

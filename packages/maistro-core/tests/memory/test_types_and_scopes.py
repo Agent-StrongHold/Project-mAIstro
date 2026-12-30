@@ -1,13 +1,19 @@
-"""Tests for memory types, tiers, and scope filtering (ADR-013)."""
+"""Tests for memory types, tiers, and access-context filtering (W1 §4.2).
+
+The W1 ownership model replaces ADR-013's OR-composed scope hierarchy with
+`MemoryAccess` (owner AND scope, fail-closed). These tests cover the same
+type-level concerns as the original ADR-013 file plus the new ownership types.
+"""
 
 from __future__ import annotations
 
-from maistro.memory.scopes import build_scope_filter, matches_scope
+from maistro.memory.scopes import MemoryAccess, matches_scope
 from maistro.memory.types import (
     WEIGHT_BOUNDS,
     EpisodicMemory,
     Learning,
     MemoryScope,
+    MemoryScopeRef,
     MemoryTier,
     Outcome,
 )
@@ -34,83 +40,94 @@ class TestWeightBounds:
             assert tier in WEIGHT_BOUNDS
 
 
-class TestBuildScopeFilter:
-    def test_always_includes_global(self) -> None:
-        filters = build_scope_filter()
-        scopes = [f[0] for f in filters]
-        assert MemoryScope.GLOBAL in scopes
+class TestMemoryAccessConstruction:
+    def test_default_is_unresolved(self) -> None:
+        access = MemoryAccess(agent_id="", principal_id="")
+        assert not access.resolved
 
-    def test_includes_org_when_provided(self) -> None:
-        filters = build_scope_filter(org_id="org-1")
-        scopes = [f[0] for f in filters]
-        assert MemoryScope.ORGANIZATION in scopes
+    def test_agent_and_principal_stored(self) -> None:
+        access = MemoryAccess(agent_id="agent-a", principal_id="user-a")
+        assert access.agent_id == "agent-a"
+        assert access.principal_id == "user-a"
 
-    def test_no_org_no_org_filter(self) -> None:
-        filters = build_scope_filter()
-        scopes = [f[0] for f in filters]
-        assert MemoryScope.ORGANIZATION not in scopes
+    def test_project_id_stored(self) -> None:
+        access = MemoryAccess(agent_id="agent-a", principal_id="user-a", project_id="proj-1")
+        assert access.project_id == "proj-1"
 
-    def test_includes_user_when_provided(self) -> None:
-        filters = build_scope_filter(user_id="u-1")
-        scopes = [f[0] for f in filters]
-        assert MemoryScope.USER in scopes
+    def test_empty_project_id_normalises_to_none(self) -> None:
+        access = MemoryAccess(agent_id="agent-a", principal_id="user-a", project_id="")
+        assert access.project_id is None
 
-    def test_includes_agent_when_provided(self) -> None:
-        filters = build_scope_filter(agent_id="agent-1")
-        scopes = [f[0] for f in filters]
-        assert MemoryScope.AGENT in scopes
+    def test_resolved_when_both_agent_and_principal_are_non_blank(self) -> None:
+        access = MemoryAccess(agent_id="agent-a", principal_id="user-a")
+        assert access.resolved
+
+
+def _global(agent_id: str, project_id: str | None = None) -> EpisodicMemory:
+    return EpisodicMemory(
+        memory_id="m-global",
+        scope=MemoryScopeRef(type=MemoryScope.GLOBAL),
+        agent_id=agent_id,
+        content="x",
+        tier=MemoryTier.OBSERVATION,
+        weight=0.3,
+    )
+
+
+def _project(agent_id: str, project_id: str) -> EpisodicMemory:
+    return EpisodicMemory(
+        memory_id=f"m-proj-{project_id}",
+        scope=MemoryScopeRef(type=MemoryScope.PROJECT, project_id=project_id),
+        agent_id=agent_id,
+        content="x",
+        tier=MemoryTier.OBSERVATION,
+        weight=0.3,
+    )
 
 
 class TestMatchesScope:
-    def _global_mem(self, org_id: str = "") -> EpisodicMemory:
-        return EpisodicMemory(
-            memory_id="m1",
-            scope=MemoryScope.GLOBAL,
-            content="x",
-            tier=MemoryTier.OBSERVATION,
-            weight=0.3,
-            org_id=org_id,
-        )
+    def test_another_agents_global_is_invisible(self) -> None:
+        mem = _global(agent_id="agent-b")
+        access = MemoryAccess(agent_id="agent-a", principal_id="agent-a")
+        assert not matches_scope(mem, access)
 
-    def _team_mem(self, team_id: str, org_id: str) -> EpisodicMemory:
-        return EpisodicMemory(
-            memory_id="m2",
-            scope=MemoryScope.TEAM,
-            content="x",
-            tier=MemoryTier.LESSON,
-            weight=0.6,
-            team_id=team_id,
-            org_id=org_id,
-        )
+    def test_own_global_is_visible(self) -> None:
+        mem = _global(agent_id="agent-a")
+        access = MemoryAccess(agent_id="agent-a", principal_id="agent-a")
+        assert matches_scope(mem, access)
 
-    def test_global_memory_visible_without_org(self) -> None:
-        mem = self._global_mem()
-        filters = build_scope_filter()
-        assert matches_scope(mem, filters)
+    def test_cross_project_memory_is_invisible(self) -> None:
+        mem = _project(agent_id="agent-a", project_id="proj-a")
+        access = MemoryAccess(agent_id="agent-a", principal_id="agent-a", project_id="proj-b")
+        assert not matches_scope(mem, access)
 
-    def test_global_memory_different_org_blocked(self) -> None:
-        mem = self._global_mem(org_id="org-A")
-        # Caller is org-B
-        filters = build_scope_filter(org_id="org-B")
-        assert not matches_scope(mem, filters)
+    def test_same_project_memory_is_visible(self) -> None:
+        mem = _project(agent_id="agent-a", project_id="proj-a")
+        access = MemoryAccess(agent_id="agent-a", principal_id="agent-a", project_id="proj-a")
+        assert matches_scope(mem, access)
 
-    def test_global_memory_same_org_visible(self) -> None:
-        mem = self._global_mem(org_id="org-A")
-        filters = build_scope_filter(org_id="org-A")
-        assert matches_scope(mem, filters)
+    def test_global_memory_cross_project_still_visible(self) -> None:
+        """Global scope is not project-bound; the owning agent's globals are
+        visible in every project context."""
+        mem = _global(agent_id="agent-a")
+        access = MemoryAccess(agent_id="agent-a", principal_id="agent-a", project_id="proj-b")
+        assert matches_scope(mem, access)
 
-    def test_team_scope_requires_both_team_and_org(self) -> None:
-        # Memory is in team "alpha" of org "org-A"
-        mem = self._team_mem("alpha", "org-A")
+    def test_unresolved_access_matches_nothing(self) -> None:
+        mem = _global(agent_id="agent-a")
+        access = MemoryAccess(agent_id="", principal_id="")
+        assert not matches_scope(mem, access)
 
-        # Caller in same team but different org → should be blocked
-        filters = build_scope_filter(team_id="alpha", org_id="org-B")
-        assert not matches_scope(mem, filters)
+    def test_missing_access_matches_nothing(self) -> None:
+        mem = _global(agent_id="agent-a")
+        assert not matches_scope(mem, None)
 
-    def test_team_scope_correct_team_and_org(self) -> None:
-        mem = self._team_mem("alpha", "org-A")
-        filters = build_scope_filter(team_id="alpha", org_id="org-A")
-        assert matches_scope(mem, filters)
+    def test_project_scoped_row_without_project_id_is_invisible(self) -> None:
+        """Without a project id in the access context, project-scoped rows are
+        never returned (AC-53 read-side sibling rule)."""
+        mem = _project(agent_id="agent-a", project_id="proj-a")
+        access = MemoryAccess(agent_id="agent-a", principal_id="agent-a")  # no project_id
+        assert not matches_scope(mem, access)
 
 
 class TestLearningDataclass:

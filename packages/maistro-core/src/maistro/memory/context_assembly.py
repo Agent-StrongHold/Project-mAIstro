@@ -26,6 +26,7 @@ import time
 from typing import TYPE_CHECKING
 
 from maistro.memory.episodic.retrieval import ScoredEpisodicRetrieval
+from maistro.memory.scopes import MemoryAccess
 
 if TYPE_CHECKING:
     from maistro.memory.working.manager import WorkingMemoryManager
@@ -36,6 +37,23 @@ if TYPE_CHECKING:
     from maistro.types.memory import EpisodicMemory
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_access(agent_id: str, principal_id: str, project_id: str) -> MemoryAccess:
+    """The access context one assembly read answers (§4.2 steps 1-2).
+
+    The acting principal is the agent itself when no human principal is
+    named — the spec's “user or agent” — and a blank `agent_id` leaves the
+    context unresolved, which every store below reads as *no rows*: fail
+    closed, never a widened query (W1 #3231). An empty `project_id` means no
+    project context, so project-scoped memories are unreachable from it.
+    """
+    return MemoryAccess(
+        agent_id=agent_id,
+        principal_id=principal_id or agent_id,
+        project_id=project_id or None,
+    )
+
 
 # ADR-091 weight bands. These are invariants of the ADR, not configuration.
 ALWAYS_INCLUDE_WEIGHT = 0.6
@@ -168,6 +186,7 @@ class DefaultContextAssemblyPolicy:
         budget_tokens: int | None = None,
         *,
         project_id: str = "",
+        principal_id: str = "",
     ) -> str:
         """Active task context, ranked against what this run is about.
 
@@ -191,15 +210,15 @@ class DefaultContextAssemblyPolicy:
         indexed hot path (ADR-082226-5104 §5): BM25 over the projection's
         inverted index plus similarity against embeddings stored at write
         time — no per-read re-embedding of candidates, no whole-corpus scan.
-        The projection applies the same scope predicate and the same weight
+        The projection applies the same access rule and the same weight
         floor, so the hot path can rank faster, never see wider. Any failure
         to hydrate degrades to the durable path below, loudly logged by the
         manager rather than silently skipped.
         """
+        access = _resolve_access(agent_id, principal_id, project_id)
         memories = await self._hot_recall(
             query,
-            agent_id=agent_id,
-            project_id=project_id,
+            access=access,
             min_weight=BUDGET_INCLUDE_WEIGHT,
             limit=_LAYER1_LIMIT,
         )
@@ -207,15 +226,13 @@ class DefaultContextAssemblyPolicy:
             if query:
                 memories = await self._retrieval.retrieve(
                     query,
-                    agent_id=agent_id,
-                    project_id=project_id,
+                    access=access,
                     min_weight=BUDGET_INCLUDE_WEIGHT,
                     limit=_LAYER1_LIMIT,
                 )
             else:
                 memories = await self.episodic_store.list_by_scope(
-                    agent_id=agent_id,
-                    project_id=project_id,
+                    access=access,
                     min_weight=BUDGET_INCLUDE_WEIGHT,
                     limit=_LAYER1_LIMIT,
                 )
@@ -226,8 +243,7 @@ class DefaultContextAssemblyPolicy:
         self,
         query: str,
         *,
-        agent_id: str,
-        project_id: str,
+        access: MemoryAccess | None,
         min_weight: float,
         limit: int,
     ) -> list[EpisodicMemory] | None:
@@ -239,23 +255,27 @@ class DefaultContextAssemblyPolicy:
         """
         if self.working_memory is None:
             return None
+        if access is None or not access.resolved:
+            # No owner to key a projection by: the hot path is not available,
+            # and the durable path below answers with its own fail-closed rule.
+            return None
         if not query.strip():
             # No query: nothing to rank by on the hot path either. The
             # store's weight-ordered scoped set is the answer, as before.
             return None
-        if not await self.working_memory.ensure_hydrated():
+        if not await self.working_memory.ensure_hydrated(access=access):
             logger.warning(
                 "working-memory[%s]: hot path unavailable (%s); using durable retrieval",
                 self.working_memory.workspace_id,
-                self.working_memory.degraded_reason() or "no recorded reason",
+                self.working_memory.degraded_reason(agent_id=access.agent_id)
+                or "no recorded reason",
             )
             return None
-        projection = self.working_memory.projection()
+        projection = self.working_memory.projection(agent_id=access.agent_id)
         try:
             scored = await projection.recall(
                 query,
-                agent_id=agent_id,
-                project_id=project_id,
+                access=access,
                 min_weight=min_weight,
                 limit=limit,
             )
@@ -264,11 +284,11 @@ class DefaultContextAssemblyPolicy:
                 "working-memory[%s]: hot recall failed; degrading to durable retrieval",
                 self.working_memory.workspace_id,
             )
-            await self._rebuild_after_failure()
+            await self._rebuild_after_failure(access)
             return None
         return [hit.memory for hit in scored]
 
-    async def _rebuild_after_failure(self) -> None:
+    async def _rebuild_after_failure(self, access: MemoryAccess) -> None:
         """The ADR-082226-5104 §6 corruption path, wired to its trigger.
 
         A projection that constructs fine but fails mid-read is the one
@@ -291,13 +311,14 @@ class DefaultContextAssemblyPolicy:
             return
         self._working_rebuild_at = now
         try:
-            await self.working_memory.rebuild()
+            await self.working_memory.rebuild(access=access)
         except Exception:
             logger.exception(
                 "working-memory[%s]: corruption-heal rebuild failed (%s); staying on the "
                 "durable path",
                 self.working_memory.workspace_id,
-                self.working_memory.degraded_reason() or "no recorded reason",
+                self.working_memory.degraded_reason(agent_id=access.agent_id)
+                or "no recorded reason",
             )
 
     async def layer2(self, session_id: str, budget_tokens: int) -> str:
@@ -309,6 +330,10 @@ class DefaultContextAssemblyPolicy:
         n: int = 20,
         budget_tokens: int | None = None,
         org_id: str = "",
+        *,
+        agent_id: str = "",
+        principal_id: str = "",
+        access: MemoryAccess | None = None,
     ) -> str:
         # Outcome text is a scoped prompt input. Callers that have no resolved
         # org/project must not turn this into a global read.
@@ -317,22 +342,23 @@ class DefaultContextAssemblyPolicy:
             experience = await self.outcome_store.get_experience_context(
                 task_type="", limit=n, org_id=org_id, project_id=project_id
             )
+        # The wisdom set is the access context's own: the owning agent's
+        # global memory plus its project memory at or above WISDOM_WEIGHT —
+        # owner AND scope (§4.3). The pre-ownership org-axis union is retired
+        # with the axis: under the ownership model an org cannot widen an
+        # episodic read, and an absent context reads nothing rather than the
+        # old identity-less "all non-global rows" widening (W1 #3231).
+        #
+        # `assemble` reaches this layer with the same principal it gave
+        # layer1, so the context is derived here by the one rule both layers
+        # share rather than threaded as a second copy; an explicit `access`
+        # still wins. Without an owner the context is unresolved and the
+        # wisdom read is empty — the same fail-closed answer layer1 gives.
+        if access is None:
+            access = _resolve_access(agent_id, principal_id, project_id)
         wisdom_memories = await self.episodic_store.list_by_scope(
-            project_id=project_id, min_weight=WISDOM_WEIGHT, limit=n
+            access=access, min_weight=WISDOM_WEIGHT, limit=n
         )
-        if org_id:
-            # Keep project-only non-global history, then add the caller's
-            # authorized GLOBAL wisdom through the same store scope rule.
-            # Passing org_id to the first read alone would drop its AGENT,
-            # USER and TEAM changelog rows. Both bounded reads retain the
-            # existing protocol and scope authority; union before ranking.
-            scoped_memories = await self.episodic_store.list_by_scope(
-                org_id=org_id, project_id=project_id, min_weight=WISDOM_WEIGHT, limit=n
-            )
-            unique = {memory.memory_id: memory for memory in wisdom_memories + scoped_memories}
-            wisdom_memories = sorted(
-                unique.values(), key=lambda memory: (-memory.weight, memory.memory_id)
-            )[:n]
         remaining = budget_tokens
         parts: list[str] = []
         # The experience text is one unit, not a list, so it is included whole
@@ -346,31 +372,37 @@ class DefaultContextAssemblyPolicy:
             parts.append(memories_text)
         return "\n".join(parts)
 
-    async def layer4(self, project_id: str) -> str:
-        """Knowledge-graph context from the Workspace's working projection.
+    async def layer4(self, project_id: str, *, agent_id: str = "") -> str:
+        """Knowledge-graph context from the owning agent's working projection.
 
         ADR-091 deferred this layer; ADR-082226-5104 §8 answers it: Layer 4 is
-        the working projection's entity graph — the entities this Workspace's
+        the working projection's entity graph — the entities this agent's
         memories mention, the associations between them, and the memories that
         cite them. The text is rendered from
         :meth:`WorkspaceWorkingMemoryProjection.entity_context`, so it is real
-        graph context for a populated Workspace.
+        graph context for a populated projection.
+
+        The graph is a derived artifact of episodic memory and so carries its
+        owner (§4.4, W1 #3231): it is read from the projection keyed by
+        ``agent_id``, hydrated from a read that agent is authorized for. With
+        no agent named there is no owner to derive it for.
 
         An absent, unhealthy, or empty projection returns ``""`` — the honest
         answer for "no knowledge-graph context is being served", which is
         still the truth for a deployment with no working memory wired or a
-        Workspace whose projection is empty or degraded.
+        projection that is empty or degraded.
         """
-        if self.working_memory is None:
+        if self.working_memory is None or not (agent_id or "").strip():
             return ""
-        if not await self.working_memory.ensure_hydrated():
+        access = _resolve_access(agent_id, "", project_id)
+        if not await self.working_memory.ensure_hydrated(access=access):
             logger.warning(
                 "working-memory[%s]: layer4 graph context unavailable (%s)",
                 self.working_memory.workspace_id,
-                self.working_memory.degraded_reason() or "no recorded reason",
+                self.working_memory.degraded_reason(agent_id=agent_id) or "no recorded reason",
             )
             return ""
-        projection = self.working_memory.projection()
+        projection = self.working_memory.projection(agent_id=agent_id)
         try:
             context = await projection.entity_context(project_id=project_id or None)
         except Exception:
@@ -378,7 +410,7 @@ class DefaultContextAssemblyPolicy:
                 "working-memory[%s]: layer4 graph context failed; serving none",
                 self.working_memory.workspace_id,
             )
-            await self._rebuild_after_failure()
+            await self._rebuild_after_failure(access)
             return ""
         return _render_graph_context(context)
 
@@ -412,11 +444,17 @@ class DefaultContextAssemblyPolicy:
 
         # Layer 3 also carries project-scoped episodic wisdom. Keep that
         # non-Outcome portion available without an org, while layer3 itself
-        # refuses the unscoped Outcome read.
-        layer3_text = await self.layer3(project_id, budget_tokens=remaining, org_id=org_id)
+        # refuses the unscoped Outcome read. The owner is the agent whose
+        # context this is — the same one layer1 read for.
+        layer3_text = await self.layer3(
+            project_id,
+            budget_tokens=remaining,
+            org_id=org_id,
+            agent_id=agent_id,
+        )
         remaining = max(remaining - _estimate_tokens(layer3_text), 0)
 
-        layer4_text = await self.layer4(project_id)
+        layer4_text = await self.layer4(project_id, agent_id=agent_id)
 
         return "\n\n".join(
             t for t in (layer0_text, layer1_text, layer2_text, layer3_text, layer4_text) if t

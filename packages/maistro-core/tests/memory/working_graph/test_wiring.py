@@ -19,6 +19,7 @@ import pytest
 from maistro.graph import Graph, Node
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.working_graph.hydration import RunProvenanceHydrationSource
 from maistro.memory.working_graph.manager import WorkspaceWorkingMemoryManager
 from maistro.memory.working_graph.types import (
@@ -59,6 +60,7 @@ class World:
             episodic=self.episodic,
             projects=self.projects,
             runs=self.runs,
+            agent_id="agent-1",
         )
 
     async def child_project(self, workspace_id: str, name: str) -> str:
@@ -203,7 +205,7 @@ async def test_degraded_projection_is_named_in_the_block() -> None:
     await workspaces.create(creator_user_id="owner-a", name=WORKSPACE_A, workspace_id=WORKSPACE_A)
     manager = WorkspaceWorkingMemoryManager(
         sources=[
-            WorkspaceProjectMemorySource(episodic=episodic, projects=projects),
+            WorkspaceProjectMemorySource(episodic=episodic, projects=projects, agent_id="agent-1"),
             RunProvenanceHydrationSource(BrokenRunStore()),
         ]
     )
@@ -213,6 +215,7 @@ async def test_degraded_projection_is_named_in_the_block() -> None:
     )
 
     block = await working_memory_context_message(manager, WORKSPACE_A, _turn("durable memory"))
+
     assert block is not None
     assert 'health="degraded"' in block["content"]
     assert "Working memory is degraded" in block["content"]
@@ -221,7 +224,9 @@ async def test_degraded_projection_is_named_in_the_block() -> None:
     # The memory source still served: degradation is partial and named, and
     # the durable system of record is untouched.
     assert "Durable memory the store still serves" in block["content"]
-    memories = await episodic.list_by_scope(project_id=root.project_id)
+    memories = await episodic.list_by_scope(
+        access=MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id=root.project_id)
+    )
     assert [memory.memory_id for memory in memories] == ["m-1"]
 
 
@@ -255,7 +260,9 @@ async def test_discard_and_rebuild_leaves_durable_truth_intact() -> None:
 
     status = await world.manager.discard(WORKSPACE_A)
     assert status.health is WorkingMemoryHealth.COLD
-    memories = await world.episodic.list_by_scope(project_id=project)
+    memories = await world.episodic.list_by_scope(
+        access=MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id=project)
+    )
     assert [memory.memory_id for memory in memories] == ["m-1"]
 
     after = await working_memory_context_message(world.manager, WORKSPACE_A, _turn("vector tiles"))
@@ -464,7 +471,8 @@ async def test_working_graph_wiring_mutation_contracts(caplog: pytest.LogCapture
             self.queried_projects: list[str] = []
 
         async def list_by_scope(self, *args: Any, **kwargs: Any) -> list[Any]:
-            pid = str(kwargs.get("project_id", ""))
+            access = kwargs.get("access")
+            pid = "" if access is None else str(access.project_id or "")
             self.queried_projects.append(pid)
             return await super().list_by_scope(*args, **kwargs)
 
@@ -477,6 +485,7 @@ async def test_working_graph_wiring_mutation_contracts(caplog: pytest.LogCapture
         src = WorkspaceProjectMemorySource(
             episodic=ep,
             projects=pstore,  # type: ignore[arg-type]
+            agent_id="agent-1",
         )
         snap = await src.collect("ws", limit=limit_val)
         assert len(snap.nodes) == limit_val

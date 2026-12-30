@@ -30,6 +30,8 @@ or placeholder-only section.
 
 ### Security
 
+- **Episodic memory reads require the owning Agent (#3302, #3301).** A memory write without an `agent_id` is refused, and a read without a resolved owner returns nothing. Project memories stay inside the matching project. Turing chat capture and producers record the runtime's agent id as that owner.
+
 - **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
 
 ### Fixed

@@ -178,7 +178,12 @@ class TestTuringActor:
         result = await actor.handle_memory_event("I learned something", "observation", weight=0.4)
         assert result == "mem-id"
         assert memory.calls == [
-            {"content": "I learned something", "tier": "observation", "weight": 0.4}
+            {
+                "content": "I learned something",
+                "tier": "observation",
+                "weight": 0.4,
+                "agent_id": "self-1",
+            }
         ]
         assert security.self_write_calls == [
             ("I learned something", "observation"),

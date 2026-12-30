@@ -171,24 +171,43 @@ LEARNING_STAGE_ORDER: dict[LearningStage, int] = {
 
 
 class MemoryScope(StrEnum):
-    """Memory visibility scopes — hierarchical from broadest to narrowest."""
+    """Memory visibility scopes — hierarchical from broadest to narrowest.
+
+    W1 (#3231, spec §4.1) adds ``PROJECT`` — a contextual scope under the
+    owning agent, narrower than the agent's own scopes, broader than one
+    conversation — and ``SYSTEM``, the policy namespace every effective
+    memory set includes (``M_system`` in §4.1's formula). Both exist so the
+    ownership model's scope ref (:class:`MemoryScopeRef`) can name every
+    scope §4.3 allows on a record: ``global | project | session | system``.
+    """
 
     GLOBAL = "global"
     ORGANIZATION = "organization"
     TEAM = "team"
     USER = "user"
     AGENT = "agent"
+    PROJECT = "project"
     SESSION = "session"
+    SYSTEM = "system"
 
 
 # Broadest-to-narrowest rank (ADR-013/068 axes); higher rank = broader scope.
 # Used by ADR-080 part C's can_read/propose_widen scope comparisons.
+#
+# W1 ordering choice (#3231, spec §4.1): every pre-existing member keeps its
+# relative position; ``project`` lands between ``agent``/``team`` and
+# ``session`` — a project is a contextual scope *under* the owning agent,
+# narrower than the agent's global memory but broader than one conversation —
+# and ``system`` ranks broadest: the one namespace every agent's effective set
+# includes regardless of ownership.
 SCOPE_RANK: dict[MemoryScope, int] = {
-    MemoryScope.GLOBAL: 5,
-    MemoryScope.ORGANIZATION: 4,
-    MemoryScope.TEAM: 3,
-    MemoryScope.USER: 2,
-    MemoryScope.AGENT: 1,
+    MemoryScope.SYSTEM: 7,
+    MemoryScope.GLOBAL: 6,
+    MemoryScope.ORGANIZATION: 5,
+    MemoryScope.TEAM: 4,
+    MemoryScope.USER: 3,
+    MemoryScope.AGENT: 2,
+    MemoryScope.PROJECT: 1,
     MemoryScope.SESSION: 0,
 }
 
@@ -381,9 +400,100 @@ class SkillMutation:
     id: int | None = None
 
 
+class MemoryOwnershipError(ValueError):
+    """Base for agent-owned-memory boundary refusals (spec §4.3).
+
+    Every scope/owner combination a store must refuse fails closed with a
+    subclass of this — never a silently widened query or a defaulted owner.
+    """
+
+
+class InvalidMemoryScope(MemoryOwnershipError):
+    """A scope ref names an illegal (type, project_id) combination (AC-53).
+
+    Raised by :class:`MemoryScopeRef` construction: ``project`` without a
+    non-empty ``project_id``, ``global``/``system`` *with* one, or any scope
+    type the ownership model does not allow on a memory record.
+    """
+
+
+class MemoryOwnerRequired(MemoryOwnershipError):
+    """A write reached the store with no authoritative agent owner (AC-52)."""
+
+
+@dataclass(frozen=True)
+class MemoryScopeRef:
+    """The ownership scope of one memory record (spec §4.3).
+
+    ``type`` selects a scope from §4.1; ``project_id`` is present exactly
+    when ``type`` is ``project`` — the invariant AC-53 makes a store-boundary
+    refusal rather than a silent widening. Fail closed: every other
+    (type, project_id) combination raises :class:`InvalidMemoryScope`.
+
+    The scope types legal on a record are ``global`` (the owning agent's
+    global memory), ``project``, and ``system``. The pre-ownership members of
+    :class:`MemoryScope` (``organization``/``team``/``user``/``agent``/
+    ``session``) are not valid record scopes under the ownership model — a
+    record carrying one is refused, not reinterpreted.
+    """
+
+    type: MemoryScope = MemoryScope.GLOBAL
+    project_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.type == MemoryScope.PROJECT:
+            if not isinstance(self.project_id, str) or not self.project_id.strip():
+                raise InvalidMemoryScope("project-scoped memory requires a non-empty project_id")
+        elif self.type in (MemoryScope.GLOBAL, MemoryScope.SYSTEM):
+            if self.project_id is not None:
+                raise InvalidMemoryScope(
+                    f"{self.type.value}-scoped memory must not carry a project_id "
+                    f"(got {self.project_id!r})"
+                )
+        else:
+            raise InvalidMemoryScope(
+                f"{self.type!r} is not a memory ownership scope; use one of global, project, system"
+            )
+
+
+@dataclass
+class MemoryProvenance:
+    """Who contributed to a memory and what evidence backs it (spec §4.3).
+
+    ``contributors`` holds principal ids (users, agents) — never the ownership
+    key: user identity stays an authorization principal and attribution
+    record, while ``agent_id`` on the record owns it. ``evidence_refs`` names
+    the supporting evidence. Multiple contributors on one record are the
+    AC-54 invariant: membership changes never rewrite ownership because
+    contributors are a list, not a key.
+    """
+
+    contributors: list[str] = field(default_factory=list)
+    evidence_refs: list[str] = field(default_factory=list)
+
+
 @dataclass
 class EpisodicMemory:
-    """A single episodic memory in the 7-tier weighted system."""
+    """A single episodic memory in the 7-tier weighted system.
+
+    W1 (#3231, spec §4.3) re-keys the record to the ownership model: every
+    memory carries an authoritative agent owner (``agent_id``), a
+    :class:`MemoryScopeRef`, and :class:`MemoryProvenance`. The stores refuse
+    writes with a blank owner (:class:`MemoryOwnerRequired`, AC-52) and scope
+    refs validate themselves at construction (AC-53).
+
+    ``user_id`` and ``project_id`` remain as **read-only compatibility
+    properties** derived from the new fields — ``user_id`` is the first
+    contributor, ``project_id`` the scope ref's project id (``""`` when the
+    scope is not project-bound). They are deprecated: user identity is an
+    authorization principal and provenance contributor, never a key. The
+    constructor still accepts both as legacy keywords so existing callers
+    compile and run — ``user_id`` populates an empty provenance's first
+    contributor slot, and a legacy ``MemoryScope``/string ``scope`` plus a
+    ``project_id`` re-keys by the migration-084 rule: a non-empty project id
+    means project scope, anything else the owner's global scope. An explicit
+    :class:`MemoryScopeRef` always wins over the legacy keywords.
+    """
 
     #: Minted when the caller does not supply one. It used to default to `""`,
     #: and `TuringMemoryBridge.store_episode` constructs an `EpisodicMemory`
@@ -397,10 +507,25 @@ class EpisodicMemory:
     weight: float = 0.3
     org_id: str = ""
     team_id: str = ""
-    agent_id: str | None = None
+    #: The authoritative owner (spec §4.3): the PersistentAgent this memory
+    #: belongs to. Required at the store boundary — a write with a blank
+    #: owner is refused (:class:`MemoryOwnerRequired`), and a read never
+    #: widens to ownerless rows (they are invisible until claimed).
+    agent_id: str = ""
+    #: DEPRECATED compatibility field — the first provenance contributor,
+    #: re-derived by ``__post_init__`` on every construction. User identity is
+    #: an authorization principal and provenance contributor (spec §4.3),
+    #: never the ownership key: assign ``provenance.contributors`` instead.
     user_id: str | None = None
-    scope: MemoryScope = MemoryScope.AGENT
+    #: The ownership scope. Normalized to a :class:`MemoryScopeRef` by
+    #: ``__post_init__``; reading it always sees the ref.
+    scope: MemoryScopeRef | MemoryScope | str = MemoryScope.GLOBAL
+    #: DEPRECATED compatibility field — the scope ref's project id (``""``
+    #: when not project-bound), re-derived by ``__post_init__``: assign
+    #: ``scope`` instead.
     project_id: str = ""
+    #: Attribution and evidence (spec §4.3, AC-54).
+    provenance: MemoryProvenance = field(default_factory=MemoryProvenance)
     source: str = ""
     #: `Any`, not `str`: `TuringMemoryBridge.store_episode` declares
     #: `context: dict[str, Any]` and passes it straight through, and the
@@ -428,3 +553,53 @@ class EpisodicMemory:
     run_id: str = ""
     node_run_id: str = ""
     attempt_id: str = ""
+
+    def __post_init__(self) -> None:
+        """Normalize to the ownership shape; legacy keywords stay honored.
+
+        A legacy ``scope`` value (``MemoryScope`` member or string) re-keys by
+        the migration-084 rule — non-empty ``project_id`` means project scope,
+        anything else the owner's global scope — so a row written before the
+        re-key reads back through exactly the rule that migrated it. An
+        explicit :class:`MemoryScopeRef` is already valid (its own constructor
+        enforced AC-53) and is kept verbatim. A legacy value that is neither a
+        :class:`MemoryScope` member nor a string naming one raises — an
+        unknown scope is refused, not defaulted.
+
+        ``user_id`` (the deprecated field) only fills an *empty* provenance;
+        an explicit provenance is authoritative, because provenance is what
+        §4.5's data-subject rights are enforced against — a stored list is
+        never rewritten by a compatibility shim. A new list instance is
+        assigned rather than mutating the field default.
+
+        The deprecated fields are then **forced to the values derived from
+        the new fields** — ``user_id`` becomes the first contributor,
+        ``project_id`` the scope ref's project id — so reads stay consistent
+        with the ownership shape on every construction, and a legacy caller
+        that named only ``user_id``/``project_id`` gets the same answer the
+        record would have carried had it been built with provenance and a
+        scope ref directly. They are derived views, not independent state;
+        assigning them after construction is ignored on the next
+        re-construction and unsupported by every store.
+        """
+        legacy_user = self.user_id if isinstance(self.user_id, str) else None
+        if legacy_user and not self.provenance.contributors:
+            self.provenance = MemoryProvenance(contributors=[legacy_user])
+        if not isinstance(self.scope, MemoryScopeRef):
+            legacy = self.scope if isinstance(self.scope, MemoryScope) else MemoryScope(self.scope)
+            named_project = self.project_id if isinstance(self.project_id, str) else ""
+            if named_project:
+                self.scope = MemoryScopeRef(type=MemoryScope.PROJECT, project_id=named_project)
+            else:
+                self.scope = MemoryScopeRef(
+                    type=(
+                        legacy
+                        if legacy in (MemoryScope.GLOBAL, MemoryScope.SYSTEM)
+                        else MemoryScope.GLOBAL
+                    )
+                )
+        # Force the derived compatibility fields last: provenance and the
+        # scope ref are the authority; `user_id`/`project_id` are views.
+        self.user_id = self.provenance.contributors[0] if self.provenance.contributors else None
+        scope = self.scope
+        self.project_id = scope.project_id or "" if isinstance(scope, MemoryScopeRef) else ""

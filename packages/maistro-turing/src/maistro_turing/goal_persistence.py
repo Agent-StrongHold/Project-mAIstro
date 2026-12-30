@@ -429,21 +429,22 @@ async def _episode_entries(
     episodic: object | None,
     *,
     principal_id: str,
+    agent_id: str,
     workspace_id: str,
     limit: int,
     projects: object,
 ) -> list[EpisodeContextEntry]:
     """Workspace-partitioned, provenance-carrying episodic entries.
 
-    The read is scope-filtered by the acting principal — there is no ambient
-    visibility — and partitioned by the requested Workspace: one bounded read
-    per Project in the Workspace's canonical Project tree, so a principal who
-    belongs to two Workspaces never sees the other Workspace's history. An
-    episode that cannot attribute itself to a Project in *this* Workspace's
-    tree stays out, as does one that cannot name the execution that stored it
-    (ADR-090226-9c3f). Without a composed episodic store there are no episode
-    entries; the context degrades to the Goal records rather than inventing
-    memories.
+    The read is answered for the owning Agent and the acting principal —
+    there is no ambient visibility — and partitioned by the requested
+    Workspace: one bounded read per Project in the Workspace's canonical
+    Project tree, so a principal who belongs to two Workspaces never sees
+    the other Workspace's history. An episode that cannot attribute itself
+    to a Project in *this* Workspace's tree stays out, as does one that
+    cannot name the execution that stored it (ADR-090226-9c3f). Without a
+    composed episodic store there are no episode entries; the context
+    degrades to the Goal records rather than inventing memories.
     """
     if episodic is None:
         return []
@@ -457,9 +458,16 @@ async def _episode_entries(
     # itself is an object-typed seam, so the page reads as Any here.
     memories: list[Any] = []
     seen: set[str] = set()
+    from maistro.memory.scopes import MemoryAccess
+
     for project_id in project_ids:
         page = await episodic.list_by_scope(
-            user_id=principal_id, project_id=project_id, limit=limit
+            access=MemoryAccess(
+                agent_id=agent_id,
+                principal_id=principal_id,
+                project_id=project_id,
+            ),
+            limit=limit,
         )
         for memory in page:
             if not memory.run_id:
@@ -561,6 +569,7 @@ async def temporal_self_context(
             await _episode_entries(
                 episodic,
                 principal_id=principal_id,
+                agent_id=agent_id,
                 workspace_id=workspace_id,
                 limit=episode_limit,
                 projects=projects,

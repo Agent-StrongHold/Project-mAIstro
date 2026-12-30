@@ -175,10 +175,9 @@ class TuringMemoryBridge:
         ``clamp_weight``. Out-of-range proposals are clamped; malformed ones
         (wrong type, non-finite, unknown tier) fail the write.
 
-        ``user_id``/``project_id`` carry the caller's canonical provenance
-        onto the persisted row; when supplied, scoped readers can filter this
-        episode to its own principal, and blank rows never masquerade as
-        another principal's memory.
+        ``agent_id`` is the authoritative owner. The store refuses a write
+        with a blank owner. ``user_id`` is a provenance contributor, and
+        ``project_id`` selects project scope when it is non-empty.
 
         ``run_id``/``node_run_id``/``attempt_id`` name the execution that
         produced the memory (ADR-090226-9c3f): what the caller names wins,
@@ -227,7 +226,7 @@ class TuringMemoryBridge:
             user_id=user_id,
             project_id=project_id or "",
             scope=resolved_scope,
-            agent_id=agent_id,
+            agent_id=agent_id or "",
             run_id=run_id or "",
             node_run_id=node_run_id or "",
             attempt_id=attempt_id or "",
@@ -240,19 +239,32 @@ class TuringMemoryBridge:
         *,
         limit: int = 5,
         user_id: str | None = None,
+        agent_id: str | None = None,
+        project_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Retrieve episodic memories, optionally scoped to one principal.
+        """Retrieve episodic memories owned by one Agent.
 
-        ``user_id`` maps to the episodic store's scope filter, so a scoped
-        caller only ever sees episodes written for their own principal;
-        unscoped callers keep the previous unfiltered behavior.
+        A read with no ``agent_id`` returns nothing. ``user_id`` is the
+        acting principal; when it is omitted the Agent id stands in as the
+        principal. Project rows are reachable only when ``project_id`` names
+        that project.
         """
         if self._episodic is None:
             return []
-        if user_id is None:
-            results = await self._episodic.retrieve(query, limit=limit)
-        else:
-            results = await self._episodic.retrieve(query, user_id=user_id, limit=limit)
+        owner = (agent_id or "").strip()
+        if not owner:
+            return []
+        from maistro.memory.scopes import MemoryAccess
+
+        results = await self._episodic.retrieve(
+            query,
+            access=MemoryAccess(
+                agent_id=owner,
+                principal_id=user_id or owner,
+                project_id=project_id,
+            ),
+            limit=limit,
+        )
         return [
             {
                 "memory_id": m.memory_id,

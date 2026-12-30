@@ -37,7 +37,7 @@ def make_memory(
     org_id: str = "org-1",
     team_id: str = "team-1",
     user_id: str | None = "user-1",
-    agent_id: str | None = None,
+    agent_id: str | None = "agent-1",
     project_id: str = "",
     tier: MemoryTier = MemoryTier.OBSERVATION,
 ) -> EpisodicMemory:
@@ -65,6 +65,7 @@ def make_learning(
     org_id: str = "org-1",
     team_id: str = "team-1",
     user_id: str | None = "user-1",
+    agent_id: str | None = "agent-1",
     run_id: str = "",
     status: str = "active",
     category: str = "correction",
@@ -75,6 +76,7 @@ def make_learning(
         org_id=org_id,
         team_id=team_id,
         user_id=user_id,
+        agent_id=agent_id,
         run_id=run_id,
         status=status,
     )

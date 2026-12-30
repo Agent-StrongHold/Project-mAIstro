@@ -116,14 +116,14 @@ class TestInMemoryEpisodicStore:
         mem = _mem(scope=MemoryScope.TEAM, team_id="alpha", org_id="org-A", content="team secret")
         await store.store(mem)
         # Caller in same team but different org
-        results = await store.retrieve("team secret", team_id="alpha", org_id="org-B")
+        results = await store.retrieve("team secret", agent_id="agent-2")
         assert results == []
 
     async def test_retrieve_team_correct_org(self) -> None:
         store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
         mem = _mem(scope=MemoryScope.TEAM, team_id="alpha", org_id="org-A", content="team info")
         await store.store(mem)
-        results = await store.retrieve("team info", team_id="alpha", org_id="org-A")
+        results = await store.retrieve("team info", agent_id="agent-1")
         assert len(results) == 1
 
     async def test_reinforce_updates_weight(self) -> None:

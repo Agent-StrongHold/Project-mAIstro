@@ -28,6 +28,7 @@ import pytest
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.episodic.tiers import clamp_weight
 from maistro.memory.exposure import MemoryExposureMode
+from maistro.memory.scopes import MemoryAccess
 from maistro.persistence.episodic_rows import COLUMNS
 from maistro.persistence.pg_episodic import PgEpisodicStore
 from maistro.types.memory import REINFORCE_DELTA, EpisodicMemory, MemoryScope, MemoryTier
@@ -40,11 +41,13 @@ import aiosqlite
 pytestmark = [pytest.mark.contract("behavioral")]
 
 _LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
+ACCESS = MemoryAccess(agent_id="agent-1", principal_id="agent-1")
 
 
 def _memory(memory_id: str, **fields: Any) -> EpisodicMemory:
     fields.setdefault("content", f"a note about {memory_id}")
     fields.setdefault("org_id", "org-a")
+    fields.setdefault("agent_id", "agent-1")
     fields.setdefault("scope", MemoryScope.ORGANIZATION)
     return EpisodicMemory(memory_id=memory_id, **fields)
 
@@ -92,7 +95,7 @@ class TestAMemoryOutlivesItsProcess:
 
         reopened, conn2 = await _sqlite_store(sqlite_file)
         try:
-            [found] = await reopened.list_by_scope(org_id="org-a")
+            [found] = await reopened.list_by_scope(access=ACCESS)
         finally:
             await conn2.close()
 
@@ -115,7 +118,7 @@ class TestAMemoryOutlivesItsProcess:
         try:
             [found] = await PgEpisodicStore(
                 other, exposure_mode=MemoryExposureMode.AGENT_MANAGED
-            ).list_by_scope(org_id="org-a")
+            ).list_by_scope(access=ACCESS)
         finally:
             await other.close()
 
@@ -131,7 +134,7 @@ class TestAMemoryOutlivesItsProcess:
         await durable_store.store(_memory("m1", content="first"))
         await durable_store.store(_memory("m1", content="second"))
 
-        found = await durable_store.list_by_scope(org_id="org-a")
+        found = await durable_store.list_by_scope(access=ACCESS)
         assert [m.content for m in found] == ["second"]
 
 
@@ -151,7 +154,9 @@ class TestTheRowHoldsTheRecord:
                 source="a-test",
             )
         )
-        [found] = await durable_store.list_by_scope(org_id="org-a")
+        [found] = await durable_store.list_by_scope(
+            access=MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id="proj-1")
+        )
 
         assert found.project_id == "proj-1"
         assert found.decay_rate == pytest.approx(0.5)
@@ -165,7 +170,7 @@ class TestTheRowHoldsTheRecord:
         self, durable_store: Any
     ) -> None:
         await durable_store.store(_memory("m1"))
-        [found] = await durable_store.list_by_scope(org_id="org-a")
+        [found] = await durable_store.list_by_scope(access=ACCESS)
 
         assert found.project_id == ""
         assert found.shared is False
@@ -178,7 +183,7 @@ class TestTheRowHoldsTheRecord:
         value there raises. SQLite stores text and has no idea it is a moment,
         so the mapping is where this has to be settled."""
         await durable_store.store(_memory("m1", last_accessed_at=_LONG_AGO))
-        [found] = await durable_store.list_by_scope(org_id="org-a")
+        [found] = await durable_store.list_by_scope(access=ACCESS)
 
         assert found.last_accessed_at.tzinfo is not None
         assert found.last_accessed_at == _LONG_AGO
@@ -187,7 +192,9 @@ class TestTheRowHoldsTheRecord:
         await durable_store.store(_memory("m1", project_id="proj-1"))
         await durable_store.store(_memory("m2", project_id="proj-2"))
 
-        found = await durable_store.list_by_scope(project_id="proj-1")
+        found = await durable_store.list_by_scope(
+            access=MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id="proj-1")
+        )
         assert [m.memory_id for m in found] == ["m1"]
 
 
@@ -203,11 +210,7 @@ class TestScopeFilteringIsTheServersWork:
         from maistro.persistence.pg_episodic import _scoped_list_query
 
         sql, params = _scoped_list_query(
-            agent_id="a1",
-            user_id=None,
-            team_id=None,
-            org_id="org-a",
-            project_id=None,
+            access=MemoryAccess(agent_id="a1", principal_id="a1"),
             min_weight=0.0,
             limit=50,
         )
@@ -216,16 +219,17 @@ class TestScopeFilteringIsTheServersWork:
                 row["QUERY PLAN"] for row in await conn.fetch(f"EXPLAIN {sql}", *params)
             )
 
-        assert "org_id" in plan
         assert "agent_id" in plan
 
     @pytest.mark.ac("SPEC-083026-ba26/AC-4")
     async def test_a_memory_outside_the_scope_is_never_returned(self, durable_store: Any) -> None:
         await durable_store.store(_memory("mine", org_id="org-a"))
-        await durable_store.store(_memory("theirs", org_id="org-b"))
-        await durable_store.store(_memory("their-global", org_id="org-b", scope=MemoryScope.GLOBAL))
+        await durable_store.store(_memory("theirs", agent_id="agent-2", org_id="org-b"))
+        await durable_store.store(
+            _memory("their-global", agent_id="agent-2", org_id="org-b", scope=MemoryScope.GLOBAL)
+        )
 
-        found = await durable_store.list_by_scope(org_id="org-a")
+        found = await durable_store.list_by_scope(access=ACCESS)
         assert [m.memory_id for m in found] == ["mine"]
 
 
@@ -266,7 +270,7 @@ class TestTheDecayLadderIsDurable:
 
         await durable_store.apply_decay(now=moment)
 
-        [found] = await durable_store.list_by_scope(org_id="org-a")
+        [found] = await durable_store.list_by_scope(access=ACCESS)
         assert found.weight == pytest.approx(0.4)
         assert found.last_accessed_at == moment
 
@@ -282,7 +286,7 @@ class TestTheDecayLadderIsDurable:
 
         sweep = await durable_store.apply_decay()
 
-        [found] = await durable_store.list_by_scope(org_id="org-a")
+        [found] = await durable_store.list_by_scope(access=ACCESS)
         assert found.weight == pytest.approx(floor)
         assert sweep.at_floor == 1
 
@@ -306,10 +310,10 @@ class TestTheThreeStoresAgree:
             await durable_store.store(memory)
 
         assert [
-            m.memory_id for m in await durable_store.retrieve("postgres notes", org_id="org-a")
-        ] == [m.memory_id for m in await volatile.retrieve("postgres notes", org_id="org-a")]
-        assert [m.memory_id for m in await durable_store.list_by_scope(org_id="org-a")] == [
-            m.memory_id for m in await volatile.list_by_scope(org_id="org-a")
+            m.memory_id for m in await durable_store.retrieve("postgres notes", access=ACCESS)
+        ] == [m.memory_id for m in await volatile.retrieve("postgres notes", access=ACCESS)]
+        assert [m.memory_id for m in await durable_store.list_by_scope(access=ACCESS)] == [
+            m.memory_id for m in await volatile.list_by_scope(access=ACCESS)
         ]
 
     @pytest.mark.ac("SPEC-083026-ba26/AC-6")
@@ -322,8 +326,8 @@ class TestTheThreeStoresAgree:
         await volatile.reinforce("m1", delta=0.2)
         await durable_store.reinforce("m1", delta=0.2)
 
-        [mine] = await durable_store.list_by_scope(org_id="org-a")
-        [theirs] = await volatile.list_by_scope(org_id="org-a")
+        [mine] = await durable_store.list_by_scope(access=ACCESS)
+        [theirs] = await volatile.list_by_scope(access=ACCESS)
         assert mine.weight == pytest.approx(theirs.weight)
         assert mine.reinforcement_count == theirs.reinforcement_count
 
@@ -342,8 +346,8 @@ class TestTheThreeStoresAgree:
             await durable_store.store(memory)
 
         assert [
-            m.memory_id for m in await durable_store.list_by_scope(org_id="org-a", min_weight=0.5)
-        ] == [m.memory_id for m in await volatile.list_by_scope(org_id="org-a", min_weight=0.5)]
+            m.memory_id for m in await durable_store.list_by_scope(access=ACCESS, min_weight=0.5)
+        ] == [m.memory_id for m in await volatile.list_by_scope(access=ACCESS, min_weight=0.5)]
 
 
 def _named_columns(statement: str) -> list[str]:
@@ -401,25 +405,25 @@ class TestAMemoryHasAnIdentityOfItsOwn:
     async def test_two_memories_stored_without_an_id_are_two_memories(
         self, durable_store: Any
     ) -> None:
-        first = EpisodicMemory(content="first", org_id="org-a", scope=MemoryScope.ORGANIZATION)
-        second = EpisodicMemory(content="second", org_id="org-a", scope=MemoryScope.ORGANIZATION)
+        first = EpisodicMemory(content="first", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION)
+        second = EpisodicMemory(content="second", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION)
 
         await durable_store.store(first)
         await durable_store.store(second)
 
-        found = await durable_store.list_by_scope(org_id="org-a")
+        found = await durable_store.list_by_scope(access=ACCESS)
         assert sorted(m.content for m in found) == ["first", "second"]
         assert first.memory_id != second.memory_id
 
     async def test_the_store_returns_the_id_it_filed_the_memory_under(
         self, durable_store: Any
     ) -> None:
-        memory = EpisodicMemory(content="x", org_id="org-a", scope=MemoryScope.ORGANIZATION)
+        memory = EpisodicMemory(content="x", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION)
 
         memory_id = await durable_store.store(memory)
 
         await durable_store.reinforce(memory_id)
-        [found] = await durable_store.list_by_scope(org_id="org-a")
+        [found] = await durable_store.list_by_scope(access=ACCESS)
         assert found.reinforcement_count == 1
 
 
@@ -448,7 +452,7 @@ class TestTwoWorkersReinforcingTheSameMemory:
         finally:
             await other.close()
 
-        [found] = await store.list_by_scope(org_id="org-a")
+        [found] = await store.list_by_scope(access=ACCESS)
         assert found.reinforcement_count == 2
         assert found.weight == pytest.approx(0.5)
 
@@ -459,7 +463,7 @@ class TestTwoWorkersReinforcingTheSameMemory:
 
         await durable_store.reinforce(memory_id)
 
-        [found] = await durable_store.list_by_scope(org_id="org-a")
+        [found] = await durable_store.list_by_scope(access=ACCESS)
         assert found.weight == pytest.approx(0.4 + REINFORCE_DELTA)
 
 
@@ -475,8 +479,8 @@ class TestEqualWeightsOrderTheSameEverywhere:
             await volatile.store(memory)
             await durable_store.store(memory)
 
-        mine = [m.memory_id for m in await durable_store.list_by_scope(org_id="org-a")]
-        theirs = [m.memory_id for m in await volatile.list_by_scope(org_id="org-a")]
+        mine = [m.memory_id for m in await durable_store.list_by_scope(access=ACCESS)]
+        theirs = [m.memory_id for m in await volatile.list_by_scope(access=ACCESS)]
         assert mine == theirs == ["alpha", "beta", "gamma"]
 
     async def test_a_limit_through_a_tie_keeps_the_same_memories(self, durable_store: Any) -> None:
@@ -486,8 +490,8 @@ class TestEqualWeightsOrderTheSameEverywhere:
             await volatile.store(memory)
             await durable_store.store(memory)
 
-        mine = await durable_store.list_by_scope(org_id="org-a", limit=2)
-        theirs = await volatile.list_by_scope(org_id="org-a", limit=2)
+        mine = await durable_store.list_by_scope(access=ACCESS, limit=2)
+        theirs = await volatile.list_by_scope(access=ACCESS, limit=2)
         assert [m.memory_id for m in mine] == [m.memory_id for m in theirs]
 
 
@@ -509,8 +513,8 @@ class TestTheContextSurvivesAsItselfOnAnyPool:
         await volatile.store(memory)
         await durable_store.store(memory)
 
-        [mine] = await durable_store.list_by_scope(org_id="org-a")
-        [theirs] = await volatile.list_by_scope(org_id="org-a")
+        [mine] = await durable_store.list_by_scope(access=ACCESS)
+        [theirs] = await volatile.list_by_scope(access=ACCESS)
         assert mine.context == self._RICH
         assert mine.context == theirs.context
 
@@ -537,7 +541,7 @@ class TestTheContextSurvivesAsItselfOnAnyPool:
                 await conn.execute("TRUNCATE episodic_memories")
             await store.store(_memory("m1", context=dict(self._RICH)))
 
-            [found] = await store.list_by_scope(org_id="org-a")
+            [found] = await store.list_by_scope(access=ACCESS)
             async with raw.acquire() as conn:
                 kind = await conn.fetchval("SELECT jsonb_typeof(context) FROM episodic_memories")
                 attempt = await conn.fetchval("SELECT context->>'attempt' FROM episodic_memories")
@@ -572,7 +576,7 @@ class TestTheContextSurvivesAsItselfOnAnyPool:
             kind = await conn.fetchval("SELECT jsonb_typeof(context) FROM episodic_memories")
             attempt = await conn.fetchval("SELECT context->>'attempt' FROM episodic_memories")
 
-        [found] = await store.list_by_scope(org_id="org-a")
+        [found] = await store.list_by_scope(access=ACCESS)
         assert found.context == self._RICH
         assert kind == "object"
         assert attempt == "2"

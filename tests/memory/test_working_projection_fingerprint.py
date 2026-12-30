@@ -13,18 +13,19 @@ from __future__ import annotations
 import pytest
 
 from maistro.memory.working.indexed import WorkspaceWorkingMemoryProjection
-from maistro.types.memory import EpisodicMemory, MemoryScope
+from maistro.types.memory import EpisodicMemory, MemoryScope, MemoryScopeRef
 
 
 def _record(**overrides) -> EpisodicMemory:
-    base = EpisodicMemory(
-        memory_id="m-1",
-        content="Apollo runs the deploy pipeline",
-        weight=0.7,
-        agent_id="agent-a",
-        scope=MemoryScope.AGENT,
-    )
-    return EpisodicMemory(**{**base.__dict__, **overrides})
+    fields: dict = {
+        "memory_id": "m-1",
+        "content": "Apollo runs the deploy pipeline",
+        "weight": 0.7,
+        "agent_id": "agent-a",
+        "scope": MemoryScopeRef(type=MemoryScope.GLOBAL),
+    }
+    fields.update(overrides)
+    return EpisodicMemory(**fields)
 
 
 @pytest.mark.asyncio
@@ -43,8 +44,8 @@ async def test_project_and_metadata_and_visibility_changes_rehydrate() -> None:
     projection = WorkspaceWorkingMemoryProjection(workspace_id="ws-1")
     await projection.hydrate([_record()])
     for changed in (
-        _record(project_id="proj-2"),
-        _record(scope=MemoryScope.ORGANIZATION),
+        _record(scope=MemoryScopeRef(type=MemoryScope.PROJECT, project_id="proj-2")),
+        _record(scope=MemoryScopeRef(type=MemoryScope.SYSTEM)),
         _record(context={"entities": ["Apollo"]}),  # declared entities are metadata
         _record(shared=True),
     ):

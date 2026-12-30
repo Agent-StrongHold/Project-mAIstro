@@ -30,7 +30,7 @@ from maistro.memory.user_model.types import (
     new_fact_id,
     normalize_statement,
 )
-from maistro.types.memory import SCOPE_RANK, MemoryScope
+from maistro.types.memory import SCOPE_RANK, MemoryScope, MemoryScopeRef
 from maistro.types.security import AuditEntry
 
 if TYPE_CHECKING:
@@ -98,9 +98,12 @@ def _refusal(memory: EpisodicMemory, acting_user_id: str) -> PromotionRefusedErr
         )
     if memory.deleted or memory.flagged_for_review or not memory.content.strip():
         return PromotionRefusedError("deleted, disputed or empty memory cannot become a fact")
-    if SCOPE_RANK[memory.scope] > SCOPE_RANK[MemoryScope.USER]:
+    scope = memory.scope.type if isinstance(memory.scope, MemoryScopeRef) else memory.scope
+    if not isinstance(scope, MemoryScope) or scope not in SCOPE_RANK:
+        return PromotionRefusedError("memory scope is not a promotable ownership scope")
+    if SCOPE_RANK[scope] > SCOPE_RANK[MemoryScope.USER]:
         return PromotionRefusedError(
-            f"{memory.scope} memory is shared beyond one user and cannot be self-promoted"
+            f"{scope} memory is shared beyond one user and cannot be self-promoted"
         )
     return None
 

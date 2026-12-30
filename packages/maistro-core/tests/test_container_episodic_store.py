@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from maistro.container import create_container
+from maistro.memory.scopes import MemoryAccess
 from maistro.persistence import close_pool
 from maistro.types.config import AgentConfig
 
@@ -73,11 +74,14 @@ class TestTheBackendChoosesTheEpisodicStore:
                     memory_id="m1",
                     content="wired",
                     org_id="org-a",
+                    agent_id="agent-1",
                     scope=MemoryScope.ORGANIZATION,
                 )
             )
 
-            [found] = await container.episodic_store.list_by_scope(org_id="org-a")
+            [found] = await container.episodic_store.list_by_scope(
+                access=MemoryAccess(agent_id="agent-1", principal_id="agent-1")
+            )
             assert found.memory_id == "m1"
         finally:
             await container.aclose()

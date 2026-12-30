@@ -99,17 +99,19 @@ class WorkspaceProjectMemorySource:
         episodic: EpisodicStore,
         projects: ProjectScopeStore,
         max_projects: int = MAX_PROJECTS_PER_HYDRATION,
+        agent_id: str = "",
     ) -> None:
         self._episodic = episodic
         self._projects = projects
         self._max_projects = max_projects
+        self._agent_id = agent_id
 
     async def collect(self, workspace_id: str, *, limit: int) -> WorkingMemorySnapshot:
         merged = WorkingMemorySnapshot(workspace_id=workspace_id)
         for project_id in await self._workspace_project_ids(workspace_id):
             source = DurableMemorySource(
                 episodic=self._episodic,
-                scope=ScopeSelection(project_id=project_id),
+                scope=ScopeSelection(project_id=project_id, agent_id=self._agent_id or None),
             )
             snapshot = await source.collect(workspace_id, limit=limit)
             merged.nodes.extend(snapshot.nodes)
@@ -210,6 +212,7 @@ def build_workspace_working_memory(
     projects: ProjectScopeStore,
     runs: RunStore,
     max_active_graphs: int = 64,
+    agent_id: str = "",
 ) -> WorkspaceWorkingMemoryManager:
     """The Container's working-memory manager: one graph per active Workspace.
 
@@ -220,7 +223,7 @@ def build_workspace_working_memory(
     (ADR-082226-5104 §5).
     """
     sources: list[WorkingMemorySource] = [
-        WorkspaceProjectMemorySource(episodic=episodic, projects=projects),
+        WorkspaceProjectMemorySource(episodic=episodic, projects=projects, agent_id=agent_id),
         RunProvenanceHydrationSource(WorkspaceRunStoreProvenanceSource(runs=runs)),
     ]
     return WorkspaceWorkingMemoryManager(sources=sources, max_active_graphs=max_active_graphs)
