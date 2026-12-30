@@ -34,6 +34,7 @@ Frozen **reference** trees that specs ported from (hyperagent bundle, gateway sn
 | SPEC-093026-7a90 | [Closed-loop design process contract (Proposed)](SPEC-093026-7a90-closed-loop-design-process-contract.md) |
 | SPEC-100126-a9c4 | [Canonical promotion contract — M4-A9 (AC Defined)](SPEC-100126-a9c4-canonical-promotion-contract.md) |
 | SPEC-100126-c041 | [Workspace cutover Phase 0 contract (Proposed)](SPEC-100126-c041-workspace-cutover-phase-0-contract.md) |
+| SPEC-122926-caf2 | [Workshop cutover acceptance (Proposed)](SPEC-122926-caf2-workshop-cutover-acceptance.md) |
 
 <!-- ac-defined-start -->
 

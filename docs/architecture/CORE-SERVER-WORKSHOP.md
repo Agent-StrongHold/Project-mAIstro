@@ -87,3 +87,13 @@ state and does not change the direction above.
 Hive Conductor is also the only process that currently drives product graph
 execution, goal reconciliation and admitted-Run execution. Those drivers need a home
 in the new stack before Hive Conductor is removed.
+
+## Acceptance
+
+The build contract is
+[SPEC-122926-caf2](../specs/SPEC-122926-caf2-workshop-cutover-acceptance.md),
+which implements
+[ADR-122926-bda0](../adr/ADR-122926-bda0-core-server-workshop-cutover.md).
+A cutover claim needs SPEC-122926-caf2 AC-1 through AC-16 proven with Hive
+Conductor absent. M1 proves the API criteria. M3 proves the Workshop screens
+and the Hive-absent certification.
