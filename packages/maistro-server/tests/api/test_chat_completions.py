@@ -50,7 +50,6 @@ from maistro_server.api.chat_completions import (
     _answer_of,
     _auth_context,
     _close_if_open,
-    _extract_user_message,
     _left_for_recovery,
     _route,
     _stream_conductor_response,
@@ -102,32 +101,6 @@ def client() -> TestClient:
 
 def _output(answer: str = "the answer") -> ConductorOutput:
     return ConductorOutput(final_answer=answer, success=True)
-
-
-class TestExtractUserMessage:
-    def test_extracts_last_user_message(self) -> None:
-        req = ChatCompletionRequest(
-            messages=[
-                ChatMessage(role="system", content="be helpful"),
-                ChatMessage(role="user", content="first"),
-                ChatMessage(role="assistant", content="reply"),
-                ChatMessage(role="user", content="second"),
-            ]
-        )
-        assert _extract_user_message(req) == "second"
-
-    def test_defaults_when_no_user_message(self) -> None:
-        req = ChatCompletionRequest(messages=[ChatMessage(role="system", content="x")])
-        assert _extract_user_message(req) == "No task specified"
-
-    def test_skips_user_message_with_none_content(self) -> None:
-        req = ChatCompletionRequest(
-            messages=[
-                ChatMessage(role="user", content="real"),
-                ChatMessage(role="user", content=None),
-            ]
-        )
-        assert _extract_user_message(req) == "real"
 
 
 class TestNonStreamingChatCompletions:
@@ -459,7 +432,7 @@ async def _assert_chat_stream_and_error_logging_contracts(
     first_chunk_run = json.loads(chunks_with_run[0].removeprefix("data: ").strip())
     assert first_chunk_run["run_id"] == "r-close"
 
-    # All 8 error logging paths: user_msg[:100] & exc_info=True (L460,466,474,480,532,538,541,544)
+    # All 8 error logging paths record identifiers only, never message content.
     log_calls: list[tuple[str, str, dict[str, object]]] = []
     spy_logger = SimpleNamespace(
         error=lambda ev, **kw: log_calls.append(("error", ev, kw)),
@@ -483,7 +456,8 @@ async def _assert_chat_stream_and_error_logging_contracts(
         log_calls.clear()
         _ = [c async for c in _stream_turn(req_simple, None, fake_run)]  # type: ignore[arg-type]
         assert len(log_calls) == 1
-        assert len(str(log_calls[0][2]["user_msg"])) == 100
+        assert "user_msg" not in log_calls[0][2]
+        assert "x" * 20 not in str(log_calls[0][2])
         if isinstance(err, ChatTurnRefused):
             assert log_calls[0][2]["exc_info"] is True
 
@@ -496,7 +470,8 @@ async def _assert_chat_stream_and_error_logging_contracts(
         with pytest.raises(HTTPException):
             await chat_completions(req_simple, None, fake_http)  # type: ignore[arg-type]
         assert len(log_calls) == 1
-        assert len(str(log_calls[0][2]["user_msg"])) == 100
+        assert "user_msg" not in log_calls[0][2]
+        assert "x" * 20 not in str(log_calls[0][2])
         if isinstance(err, ChatTurnRefused):
             assert log_calls[0][2]["exc_info"] is True
 
@@ -518,16 +493,6 @@ async def test_chat_completions_mutation_contracts(monkeypatch: pytest.MonkeyPat
     for fn in (_admit_turn, _route, _stream_conductor_response, _stream_turn):
         assert inspect.signature(fn).parameters["request_id"].kind is kw
     assert inspect.signature(_answer).parameters["finish_reason"].kind is kw
-
-    # _extract_user_message (L176: non-interned "user" + role > "user")
-    non_interned_user = "".join(["u", "s", "e", "r"])
-    req_roles = ChatCompletionRequest(
-        messages=[
-            ChatMessage(role=non_interned_user, content="real-user"),
-            ChatMessage(role="z_system", content="not-user"),
-        ]
-    )
-    assert _extract_user_message(req_roles) == "real-user"
 
     # _auth_context (L192)
     assert _auth_context(None) is None
