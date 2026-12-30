@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Schedule execution logs include the Run id (#3354).** The schedule consumer binds `run_id` before it runs a claimed Attempt, matching task execution.
+
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
 
 ### Changed
