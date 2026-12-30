@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Gateway rate limits and context caps stay per model (#3340).** A 429 blocks only the model that received it. A 400 changes the output cap only when the body names a context overflow.
+
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
 
 ### Changed
