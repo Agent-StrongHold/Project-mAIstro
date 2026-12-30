@@ -33,6 +33,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Gateway results omit provider response headers (#3352).** Model call results no longer store `_provider_response_headers`. Response hooks still receive those headers from the call itself.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.

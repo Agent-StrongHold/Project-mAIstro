@@ -113,8 +113,9 @@ def make_gateway_llm_call(
         )
         data = await execute_model_chat(provider, request, endpoint=endpoint)
         if on_response is not None:
-            raw_headers = data.get("_provider_response_headers")
-            headers = raw_headers if isinstance(raw_headers, dict) else {}
+            from maistro.capabilities.providers.llm_gateway import last_gateway_response_headers
+
+            headers = last_gateway_response_headers()
             resp = httpx.Response(200, headers=headers)
             try:
                 on_response(data, resp)

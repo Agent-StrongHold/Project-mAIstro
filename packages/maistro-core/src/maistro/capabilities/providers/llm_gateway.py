@@ -27,6 +27,7 @@ reached, so no external effect occurred and the Invocation may fail retryably.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import ssl
@@ -64,6 +65,23 @@ logger = logging.getLogger(__name__)
 _GATEWAY_RATE_LIMITS = RateLimitCoordinator()
 #: Adaptive context-window probe for models that omit a declared max (#2318).
 _CONTEXT_PROBE = ContextProbe()
+_LAST_RESPONSE_HEADERS: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "maistro_gateway_response_headers",
+    default=None,
+)
+
+
+def last_gateway_response_headers() -> dict[str, str]:
+    """Headers from the gateway call on this task. They are not part of the body."""
+    headers = _LAST_RESPONSE_HEADERS.get()
+    return dict(headers) if headers else {}
+
+
+def _remember_response_headers(response: Any) -> None:
+    headers = getattr(response, "headers", {}) or {}
+    _LAST_RESPONSE_HEADERS.set({str(key): str(value) for key, value in dict(headers).items()})
+
+
 _GATEWAY_RATE_LIMIT_SCOPE = MODEL_GATEWAY_CREDENTIAL_PROVIDER
 
 
@@ -684,7 +702,7 @@ async def _post_model_chat(
                     scope=_rate_limit_scope(endpoint.base_url),
                 )
             body = await _stream_body(streamed, responses=responses, on_chunk=on_chunk)
-            body["_provider_response_headers"] = dict(streamed.headers)
+            _remember_response_headers(streamed)
             return body
     response = await client.post(
         url,
@@ -699,7 +717,7 @@ async def _post_model_chat(
         requested_tokens=requested_tokens,
         scope=_rate_limit_scope(endpoint.base_url),
     )
-    body["_provider_response_headers"] = dict(getattr(response, "headers", {}))
+    _remember_response_headers(response)
     return body
 
 

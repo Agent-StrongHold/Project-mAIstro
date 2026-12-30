@@ -144,6 +144,45 @@ def test_credential_router_blocks_and_cools_on_the_carried_status() -> None:
     assert cooldown > 0  # 429 cools down rather than blocking outright
 
 
+async def test_gateway_result_omits_provider_response_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Provider headers stay off the Invocation body (#3352)."""
+
+    class _Response:
+        status_code = 200
+        text = ""
+
+        def __init__(self) -> None:
+            self.headers = {"x-request-id": "req-1", "retry-after": "3"}
+
+        def json(self) -> dict[str, object]:
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    class _Client:
+        async def post(self, *_args: object, **_kwargs: object) -> _Response:
+            return _Response()
+
+    class _ClientScope:
+        async def __aenter__(self) -> _Client:
+            return _Client()
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "maistro.capabilities.providers.llm_gateway.shared_client",
+        lambda **_kwargs: _ClientScope(),
+    )
+    body = await execute_model_chat(
+        LlmGatewayProvider(None, model="m1"),
+        ModelChatRequest(messages=[{"role": "user", "content": "hi"}], protocol="chat_completions"),
+        endpoint=GatewayEndpoint(base_url="http://gw", api_key="k"),
+    )
+    assert "_provider_response_headers" not in body
+    assert body["choices"][0]["message"]["content"] == "ok"  # type: ignore[index]
+
+
 async def test_foreign_provider_handle_refuses_seam() -> None:
     """Arc 145: a non-gateway provider handle cannot cross the egress seam."""
 
