@@ -23,9 +23,15 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Security
+
+- **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
+
 ### Fixed
 
 - **Chat Runs classify gateway failures (#3351).** A gateway timeout is recorded as a timeout. A gateway HTTP error, auth rejection, or unreachable gateway is recorded as an upstream failure.
+
+- **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
 
