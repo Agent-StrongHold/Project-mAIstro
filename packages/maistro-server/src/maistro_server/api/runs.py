@@ -4,9 +4,10 @@
 somewhere to follow it to, that is an advertised handle with nothing behind it —
 worse than not returning one, because a client can build on it.
 
-Deliberately read-only. A Run's lifecycle is driven by the execution spine, not
-by HTTP: a `PATCH /runs/{id}` would be a second way to move canonical state and
-put us back where #41 started.
+Lifecycle mutation stays on the execution spine. Cancel and an explicit retry
+of an interrupted Run are the two seams a caller may request; neither edits
+Run rows directly. A `PATCH /runs/{id}` would be a second way to move
+canonical state and put us back where #41 started.
 """
 
 from __future__ import annotations
@@ -41,12 +42,19 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 
 _run_store: RunStore | None = None
 _run_boundary: RunStoreBoundary | None = None
+_retry_container: Any = None
 
 
 def configure_run_store(store: RunStore | None) -> None:
     """Install the store the routes read, from the app lifespan."""
     global _run_store
     _run_store = store
+
+
+def configure_run_retry(container: Any) -> None:
+    """Install the Container that retries an interrupted Run on request."""
+    global _retry_container
+    _retry_container = container
 
 
 def configure_run_boundary(boundary: RunStoreBoundary | None) -> None:
@@ -105,6 +113,50 @@ async def get_run(
     """The canonical execution state behind a submitted task."""
     owner, _, _, _ = resolve_delegated_identity(auth, delegation)
     run = await _require_visible_run(run_id, owner)
+    return RunSummary(
+        run_id=run.run_id,
+        status=run.status.value,
+        workspace_id=run.workspace_id,
+        project_id=run.project_id,
+        graph_id=run.graph.graph_id,
+        provenance=dict(run.provenance),
+        created_at=run.created_at,
+        finished_at=run.finished_at,
+        result=run.result,
+        error=run.error,
+    )
+
+
+@router.post("/{run_id}/retry")
+async def retry_run(
+    run_id: str,
+    auth: RequireAuth,
+    store: Annotated[RunStore, Depends(get_run_store)],
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> RunSummary:
+    """Retry an interrupted Run as a new Attempt on the same Run.
+
+    The caller is asking to repeat work recovery parked. The Container decides
+    whether that repeat is still allowed; an unclear outside effect refuses it.
+    """
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    try:
+        await get_run_boundary().require_run_mutation(run_id, principal_id=owner)
+    except RunNotVisible:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
+    if _retry_container is None or await store.get_run(run_id) is None:
+        if _retry_container is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Run retry is not configured",
+            )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    try:
+        run = await _retry_container.retry_interrupted_run(run_id)
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     return RunSummary(
         run_id=run.run_id,
         status=run.status.value,

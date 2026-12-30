@@ -55,6 +55,7 @@ from maistro_server.api import (
     a2a,
     adoption,
     agent_authority,
+    agent_custody,
     canvas,
     catalog,
     chat_completions,
@@ -86,6 +87,10 @@ from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHe
 from maistro_server.api.rate_limit import RateLimitMiddleware
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
+from maistro_server.durable_event_tick import (
+    start_durable_event_tick,
+    stop_durable_event_tick,
+)
 from maistro_server.graph_hooks import unwire_graph_hooks, wire_graph_hooks
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
 
@@ -728,6 +733,21 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _require_durable_event_tick(container: Any) -> None:
+    """Start the durable-event cadence or refuse to serve (#3334).
+
+    Nothing called `process_durable_events`, so a canonical Event whose bridge
+    append failed never reached the durable log and trigger dispatch never ran.
+    The tick is replica-safe and idempotent; a cadence that failed to register
+    would silently bring back that gap, so startup fails instead.
+    """
+    if not start_durable_event_tick(container):
+        raise RuntimeError(
+            "durable-event tick failed to start; unbridged canonical Events "
+            "would never reach the durable log (#3334)"
+        )
+
+
 @asynccontextmanager
 async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start/stop the background task runner with the app lifecycle."""
@@ -827,6 +847,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The handles these APIs return must resolve against the exact stores the
     # Container selected, not lookalike stores reconstructed by the server.
     runs.configure_run_store(run_store)
+    runs.configure_run_retry(container)
     # Route visibility answers through the same Workspace-membership boundary
     # the Container's stores back (#1152): missing and foreign ids fail closed
     # identically at the one seam.
@@ -837,21 +858,21 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # hand-built boundary without a grant store stays fail-closed: delegated
     # admission is refused, never downgraded to a bare agent id.
     #
-    # ADR-121426-c8e1 s2: delegated authority additionally requires a signed
-    # capability chain walking to a trusted user root on the conductor seed
-    # path (m/44'/9000'/<user-index>'). No production user-root custody is
-    # wired yet — the seed vault seam does not expose per-user Ed25519 keys
-    # to this process — so no trusted-user-root resolver is injected here
-    # and every delegated admission and resumption fails closed with
-    # `no agent authority` until that prerequisite lands. Manual request
-    # actors are unaffected.
+    # ADR-121426-c8e1: delegated authority requires a signed capability chain
+    # walking to a trusted user root. The server holds standalone Ed25519
+    # keys (#3373) when deployment key material is configured. Without that
+    # material the resolver stays unset and delegated admission fails closed.
+    # Default-on access stays off until permission limits and the starting
+    # autonomy level are enforced (ADR-122826-a298 rollout).
+    custody = container.delegation_custody
     runs.configure_run_boundary(
         RunStoreBoundary(
             run_store,
             container.workspace_store,
             container.project_scope_store,
             grant_store=container.workshop_agent_grant_store,
-            trusted_user_roots=None,
+            trusted_user_roots=custody,
+            delegation_custody=custody,
         )
     )
     a2a.configure_a2a_admission(
@@ -913,6 +934,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
             governed_egress=governed_egress,
         )
 
+    container.interrupted_task_executor = runner_executor
     _runner = TaskRunner(
         queue,
         executor=runner_executor,
@@ -935,6 +957,10 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
             "abandoned-Attempt recovery cadence failed to start; lapsed "
             "leases would orphan RUNNING Attempts forever (#2677)"
         )
+    # Durable events (#3334): nothing called `process_durable_events`, so a
+    # canonical Event whose bridge append failed never reached the durable log
+    # and trigger dispatch never ran. The tick is replica-safe and idempotent.
+    _require_durable_event_tick(container)
     # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
     # shipped server process owns a live claim/lease/reap loop over the same
     # durable generation_jobs queue the Canvas surfaces write to, so admitted
@@ -962,6 +988,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Stop before draining the runner and dropping the spine, so a tick
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
+        await stop_durable_event_tick()
         await _teardown_phase("decision_refit_stop", decisions.stop_decisions)
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded
@@ -989,6 +1016,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _drain_queue_singleton()
         reset_task_queue()
         runs.configure_run_store(None)
+        runs.configure_run_retry(None)
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
@@ -1212,12 +1240,15 @@ _ = (
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
+app.include_router(agent_custody.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
 app.include_router(extensions.router, prefix=API_V1_PREFIX)
 app.include_router(catalog.router, prefix=API_V1_PREFIX)
-app.include_router(chat_completions.router, prefix=API_V1_PREFIX)
-app.include_router(models.router, prefix=API_V1_PREFIX)
+# These routers already declare `/v1`. Mounting them under `/v1` again published
+# `/v1/v1/chat/completions` and `/v1/v1/models` (#3360).
+app.include_router(chat_completions.router)
+app.include_router(models.router)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
@@ -1242,8 +1273,6 @@ app.include_router(canvas.router)
 app.include_router(tasks.router)
 app.include_router(runs.router)
 app.include_router(workspaces.router)
-app.include_router(chat_completions.router)
-app.include_router(models.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)

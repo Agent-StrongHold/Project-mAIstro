@@ -3226,6 +3226,16 @@
     {
       "source": "packages/maistro-server/src/maistro_server/api/runs.py",
       "method": "POST",
+      "route": "/{run_id}/retry",
+      "handler": "retry_run",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "retries one owner-visible interrupted Run as a new Attempt on the same Run",
+      "effect_owner": "maistro.container.Container.retry_interrupted_run"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/runs.py",
+      "method": "POST",
       "route": "/{run_id}/cancel",
       "handler": "cancel_run",
       "disposition": "canonical",
@@ -3562,6 +3572,26 @@
       "production_enabled": true,
       "reason": "retires the caller's task agent and its descendants (#3372); owner-only, admits no Run",
       "effect_owner": "maistro.workspaces.agent_delegation.agents.DelegatedAgents + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_custody.py",
+      "method": "POST",
+      "route": "/agent-keys/rotate",
+      "handler": "rotate_agent_key",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "rotates the caller's server-held user signing key (#3373) and returns only the new public key",
+      "effect_owner": "maistro.workspaces.agent_delegation.custody.DelegationCustody + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/agent_custody.py",
+      "method": "PUT",
+      "route": "/workspaces/{workspace_id}/agent-access",
+      "handler": "set_agent_access",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records the Workspace owner's durable agent-access opt-out or restores access (#3373); admits no Run",
+      "effect_owner": "maistro.workspaces.agent_delegation.custody.DelegationCustody + event store audit"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/strikes.py",

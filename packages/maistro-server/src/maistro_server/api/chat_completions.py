@@ -72,7 +72,7 @@ from maistro_server.api.principal import Principal
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/v1", tags=["openai-compat"])
-_NO_MODEL_ACCESS = "No usable model access is granted for this Workspace"
+_NO_MODEL_ACCESS = "A provider needs to be connected."
 
 #: OpenAI's own finish_reason for a refusal, so a client that already handles
 #: moderation needs no Maistro-specific case.
@@ -171,15 +171,22 @@ class ChatCompletionChunk(BaseModel):
     run_id: str | None = None
 
 
-def _extract_user_message(request: ChatCompletionRequest) -> str:
-    """Extract the last user message from the chat request."""
-    return (
-        next(
-            (m.content for m in reversed(request.messages) if m.role == "user" and m.content),
-            "",
-        )
-        or "No task specified"
-    )
+def _log_chat_failure(
+    event: str,
+    *,
+    request_id: str | None,
+    run: Run | None,
+    method: str,
+    with_traceback: bool = False,
+) -> None:
+    """Log a chat failure with identifiers only. Message content stays out."""
+    fields: dict[str, object] = {
+        "request_id": request_id,
+        "run_id": None if run is None else run.run_id,
+    }
+    if with_traceback:
+        fields["exc_info"] = True
+    getattr(logger, method)(event, **fields)
 
 
 def _auth_context(auth: Principal | None) -> AuthContext | None:
@@ -454,18 +461,26 @@ async def _stream_turn(
     # worked this way, and routing through the Conduit does not change it. The
     # refusal path is no longer separate: a Gate block arrives as an ordinary
     # answer carrying `content_filter`, so it streams like any other.
-    user_msg = _extract_user_message(request)
-
     try:
         response_text, finish_reason = await _route(request, auth, run, request_id=request_id)
     except TimeoutError:
-        logger.error("chat_completions_timeout", user_msg=user_msg[:100])
+        _log_chat_failure(
+            "chat_completions_timeout",
+            request_id=request_id,
+            run=run,
+            method="error",
+        )
         error_event = {"error": {"type": "timeout", "message": "LLM call timed out"}}
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
         return
     except LLMProviderError:
-        logger.exception("chat_completions_llm_error", user_msg=user_msg[:100])
+        _log_chat_failure(
+            "chat_completions_llm_error",
+            request_id=request_id,
+            run=run,
+            method="exception",
+        )
         error_event = {"error": {"type": "upstream_error", "message": "LLM provider error"}}
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
@@ -479,13 +494,24 @@ async def _stream_turn(
     except ChatTurnRefused:
         # Refused before dispatch, after the 200 headers went out: the only
         # place left to say "retry" is the stream itself.
-        logger.warning("chat_completions_turn_refused", user_msg=user_msg[:100], exc_info=True)
+        _log_chat_failure(
+            "chat_completions_turn_refused",
+            request_id=request_id,
+            run=run,
+            method="warning",
+            with_traceback=True,
+        )
         error_event = {"error": {"type": "unavailable", "message": "Retry the request"}}
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
         return
     except Exception:
-        logger.exception("chat_completions_error", user_msg=user_msg[:100])
+        _log_chat_failure(
+            "chat_completions_error",
+            request_id=request_id,
+            run=run,
+            method="exception",
+        )
         error_event = {"error": {"type": "internal_error", "message": "Internal server error"}}
         yield f"data: {json.dumps(error_event)}\n\n"
         yield "data: [DONE]\n\n"
@@ -532,27 +558,46 @@ async def chat_completions(
     # Non-streaming: route the turn and return the whole answer. A Gate block
     # needs no branch of its own — it arrives as an ordinary answer carrying
     # `content_filter`, which is what a moderation-aware client already reads.
-    user_msg = _extract_user_message(request)
-
     try:
         response_text, finish_reason = await _route(request, auth, run, request_id=request_id)
     except TimeoutError:
-        logger.error("chat_completions_timeout", user_msg=user_msg[:100])
+        _log_chat_failure(
+            "chat_completions_timeout",
+            request_id=request_id,
+            run=run,
+            method="error",
+        )
         raise HTTPException(status_code=504, detail="LLM call timed out") from None
     except LLMProviderError as exc:
         # Upstream detail goes to the log only — echoing it leaks provider
         # internals to clients (June audit 3.5; the streaming branch already
         # sanitizes the same way).
-        logger.exception("chat_completions_llm_error", user_msg=user_msg[:100])
+        _log_chat_failure(
+            "chat_completions_llm_error",
+            request_id=request_id,
+            run=run,
+            method="exception",
+        )
         raise HTTPException(status_code=502, detail="LLM provider error") from exc
     except BindingResolutionError as exc:
         logger.warning("chat_completions_model_access_refused")
         raise HTTPException(status_code=403, detail=_NO_MODEL_ACCESS) from exc
     except ChatTurnRefused as exc:
-        logger.warning("chat_completions_turn_refused", user_msg=user_msg[:100], exc_info=True)
+        _log_chat_failure(
+            "chat_completions_turn_refused",
+            request_id=request_id,
+            run=run,
+            method="warning",
+            with_traceback=True,
+        )
         raise _unavailable(exc.retry_after_s) from exc
     except Exception as exc:
-        logger.exception("chat_completions_error", user_msg=user_msg[:100])
+        _log_chat_failure(
+            "chat_completions_error",
+            request_id=request_id,
+            run=run,
+            method="exception",
+        )
         raise HTTPException(status_code=500, detail="Internal server error") from exc
 
     return _answer(request, response_text, run, finish_reason=finish_reason)

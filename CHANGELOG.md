@@ -23,7 +23,40 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Security
+
+- **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
+
+### Fixed
+
+- **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
+
+- **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
+
+### Changed
+
+- **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.
+
 ### Added
+
+- **Bounded retry of interrupted Runs (#3336).** A Run parked by crash
+  recovery is retried a limited number of times when repeating it is safe.
+  An unclear outside effect or an abandoned chat asks instead of repeating,
+  and an unanswered question expires without approving a retry. The owner
+  can retry schedule and task Runs explicitly with `POST /v1/runs/{run_id}/retry`,
+  which opens a new Attempt on the same Run. An interrupted chat retry is
+  refused because the turn input is not retained.
+
+- **maistro-server ticks durable events (#3334).** The server process now runs `Container.process_durable_events` on a cadence and stops it at shutdown, so canonical Events whose bridge append failed reach the durable log and trigger dispatch runs. Startup fails if the cadence cannot start.
+
+
+- **Server-held delegation keys, chain renewal and access opt-out (#3373).**
+  With `MAISTRO_DELEGATION_KEY` or `MAISTRO_DELEGATION_KEY_FILE` set, the
+  server holds encrypted Ed25519 keys, signs admission proofs, and renews
+  24-hour chains. Missing or wrong key material leaves delegation refused.
+  `/v1/agent-keys` and `/v1/workspaces/{id}/agent-access` expose public keys,
+  rotation and a durable opt-out. Default-on access stays off until
+  permission limits and the starting autonomy level are enforced.
 
 - **Workspace provider keys and live model discovery (no linked issue:
   follow-up to Workspace model access).** A Workspace owner can connect an

@@ -229,6 +229,21 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("maistro.container")
 
+
+def _admission_source(run: Any, key: str) -> str | None:
+    value = run.provenance.get(key)
+    return value if isinstance(value, str) else None
+
+
+def _question_deadline(question: Any) -> datetime | None:
+    if question is None:
+        return None
+    raw = question.payload.get("deadline")
+    if not isinstance(raw, str):
+        return None
+    return datetime.fromisoformat(raw)
+
+
 #: How many parked Runs `resume_parked_runs` will look at while trying to fill
 #: its work limit. The two are different numbers: every Run parked by a failed
 #: Attempt is permanently ineligible for resumption and sits in the oldest-first
@@ -332,6 +347,9 @@ class Container:
     #: is M3 (#804), and unattended use still needs signed capability-chain
     #: verification, which no grant here asserts.
     workshop_agent_grant_store: WorkshopAgentGrantStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Server-held delegation keys (#3373). None when deployment key material
+    #: is absent, which keeps delegated admission refused.
+    delegation_custody: Any = None
     #: Workspace/Project-scoped BacklogItems (#98), on the Project store's backend.
     backlog_store: BacklogItemStore = None  # type: ignore[assignment]
 
@@ -541,6 +559,15 @@ class Container:
     #: lap back to the oldest page, which is where a fresh process would start
     #: anyway. What it must not do is stay at zero forever (#666 review).
     _resume_scan_offsets: dict[RunStatus, int] = field(default_factory=dict)
+    #: Next parked-Run scan offset for `retry_interrupted_runs`. Separate from
+    #: the resume scan so one tick cannot hide rows from the other.
+    _interrupted_scan_offsets: dict[RunStatus, int] = field(default_factory=dict)
+    #: Task executor used to retry an interrupted task Run. The server installs
+    #: the same callable the task runner uses. Absent, a task retry asks.
+    interrupted_task_executor: Any = None
+    #: Provider name → reconciliation adapter. An unclear Invocation is checked
+    #: with its adapter before the retry decision. No adapter means the Run asks.
+    provider_reconciliation_adapters: dict[str, Any] = field(default_factory=dict)
     # Wired in create_container (P1 resilience, ADR-066).
     resilience_policies: ResiliencePolicyStore = None  # type: ignore[assignment]
     # Durable events (ADR-086): bus bridge + log/trigger/invocation stores.
@@ -2290,6 +2317,394 @@ class Container:
         # and deliberately not called a success.
         return "parked"
 
+    async def retry_interrupted_runs(self, *, limit: int = 100, now: datetime | None = None) -> int:
+        """Decide parked interrupted Runs. Returns how many Runs changed.
+
+        Recovery leaves a reclaimed Attempt parked. This tick is the retry
+        owner that park was waiting for: safe work is retried within
+        `MAX_AUTO_RETRIES`, an unclear outside effect or an abandoned chat
+        asks, and an unanswered question expires without a repeat.
+        """
+        moment = now if now is not None else datetime.now(UTC)
+        changed = 0
+        for run in await self._interrupted_candidates():
+            if changed >= limit:
+                break
+            try:
+                decided = await self._decide_interrupted_run(run, now=moment, explicit=False)
+            except Exception:
+                # One Run whose owner cannot redispatch it must not stop the
+                # rest of the tick. The next tick sees the same parked Run.
+                logger.warning("interrupted Run %s was not decided", run.run_id, exc_info=True)
+                continue
+            if decided:
+                changed += 1
+        return changed
+
+    async def retry_interrupted_run(self, run_id: str, *, now: datetime | None = None) -> Run:
+        """Retry one interrupted Run because the user asked.
+
+        The new Attempt stays on the same Run. An Invocation whose outside
+        effect is still unclear refuses the retry.
+        """
+        run = await self.run_store.get_run(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        moment = now if now is not None else datetime.now(UTC)
+        await self._record_recovery_answer(run, now=moment)
+        decided = await self._decide_interrupted_run(run, now=moment, explicit=True)
+        settled = await self.run_store.get_run(run_id)
+        if settled is None:
+            raise KeyError(run_id)
+        if not decided and settled.status is RunStatus.WAITING:
+            raise RuntimeError(f"Run {run_id!r} could not be retried")
+        return settled
+
+    async def _interrupted_candidates(self) -> list[Run]:
+        parked: list[Run] = []
+        for status in (RunStatus.WAITING, RunStatus.PAUSED):
+            offset = self._interrupted_scan_offsets.get(status, 0)
+            batch = await self.run_store.list_by_status(
+                status, limit=RESUME_SCAN_LIMIT, offset=offset
+            )
+            self._interrupted_scan_offsets[status] = (
+                offset + RESUME_SCAN_LIMIT if len(batch) >= RESUME_SCAN_LIMIT else 0
+            )
+            parked.extend(batch)
+        return parked
+
+    async def _decide_interrupted_run(self, run: Run, *, now: datetime, explicit: bool) -> bool:
+        from maistro.runs.interrupted_retry import (
+            QUESTION_TTL,
+            classify_interrupted_recovery,
+            recovery_answer_id,
+            recovery_question_id,
+        )
+        from maistro.runs.recovered_disposition import is_typed_recovered_attempt
+        from maistro.runs.sources import ADMISSION_SOURCE
+
+        if await self._finish_stranded_expiry(run, now=now):
+            return True
+        parked = await self._interrupted_park(run)
+        if parked is None:
+            return False
+        node_run, attempts = parked
+        recovered = attempts[-1]
+        question = await self._recovery_event(
+            recovery_question_id(run.run_id, recovered.attempt_id)
+        )
+        answer = await self._recovery_event(recovery_answer_id(run.run_id, recovered.attempt_id))
+        answered = explicit or (
+            answer is not None
+            and answer.payload.get("decision") == "retry"
+            and answer.payload.get("attempt_id") == recovered.attempt_id
+        )
+        action = classify_interrupted_recovery(
+            admission_source=_admission_source(run, ADMISSION_SOURCE),
+            replay=self._replay_semantics(run),
+            recovered_attempts=sum(
+                1 for attempt in attempts if is_typed_recovered_attempt(attempt)
+            ),
+            invocation_statuses=await self._invocation_statuses(
+                run.run_id, recovered.attempt_id, now
+            ),
+            question_deadline=_question_deadline(question),
+            answered_retry=answered,
+            now=now,
+        )
+        action = self._owned_retry_action(run, action, explicit=explicit)
+        return await self._apply_recovery_action(
+            run,
+            node_run_id=node_run.node_run_id,
+            attempt_id=recovered.attempt_id,
+            action=action,
+            question_open=question is not None,
+            now=now,
+            question_ttl=QUESTION_TTL,
+        )
+
+    async def _apply_recovery_action(
+        self,
+        run: Run,
+        *,
+        node_run_id: str,
+        attempt_id: str,
+        action: Any,
+        question_open: bool,
+        now: datetime,
+        question_ttl: timedelta,
+    ) -> bool:
+        from maistro.runs.interrupted_retry import RecoveryAction
+
+        if action in {RecoveryAction.WAIT, RecoveryAction.IGNORE}:
+            return False
+        if action is RecoveryAction.EXPIRE:
+            await self._expire_recovery_question(run, node_run_id, now=now)
+            return True
+        if action is RecoveryAction.RETRY and await self._retry_authority_holds(run):
+            await self._dispatch_interrupted_retry(run)
+            return True
+        if question_open:
+            return False
+        reason = (
+            "interrupted_chat" if action is RecoveryAction.INTERRUPT_CHAT else "recovery_question"
+        )
+        await self._record_recovery_question(
+            run,
+            node_run_id=node_run_id,
+            attempt_id=attempt_id,
+            reason=reason,
+            deadline=now + question_ttl,
+        )
+        return True
+
+    async def _interrupted_park(self, run: Run) -> tuple[Any, list[Any]] | None:
+        """The parked NodeRun and Attempts when recovery left this Run waiting."""
+        from maistro.runs.recovered_disposition import is_typed_recovered_attempt
+
+        if run.status not in {RunStatus.WAITING, RunStatus.PAUSED}:
+            return None
+        node_runs = await self.run_store.list_node_runs(run.run_id)
+        if len(node_runs) != 1 or node_runs[0].status not in {RunStatus.WAITING, RunStatus.PAUSED}:
+            return None
+        attempts = await self.run_store.list_attempts(node_runs[0].node_run_id)
+        if not attempts or not is_typed_recovered_attempt(attempts[-1]):
+            return None
+        return node_runs[0], attempts
+
+    async def _retry_authority_holds(self, run: Run) -> bool:
+        """Recheck that the Run's acting principal still belongs to the Workspace."""
+        principal = run.acting_principal_id or run.actor_principal_id
+        store = self.workspace_store
+        if not principal or store is None:
+            return True
+        lookup = getattr(store, "get_membership", None)
+        if lookup is None:
+            return True
+        membership = await lookup(run.workspace_id, user_id=principal)
+        return membership is not None
+
+    def _replay_semantics(self, run: Run) -> Any:
+        from maistro.graph.nodes import get_node
+        from maistro.graph.nodes.base import ReplaySemantics
+
+        nodes = run.graph.materialize().nodes
+        if len(nodes) != 1:
+            return ReplaySemantics.NON_RETRYABLE
+        spec = nodes[0]
+        try:
+            node = self.node_resolver()(spec.node_id, run.graph.materialize())
+        except Exception:
+            try:
+                node = get_node(spec.node_type)()
+            except Exception:
+                return ReplaySemantics.NON_RETRYABLE
+        raw = getattr(node, "replay_semantics", ReplaySemantics.NON_RETRYABLE)
+        try:
+            semantics = ReplaySemantics(raw)
+        except ValueError:
+            return ReplaySemantics.NON_RETRYABLE
+        if semantics is ReplaySemantics.EFFECT_KEY:
+            key_builder = getattr(node, "logical_effect_key", None)
+            if not callable(key_builder):
+                return ReplaySemantics.NON_RETRYABLE
+        return semantics
+
+    async def _invocation_statuses(
+        self, run_id: str, attempt_id: str, now: datetime
+    ) -> tuple[str, ...]:
+        effects = self.capability_effects
+        store = getattr(effects, "invocation_store", None)
+        if store is None:
+            return ()
+        rows = await store.list_ambiguous(stale_before=now)
+        await self._reconcile_attempt_invocations(rows, run_id, attempt_id, now)
+        rows = await store.list_ambiguous(stale_before=now)
+        return tuple(
+            row.status.value
+            for row in rows
+            if row.run_id == run_id and row.attempt_id == attempt_id
+        )
+
+    async def _reconcile_attempt_invocations(
+        self, rows: list[Any], run_id: str, attempt_id: str, now: datetime
+    ) -> None:
+        effects = self.capability_effects
+        reconcile = getattr(getattr(effects, "invocations", None), "reconcile_with_provider", None)
+        if not callable(reconcile):
+            return
+        for row in rows:
+            adapter = self._adapter_for_invocation(row, run_id, attempt_id)
+            if adapter is None:
+                continue
+            await reconcile(row.invocation_id, adapter, stale_before=now)
+
+    def _adapter_for_invocation(self, row: Any, run_id: str, attempt_id: str) -> Any:
+        if row.run_id != run_id or row.attempt_id != attempt_id:
+            return None
+        provider = getattr(getattr(row, "binding", None), "provider_name", None)
+        if not provider:
+            return None
+        return self.provider_reconciliation_adapters.get(provider)
+
+    async def _recovery_event(self, event_id: str) -> Any:
+        publisher = self.canonical_event_publisher
+        if publisher is None:
+            return None
+        return await publisher.store.get(event_id)
+
+    async def _record_recovery_question(
+        self,
+        run: Run,
+        *,
+        node_run_id: str,
+        attempt_id: str,
+        reason: str,
+        deadline: datetime,
+    ) -> None:
+        from maistro.events.envelope import EventEnvelope
+        from maistro.runs.interrupted_retry import RECOVERY_QUESTION_EVENT, recovery_question_id
+
+        publisher = self.canonical_event_publisher
+        if publisher is None:
+            return
+        await publisher.emit(
+            EventEnvelope(
+                type=RECOVERY_QUESTION_EVENT,
+                event_id=recovery_question_id(run.run_id, attempt_id),
+                workspace_id=run.workspace_id,
+                project_id=run.project_id,
+                run_id=run.run_id,
+                node_run_id=node_run_id,
+                attempt_id=attempt_id,
+                correlation_id=run.run_id,
+                source="maistro.container.retry_interrupted_runs",
+                payload={
+                    "reason": reason,
+                    "deadline": deadline.isoformat(),
+                    "run_id": run.run_id,
+                },
+            )
+        )
+
+    async def _record_recovery_answer(self, run: Run, *, now: datetime) -> None:
+        from maistro.events.envelope import EventEnvelope
+        from maistro.runs.interrupted_retry import RECOVERY_ANSWER_EVENT, recovery_answer_id
+        from maistro.runs.recovered_disposition import is_typed_recovered_attempt
+
+        publisher = self.canonical_event_publisher
+        if publisher is None:
+            return
+        node_runs = await self.run_store.list_node_runs(run.run_id)
+        if len(node_runs) != 1:
+            return
+        attempts = await self.run_store.list_attempts(node_runs[0].node_run_id)
+        if not attempts or not is_typed_recovered_attempt(attempts[-1]):
+            return
+        attempt_id = attempts[-1].attempt_id
+        await publisher.emit(
+            EventEnvelope(
+                type=RECOVERY_ANSWER_EVENT,
+                event_id=recovery_answer_id(run.run_id, attempt_id),
+                workspace_id=run.workspace_id,
+                project_id=run.project_id,
+                run_id=run.run_id,
+                correlation_id=run.run_id,
+                source="maistro.container.retry_interrupted_run",
+                payload={
+                    "decision": "retry",
+                    "answered_at": now.isoformat(),
+                    "attempt_id": attempt_id,
+                },
+            )
+        )
+
+    async def _expire_recovery_question(self, run: Run, node_run_id: str, *, now: datetime) -> None:
+        reason = "recovery_question_expired"
+        # The Run transition is the durable decision, and the store settles
+        # every open NodeRun in that same write. Timing the NodeRun out first
+        # can strand a WAITING Run that recovery no longer recognizes, because
+        # a terminal NodeRun is not a parked recovery.
+        await self.run_store.transition_run(run.run_id, RunStatus.TIMED_OUT, error=reason, at=now)
+
+    async def _finish_stranded_expiry(self, run: Run, *, now: datetime) -> bool:
+        """Finish expiry when the NodeRun timed out and the Run did not."""
+        if run.status not in {RunStatus.WAITING, RunStatus.PAUSED}:
+            return False
+        node_runs = await self.run_store.list_node_runs(run.run_id)
+        if len(node_runs) != 1 or node_runs[0].status is not RunStatus.TIMED_OUT:
+            return False
+        await self.run_store.transition_run(
+            run.run_id, RunStatus.TIMED_OUT, error="recovery_question_expired", at=now
+        )
+        return True
+
+    def _owned_retry_action(self, run: Run, action: Any, *, explicit: bool) -> Any:
+        """Ask when this Container is not the Run's execution owner.
+
+        A durable Graph Run can look like a single safe node and still need
+        its launch inputs and continuation. The schedule consumer owns only
+        schedule and goal Runs, and a task retry needs the task executor.
+        An explicit retry keeps the refusal instead of turning it into a
+        fresh question.
+        """
+        from maistro.runs.consumption import CONSUMABLE_SOURCES
+        from maistro.runs.interrupted_retry import RecoveryAction
+        from maistro.runs.sources import ADMISSION_SOURCE, TASK_QUEUE_SOURCE
+
+        if explicit or action is not RecoveryAction.RETRY:
+            return action
+        source = _admission_source(run, ADMISSION_SOURCE)
+        if source in CONSUMABLE_SOURCES:
+            return action
+        if source == TASK_QUEUE_SOURCE and self.interrupted_task_executor is not None:
+            return action
+        return RecoveryAction.ASK
+
+    async def _dispatch_interrupted_retry(self, run: Run) -> None:
+        from maistro.runs.consumption import CONSUMABLE_SOURCES, ScheduleAttemptExecutor
+        from maistro.runs.sources import (
+            ADMISSION_SOURCE,
+            CHAT_SOURCE,
+            TASK_QUEUE_SOURCE,
+        )
+        from maistro.tasks.admission import TASK_PAYLOAD_KEY
+        from maistro.tasks.execution import TaskAttemptExecutor
+        from maistro.tasks.models import TaskCreate
+
+        source = run.provenance.get(ADMISSION_SOURCE)
+        if source == CHAT_SOURCE:
+            raise RuntimeError(
+                f"Run {run.run_id!r} is an interrupted chat whose turn input was not retained"
+            )
+        if source == TASK_QUEUE_SOURCE:
+            await self._retry_interrupted_task(
+                run, TASK_PAYLOAD_KEY, TaskAttemptExecutor, TaskCreate
+            )
+            return
+        if source not in CONSUMABLE_SOURCES:
+            raise RuntimeError(
+                f"Run {run.run_id!r} is owned by its original executor, not the schedule retry path"
+            )
+        executor = ScheduleAttemptExecutor(self.run_store, node_resolver=self.node_resolver())
+        await executor.retry_interrupted(run)
+
+    async def _retry_interrupted_task(
+        self, run: Run, payload_key: str, executor_cls: Any, request_cls: Any
+    ) -> None:
+        from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL
+
+        payload = run.provenance.get(payload_key)
+        executor = self.interrupted_task_executor
+        if not isinstance(payload, dict) or executor is None:
+            raise RuntimeError(f"Run {run.run_id!r} has no task executor to retry")
+        request = request_cls.model_validate(
+            {key: payload[key] for key in request_cls.model_fields if key in payload}
+        )
+        await executor_cls(self.run_store, lease_ttl=DEFAULT_TASK_LEASE_TTL).execute(
+            run.run_id, request, executor
+        )
+
     async def _parked_candidates(self) -> list[Run]:
         """Every parked Run this tick will consider, oldest first.
 
@@ -3449,6 +3864,15 @@ async def create_container(
             workspace_store=workspace_store,
             event_store=capability_effects.event_store,
         )
+        from maistro.workspaces.agent_delegation.custody import wire_delegation_custody
+
+        delegation_custody = await wire_delegation_custody(
+            db_pool,
+            pg_pool=pg_pool,
+            grant_store=workshop_agent_grant_store,
+            workspace_store=workspace_store,
+            event_store=capability_effects.event_store,
+        )
 
         # --- Governed communication adapters (#2707) -----------------------------
         # An operator-declared ``communication.email`` Binding becomes a real
@@ -3649,6 +4073,7 @@ async def create_container(
             goal_store=goal_store,
             referral_attribution_store=referral_attribution_store,
             workshop_agent_grant_store=workshop_agent_grant_store,
+            delegation_custody=delegation_custody,
             working_log=working_log,
             run_store=run_store,
             run_reader=ScopedRunReader(run_store, workspace_store, project_scope_store),
