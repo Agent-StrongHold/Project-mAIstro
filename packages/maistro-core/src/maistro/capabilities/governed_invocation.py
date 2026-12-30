@@ -108,6 +108,21 @@ class StandingApproval:
 StandingApprovalResolver = Callable[[Binding, str, str], Awaitable[StandingApproval | None]]
 
 
+def _agent_verdict(decision: Any, verdict: PolicyVerdict) -> PolicyVerdict:
+    """Apply a delegated-agent effect decision on top of the policy verdict."""
+    if decision is None:
+        return verdict
+    if decision.outcome == "refuse":
+        raise InvocationDenied(decision.reason)
+    if decision.outcome == "ask":
+        return PolicyVerdict(
+            Decision.REQUIRE_APPROVAL,
+            reason=decision.reason,
+            rule="agent.always-ask",
+        )
+    return verdict
+
+
 class InvocationDenied(PermissionError):
     """Policy explicitly denied a capability Invocation."""
 
@@ -318,6 +333,24 @@ class GovernedInvocationExecutionService:
                 raise ValueError("run scope cannot carry node_run_id or attempt_id")
             return f"run:{run_id}:{effect_key}"
         return effect_scope
+
+    async def _record_agent_spend(
+        self,
+        decision: Any,
+        invocation: Invocation,
+        actor_id: str,
+        run_id: str,
+    ) -> None:
+        if decision is None or self._agent_gate is None:
+            return
+        if invocation.status.value != "completed":
+            return
+        await self._agent_gate.record(
+            decision,
+            agent_id=actor_id,
+            invocation_id=invocation.invocation_id,
+            scope=run_id,
+        )
 
     async def _agent_effect(
         self,
@@ -553,14 +586,7 @@ class GovernedInvocationExecutionService:
             request=request,
             context=context,
         )
-        if agent_decision is not None and agent_decision.outcome == "ask":
-            verdict = PolicyVerdict(
-                Decision.REQUIRE_APPROVAL,
-                reason=agent_decision.reason,
-                rule="agent.always-ask",
-            )
-        elif agent_decision is not None and agent_decision.outcome == "refuse":
-            raise InvocationDenied(agent_decision.reason)
+        verdict = _agent_verdict(agent_decision, verdict)
         policy_event = await self._authorize_scope_approval(
             scope_kind=scope_kind,
             binding=binding,
@@ -606,17 +632,7 @@ class GovernedInvocationExecutionService:
             invocation,
             causation_id=policy_event.event_id,
         )
-        if (
-            agent_decision is not None
-            and self._agent_gate is not None
-            and invocation.status.value == "completed"
-        ):
-            await self._agent_gate.record(
-                agent_decision,
-                agent_id=actor_id,
-                invocation_id=invocation.invocation_id,
-                scope=run_id,
-            )
+        await self._record_agent_spend(agent_decision, invocation, actor_id, run_id)
         return invocation
 
     async def _append_policy_event(

@@ -142,9 +142,7 @@ class DelegationLimits(BaseModel):
             excess.append("approvals")
         if self._overspends(parent):
             excess.append("budget")
-        if parent.model_budget_cents is not None and (
-            self.model_budget_cents is None or self.model_budget_cents > parent.model_budget_cents
-        ):
+        if self._model_overspends(parent):
             excess.append("model_budget_cents")
         if parent.expires_at is not None and (
             self.expires_at is None or self.expires_at > parent.expires_at
@@ -160,6 +158,13 @@ class DelegationLimits(BaseModel):
             "memory_read": set(self.memory_read),
             "memory_write": set(self.memory_write),
         }
+
+    def _model_overspends(self, parent: DelegationLimits) -> bool:
+        if parent.model_budget_cents is None:
+            return False
+        return (
+            self.model_budget_cents is None or self.model_budget_cents > parent.model_budget_cents
+        )
 
     def _overspends(self, parent: DelegationLimits) -> bool:
         if self.budget is None or self.budget.amount_minor == 0:

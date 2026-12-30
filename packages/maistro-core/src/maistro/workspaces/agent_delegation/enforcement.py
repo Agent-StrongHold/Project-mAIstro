@@ -60,14 +60,7 @@ class AgentEffectDecision:
 def classify_effect(effect_key: str, request: Any, capability: str = "") -> dict[str, Any]:
     """Read the action a caller declared, or mark it unclassified."""
     payload = request if isinstance(request, Mapping) else {}
-    action = str(payload.get("action") or "").strip()
-    if not action:
-        capability_name = capability.strip().lower()
-        key = effect_key.strip().lower()
-        if "model" in capability_name or key.startswith("model"):
-            action = "spend.model"
-        elif key in KNOWN_ACTIONS:
-            action = key
+    action = str(payload.get("action") or "").strip() or _inferred_action(effect_key, capability)
     return {
         "action": action,
         "tool": str(payload.get("tool") or "").strip(),
@@ -78,6 +71,13 @@ def classify_effect(effect_key: str, request: Any, capability: str = "") -> dict
         "model_cost_cents": _nonneg(payload.get("model_cost_cents")),
         "classified": action in KNOWN_ACTIONS,
     }
+
+
+def _inferred_action(effect_key: str, capability: str) -> str:
+    if "model" in capability.strip().lower() or effect_key.strip().lower().startswith("model"):
+        return "spend.model"
+    key = effect_key.strip().lower()
+    return key if key in KNOWN_ACTIONS else ""
 
 
 def _nonneg(value: Any) -> int:
@@ -104,12 +104,29 @@ class AgentEffectGate:
     ) -> AgentEffectDecision:
         if not is_agent_id(agent_id):
             return AgentEffectDecision("allow", "actor is not a delegated agent", "")
-        agent = await self._agents._rows.load(agent_id)
-        if agent is None or agent.retired_at is not None or agent.limits.expired(datetime.now(UTC)):
+        agent = await self._live_agent(agent_id)
+        if agent is None:
             return AgentEffectDecision("refuse", "agent authority is not live", "")
         parent = await self._limiting_parent(agent)
         if parent is False:
             return AgentEffectDecision("refuse", "agent authority exceeds its parent", "")
+        return await self._decide_live(agent, parent, effect_key, request, capability, scope)
+
+    async def _live_agent(self, agent_id: str) -> DelegatedAgent | None:
+        agent = await self._agents._rows.load(agent_id)
+        if agent is None or agent.retired_at is not None or agent.limits.expired(datetime.now(UTC)):
+            return None
+        return agent
+
+    async def _decide_live(
+        self,
+        agent: DelegatedAgent,
+        parent: DelegatedAgent | bool | None,
+        effect_key: str,
+        request: Any,
+        capability: str,
+        scope: str,
+    ) -> AgentEffectDecision:
         facts = classify_effect(effect_key, request, capability)
         action = str(facts["action"])
         if not facts["classified"]:
@@ -122,11 +139,7 @@ class AgentEffectGate:
             return await self._money(agent, owner, facts, scope)
         if action == "spend.model":
             return await self._model(agent, owner, facts, scope)
-        if (
-            action in ALWAYS_ASK
-            or action in agent.limits.approvals
-            or (isinstance(parent, DelegatedAgent) and action in parent.limits.approvals)
-        ):
+        if _needs_approval(agent, parent, action):
             return AgentEffectDecision("ask", f"{action} requires the user's approval", action)
         return AgentEffectDecision("allow", f"{action} is within the live authority", action)
 
@@ -251,37 +264,70 @@ class AgentEffectGate:
                 return total
             for event in page:
                 after = max(after, int(getattr(event, "sequence", 0) or 0))
-                if event.type != SPEND_EVENT:
-                    continue
-                payload = event.payload
-                if payload.get("budget_owner") != owner.agent_id:
-                    continue
-                if scope and payload.get("scope") not in ("", scope):
-                    continue
-                if model:
-                    total += int(payload.get("model_cost_cents") or 0)
-                elif payload.get("currency") == currency:
-                    total += int(payload.get("amount_minor") or 0)
+                total += _charge(event, owner.agent_id, scope, currency=currency, model=model)
             if len(page) < 100:
                 return total
 
 
+def _needs_approval(
+    agent: DelegatedAgent, parent: DelegatedAgent | bool | None, action: str
+) -> bool:
+    if action in ALWAYS_ASK or action in agent.limits.approvals:
+        return True
+    return isinstance(parent, DelegatedAgent) and action in parent.limits.approvals
+
+
+def _charge(event: Any, owner_id: str, scope: str, *, currency: str, model: bool) -> int:
+    if event.type != SPEND_EVENT:
+        return 0
+    payload = event.payload
+    if payload.get("budget_owner") != owner_id:
+        return 0
+    if scope and payload.get("scope") not in ("", scope):
+        return 0
+    if model:
+        return int(payload.get("model_cost_cents") or 0)
+    if payload.get("currency") != currency:
+        return 0
+    return int(payload.get("amount_minor") or 0)
+
+
 def _outside_limits(agent: DelegatedAgent, facts: Mapping[str, Any]) -> str:
     action = str(facts["action"])
-    if action not in agent.limits.permissions:
-        return f"{action} is outside the agent's permissions"
-    tool = str(facts["tool"])
-    if tool and tool not in agent.limits.tools:
-        return "tool is outside the agent's tools"
-    resource = str(facts["resource"])
-    if resource and resource not in agent.limits.resources:
-        return "resource is outside the agent's resources"
-    memory = str(facts["memory"])
-    if action == "memory.read" and memory and memory not in agent.limits.memory_read:
-        return "memory is outside the agent's read access"
-    if action == "memory.write" and memory and memory not in agent.limits.memory_write:
-        return "memory is outside the agent's write access"
+    checks = (
+        (action not in agent.limits.permissions, f"{action} is outside the agent's permissions"),
+        (_named_outside(facts, "tool", agent.limits.tools), "tool is outside the agent's tools"),
+        (
+            _named_outside(facts, "resource", agent.limits.resources),
+            "resource is outside the agent's resources",
+        ),
+        (
+            _memory_outside(agent, facts, "memory.read", agent.limits.memory_read),
+            "memory is outside the agent's read access",
+        ),
+        (
+            _memory_outside(agent, facts, "memory.write", agent.limits.memory_write),
+            "memory is outside the agent's write access",
+        ),
+    )
+    for failed, reason in checks:
+        if failed:
+            return reason
     return ""
+
+
+def _named_outside(facts: Mapping[str, Any], key: str, allowed: tuple[str, ...]) -> bool:
+    value = str(facts[key])
+    return bool(value) and value not in allowed
+
+
+def _memory_outside(
+    agent: DelegatedAgent, facts: Mapping[str, Any], action: str, allowed: tuple[str, ...]
+) -> bool:
+    del agent
+    return str(facts["action"]) == action and _named_outside(
+        {"tool": facts["memory"]}, "tool", allowed
+    )
 
 
 def _tighter(left: Budget | None, right: Budget | None) -> Budget | None:
