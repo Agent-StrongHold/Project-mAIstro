@@ -19,8 +19,8 @@ story is the row, not only the operation lock's turn order.
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from maistro.runs.evidence_json import json_of, model_of_json

@@ -32,8 +32,8 @@ and callers serialize through ``User.public()``.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from maistro.runs.evidence_json import json_of, model_of

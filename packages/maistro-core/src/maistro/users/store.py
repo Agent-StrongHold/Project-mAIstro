@@ -27,8 +27,8 @@ except :meth:`set_status` refuses it too — reactivation is the only way back.
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
 from maistro.security.passwords import equal_cost_verify, hash_password, needs_rehash
