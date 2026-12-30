@@ -847,6 +847,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The handles these APIs return must resolve against the exact stores the
     # Container selected, not lookalike stores reconstructed by the server.
     runs.configure_run_store(run_store)
+    runs.configure_run_retry(container)
     # Route visibility answers through the same Workspace-membership boundary
     # the Container's stores back (#1152): missing and foreign ids fail closed
     # identically at the one seam.
@@ -933,6 +934,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
             governed_egress=governed_egress,
         )
 
+    container.interrupted_task_executor = runner_executor
     _runner = TaskRunner(
         queue,
         executor=runner_executor,
@@ -1014,6 +1016,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _drain_queue_singleton()
         reset_task_queue()
         runs.configure_run_store(None)
+        runs.configure_run_retry(None)
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
@@ -1242,8 +1245,10 @@ app.include_router(agent_custody.router, prefix=API_V1_PREFIX)
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
 app.include_router(extensions.router, prefix=API_V1_PREFIX)
 app.include_router(catalog.router, prefix=API_V1_PREFIX)
-app.include_router(chat_completions.router, prefix=API_V1_PREFIX)
-app.include_router(models.router, prefix=API_V1_PREFIX)
+# These routers already declare `/v1`. Mounting them under `/v1` again published
+# `/v1/v1/chat/completions` and `/v1/v1/models` (#3360).
+app.include_router(chat_completions.router)
+app.include_router(models.router)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
@@ -1268,8 +1273,6 @@ app.include_router(canvas.router)
 app.include_router(tasks.router)
 app.include_router(runs.router)
 app.include_router(workspaces.router)
-app.include_router(chat_completions.router)
-app.include_router(models.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)

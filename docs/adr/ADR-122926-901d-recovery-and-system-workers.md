@@ -79,7 +79,7 @@ Earlier records change when the implementing work lands.
 ## Acceptance Criteria
 
 - [ ] **AC-1**: Safe interrupted work resumes automatically, and ambiguous work waits for the user. (#3336)
-<!-- ac-state: unproven AC-1 - implementation tracked in #3336 -->
+<!-- ac-state: unproven AC-1 - implementation tracked in #3336; `packages/maistro-core/tests/runs/test_interrupted_retry.py` covers the retry, ask, chat, expiry and explicit-retry cases -->
 - [ ] **AC-2**: Expired approvals are settled automatically by the Cleanup worker. (#3335)
 <!-- ac-state: unproven AC-2 - implementation tracked in #3335 -->
 - [ ] **AC-3**: All background loops run without Hive Conductor under narrow worker identities. (#3381)
