@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import pytest
 
+from maistro.memory.episodic.store import InMemoryEpisodicStore
+from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.scopes import MemoryAccess, matches_scope
-from maistro.types.memory import EpisodicMemory, MemoryProvenance, MemoryScope, MemoryTier
+from maistro.types.memory import (
+    EpisodicMemory,
+    MemoryOwnerRequired,
+    MemoryProvenance,
+    MemoryScope,
+    MemoryTier,
+)
 
 pytestmark = [pytest.mark.contract("behavioral")]
 
@@ -171,41 +179,78 @@ class TestScopePredicatePlacement:
         )
 
 
-# ── delete_contributions ─────────────────────────────────────────────────────
+# ── claim_unowned / delete_contributions ─────────────────────────────────────
+
+
+def _episode(memory_id: str, **fields: object) -> EpisodicMemory:
+    fields.setdefault("content", memory_id)
+    fields.setdefault("tier", MemoryTier.OBSERVATION)
+    fields.setdefault("weight", 0.4)
+    return EpisodicMemory(memory_id=memory_id, **fields)  # type: ignore[arg-type]
+
+
+class TestClaimUnowned:
+    async def test_claim_assigns_only_ownerless_rows(self) -> None:
+        store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+        owned = _episode("owned", agent_id="agent-kept")
+        orphan = _episode("orphan", agent_id="")
+        await store.store(owned)
+        store._memories.append(orphan)
+
+        claimed = await store.claim_unowned("agent-new")
+
+        assert claimed == 1
+        by_id = {mem.memory_id: mem.agent_id for mem in await store.list_owned("agent-new")}
+        assert by_id == {"orphan": "agent-new"}
+        assert (await store.list_owned("agent-kept"))[0].memory_id == "owned"
+
+    async def test_claim_can_limit_itself_to_one_project(self) -> None:
+        store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+        store._memories.extend(
+            [
+                _episode("proj-a", agent_id="", scope=MemoryScope.PROJECT, project_id="proj-a"),
+                _episode("proj-b", agent_id="", scope=MemoryScope.PROJECT, project_id="proj-b"),
+            ]
+        )
+
+        claimed = await store.claim_unowned("agent-new", project_id="proj-a")
+
+        assert claimed == 1
+        assert [mem.memory_id for mem in await store.list_owned("agent-new")] == ["proj-a"]
+        assert store._memories[1].agent_id == ""
+
+    async def test_blank_claimant_is_refused(self) -> None:
+        store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+        with pytest.raises(MemoryOwnerRequired):
+            await store.claim_unowned("  ")
 
 
 class TestDeleteContributions:
-    def test_principal_removal_leaves_other_principals(self):
-        """Removing u1 from contributors must not touch u2; content intact."""
-        mem = EpisodicMemory(
-            memory_id="shared",
-            scope=MemoryScope.PROJECT,
-            project_id="p1",
-            agent_id="agent-1",
-            content="shared",
-            tier=MemoryTier.OBSERVATION,
-            weight=0.4,
-            provenance=MemoryProvenance(contributors=["u1", "u2"], evidence_refs=[]),
+    async def test_removing_one_principal_leaves_the_other_and_the_content(self) -> None:
+        store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+        await store.store(
+            _episode(
+                "shared",
+                agent_id="agent-1",
+                scope=MemoryScope.PROJECT,
+                project_id="p1",
+                content="shared",
+                provenance=MemoryProvenance(contributors=["u1", "u2"], evidence_refs=["ev-1"]),
+            )
         )
-        new_prov = MemoryProvenance(
-            contributors=[c for c in mem.provenance.contributors if c != "u1"],
-            evidence_refs=list(mem.provenance.evidence_refs),
-        )
-        assert "u1" not in new_prov.contributors
-        assert "u2" in new_prov.contributors
-        assert mem.content == "shared"
 
-    def test_legacy_user_id_path_is_detected(self):
-        """A row whose only citation is user_id (pre-re-key) is detected by the legacy path."""
-        mem = EpisodicMemory(
-            memory_id="legacy",
-            scope=MemoryScope.GLOBAL,
-            user_id="legacy-user",
-            content="old",
-            tier=MemoryTier.OBSERVATION,
-            weight=0.3,
-        )
-        assert mem.user_id == "legacy-user"
+        touched = await store.delete_contributions("u1")
+
+        assert touched == 1
+        [kept] = await store.list_owned("agent-1")
+        assert kept.content == "shared"
+        assert kept.provenance.contributors == ["u2"]
+        assert kept.provenance.evidence_refs == ["ev-1"]
+
+    async def test_blank_principal_is_refused(self) -> None:
+        store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+        with pytest.raises(ValueError, match="principal id must not be blank"):
+            await store.delete_contributions("")
 
 
 # ── write-authority gate ─────────────────────────────────────────────────────

@@ -31,7 +31,14 @@ from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.scopes import MemoryAccess
 from maistro.persistence.episodic_rows import COLUMNS
 from maistro.persistence.pg_episodic import PgEpisodicStore
-from maistro.types.memory import REINFORCE_DELTA, EpisodicMemory, MemoryScope, MemoryTier
+from maistro.types.memory import (
+    REINFORCE_DELTA,
+    EpisodicMemory,
+    MemoryOwnerRequired,
+    MemoryProvenance,
+    MemoryScope,
+    MemoryTier,
+)
 
 from .conftest import postgres_dsn
 
@@ -586,3 +593,56 @@ class TestTheContextSurvivesAsItselfOnAnyPool:
         assert found.context == self._RICH
         assert kind == "object"
         assert attempt == "2"
+
+
+async def _orphan(store: Any, memory_id: str) -> None:
+    """Leave a stored row ownerless, the state migration 084 keeps for legacy rows."""
+    conn = getattr(store, "_conn", None)
+    if conn is not None:
+        await conn.execute(
+            "UPDATE episodic_memories SET agent_id = NULL WHERE memory_id = ?",
+            (memory_id,),
+        )
+        await conn.commit()
+        return
+    async with store._pool.acquire() as pg:
+        await pg.execute(
+            "UPDATE episodic_memories SET agent_id = NULL WHERE memory_id = $1",
+            memory_id,
+        )
+
+
+class TestMaintenanceOwnership:
+    async def test_claim_makes_an_ownerless_row_readable(self, durable_store: Any) -> None:
+        await durable_store.store(_memory("orphan", content="needs an owner"))
+        await _orphan(durable_store, "orphan")
+
+        assert await durable_store.list_owned("agent-1") == []
+        assert await durable_store.claim_unowned("agent-1") == 1
+        [found] = await durable_store.list_owned("agent-1")
+        assert found.memory_id == "orphan"
+        assert found.agent_id == "agent-1"
+        assert found.content == "needs an owner"
+
+    async def test_claim_refuses_a_blank_owner(self, durable_store: Any) -> None:
+        with pytest.raises(MemoryOwnerRequired):
+            await durable_store.claim_unowned("")
+
+    async def test_delete_contributions_keeps_the_record(self, durable_store: Any) -> None:
+        await durable_store.store(
+            _memory(
+                "shared",
+                content="team note",
+                provenance=MemoryProvenance(contributors=["u1", "u2"], evidence_refs=["ev-1"]),
+            )
+        )
+
+        assert await durable_store.delete_contributions("u1") == 1
+        [found] = await durable_store.list_owned("agent-1")
+        assert found.content == "team note"
+        assert found.provenance.contributors == ["u2"]
+        assert found.provenance.evidence_refs == ["ev-1"]
+
+    async def test_delete_contributions_refuses_a_blank_principal(self, durable_store: Any) -> None:
+        with pytest.raises(ValueError, match="principal id must not be blank"):
+            await durable_store.delete_contributions(" ")
