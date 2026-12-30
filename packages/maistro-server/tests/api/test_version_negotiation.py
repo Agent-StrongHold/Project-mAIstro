@@ -100,6 +100,9 @@ def test_business_routes_have_no_path_version_twins(client: TestClient) -> None:
     """
 
     paths = client.get("/openapi.json").json()["paths"]
+    assert not any(path.startswith("/v1/v1/") for path in paths)
+    assert "/v1/chat/completions" in paths
+    assert "/v1/models" in paths
     v1_suffixes = {p[len("/v1") :] for p in paths if p.startswith("/v1/")}
     assert v1_suffixes, "the stable /v1 mount is where business routes live"
     for path in paths:
