@@ -29,7 +29,7 @@ or placeholder-only section.
 
 ### Dependencies
 
-- **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (no linked issue: advisory GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
+- **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
 
 ### Fixed
 
