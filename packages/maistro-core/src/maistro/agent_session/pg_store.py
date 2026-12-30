@@ -221,10 +221,22 @@ class PgAgentSessionStore(AgentSessionStore):
         return [model_of(AgentSession, r["payload"]) for r in rows]
 
     async def update_focus(self, session_id: str, focus: dict[str, Any]) -> AgentSession:
-        session = await self._require_mutable(session_id)
-        updated = session.model_copy(update={"focus": dict(focus), "updated_at": _utcnow()})
-        async with self._pool.acquire() as conn:
-            rowcount = await conn.execute(  # pi-lens-ignore: python-sql-injection -- static UPDATE; every value is bound
+        # The pre-check keeps the public refusal. The write re-reads under the
+        # row lock so a pause that landed after this read stays in the payload.
+        await self._require_mutable(session_id)
+        replacement = dict(focus)
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT payload FROM agent_sessions WHERE session_id = $1 FOR UPDATE",
+                session_id,
+            )
+            if row is None:
+                raise SessionNotFound(session_id)
+            current = model_of(AgentSession, row["payload"])
+            if current.status is AgentSessionStatus.CLOSED:
+                raise InvalidTransition(session_id, current.status, "mutate")
+            updated = current.model_copy(update={"focus": replacement, "updated_at": _utcnow()})
+            await conn.execute(  # pi-lens-ignore: python-sql-injection -- static UPDATE; every value is bound
                 """UPDATE agent_sessions
                    SET payload = $2::text::jsonb, updated_at = $3
                    WHERE session_id = $1 AND status != 'closed'""",
@@ -232,26 +244,25 @@ class PgAgentSessionStore(AgentSessionStore):
                 json_of(updated),
                 updated.updated_at,
             )
-        if rowcount.split()[-1] == "0":
-            # The row went CLOSED between the read and this write (another
-            # process on the same database). Re-derive the refusal from a
-            # fresh read so it is the same typed error a sequential caller
-            # gets.
-            await self._require_mutable(updated.session_id)  # raises the typed refusal
-            raise SessionNotFound(updated.session_id)  # pragma: no cover - _require_mutable raises
         return updated
 
     async def set_status(self, session_id: str, status: AgentSessionStatus) -> AgentSession:
-        session = await self._require(session_id)
-        if session.status is status:
-            return session
-        if session.status is AgentSessionStatus.CLOSED:
-            raise InvalidTransition(session_id, session.status, status)
-        updated = session.model_copy(update={"status": status, "updated_at": _utcnow()})
-        # The one write that reaches CLOSED, and the one a CLOSED row refuses
-        # by the guard above: pausing and resuming are reversible, closing is
-        # not.
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT payload FROM agent_sessions WHERE session_id = $1 FOR UPDATE",
+                session_id,
+            )
+            if row is None:
+                raise SessionNotFound(session_id)
+            session = model_of(AgentSession, row["payload"])
+            if session.status is status:
+                return session
+            if session.status is AgentSessionStatus.CLOSED:
+                raise InvalidTransition(session_id, session.status, status)
+            updated = session.model_copy(update={"status": status, "updated_at": _utcnow()})
+            # The one write that reaches CLOSED, and the one a CLOSED row refuses
+            # by the guard above: pausing and resuming are reversible, closing is
+            # not.
             rowcount = await conn.execute(  # pi-lens-ignore: python-sql-injection -- static UPDATE; every value is bound
                 """UPDATE agent_sessions
                    SET status = $2, payload = $3::text::jsonb, updated_at = $4
@@ -261,9 +272,8 @@ class PgAgentSessionStore(AgentSessionStore):
                 json_of(updated),
                 updated.updated_at,
             )
-        if rowcount.split()[-1] == "0":
-            current = await self._require(session_id)
-            raise InvalidTransition(session_id, current.status, status)
+            if rowcount.split()[-1] == "0":
+                raise InvalidTransition(session_id, session.status, status)
         return updated
 
     async def record_action(

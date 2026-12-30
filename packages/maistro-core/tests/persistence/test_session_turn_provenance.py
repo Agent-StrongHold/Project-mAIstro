@@ -138,6 +138,11 @@ class TestTheSessionNamesItsRuns:
                 await backend.store.append_messages("sess-1", _BATCH, f"turn-{index}")
 
         assert await backend.store.produced_runs("sess-1") == ["r-1", "r-2", "r-3"]
+        assert await backend.store.produced_runs("sess-1", owner_id=None, workspace_id=None) == [
+            "r-1",
+            "r-2",
+            "r-3",
+        ]
 
     @pytest.mark.ac("SPEC-083026-56ee/AC-1")
     async def test_one_run_appearing_twice_is_named_once(self, backend: Any) -> None:
@@ -350,3 +355,49 @@ class TestAStoreFileFromBeforeTheColumns:
             assert names.count("run_id") == 1
         finally:
             await conn.close()
+
+
+class _RecordingConn:
+    """Records the SQL and bound arguments ``produced_runs`` sends."""
+
+    def __init__(self) -> None:
+        self.sql = ""
+        self.args: tuple[Any, ...] = ()
+
+    async def fetch(self, sql: str, *args: Any) -> list[Any]:
+        self.sql = sql
+        self.args = args
+        return []
+
+
+class _RecordingAcquire:
+    def __init__(self, conn: _RecordingConn) -> None:
+        self._conn = conn
+
+    async def __aenter__(self) -> _RecordingConn:
+        return self._conn
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+class _RecordingPool:
+    def __init__(self, conn: _RecordingConn) -> None:
+        self._conn = conn
+
+    def acquire(self) -> _RecordingAcquire:
+        return _RecordingAcquire(self._conn)
+
+
+async def test_postgres_produced_runs_binds_every_placeholder_it_names() -> None:
+    """The owner predicate was written for history reads, which also bind a
+    cutoff. ``produced_runs`` binds only the session and the owner pair, so
+    every ``$n`` in its query has to match one of those three arguments."""
+    import re
+
+    conn = _RecordingConn()
+    store = PgSessionStore(_RecordingPool(conn))  # type: ignore[arg-type]
+    assert await store.produced_runs("sess-1", owner_id="owner-a", workspace_id="ws-a") == []
+    placeholders = {int(n) for n in re.findall(r"\$(\d+)", conn.sql)}
+    assert placeholders == set(range(1, len(conn.args) + 1))
+    assert conn.args == ("sess-1", "owner-a", "ws-a")

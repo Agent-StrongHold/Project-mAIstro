@@ -382,6 +382,123 @@ async def test_set_password_changes_the_credential(backend) -> None:
     assert await reopened.authenticate(user.username, "new") is not None
 
 
+async def test_overlapping_password_and_settings_writes_both_stick(backend) -> None:
+    """A password change and a settings change that overlap must both survive.
+
+    Each mutation used to rewrite the whole previously read User. The later
+    write then restored the other field's old value even though both calls
+    reported success.
+    """
+    user = await _user(backend, password="old", settings={"theme": "light"})
+    first = await backend.store()
+    second = await backend.store()
+
+    if backend.durable and hasattr(first, "get"):
+        started = asyncio.Event()
+        release = asyncio.Event()
+        original_get = first.get
+
+        async def gated_get(user_id: str):
+            found = await original_get(user_id)
+            if not started.is_set():
+                started.set()
+                await release.wait()
+            return found
+
+        first.get = gated_get  # type: ignore[method-assign]
+        pending = asyncio.create_task(first.set_password(user.id, "new"))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await second.update_settings(user.id, {"theme": "dark"})
+        release.set()
+        await asyncio.wait_for(pending, timeout=2)
+    else:
+        # Hold the reference store's write lock so both mutations read the
+        # same User before either one writes. That is the interleaving that
+        # used to drop one of the two changes.
+        await first._lock.acquire()
+        pending = [
+            asyncio.create_task(first.set_password(user.id, "new")),
+            asyncio.create_task(second.update_settings(user.id, {"theme": "dark"})),
+        ]
+        await asyncio.sleep(0)
+        first._lock.release()
+        await asyncio.wait_for(asyncio.gather(*pending), timeout=2)
+
+    stored = await second.get(user.id)
+    assert stored is not None
+    assert stored.settings == {"theme": "dark"}
+    assert await second.authenticate(user.username, "new") is not None
+
+
+async def test_sqlite_refused_write_does_not_deadlock_the_store(tmp_path) -> None:
+    """A write that loses the active-status race must raise, not hang.
+
+    The refusal re-read used to run while the store still held its
+    non-reentrant lock, so the next caller blocked forever.
+    """
+    import aiosqlite
+
+    from maistro.users.sqlite_store import SqliteUserStore
+
+    first_conn = await aiosqlite.connect(tmp_path / "users-lock.db")
+    second_conn = await aiosqlite.connect(tmp_path / "users-lock.db")
+    first = SqliteUserStore(first_conn)
+    second = SqliteUserStore(second_conn)
+    await first.ensure_schema()
+    await second.ensure_schema()
+    try:
+        user = await first.create(username=f"lock-{uuid4().hex[:8]}", password="pw")
+        started = asyncio.Event()
+        release = asyncio.Event()
+        original_get = first.get
+
+        async def gated_get(user_id: str):
+            found = await original_get(user_id)
+            if not started.is_set():
+                started.set()
+                await release.wait()
+            return found
+
+        first.get = gated_get  # type: ignore[method-assign]
+        pending = asyncio.create_task(first.set_password(user.id, "new"))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await second.set_status(user.id, UserStatus.DISABLED)
+        release.set()
+        with pytest.raises(UserDisabled):
+            await asyncio.wait_for(pending, timeout=1)
+        assert await asyncio.wait_for(first.get(user.id), timeout=1) is not None
+    finally:
+        await first_conn.close()
+        await second_conn.close()
+
+
+async def test_sqlite_rejected_insert_rolls_back_the_shared_connection(tmp_path) -> None:
+    """A duplicate username must not leave the shared SQLite connection inside
+    a transaction. The next writer on that connection has to be able to start
+    its own."""
+    import aiosqlite
+
+    from maistro.persistence.sqlite_sessions import SqliteSessionStore
+    from maistro.users.sqlite_store import SqliteUserStore
+
+    conn = await aiosqlite.connect(tmp_path / "users-txn.db")
+    users = SqliteUserStore(conn)
+    sessions = SqliteSessionStore(conn)
+    await users.ensure_schema()
+    await sessions.ensure_schema()
+    try:
+        name = f"dup-{uuid4().hex[:8]}"
+        await users.create(username=name, password="pw")
+        with pytest.raises(UsernameTaken):
+            await users.create(username=name, password="pw")
+        await sessions.append_messages(
+            "sess-shared", [{"role": "user", "content": "hello"}], "turn-1"
+        )
+        assert await sessions.get_history("sess-shared") == [{"role": "user", "content": "hello"}]
+    finally:
+        await conn.close()
+
+
 async def test_role_defaults_to_member_and_rejects_unknown(backend) -> None:
     user = await _user(backend)
     assert user.role == "member"

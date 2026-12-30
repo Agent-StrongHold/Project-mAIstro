@@ -44,6 +44,14 @@ _OWNED_SQL = """EXISTS (
     WHERE o.session_id = $1 AND o.owner_id = $3 AND o.workspace_id = $4
 )"""
 
+#: ``produced_runs`` binds the session and the owner pair and nothing else.
+#: History reads also bind a cutoff, which is why their owner predicate
+#: starts at ``$3``.
+_OWNED_PAIR_SQL = """EXISTS (
+    SELECT 1 FROM session_owners o
+    WHERE o.session_id = $1 AND o.owner_id = $2 AND o.workspace_id = $3
+)"""
+
 
 async def _purge_through(
     conn: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy, cutoff: float
@@ -349,7 +357,7 @@ class PgSessionStore:
             rows = await conn.fetch(
                 f"""SELECT t.run_id FROM session_turns t
                    WHERE t.session_id = $1 AND t.run_id IS NOT NULL
-                     AND {_OWNED_SQL}
+                     AND {_OWNED_PAIR_SQL}
                    GROUP BY t.run_id ORDER BY MIN(t.timestamp)""",
                 session_id,
                 owner,

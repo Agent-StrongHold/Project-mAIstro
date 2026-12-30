@@ -33,6 +33,7 @@ and callers serialize through ``User.public()``.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Final
 
 from maistro.runs.evidence_json import json_of, model_of
@@ -201,18 +202,32 @@ class PgUserStore(UserStore):
         if not user.is_active:
             raise UserDisabled(user.id, user.status)
         if needs_rehash(user.password_hash or ""):
-            return await self._write(
-                user.model_copy(update={"password_hash": hash_password(password)})
+            verified = user.password_hash
+            return await self._update_active(
+                user.id,
+                lambda current: current.model_copy(
+                    update={
+                        "password_hash": hash_password(password)
+                        if current.password_hash == verified
+                        else current.password_hash
+                    }
+                ),
             )
         return user
 
     async def set_password(self, user_id: str, password: str) -> User:
-        user = await self._require_active(user_id)
-        return await self._write(user.model_copy(update={"password_hash": hash_password(password)}))
+        await self._require_active(user_id)
+        hashed = hash_password(password)
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update={"password_hash": hashed})
+        )
 
     async def update_settings(self, user_id: str, settings: dict[str, Any]) -> User:
-        user = await self._require_active(user_id)
-        return await self._write(user.model_copy(update={"settings": dict(settings)}))
+        await self._require_active(user_id)
+        replacement = dict(settings)
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update={"settings": replacement})
+        )
 
     async def update_profile(
         self,
@@ -221,28 +236,38 @@ class PgUserStore(UserStore):
         display_name: str | None = None,
         email: str | None = None,
     ) -> User:
-        user = await self._require_active(user_id)
+        await self._require_active(user_id)
         changes: dict[str, Any] = {}
         if display_name is not None:
             changes["display_name"] = display_name
         if email is not None:
             changes["email"] = email
-        return await self._write(user.model_copy(update=changes))
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update=changes)
+        )
 
     async def set_status(self, user_id: str, status: UserStatus) -> User:
-        user = await self._require(user_id)
-        if user.status is status:
-            return user
-        now = _utcnow()
-        updated = user.model_copy(
-            update={
-                "status": status,
-                "deactivated_at": None if status is UserStatus.ACTIVE else now,
-                "updated_at": now,
-            }
-        )
         # The one unguarded write: set_status is how a non-active User comes back.
-        async with self._pool.acquire() as conn:
+        # Re-read under the row lock so this write cannot restore a credential
+        # or settings document that changed after the earlier read.
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT payload FROM canonical_users WHERE id = $1 FOR UPDATE",
+                user_id,
+            )
+            if row is None:
+                raise UserNotFound(user_id)
+            user = model_of(User, row["payload"])
+            if user.status is status:
+                return user
+            now = _utcnow()
+            updated = user.model_copy(
+                update={
+                    "status": status,
+                    "deactivated_at": None if status is UserStatus.ACTIVE else now,
+                    "updated_at": now,
+                }
+            )
             await conn.execute(  # pi-lens-ignore: python-sql-injection -- static UPDATE; every value is bound
                 """UPDATE canonical_users
                    SET status = $2, payload = $3::text::jsonb
@@ -275,18 +300,25 @@ class PgUserStore(UserStore):
             raise UserDisabled(user.id, user.status)
         return user
 
-    async def _write(self, user: User) -> User:
-        """Persist a mutated User under the active-status guard.
+    async def _update_active(self, user_id: str, mutate: Callable[[User], User]) -> User:
+        """Apply ``mutate`` to the User as it is stored now.
 
-        ``WHERE status = 'active'`` is the whole concurrency story: two writers
-        both issue the UPDATE, the row's ``payload`` moves, and a writer whose
-        view went stale in between still lands only if the User is active. A
-        zero rowcount means the User left ``active`` between the read and this
-        write, so the refusal is re-derived from a fresh read rather than
-        guessed.
+        ``FOR UPDATE`` holds the row for the read and the write, so a password
+        change and a settings change cannot each rewrite a snapshot taken
+        before the other landed. ``WHERE status = 'active'`` still refuses a
+        User that left ``active`` before this transaction took the lock.
         """
-        updated = user.model_copy(update={"updated_at": _utcnow()})
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT payload FROM canonical_users WHERE id = $1 FOR UPDATE",
+                user_id,
+            )
+            if row is None:
+                raise UserNotFound(user_id)
+            current = model_of(User, row["payload"])
+            if not current.is_active:
+                raise UserDisabled(current.id, current.status)
+            updated = mutate(current).model_copy(update={"updated_at": _utcnow()})
             rowcount = await conn.execute(  # pi-lens-ignore: python-sql-injection -- static UPDATE; every value is bound
                 """UPDATE canonical_users
                    SET status = $2, payload = $3::text::jsonb
@@ -295,10 +327,9 @@ class PgUserStore(UserStore):
                 str(updated.status),
                 json_of(updated),
             )
-        if rowcount.split()[-1] == "0":
-            await self._require_active(updated.id)  # raises the typed refusal
-            raise UserNotFound(updated.id)  # pragma: no cover - _require_active raises
-        return updated
+            if rowcount.split()[-1] == "0":
+                raise UserNotFound(user_id)
+            return updated
 
 
 __all__ = [

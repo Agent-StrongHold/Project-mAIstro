@@ -176,10 +176,14 @@ class SqliteAgentSessionStore(AgentSessionStore):
 
     async def get_session(self, session_id: str) -> AgentSession | None:
         async with self._lock:
-            cursor = await self._conn.execute(
-                "SELECT payload FROM agent_sessions WHERE session_id = ?", (session_id,)
-            )
-            row = await cursor.fetchone()
+            return await self._load(session_id)
+
+    async def _load(self, session_id: str) -> AgentSession | None:
+        """Read one session. The caller holds ``_lock``."""
+        cursor = await self._conn.execute(
+            "SELECT payload FROM agent_sessions WHERE session_id = ?", (session_id,)
+        )
+        row = await cursor.fetchone()
         return None if row is None else model_of_json(AgentSession, row[0])
 
     async def list_sessions_by_user(
@@ -196,38 +200,47 @@ class SqliteAgentSessionStore(AgentSessionStore):
         return [model_of_json(AgentSession, r[0]) for r in rows]
 
     async def update_focus(self, session_id: str, focus: dict[str, Any]) -> AgentSession:
-        session = await self._require_mutable(session_id)
-        updated = session.model_copy(update={"focus": dict(focus), "updated_at": _utcnow()})
+        # The pre-check keeps the public refusal. The write re-reads under the
+        # lock so a pause that landed after this read stays in the payload.
+        await self._require_mutable(session_id)
+        replacement = dict(focus)
+        refused = False
+        updated: AgentSession | None = None
         async with self._lock:
-            cursor = await self._conn.execute(
-                """UPDATE agent_sessions
-                   SET payload = ?, updated_at = ?
-                   WHERE session_id = ? AND status != 'closed'""",
-                (json_of(updated), updated.updated_at.isoformat(), updated.session_id),
-            )
-            await self._conn.commit()
-        if cursor.rowcount == 0:
-            # The row went CLOSED between the read and this write (another
-            # process on the same database). Re-derive the refusal from a
-            # fresh read so it is the same typed error a sequential caller
-            # gets. This runs outside the lock: _require_mutable -> get
-            # re-acquires the non-reentrant lock, so calling it while
-            # holding _lock would deadlock.
-            await self._require_mutable(updated.session_id)
-            raise SessionNotFound(updated.session_id)
-        return updated
+            current = await self._load(session_id)
+            if current is None or current.status is AgentSessionStatus.CLOSED:
+                refused = True
+            else:
+                updated = current.model_copy(update={"focus": replacement, "updated_at": _utcnow()})
+                cursor = await self._conn.execute(
+                    """UPDATE agent_sessions
+                       SET payload = ?, updated_at = ?
+                       WHERE session_id = ? AND status != 'closed'""",
+                    (json_of(updated), updated.updated_at.isoformat(), updated.session_id),
+                )
+                await self._conn.commit()
+                if cursor.rowcount == 0:
+                    refused = True
+                    updated = None
+        if updated is not None and not refused:
+            return updated
+        await self._require_mutable(session_id)
+        raise SessionNotFound(session_id)
 
     async def set_status(self, session_id: str, status: AgentSessionStatus) -> AgentSession:
-        session = await self._require(session_id)
-        if session.status is status:
-            return session
-        if session.status is AgentSessionStatus.CLOSED:
-            raise InvalidTransition(session_id, session.status, status)
-        updated = session.model_copy(update={"status": status, "updated_at": _utcnow()})
-        # The one write that reaches CLOSED, and the one a CLOSED row refuses
-        # by the guard above: pausing and resuming are reversible, closing is
-        # not.
+        updated: AgentSession | None = None
         async with self._lock:
+            session = await self._load(session_id)
+            if session is None:
+                raise SessionNotFound(session_id)
+            if session.status is status:
+                return session
+            if session.status is AgentSessionStatus.CLOSED:
+                raise InvalidTransition(session_id, session.status, status)
+            updated = session.model_copy(update={"status": status, "updated_at": _utcnow()})
+            # The one write that reaches CLOSED, and the one a CLOSED row refuses
+            # by the guard above: pausing and resuming are reversible, closing is
+            # not.
             cursor = await self._conn.execute(
                 """UPDATE agent_sessions
                    SET status = ?, payload = ?, updated_at = ?
@@ -235,10 +248,12 @@ class SqliteAgentSessionStore(AgentSessionStore):
                 (str(status), json_of(updated), updated.updated_at.isoformat(), session_id),
             )
             await self._conn.commit()
-        if cursor.rowcount == 0:
-            current = await self._require(session_id)
-            raise InvalidTransition(session_id, current.status, status)
-        return updated
+            if cursor.rowcount == 0:
+                updated = None
+        if updated is not None:
+            return updated
+        current = await self._require(session_id)
+        raise InvalidTransition(session_id, current.status, status)
 
     async def record_action(
         self,

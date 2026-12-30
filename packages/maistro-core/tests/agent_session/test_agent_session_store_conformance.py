@@ -244,6 +244,46 @@ async def test_update_focus_replaces_whole_and_round_trips(backend) -> None:
     assert fetched.config == {"cadence": "hourly"}
 
 
+async def test_update_focus_keeps_a_pause_that_lands_during_the_write(backend) -> None:
+    """Focus replacement must not rewrite a status that changed after the read.
+
+    The durable stores used to persist the status they had read, so a pause
+    that landed before the focus write disappeared from the payload while the
+    status column stayed paused.
+    """
+    session = await _session(backend, focus={"goal": "old"})
+    first = await backend.store()
+    second = await backend.store()
+    if not backend.durable:
+        await first.update_focus(session.session_id, {"goal": "new"})
+        paused = await second.set_status(session.session_id, AgentSessionStatus.PAUSED)
+        assert paused.status is AgentSessionStatus.PAUSED
+        return
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    original_get = first.get_session
+
+    async def gated_get(session_id: str):
+        found = await original_get(session_id)
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return found
+
+    first.get_session = gated_get  # type: ignore[method-assign]
+    pending = asyncio.create_task(first.update_focus(session.session_id, {"goal": "new"}))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    await second.set_status(session.session_id, AgentSessionStatus.PAUSED)
+    release.set()
+    updated = await asyncio.wait_for(pending, timeout=2)
+    assert updated.focus == {"goal": "new"}
+    stored = await second.get_session(session.session_id)
+    assert stored is not None
+    assert stored.status is AgentSessionStatus.PAUSED
+    assert stored.focus == {"goal": "new"}
+
+
 async def test_update_focus_is_allowed_while_paused(backend) -> None:
     """PAUSED suspends the loop, not the record: setting what a resumed
     session should focus on is exactly the bookkeeping a pause wants."""

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from collections.abc import Callable
 from typing import Any, Protocol, runtime_checkable
 
 from maistro.security.passwords import equal_cost_verify, hash_password, needs_rehash
@@ -183,20 +184,30 @@ class InMemoryUserStore:
         if not user.is_active:
             raise UserDisabled(user.id, user.status)
         if needs_rehash(user.password_hash or ""):
-            return await self._replace(
-                user.model_copy(update={"password_hash": hash_password(password)})
+            verified = user.password_hash
+            return await self._update_active(
+                user.id,
+                lambda current: current.model_copy(
+                    update={
+                        "password_hash": hash_password(password)
+                        if current.password_hash == verified
+                        else current.password_hash
+                    }
+                ),
             )
         return user
 
     async def set_password(self, user_id: str, password: str) -> User:
-        user = self._require_active(user_id)
-        return await self._replace(
-            user.model_copy(update={"password_hash": hash_password(password)})
+        hashed = hash_password(password)
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update={"password_hash": hashed})
         )
 
     async def update_settings(self, user_id: str, settings: dict[str, Any]) -> User:
-        user = self._require_active(user_id)
-        return await self._replace(user.model_copy(update={"settings": dict(settings)}))
+        replacement = dict(settings)
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update={"settings": replacement})
+        )
 
     async def update_profile(
         self,
@@ -205,28 +216,30 @@ class InMemoryUserStore:
         display_name: str | None = None,
         email: str | None = None,
     ) -> User:
-        user = self._require_active(user_id)
         changes: dict[str, Any] = {}
         if display_name is not None:
             changes["display_name"] = display_name
         if email is not None:
             changes["email"] = email
-        return await self._replace(user.model_copy(update=changes))
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update=changes)
+        )
 
     async def set_status(self, user_id: str, status: UserStatus) -> User:
-        user = self._require(user_id)
-        if user.status is status:
-            return user
-        now = datetime.now(UTC)
-        return await self._replace(
-            user.model_copy(
+        async with self._lock:
+            user = self._require(user_id)
+            if user.status is status:
+                return user
+            now = datetime.now(UTC)
+            updated = user.model_copy(
                 update={
                     "status": status,
                     "deactivated_at": None if status is UserStatus.ACTIVE else now,
                     "updated_at": now,
                 }
             )
-        )
+            self._users[user.id] = updated
+            return updated
 
     async def delete(self, user_id: str) -> None:
         async with self._lock:
@@ -249,10 +262,17 @@ class InMemoryUserStore:
             raise UserDisabled(user.id, user.status)
         return user
 
-    async def _replace(self, user: User) -> User:
+    async def _update_active(self, user_id: str, mutate: Callable[[User], User]) -> User:
+        """Apply ``mutate`` to the User as it is stored now.
+
+        The read and the write share the lock, so two overlapping mutations
+        cannot each rewrite a snapshot taken before the other landed.
+        """
         async with self._lock:
-            self._users[user.id] = user
-        return user
+            current = self._require_active(user_id)
+            updated = mutate(current)
+            self._users[user_id] = updated
+            return updated
 
 
 __all__ = [

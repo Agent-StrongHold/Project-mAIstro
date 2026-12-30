@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from maistro.runs.evidence_json import json_of, model_of_json
@@ -118,6 +119,10 @@ class SqliteUserStore(UserStore):
                     ),
                 )
             except _integrity_error() as exc:
+                # A refused insert leaves the driver's implicit write
+                # transaction open. Roll back before raising so the next
+                # writer on this connection can start its own transaction.
+                await self._conn.rollback()
                 message = str(exc)
                 if "username_key" in message:
                     raise UsernameTaken(user.username_key) from exc
@@ -129,10 +134,14 @@ class SqliteUserStore(UserStore):
 
     async def get(self, user_id: str) -> User | None:
         async with self._lock:
-            cursor = await self._conn.execute(
-                "SELECT payload FROM canonical_users WHERE id = ?", (user_id,)
-            )
-            row = await cursor.fetchone()
+            return await self._load(user_id)
+
+    async def _load(self, user_id: str) -> User | None:
+        """Read one User. The caller holds ``_lock``."""
+        cursor = await self._conn.execute(
+            "SELECT payload FROM canonical_users WHERE id = ?", (user_id,)
+        )
+        row = await cursor.fetchone()
         return None if row is None else model_of_json(User, row[0])
 
     async def get_by_username(self, username: str) -> User | None:
@@ -165,18 +174,32 @@ class SqliteUserStore(UserStore):
         if not user.is_active:
             raise UserDisabled(user.id, user.status)
         if needs_rehash(user.password_hash or ""):
-            return await self._write(
-                user.model_copy(update={"password_hash": hash_password(password)})
+            verified = user.password_hash
+            return await self._update_active(
+                user.id,
+                lambda current: current.model_copy(
+                    update={
+                        "password_hash": hash_password(password)
+                        if current.password_hash == verified
+                        else current.password_hash
+                    }
+                ),
             )
         return user
 
     async def set_password(self, user_id: str, password: str) -> User:
-        user = await self._require_active(user_id)
-        return await self._write(user.model_copy(update={"password_hash": hash_password(password)}))
+        await self._require_active(user_id)
+        hashed = hash_password(password)
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update={"password_hash": hashed})
+        )
 
     async def update_settings(self, user_id: str, settings: dict[str, Any]) -> User:
-        user = await self._require_active(user_id)
-        return await self._write(user.model_copy(update={"settings": dict(settings)}))
+        await self._require_active(user_id)
+        replacement = dict(settings)
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update={"settings": replacement})
+        )
 
     async def update_profile(
         self,
@@ -185,27 +208,31 @@ class SqliteUserStore(UserStore):
         display_name: str | None = None,
         email: str | None = None,
     ) -> User:
-        user = await self._require_active(user_id)
+        await self._require_active(user_id)
         changes: dict[str, Any] = {}
         if display_name is not None:
             changes["display_name"] = display_name
         if email is not None:
             changes["email"] = email
-        return await self._write(user.model_copy(update=changes))
+        return await self._update_active(
+            user_id, lambda current: current.model_copy(update=changes)
+        )
 
     async def set_status(self, user_id: str, status: UserStatus) -> User:
-        user = await self._require(user_id)
-        if user.status is status:
-            return user
-        now = _utcnow()
-        updated = user.model_copy(
-            update={
-                "status": status,
-                "deactivated_at": None if status is UserStatus.ACTIVE else now,
-                "updated_at": now,
-            }
-        )
         async with self._lock:
+            user = await self._load(user_id)
+            if user is None:
+                raise UserNotFound(user_id)
+            if user.status is status:
+                return user
+            now = _utcnow()
+            updated = user.model_copy(
+                update={
+                    "status": status,
+                    "deactivated_at": None if status is UserStatus.ACTIVE else now,
+                    "updated_at": now,
+                }
+            )
             await self._conn.execute(
                 """UPDATE canonical_users SET status = ?, payload = ? WHERE id = ?""",
                 (str(status), json_of(updated), user.id),
@@ -236,31 +263,32 @@ class SqliteUserStore(UserStore):
             raise UserDisabled(user.id, user.status)
         return user
 
-    async def _write(self, user: User) -> User:
-        """Persist a mutated User under the active-status guard.
+    async def _update_active(self, user_id: str, mutate: Callable[[User], User]) -> User:
+        """Apply ``mutate`` to the User as it is stored now.
 
-        A zero rowcount means the row left ``active`` between the read and
-        this write; the refusal is re-derived from a fresh read so it is the
-        same typed error a sequential caller gets.
+        The read and the write share the lock, so a password change and a
+        settings change cannot each rewrite a snapshot taken before the other
+        landed.
         """
-        updated = user.model_copy(update={"updated_at": _utcnow()})
+        updated: User | None = None
         async with self._lock:
-            cursor = await self._conn.execute(
-                """UPDATE canonical_users
-                   SET status = ?, payload = ?
-                   WHERE id = ? AND status = 'active'""",
-                (str(updated.status), json_of(updated), updated.id),
-            )
-            await self._conn.commit()
-            if cursor.rowcount == 0:
-                # The row left ``active`` between the read and this write.
-                # Re-derive the refusal from a fresh read so it is the same
-                # typed error a sequential caller gets; raise directly if the
-                # fresh read somehow still says active (cannot happen, but the
-                # path is closed rather than falling off the end).
-                await self._require_active(updated.id)
-                raise UserNotFound(updated.id)
-        return updated
+            current = await self._load(user_id)
+            if current is not None and current.is_active:
+                updated = mutate(current).model_copy(update={"updated_at": _utcnow()})
+                cursor = await self._conn.execute(
+                    """UPDATE canonical_users
+                       SET status = ?, payload = ?
+                       WHERE id = ? AND status = 'active'""",
+                    (str(updated.status), json_of(updated), updated.id),
+                )
+                await self._conn.commit()
+                if cursor.rowcount == 0:
+                    updated = None
+        if updated is not None:
+            return updated
+        # Re-read outside the lock: ``get`` takes the same non-reentrant lock.
+        await self._require_active(user_id)
+        raise UserNotFound(user_id)
 
 
 __all__ = ["SqliteUserStore"]
