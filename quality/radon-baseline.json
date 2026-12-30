@@ -493,16 +493,6 @@
       "rationale": "The in-memory usage-breakdown read from #1310's outcome-read decomposition carries the org/project scope predicates plus per-group token aggregation in one pass. Post-merge ledger reconciliation tracked under SPEC-264 - the ratchet is set at 11."
     },
     {
-      "key": "packages/maistro-core/src/maistro/memory/scopes.py::matches_scope",
-      "path": "packages/maistro-core/src/maistro/memory/scopes.py",
-      "line": 39,
-      "name": "matches_scope",
-      "classname": null,
-      "rank": "C",
-      "complexity": 19,
-      "rationale": "SPEC-262: see docs/specs/SPEC-262-memory-scope-policy-truth-table.md. #1258 strict org-binding removed a branch: 20 -> 19, shrunk per the baseline's own policy."
-    },
-    {
       "key": "packages/maistro-core/src/maistro/orchestrator/master.py::MasterOrchestrator.load_plan",
       "path": "packages/maistro-core/src/maistro/orchestrator/master.py",
       "line": 413,

@@ -250,47 +250,82 @@ class WorkingMemoryManager:
             return False
         key = self._key(None, access.agent_id)
         label = self._label(key)
-        try:
-            projection = self.projection(agent_id=access.agent_id)
-        except WorkingMemoryError:
+        projection = self._open_projection(access.agent_id)
+        if projection is None:
             return False
         if force:
             # Suspicion of in-place corruption: discard the derived state and
             # re-derive it. Costs one full re-index; guarantees the projection
             # is rebuilt from durable truth rather than trusted.
             await projection.reset()
-        stale = None
-        if memories is None:
-            try:
-                # The owner's whole memory set: global rows plus every
-                # project's. A read with a narrower project context still
-                # gets the full owner set here — the per-read `recall` applies
-                # `matches_scope` on top, so the index is warm for every
-                # project the agent works in without ever widening a read.
-                memories = await self._episodic_store.list_owned(
-                    access.agent_id,
-                    min_weight=0.0,
-                    limit=self._hydration_limit,
-                )
-            except Exception as error:
-                reason = f"working-memory hydration read failed for '{label}': {error}"
-                self._degraded[key] = reason
-                logger.error("%s", reason)
-                return False
-            # The snapshot excludes deleted records, so hydrate() never sees
-            # their tombstones; reconcile by ID instead (see docstring).
-            durable_ids = {m.memory_id for m in memories}
-            stale = [r.memory_id for r in projection.records() if r.memory_id not in durable_ids]
-        await projection.hydrate(memories)
-        if stale:
-            for memory_id in stale:
-                await projection.delete(memory_id)
-            logger.info(
-                "working-memory[%s]: reconciled %d record(s) missing from durable snapshot",
-                label,
-                len(stale),
-            )
+        loaded = await self._hydration_records(access, memories, projection, key, label)
+        if loaded is None:
+            return False
+        records, stale = loaded
+        await projection.hydrate(records)
+        await self._drop_stale(projection, stale, label)
         return True
+
+    def _open_projection(self, agent_id: str) -> WorkspaceWorkingMemoryProjection | None:
+        """Return the owner's projection, or None when construction failed."""
+        try:
+            return self.projection(agent_id=agent_id)
+        except WorkingMemoryError:
+            return None
+
+    async def _hydration_records(
+        self,
+        access: MemoryAccess,
+        memories: list[EpisodicMemory] | None,
+        projection: WorkspaceWorkingMemoryProjection,
+        key: tuple[str, str],
+        label: str,
+    ) -> tuple[list[EpisodicMemory], list[str] | None] | None:
+        """Caller-supplied records, or the owner-wide durable snapshot."""
+        if memories is not None:
+            return memories, None
+        try:
+            # The owner's whole memory set: global rows plus every
+            # project's. A read with a narrower project context still
+            # gets the full owner set here — the per-read `recall` applies
+            # `matches_scope` on top, so the index is warm for every
+            # project the agent works in without ever widening a read.
+            memories = await self._episodic_store.list_owned(
+                access.agent_id,
+                min_weight=0.0,
+                limit=self._hydration_limit,
+            )
+        except Exception as error:
+            reason = f"working-memory hydration read failed for '{label}': {error}"
+            self._degraded[key] = reason
+            logger.error("%s", reason)
+            return None
+        # The snapshot excludes deleted records, so hydrate() never sees
+        # their tombstones; reconcile by ID instead (see docstring).
+        durable_ids = {memory.memory_id for memory in memories}
+        stale = [
+            record.memory_id
+            for record in projection.records()
+            if record.memory_id not in durable_ids
+        ]
+        return memories, stale
+
+    async def _drop_stale(
+        self,
+        projection: WorkspaceWorkingMemoryProjection,
+        stale: list[str] | None,
+        label: str,
+    ) -> None:
+        """Drop projection records the durable snapshot no longer holds."""
+        if not stale:
+            return
+        for memory_id in stale:
+            await projection.delete(memory_id)
+        logger.info(
+            "working-memory[%s]: reconciled %d record(s) missing from durable snapshot",
+            label,
+            len(stale),
+        )
 
     # ------------------------------------------------------------------
     # Eviction / rebuild

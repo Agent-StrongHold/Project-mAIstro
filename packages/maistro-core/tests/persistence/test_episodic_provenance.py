@@ -309,9 +309,12 @@ class TestAnOlderSqliteFileIsUpgradedInPlace:
         # The old row is readable through the store, and a new write names its
         # Run — both on the same upgraded file.
         # An upgraded ownerless row stays invisible until it is claimed.
-        assert await store.list_by_scope(
-            access=MemoryAccess(agent_id="agent-1", principal_id="agent-1")
-        ) == []
+        assert (
+            await store.list_by_scope(
+                access=MemoryAccess(agent_id="agent-1", principal_id="agent-1")
+            )
+            == []
+        )
         cursor = await conn.execute(
             "SELECT content FROM episodic_memories WHERE memory_id = 'old-1'"
         )

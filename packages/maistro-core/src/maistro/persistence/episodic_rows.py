@@ -251,6 +251,27 @@ def _row_provenance(row: Any) -> MemoryProvenance:
     return MemoryProvenance()
 
 
+def _text(row: Any, column: str) -> str:
+    """A text column as the record holds it: `""`, never `None`."""
+    return str(row[column] or "")
+
+
+def _owner(row: Any) -> str:
+    """The owner column. NULL stays the empty owner of an unclaimed row."""
+    value = row["agent_id"]
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _scope(row: Any) -> MemoryScope:
+    """The stored scope, or global when the column is blank."""
+    raw = row["scope"]
+    if not raw:
+        return MemoryScope.GLOBAL
+    return MemoryScope(raw)
+
+
 def from_row(row: Any) -> EpisodicMemory:
     """A row -- anything indexable by column name -- as an `EpisodicMemory`.
 
@@ -263,16 +284,16 @@ def from_row(row: Any) -> EpisodicMemory:
     constructs with an empty owner and stays invisible to every scoped read.
     """
     return EpisodicMemory(
-        memory_id=str(row["memory_id"] or ""),
+        memory_id=_text(row, "memory_id"),
         tier=MemoryTier(row["tier"]),
-        content=str(row["content"] or ""),
+        content=_text(row, "content"),
         weight=float(row["weight"]),
-        org_id=str(row["org_id"] or ""),
-        team_id=str(row["team_id"] or ""),
-        agent_id=str(row["agent_id"]) if row["agent_id"] is not None else "",
-        scope=MemoryScope(row["scope"]) if row["scope"] else MemoryScope.GLOBAL,
-        project_id=str(row["project_id"] or ""),
-        source=str(row["source"] or ""),
+        org_id=_text(row, "org_id"),
+        team_id=_text(row, "team_id"),
+        agent_id=_owner(row),
+        scope=_scope(row),
+        project_id=_text(row, "project_id"),
+        source=_text(row, "source"),
         provenance=_row_provenance(row),
         context=_context(row["context"]),
         reinforcement_count=int(row["reinforcement_count"] or 0),

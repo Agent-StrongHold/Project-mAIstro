@@ -405,8 +405,12 @@ class TestAMemoryHasAnIdentityOfItsOwn:
     async def test_two_memories_stored_without_an_id_are_two_memories(
         self, durable_store: Any
     ) -> None:
-        first = EpisodicMemory(content="first", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION)
-        second = EpisodicMemory(content="second", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION)
+        first = EpisodicMemory(
+            content="first", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION
+        )
+        second = EpisodicMemory(
+            content="second", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION
+        )
 
         await durable_store.store(first)
         await durable_store.store(second)
@@ -418,7 +422,9 @@ class TestAMemoryHasAnIdentityOfItsOwn:
     async def test_the_store_returns_the_id_it_filed_the_memory_under(
         self, durable_store: Any
     ) -> None:
-        memory = EpisodicMemory(content="x", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION)
+        memory = EpisodicMemory(
+            content="x", org_id="org-a", agent_id="agent-1", scope=MemoryScope.ORGANIZATION
+        )
 
         memory_id = await durable_store.store(memory)
 

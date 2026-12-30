@@ -137,6 +137,25 @@ class TuringClassifier(Protocol):
 # ------------------------------------------------------------ bridges --------
 
 
+def _clamped_tier_weight(tier: str, weight: float) -> tuple[float, TierBoundsTier]:
+    """Reject a non-real weight, then clamp it to the tier's declared bounds."""
+    if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+        raise TypeError(f"weight must be a real number, got {type(weight).__name__}")
+    # Turing's tier enum carries the declared weight bounds (tiers.py);
+    # the core enum is what the episodic store persists. Same values,
+    # deliberately distinct types — each name is converted once, and an
+    # unknown tier fails the write here.
+    canonical_tier = TierBoundsTier(tier)
+    return clamp_weight(canonical_tier, weight), canonical_tier
+
+
+def _episode_scope(scope: str | None, memory_scope: Any) -> Any:
+    """Blank keeps the bridge's historical agent scope; unknown names fail."""
+    if not scope:
+        return memory_scope.AGENT
+    return memory_scope(scope)
+
+
 class TuringMemoryBridge:
     """Wraps maistro-core EpisodicStore + LearningStore for Turing's memory needs."""
 
@@ -205,18 +224,10 @@ class TuringMemoryBridge:
             MemoryTier as CoreMemoryTier,
         )
 
-        if isinstance(weight, bool) or not isinstance(weight, (int, float)):
-            raise TypeError(f"weight must be a real number, got {type(weight).__name__}")
-        # Turing's tier enum carries the declared weight bounds (tiers.py);
-        # the core enum is what the episodic store persists. Same values,
-        # deliberately distinct types — each name is converted once, and an
-        # unknown tier fails the write here.
-        canonical_tier = TierBoundsTier(tier)
-        clamped = clamp_weight(canonical_tier, weight)
+        clamped, canonical_tier = _clamped_tier_weight(tier, weight)
 
         from maistro.types.memory import MemoryScope
 
-        resolved_scope = MemoryScope(scope) if scope else MemoryScope.AGENT
         mem = EpisodicMemory(
             content=content,
             tier=CoreMemoryTier(canonical_tier.value),
@@ -225,7 +236,7 @@ class TuringMemoryBridge:
             context=context or {},
             user_id=user_id,
             project_id=project_id or "",
-            scope=resolved_scope,
+            scope=_episode_scope(scope, MemoryScope),
             agent_id=agent_id or "",
             run_id=run_id or "",
             node_run_id=node_run_id or "",

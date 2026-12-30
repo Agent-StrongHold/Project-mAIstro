@@ -183,7 +183,7 @@ async def bench(workspaces: int, records_per_workspace: int, queries: int) -> Wo
 
     hydration_start = time.perf_counter()
     for w, records in enumerate(corpora):
-        projection = manager.projection(f"ws-{w}")
+        projection = manager.projection(f"ws-{w}", agent_id="bench-agent")
         await projection.hydrate(records)
         projections.append(projection)
     hydration_seconds = time.perf_counter() - hydration_start

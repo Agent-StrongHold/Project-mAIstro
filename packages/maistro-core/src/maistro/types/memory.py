@@ -582,24 +582,34 @@ class EpisodicMemory:
         assigning them after construction is ignored on the next
         re-construction and unsupported by every store.
         """
-        legacy_user = self.user_id if isinstance(self.user_id, str) else None
-        if legacy_user and not self.provenance.contributors:
-            self.provenance = MemoryProvenance(contributors=[legacy_user])
-        if not isinstance(self.scope, MemoryScopeRef):
-            legacy = self.scope if isinstance(self.scope, MemoryScope) else MemoryScope(self.scope)
-            named_project = self.project_id if isinstance(self.project_id, str) else ""
-            if named_project:
-                self.scope = MemoryScopeRef(type=MemoryScope.PROJECT, project_id=named_project)
-            else:
-                self.scope = MemoryScopeRef(
-                    type=(
-                        legacy
-                        if legacy in (MemoryScope.GLOBAL, MemoryScope.SYSTEM)
-                        else MemoryScope.GLOBAL
-                    )
-                )
-        # Force the derived compatibility fields last: provenance and the
-        # scope ref are the authority; `user_id`/`project_id` are views.
-        self.user_id = self.provenance.contributors[0] if self.provenance.contributors else None
-        scope = self.scope
-        self.project_id = scope.project_id or "" if isinstance(scope, MemoryScopeRef) else ""
+        _adopt_legacy_contributor(self)
+        _normalize_legacy_scope(self)
+        _refresh_compat_fields(self)
+
+
+def _adopt_legacy_contributor(memory: EpisodicMemory) -> None:
+    """Fill an empty provenance from the deprecated ``user_id`` keyword."""
+    legacy_user = memory.user_id if isinstance(memory.user_id, str) else None
+    if legacy_user and not memory.provenance.contributors:
+        memory.provenance = MemoryProvenance(contributors=[legacy_user])
+
+
+def _normalize_legacy_scope(memory: EpisodicMemory) -> None:
+    """Re-key a legacy scope with the migration-084 project rule."""
+    if isinstance(memory.scope, MemoryScopeRef):
+        return
+    legacy = memory.scope if isinstance(memory.scope, MemoryScope) else MemoryScope(memory.scope)
+    named_project = memory.project_id if isinstance(memory.project_id, str) else ""
+    if named_project:
+        memory.scope = MemoryScopeRef(type=MemoryScope.PROJECT, project_id=named_project)
+        return
+    kept = legacy if legacy in (MemoryScope.GLOBAL, MemoryScope.SYSTEM) else MemoryScope.GLOBAL
+    memory.scope = MemoryScopeRef(type=kept)
+
+
+def _refresh_compat_fields(memory: EpisodicMemory) -> None:
+    """Force the deprecated views to the ownership fields."""
+    contributors = memory.provenance.contributors
+    memory.user_id = contributors[0] if contributors else None
+    scope = memory.scope
+    memory.project_id = scope.project_id or "" if isinstance(scope, MemoryScopeRef) else ""
