@@ -184,6 +184,10 @@ async def test_sqlite_sessions_mutation_contracts(monkeypatch: pytest.MonkeyPatc
 
         # L218 produced_runs returns run_id strings (kills row[1])
         await conn.execute(
+            "INSERT INTO session_owners (session_id, owner_id, workspace_id, bound_at) "
+            "VALUES ('s-runs', '', '', 100.0)"
+        )
+        await conn.execute(
             "INSERT INTO session_turns (session_id, turn_id, timestamp, run_id) "
             "VALUES ('s-runs', 't-a', 100.0, 'run-alpha')"
         )
@@ -193,6 +197,11 @@ async def test_sqlite_sessions_mutation_contracts(monkeypatch: pytest.MonkeyPatc
         # L254/L269 purge_expired cutoff = time.time() - ttl (kills /, //, %) and exact rowcount (0, 1, and -1 -> 0)
         now = time.time()
         await conn.execute("DELETE FROM sessions")
+        await conn.execute(
+            "INSERT OR IGNORE INTO session_owners (session_id, owner_id, workspace_id, bound_at) "
+            "VALUES ('s-age', '', '', ?)",
+            (now,),
+        )
         await conn.execute(
             "INSERT INTO sessions (session_id, seq, role, content, timestamp) VALUES "
             "('s-age', 0, 'user', 'expired', ?), ('s-age', 1, 'user', 'fresh', ?)",

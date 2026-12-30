@@ -36,7 +36,7 @@ or placeholder-only section.
 
 - **User and Agent session writes keep concurrent changes (#3379).** A password change no longer restores older settings, a focus update no longer clears a pause, a refused SQLite user write no longer holds the store lock, and PostgreSQL `produced_runs` binds the owner pair it queries.
 
-- **Session-store migration checks include owner bindings (#3379).** The quota and session migration suite now applies revision `082`, and the chain-head checks follow `084`. The six new durable tables are inventoried for retention.
+- **Session-store migration checks include owner bindings (#3379).** The quota and session migration suite now applies revision `082`, and the chain-head checks follow `084`. The six new durable tables are inventoried for retention. Session-store tests seed or fake the owner binding those reads now require.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
