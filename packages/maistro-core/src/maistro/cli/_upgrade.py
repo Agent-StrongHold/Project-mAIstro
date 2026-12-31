@@ -36,9 +36,10 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 from rich.console import Console
-from typer import Typer
+from typer import Option, Typer
 
 from maistro.cli._install_manifest import (
     MANIFEST_FILENAME,
@@ -1016,7 +1017,15 @@ def _resolve_target() -> tuple[Path, InstallManifest, str] | None:
 
 
 @app.callback(invoke_without_command=True)
-def upgrade_main() -> None:
+def upgrade_main(
+    dry_run: Annotated[
+        bool,
+        Option(
+            "--dry-run",
+            help="Resolve the install and print the plan without changing anything.",
+        ),
+    ] = False,
+) -> None:
     """Pull the latest updates for this install, preserving operator config."""
     console.print("[bold]maistro upgrade[/bold]")
 
@@ -1028,6 +1037,13 @@ def upgrade_main() -> None:
     if install_type not in ("git", "tag", "archive", "package", "container"):
         console.print(f"[red]{_unsupported_instructions(install_type)}[/red]")
         sys.exit(1)
+
+    if dry_run:
+        console.print(
+            f"dry-run: would upgrade {install_type} install at {root}",
+            soft_wrap=True,
+        )
+        return
 
     code = _Upgrade(root, manifest, install_type).run()
     if code != 0:

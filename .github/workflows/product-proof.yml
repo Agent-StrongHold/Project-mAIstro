@@ -68,7 +68,7 @@ jobs:
       - name: Setup Python 3.12
         run: uv python install 3.12
       - name: Restore locked repository environment
-        run: uv sync --locked --extra dev --extra builders
+        run: uv sync --locked --extra dev --extra builders --extra bootstrap
       - uses: actions/setup-node@v7
         with:
           node-version: "22"

@@ -70,6 +70,7 @@ def test_unshipped_workshop_ui_is_recorded_and_does_not_invent_a_pass(proof) -> 
 def test_shipped_cli_surfaces_are_discovered_from_the_command_table(proof) -> None:
     ledger = proof.build_ledger(ROOT)
     ids = {item["id"] for item in ledger["surfaces"]}
+    assert "cli.install" in ids
     assert "cli.approvals" in ids
     assert "cli.builders" in ids
     assert "tui.builders" in ids

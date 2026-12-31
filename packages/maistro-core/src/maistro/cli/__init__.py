@@ -24,7 +24,7 @@ MAISTRO_API_TOKEN (bearer session token).
 
 from __future__ import annotations
 
-from typer import Typer
+from typer import Context, Typer
 
 app = Typer(
     name="maistro",
@@ -43,7 +43,7 @@ from maistro.cli._eval_workspace import app as _eval_workspace_app  # noqa: E402
 from maistro.cli._extension_authoring import app as _extension_authoring_app  # noqa: E402
 from maistro.cli._extensions import app as _extensions_app  # noqa: E402
 from maistro.cli._fixtures import app as _fixtures_app  # noqa: E402
-from maistro.cli._install import app as _install_app  # noqa: E402
+from maistro.cli._install import INSTALL_CONTEXT, install_main  # noqa: E402
 from maistro.cli._launch import app as _launch_app  # noqa: E402
 from maistro.cli._portability import app as _portability_app  # noqa: E402
 from maistro.cli._repair import app as _repair_app  # noqa: E402
@@ -51,7 +51,13 @@ from maistro.cli._sandbox import app as _sandbox_app  # noqa: E402
 from maistro.cli._security import app as _security_app  # noqa: E402
 from maistro.cli._upgrade import app as _upgrade_app  # noqa: E402
 
-app.add_typer(_install_app, name="install")
+
+@app.command("install", context_settings=INSTALL_CONTEXT)
+def _install_command(ctx: Context) -> None:
+    """Add, remove, and configure maistro components."""
+    install_main(ctx)
+
+
 app.add_typer(_upgrade_app, name="upgrade")
 app.add_typer(_launch_app, name="launch")
 app.add_typer(_builders_app, name="builders")

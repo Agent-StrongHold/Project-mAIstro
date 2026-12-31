@@ -382,7 +382,9 @@ def _evidence_for(
 
 def _cli_commands() -> list[str]:
     text = CLI_INIT.read_text(encoding="utf-8")
-    return re.findall(r'add_typer\([^,]+,\s*name="([^"]+)"\)', text)
+    commands = re.findall(r'@app\.command\("([^"]+)"', text)
+    groups = re.findall(r'add_typer\([^,]+,\s*name="([^"]+)"\)', text)
+    return [*commands, *groups]
 
 
 def _server_routes() -> list[tuple[str, str]]:

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +16
-  tests/: +48
+  packages/maistro-core/tests: +18
+  tests/: +53
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -67,3 +67,12 @@ driven.
 Added three product-surface tests. An incidental canvas test file is not UI
 evidence, a `drive_canvas_ui` call is UI evidence, and the shipped canvas
 UI ledger entry cites invocation-shaped evidence.
+
+Added five live CLI tests. They require every shipped command to use a real
+invocation, fail the run when a CLI surface is missing, reject a `--help`
+drive, keep a backlog drive from writing into the repository, and keep an
+upgrade drive from writing a backup.
+
+Added two maistro-core CLI tests. `maistro install` forwards
+`--answers-file` and `--json` to bootstrap, and `maistro upgrade --dry-run`
+resolves the install without a backup or an external command.

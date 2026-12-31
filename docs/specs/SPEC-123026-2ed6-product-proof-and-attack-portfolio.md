@@ -40,6 +40,7 @@ ac-modules:
   AC-12: '@tool/run-live-product-proof'
   AC-13: '@tool/run-live-product-proof'
   AC-14: '@tool/run-live-product-proof'
+  AC-15: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -92,7 +93,8 @@ by HTTP method and path. Evidence is a test file that invokes the surface
 Incidental text is not a pass. An unshipped surface is listed and is not a pass.
 
 `scripts/run-live-product-proof.py` starts the shipped API, invokes each CLI
-command, and records whether the live process answered. A Starlette
+command with a real safe subcommand, and records whether the live process
+answered. A `--help` invocation is not a drive. A Starlette
 `Not Found` is a missing surface. An application 404 such as "Task not
 found" is a driven route. A 5xx is degraded and stays visible. Workshop UI
 stays unshipped. The live proof opens each shipped websocket route and
@@ -151,6 +153,8 @@ seed and mutation catalog still runs.
 - [x] **AC-14** A shipped UI is opened in a browser, hydrated, and
   advanced, and an unproven shipped UI fails the live proof. Workshop UI
   stays unshipped until that package exists.
+- [x] **AC-15** Each shipped CLI command is invoked with a real safe
+  subcommand, and a `--help` invocation fails the live proof.
 
 ## Testing
 

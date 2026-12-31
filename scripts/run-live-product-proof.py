@@ -2,12 +2,14 @@
 """Drive shipped CLI and API surfaces against a live process.
 
 The product-surface ledger proves a test invokes each surface. This script
-starts the shipped API, invokes each CLI command, and records whether the
-live process answered. A 404 is a missing surface. A 4xx other than 404 is
+starts the shipped API, invokes each CLI command with a real safe
+subcommand, and records whether the live process answered. A `--help`
+invocation is not a drive. A 404 is a missing surface. A 4xx other than 404 is
 still a driven route. A 5xx is degraded, not hidden. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
 process. A shipped UI is opened in a browser, hydrated, and advanced.
-A skipped API surface, a missing TUI, or an unproven shipped UI fails the run.
+A skipped API surface, a missing TUI, an unproven shipped UI, or a
+help-only CLI invocation fails the run.
 Workshop UI stays unshipped until that package exists. After the surface
 drive, the same process is fuzzed, a default-limit process is burst until
 it rate-limits, and a killed process must recover health after restart.
@@ -26,25 +28,105 @@ import re
 import select
 import shutil
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SURFACE_SCRIPT = REPO_ROOT / "scripts" / "check-product-surface-proof.py"
 SAFE_CLI = {
-    "sandbox": ["sandbox", "status"],
+    "install": [
+        "install",
+        "--answers-file",
+        "docs/install/examples/answers-v1-minimal.yaml",
+        "--json",
+    ],
+    "upgrade": ["upgrade", "--dry-run"],
     "launch": ["launch", "tui"],
-    "portability": ["portability", "formats"],
+    "builders": ["builders"],
+    "approvals": ["approvals", "list"],
+    "fixtures": ["fixtures", "seed", "--db", "{workdir}/fixtures.sqlite3"],
+    "security": [
+        "security",
+        "backup",
+        "--data-dir",
+        "{workdir}/conductor",
+        "--out",
+        "{workdir}/conductor-backup.tar.gz",
+    ],
+    "archive": ["archive", "list", "{workdir}/archive.sqlite3"],
+    "extensions": ["extensions", "lock", "{workdir}/lock.json"],
+    "extension": ["extension", "new", "proof-tool", "--target-dir", "{workdir}/proof-tool"],
     "conformance": ["conformance", "subjects"],
+    "connectors": ["connectors", "describe", "proof_connector:ProofConnector"],
+    "sandbox": ["sandbox", "status"],
+    "eval-workspace": ["eval-workspace", "conformance", "--allow-fake"],
+    "portability": ["portability", "formats"],
+    "repair": ["repair", "attempt-outputs"],
+    "backlog": ["backlog", "status", "--db", "{workdir}/backlog.sqlite3"],
 }
+_EMPTY_LOCK = """{
+  "entries": [],
+  "format": "maistro-extension-lock:v1",
+  "requests": [],
+  "skipped_optional": []
+}
+"""
+_PROOF_CONNECTOR = """from maistro.connectors import (
+    ConnectorCapability,
+    ConnectorDescriptor,
+    SourceItem,
+    SyncPage,
+)
+
+
+class ProofConnector:
+    @property
+    def descriptor(self):
+        return ConnectorDescriptor(
+            connector_id="proof.connector",
+            version="1.0.0",
+            capabilities=frozenset({ConnectorCapability.LIST}),
+            secret_refs=(),
+        )
+
+    async def list_items(self, ctx):
+        return SyncPage(items=(), next_cursor=None)
+
+    async def query_items(self, ctx):
+        return SyncPage(items=(), next_cursor=None)
+
+    async def fetch_item(self, ctx, external_id):
+        return SourceItem(
+            source_id="proof",
+            external_id=external_id,
+            content="",
+            version="v1",
+        )
+"""
+_CLI_USAGE_MARKERS = (
+    "No such command",
+    "No such option",
+    "unexpected extra argument",
+    "Missing argument",
+    "Missing option",
+)
+_CLI_DEGRADED_MARKERS = (
+    "connection refused",
+    "connect call failed",
+    "could not connect",
+    "bootstrap is not installed",
+)
 PARAM_RE = re.compile(r"\{[^}]+\}")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b.")
 SERVER_SRC = (
@@ -90,7 +172,9 @@ def cli_commands() -> list[str]:
 
 
 def cli_argv(command: str) -> list[str]:
-    return list(SAFE_CLI.get(command, [command, "--help"]))
+    if command not in SAFE_CLI:
+        raise LiveProofError(f"no live invocation for CLI command {command}")
+    return list(SAFE_CLI[command])
 
 
 def live_failures(report: dict[str, Any]) -> list[str]:
@@ -222,28 +306,130 @@ def _drive_builders_tui() -> dict[str, Any]:
     }
 
 
+def _materialize_cli_argv(argv: list[str], workdir: Path) -> list[str]:
+    return [part.replace("{workdir}", str(workdir)) for part in argv]
+
+
+def _prepare_cli_workdir(command: str, workdir: Path) -> None:
+    if command == "security":
+        data_dir = workdir / "conductor"
+        data_dir.mkdir()
+        (data_dir / "marker").write_text("proof\n", encoding="utf-8")
+        return
+    if command == "archive":
+        archive = workdir / "archive.sqlite3"
+        with sqlite3.connect(archive) as conn:
+            conn.execute("CREATE TABLE durable_graph_runs (run_id TEXT, created_at TEXT)")
+        return
+    if command == "extensions":
+        (workdir / "lock.json").write_text(_EMPTY_LOCK, encoding="utf-8")
+        return
+    if command == "connectors":
+        (workdir / "proof_connector.py").write_text(_PROOF_CONNECTOR, encoding="utf-8")
+
+
+def classify_cli(returncode: int, output: str, argv: list[str]) -> str:
+    if "--help" in argv:
+        return "missing"
+    if any(marker in output for marker in _CLI_USAGE_MARKERS):
+        return "missing"
+    if returncode == 0:
+        return "driven"
+    lowered = output.lower()
+    if any(marker in lowered for marker in _CLI_DEGRADED_MARKERS):
+        return "degraded"
+    if returncode in {1, 2} and output.strip():
+        return "driven"
+    return "missing"
+
+
+class _LoopbackHTTPServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()
+        self.server_name = "127.0.0.1"
+        self.server_port = int(self.server_address[1])
+
+
+@contextlib.contextmanager
+def _approvals_stub() -> Any:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b'{"pending":[]}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = _LoopbackHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        yield f"http://{host}:{port}"  # DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31 -- loopback approvals stub for the CLI drive
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+
+
 def drive_cli(command: str) -> dict[str, Any]:
     argv = cli_argv(command)
-    env = os.environ.copy()
-    env["PYTHONPATH"] = _pythonpath()
-    proc = subprocess.run(
-        [*_cli_executable(), *argv],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    missing = proc.returncode != 0 and "No such command" in (proc.stderr + proc.stdout)
-    outcome = "missing" if missing or proc.returncode not in {0, 1, 2} else "driven"
-    if proc.returncode != 0 and not missing and argv[-1] == "--help":
-        outcome = "missing"
+    if "--help" in argv:
+        return {
+            "id": f"cli.{command}",
+            "argv": argv,
+            "returncode": None,
+            "outcome": "missing",
+            "detail": "help is not a live CLI drive",
+        }
+    if command == "builders":
+        tui = drive_tui("tui.builders")
+        return {
+            "id": "cli.builders",
+            "argv": argv,
+            "returncode": 0 if tui["outcome"] == "driven" else 1,
+            "outcome": tui["outcome"],
+            "detail": tui.get("detail"),
+        }
+    with tempfile.TemporaryDirectory(prefix="live-cli-") as raw_workdir:
+        workdir = Path(raw_workdir)
+        _prepare_cli_workdir(command, workdir)
+        realized = _materialize_cli_argv(argv, workdir)
+        env = os.environ.copy()
+        pythonpath = _pythonpath()
+        if command == "connectors":
+            pythonpath = str(workdir) + os.pathsep + pythonpath
+        env["PYTHONPATH"] = pythonpath
+        if command == "repair":
+            env["DATABASE_URL"] = f"sqlite:///{workdir / 'repair.sqlite3'}"
+        timeout = 60 if command == "eval-workspace" else 30
+        stub = _approvals_stub() if command == "approvals" else contextlib.nullcontext(None)
+        with stub as approvals_url:
+            if approvals_url:
+                env["MAISTRO_API_URL"] = approvals_url
+                env["NO_PROXY"] = "127.0.0.1,localhost"
+            proc = subprocess.run(
+                [*_cli_executable(), *realized],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+    output = (proc.stdout or "") + (proc.stderr or "")
+    outcome = classify_cli(proc.returncode, output, argv)
     return {
         "id": f"cli.{command}",
         "argv": argv,
         "returncode": proc.returncode,
         "outcome": outcome,
+        "detail": None if outcome == "driven" else output[-500:],
     }
 
 
@@ -807,7 +993,12 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
     failures = live_failures(report)
-    degraded = [item["id"] for item in report["api"] if item.get("outcome") == "degraded"]
+    degraded = [
+        item["id"]
+        for group in ("cli", "api")
+        for item in report.get(group, [])
+        if item.get("outcome") == "degraded"
+    ]
     skipped = [item["id"] for item in report["api"] if item.get("outcome") == "skipped"]
     if degraded:
         print("live product proof degraded:", file=sys.stderr)

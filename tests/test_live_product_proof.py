@@ -138,6 +138,56 @@ def test_safe_cli_commands_run_a_real_subcommand(live) -> None:
     assert live.cli_argv("conformance") == ["conformance", "subjects"]
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-15")
+def test_every_shipped_cli_command_uses_a_real_invocation(live) -> None:
+    commands = live.cli_commands()
+    assert commands
+    for command in commands:
+        argv = live.cli_argv(command)
+        assert argv[0] == command
+        assert "--help" not in argv, argv
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-15")
+def test_help_only_cli_invocation_fails_the_run(live) -> None:
+    report = {
+        "cli": [{"id": "cli.install", "outcome": "missing", "argv": ["install", "--help"]}],
+        "api": [{"id": "api.server:GET /health", "outcome": "driven"}],
+        "ui": [{"id": "ui.workshop", "outcome": "unshipped"}],
+    }
+    assert live.live_failures(report) == ["cli.install"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-15")
+def test_live_cli_drive_rejects_help_as_proof(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(live, "cli_argv", lambda command: [command, "--help"])
+    result = live.drive_cli("sandbox")
+    assert result["outcome"] == "missing"
+    assert "--help" in result["argv"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-15")
+def test_live_backlog_drive_does_not_write_into_the_repo(live) -> None:
+    leftover = live.REPO_ROOT / ".backlog-cutover.sqlite3"
+    existed = leftover.exists()
+    result = live.drive_cli("backlog")
+    assert result["outcome"] in {"driven", "degraded"}, result
+    assert "--help" not in result["argv"]
+    if not existed:
+        assert not leftover.exists()
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-15")
+def test_live_upgrade_drive_does_not_write_a_backup(live) -> None:
+    backup_root = live.REPO_ROOT / ".maistro-install" / "backup"
+    before = set(backup_root.glob("*")) if backup_root.exists() else set()
+    result = live.drive_cli("upgrade")
+    assert result["outcome"] in {"driven", "degraded"}, result
+    assert "--help" not in result["argv"]
+    after = set(backup_root.glob("*")) if backup_root.exists() else set()
+    assert after == before
+
+
 def test_missing_live_surfaces_fail_the_run(live) -> None:
     report = {
         "cli": [{"id": "cli.sandbox", "outcome": "driven"}],
