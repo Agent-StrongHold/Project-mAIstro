@@ -36,6 +36,7 @@ from maistro.graph.nodes.base import (
     RESUMED_PAUSE_KEY,
     TIMER_RESUMABLE_PAUSE_REASONS,
 )
+from maistro.observability.correlation import bind_execution_context
 from maistro.runs.consumer_claim import ConsumerClaimStore
 from maistro.runs.execution import AttemptExecutionService, ExecutionYielded
 from maistro.runs.model import Attempt, AttemptStatus, NodeRun, Run, RunStatus
@@ -176,7 +177,14 @@ class ScheduleAttemptExecutor:
                 return output.model_dump(mode="json")
             return output
 
-        with contextlib.suppress(ScheduleExecutionFailed):
+        with (
+            contextlib.suppress(ScheduleExecutionFailed),
+            bind_execution_context(
+                run_id=run.run_id,
+                workspace_id=run.workspace_id,
+                project_id=run.project_id,
+            ),
+        ):
             await self._attempts.execute_claimed(
                 claim.attempt,
                 inputs,
