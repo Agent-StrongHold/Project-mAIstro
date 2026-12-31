@@ -39,6 +39,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Model access grant and revocation are covered across a server restart (#3333).** A fresh `maistro-server` start creates no boot `model.chat` Binding. The regression restarts the server on the same database and checks that the grant, and a later revocation, are still in effect.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.

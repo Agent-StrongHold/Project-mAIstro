@@ -128,6 +128,55 @@ async def test_setup_path_connects_a_provider_without_a_deployment_key(
         assert used == [key]
 
 
+async def test_granted_model_access_survives_restart_and_revocation_stays_revoked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """A fresh server mints no boot Binding, and a grant's revocation survives restart."""
+    from maistro.config.settings import get_settings
+    from maistro_server.main import app
+
+    monkeypatch.setenv("MAISTRO_DRY_RUN", "0")
+    monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
+    monkeypatch.setenv("MAISTRO_LLM_API_KEY", "gateway-key")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'model-access.db'}")
+    monkeypatch.setenv("MAISTRO_DATA_DIR", str(tmp_path / "data"))
+    get_settings.cache_clear()
+    content = json.dumps(
+        {"plan": {"summary": "s", "subtasks": []}, "final_answer": "served", "success": True}
+    )
+
+    async def execute(provider: Any, request: Any, **kw: Any) -> dict[str, Any]:
+        return {"model": request.model, "choices": [{"message": {"content": content}}]}
+
+    monkeypatch.setattr("maistro.capabilities.model_chat.execute_model_chat", execute)
+    url = "/v1/workspaces/default/model-access"
+
+    async with _client(app) as http, lifespan(app):
+        assert app.state.container.model_chat_binding is None
+        created = await http.post(url, json={"models": ["granted"]})
+        assert created.status_code == 201, created.text
+        grant_id = created.json()["grant_id"]
+        answer = await http.post("/v1/chat/completions", json=CHAT)
+        assert answer.status_code == 200, answer.text
+
+    async with _client(app) as http, lifespan(app):
+        assert app.state.container.model_chat_binding is None
+        listed = await http.get(url)
+        assert listed.status_code == 200, listed.text
+        assert [row["grant_id"] for row in listed.json()] == [grant_id]
+        answer = await http.post("/v1/chat/completions", json=CHAT)
+        assert answer.status_code == 200, answer.text
+        gone = await http.delete(f"{url}/{grant_id}")
+        assert gone.status_code == 204
+
+    async with _client(app) as http, lifespan(app):
+        assert app.state.container.model_chat_binding is None
+        assert (await http.get(url)).json() == []
+        refused = await http.post("/v1/chat/completions", json=CHAT)
+        assert refused.status_code == 403
+        assert "provider needs to be connected" in refused.json()["error"]["message"]
+
+
 @pytest.fixture
 async def api() -> AsyncIterator[Any]:
     store = InMemoryWorkspaceStore()
