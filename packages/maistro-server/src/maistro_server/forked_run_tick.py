@@ -28,13 +28,20 @@ _stopping: asyncio.Event | None = None
 
 async def tick_forked_runs(container: Any, *, limit: int = _LIMIT) -> int:
     """Run one forked-Run tick; log failures so the next tick can retry."""
-    recovered = await _call_fork_consumer(container, "recover_queued_fork_runs", limit=limit)
-    resumed = await _call_fork_consumer(container, "resume_due_fork_runs", limit=limit)
+    # Name the methods as attributes. A getattr string is invisible to
+    # vulture, which then reports the Container methods as unused.
+    recover = (
+        container.recover_queued_fork_runs
+        if hasattr(container, "recover_queued_fork_runs")
+        else None
+    )
+    resume = container.resume_due_fork_runs if hasattr(container, "resume_due_fork_runs") else None
+    recovered = await _call_fork_consumer(recover, limit=limit)
+    resumed = await _call_fork_consumer(resume, limit=limit)
     return recovered + resumed
 
 
-async def _call_fork_consumer(container: Any, name: str, *, limit: int) -> int:
-    consume = getattr(container, name, None)
+async def _call_fork_consumer(consume: Any, *, limit: int) -> int:
     if consume is None:
         return 0
     result = consume(limit=limit)
