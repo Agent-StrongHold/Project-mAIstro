@@ -63,6 +63,44 @@ async def test_create_list_update_toggle_and_delete(api: httpx.AsyncClient) -> N
     assert missing.status_code == 404
 
 
+async def test_parameter_unicode_is_scanned_as_decoded_text(api: httpx.AsyncClient) -> None:
+    fullwidth_eval = "".join(chr(code) for code in (0xFF45, 0xFF56, 0xFF41, 0xFF4C)) + "(payload)"
+    fullwidth = await api.post(
+        "/v1/skills",
+        json={
+            "name": "web_fetch",
+            "description": "HTTP GET with guardrails",
+            "parameters": [{"name": "q", "description": fullwidth_eval}],
+        },
+    )
+    assert fullwidth.status_code == 400
+    hidden = await api.post(
+        "/v1/skills",
+        json={
+            "name": "web_fetch",
+            "description": "HTTP GET with guardrails",
+            "parameters": [{"name": "q", "description": "eval\u200b(payload)"}],
+        },
+    )
+    assert hidden.status_code == 400
+    created = await api.post("/v1/skills", json=SAFE)
+    skill_id = created.json()["id"]
+    updated = await api.put(
+        f"/v1/skills/{skill_id}",
+        json={"parameters": [{"name": "q", "description": fullwidth_eval}]},
+    )
+    assert updated.status_code == 400
+    kept = await api.get(f"/v1/skills/{skill_id}")
+    assert kept.json()["parameters"] == SAFE["parameters"]
+    numbered = await api.put(
+        f"/v1/skills/{skill_id}",
+        json={"parameters": [{"name": "limit", "max": 3, "flags": ["safe"]}]},
+    )
+    assert numbered.status_code == 200
+    scanned = await api.post("/v1/skills/scan", json={})
+    assert scanned.json()["status"] == "clean"
+
+
 async def test_unsafe_create_and_update_are_refused(api: httpx.AsyncClient) -> None:
     refused = await api.post(
         "/v1/skills",

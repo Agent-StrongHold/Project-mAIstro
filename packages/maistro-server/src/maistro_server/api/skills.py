@@ -125,8 +125,23 @@ def _require_admin(auth: Principal) -> None:
         )
 
 
+def _decoded_text(value: Any) -> str:
+    """Flatten stored values so the scanner sees the original characters."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        parts: list[str] = []
+        for key, item in value.items():
+            parts.append(_decoded_text(key))
+            parts.append(_decoded_text(item))
+        return "\n".join(parts)
+    if isinstance(value, list):
+        return "\n".join(_decoded_text(item) for item in value)
+    return str(value)
+
+
 def _skill_text(name: str, description: str, parameters: list[dict[str, Any]]) -> str:
-    return "\n".join([name, description, json.dumps(parameters, sort_keys=True, default=str)])
+    return "\n".join([name, description, _decoded_text(parameters)])
 
 
 def _reject_if_unsafe(name: str, description: str, parameters: list[dict[str, Any]]) -> None:
