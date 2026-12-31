@@ -79,6 +79,26 @@ def _metrics(attempt: Attempt) -> dict[str, Any]:
     return attempt.metrics if isinstance(attempt.metrics, dict) else {}
 
 
+def _evidence(payload: dict[str, Any]) -> dict[str, Any]:
+    """Envelope fields overlaid with the wrapped node output.
+
+    ``BaseNode.run()`` wraps the typed output in a ``NodeResult`` envelope
+    without populating the envelope's model/token fields; for LLM nodes the
+    measured usage lives inside ``output`` (e.g. ``LlmSummarizeOut``
+    ``model_used``/``tokens_in``/``tokens_out``). The executor persists that
+    envelope unchanged, so evidence must be read one level down. Default
+    zeros there are unmeasured, never evidence.
+    """
+    merged = dict(payload)
+    output = payload.get("output")
+    if isinstance(output, dict):
+        for key, value in output.items():
+            if value is None or (isinstance(value, int) and not isinstance(value, bool) and value == 0):
+                continue
+            merged.setdefault(key, value)
+    return merged
+
+
 def _optional_int(mapping: dict[str, Any], *keys: str) -> int | None:
     for key in keys:
         if key not in mapping or mapping[key] is None:
@@ -130,7 +150,7 @@ def _node_kind(run: Run, node_id: str) -> str:
 
 
 def _observation(run: Run, node_run: NodeRun, attempt: Attempt) -> dict[str, Any]:
-    payload = _payload(attempt)
+    payload = _evidence(_payload(attempt))
     metrics = _metrics(attempt)
     model = _model_used(payload, metrics)
     tokens_in = _optional_int(metrics, "tokens_in", "input_tokens")

@@ -360,3 +360,59 @@ def test_model_and_payload_tokens_need_a_model() -> None:
         )
         == ""
     )
+
+
+async def test_llm_tokens_read_from_the_node_output_envelope(api: SimpleNamespace) -> None:
+    """A persisted NodeResult envelope keeps measured usage inside ``output``."""
+    run = await _run(api)
+    await _attempt(
+        api,
+        run,
+        result={
+            "success": True,
+            "status": "completed",
+            "latency_ms": 120,
+            "output": {
+                "summary": "ok",
+                "model_used": "wrapped-model",
+                "tokens_in": 30,
+                "tokens_out": 20,
+            },
+        },
+    )
+    await _attempt(
+        api,
+        run,
+        result={
+            "success": True,
+            "status": "completed",
+            "latency_ms": 90,
+            "output": {"summary": "unmeasured", "model_used": "wrapped-model"},
+        },
+    )
+    _as_user(api.app, "member")
+
+    aggregate = await api.client.get(f"/workspaces/{api.workspace_id}/run-metrics")
+    assert aggregate.status_code == 200, aggregate.text
+    body = aggregate.json()
+    assert body["count"] == 2
+    assert body["tokens_measured"] == 1
+    assert body["tokens_in_total"] == 30
+    assert body["tokens_out_total"] == 20
+
+    observations = await api.client.get(f"/workspaces/{api.workspace_id}/run-metrics/observations")
+    rows = observations.json()
+    measured = next(row for row in rows if row["tokens_in"] == 30)
+    assert measured["model_used"] == "wrapped-model"
+    unmeasured = next(row for row in rows if row["tokens_in"] is None)
+    assert unmeasured["tokens_out"] is None
+    assert unmeasured["cost_usd"] is None
+
+
+def test_evidence_unwraps_node_output_without_default_zeros() -> None:
+    evidence = workspace_run_metrics._evidence(
+        {"success": True, "output": {"model_used": "m", "tokens_in": 0, "tokens_out": 7}}
+    )
+    assert evidence["model_used"] == "m"
+    assert evidence["tokens_out"] == 7
+    assert "tokens_in" not in evidence
