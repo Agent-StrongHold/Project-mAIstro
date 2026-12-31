@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -31,6 +32,47 @@ pytestmark = pytest.mark.contract("behavioral")
 class _Container:
     def __init__(self, registry: CapabilityRegistry | None) -> None:
         self.capabilities = registry
+
+
+class _BareRepairProvider:
+    name = "bare_repair"
+    slot = "self_repair"
+    trust_tier = "t0"
+
+    def __init__(self) -> None:
+        self.runs = 0
+
+    def requires(self) -> tuple[str, ...]:
+        return ()
+
+    async def healthcheck(self) -> ProviderHealth:
+        return ProviderHealth(healthy=True)
+
+    async def run_once(self) -> RepairCycleResult:
+        self.runs += 1
+        proposal = RepairProposal(
+            resource="queue",
+            symptom="stuck",
+            action=None,
+            rationale="inspect",
+        )
+        return RepairCycleResult(
+            ts="2026-12-31T01:00:00Z",
+            results=[
+                RepairResult(
+                    proposal=proposal,
+                    decision=RepairDecision.PROPOSE_ONLY,
+                    detail="held",
+                )
+            ],
+        )
+
+
+class _UnhealthyRepairProvider(_BareRepairProvider):
+    name = "sick_repair"
+
+    async def healthcheck(self) -> ProviderHealth:
+        return ProviderHealth(healthy=False, detail="down")
 
 
 class _RepairProvider:
@@ -345,6 +387,61 @@ async def test_disabled_self_repair_slot_stays_unavailable(
     registry.set_enabled("self_repair", False)
     empty = await http.get("/v1/capabilities/self-repair/proposals")
     assert empty.json()["proposals"] == []
+    refused = await http.post("/v1/capabilities/self-repair/run")
+    assert refused.status_code == 503
+    assert provider.runs == 0
+
+
+async def test_failed_first_activation_restores_an_unset_provider(
+    api: tuple[httpx.AsyncClient, FastAPI, CapabilityRegistry],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    http, _app, registry = api
+
+    def boom(_registry: CapabilityRegistry) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(capabilities, "_persist_slots", boom)
+    with pytest.raises(OSError, match="disk full"):
+        await http.patch("/v1/capabilities/approval", json={"active_provider": "inbox"})
+    assert registry.active_name("approval") is None
+
+
+async def test_overlapping_patches_both_land(
+    api: tuple[httpx.AsyncClient, FastAPI, CapabilityRegistry],
+) -> None:
+    http, _app, registry = api
+    first, second = await asyncio.gather(
+        http.patch("/v1/capabilities/approval", json={"enabled": False}),
+        http.patch("/v1/capabilities/infra_monitor", json={"enabled": False}),
+    )
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert registry.is_enabled("approval") is False
+    assert registry.is_enabled("infra_monitor") is False
+
+
+async def test_self_repair_run_returns_the_cycle_without_cached_state(
+    api: tuple[httpx.AsyncClient, FastAPI, CapabilityRegistry],
+) -> None:
+    http, _app, registry = api
+    provider = _BareRepairProvider()
+    registry.register(provider)
+    registry.activate("self_repair", provider.name)
+    ran = await http.post("/v1/capabilities/self-repair/run")
+    assert ran.status_code == 200
+    assert provider.runs == 1
+    assert ran.json()["ts"] == "2026-12-31T01:00:00Z"
+    assert ran.json()["proposals"][0]["resource"] == "queue"
+
+
+async def test_unhealthy_self_repair_provider_is_not_run(
+    api: tuple[httpx.AsyncClient, FastAPI, CapabilityRegistry],
+) -> None:
+    http, _app, registry = api
+    provider = _UnhealthyRepairProvider()
+    registry.register(provider)
+    registry.activate("self_repair", provider.name)
     refused = await http.post("/v1/capabilities/self-repair/run")
     assert refused.status_code == 503
     assert provider.runs == 0

@@ -1,6 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +14
+  packages/maistro-core/tests: +1
+  packages/maistro-server/tests: +18
 ---
 # cursor-workspace-capabilities-api-8551-da54
 

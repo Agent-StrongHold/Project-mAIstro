@@ -9,6 +9,7 @@ when a provider is already registered on the ``self_repair`` slot.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -28,6 +29,7 @@ logger = logging.getLogger("maistro_server.capabilities")
 router = APIRouter(prefix="/capabilities", tags=["capabilities"])
 
 _STATE_PATH: Path | None = None
+_UPDATE_LOCK = asyncio.Lock()
 
 
 class DiscoverBody(BaseModel):
@@ -186,17 +188,18 @@ def _restore_slot(
 ) -> None:
     try:
         registry.set_enabled(slot, enabled)
-        if active is not None and active in registry.installed(slot):
+        if active is None:
+            registry.clear_active(slot)
+        elif active in registry.installed(slot):
             registry.activate(slot, active)
     except Exception as exc:  # pragma: no cover - registry writes do not raise here
         logger.error("capability %s could not be restored after a failed persist: %s", slot, exc)
 
 
-def _self_repair_provider(registry: CapabilityRegistry) -> Any | None:
-    if "self_repair" not in registry.slots() or not registry.is_enabled("self_repair"):
+async def _self_repair_provider(registry: CapabilityRegistry) -> Any | None:
+    if "self_repair" not in registry.slots():
         return None
-    name = registry.active_name("self_repair") or "rule_based_repair"
-    provider = registry.provider("self_repair", name)
+    provider = await registry.resolve("self_repair")
     if provider is None or not hasattr(provider, "run_once"):
         return None
     return provider
@@ -216,8 +219,9 @@ def _proposal_view(result: Any) -> dict[str, Any]:
     }
 
 
-def _cycle_view(provider: Any) -> dict[str, Any]:
-    cycle = getattr(provider, "last_cycle", None)
+def _cycle_view(provider: Any, cycle: Any | None = None) -> dict[str, Any]:
+    if cycle is None:
+        cycle = getattr(provider, "last_cycle", None)
     proposals = [_proposal_view(item) for item in cycle.results] if cycle is not None else []
     governor = provider.governor_state() if hasattr(provider, "governor_state") else {}
     return {
@@ -245,16 +249,17 @@ async def discover_capabilities(
     principal = _require_principal(auth)
     _require_admin(principal)
     registry = _registry(request)
-    registered = discover_into(registry)
-    restore_capability_slots(registry)
-    return {"registered": registered, "slots": await _list_slots(registry)}
+    async with _UPDATE_LOCK:
+        registered = discover_into(registry)
+        restore_capability_slots(registry)
+        return {"registered": registered, "slots": await _list_slots(registry)}
 
 
 @router.get("/self-repair/proposals")
 async def self_repair_proposals(request: Request, auth: RequireAuth) -> dict[str, Any]:
     """Return the last self-repair cycle, or an empty view when none is wired."""
     _require_principal(auth)
-    provider = _self_repair_provider(_registry(request))
+    provider = await _self_repair_provider(_registry(request))
     if provider is None:
         return {"ts": "", "proposals": [], "governor": {}}
     return _cycle_view(provider)
@@ -265,14 +270,14 @@ async def self_repair_run(request: Request, auth: RequireAuth) -> dict[str, Any]
     """Run one self-repair cycle on the registered provider."""
     principal = _require_principal(auth)
     _require_admin(principal)
-    provider = _self_repair_provider(_registry(request))
+    provider = await _self_repair_provider(_registry(request))
     if provider is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="self_repair unavailable (disabled or no provider)",
         )
-    await provider.run_once()
-    return _cycle_view(provider)
+    cycle = await provider.run_once()
+    return _cycle_view(provider, cycle)
 
 
 @router.patch("/{slot}")
@@ -296,15 +301,16 @@ async def patch_capability(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"provider '{body.active_provider}' is not installed for slot '{slot}'",
         )
-    previous_enabled = registry.is_enabled(slot)
-    previous_active = registry.active_name(slot)
-    if body.enabled is not None:
-        registry.set_enabled(slot, body.enabled)
-    if body.active_provider is not None:
-        registry.activate(slot, body.active_provider)
-    try:
-        await run_in_threadpool(_persist_slots, registry)
-    except Exception:
-        _restore_slot(registry, slot, previous_enabled, previous_active)
-        raise
-    return await _slot_view(registry, slot)
+    async with _UPDATE_LOCK:
+        previous_enabled = registry.is_enabled(slot)
+        previous_active = registry.active_name(slot)
+        if body.enabled is not None:
+            registry.set_enabled(slot, body.enabled)
+        if body.active_provider is not None:
+            registry.activate(slot, body.active_provider)
+        try:
+            await run_in_threadpool(_persist_slots, registry)
+        except Exception:
+            _restore_slot(registry, slot, previous_enabled, previous_active)
+            raise
+        return await _slot_view(registry, slot)
