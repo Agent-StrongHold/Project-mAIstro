@@ -172,3 +172,197 @@ async def test_postgres_run_creation_rechecks_membership_in_the_insert(
         graph, actor_principal_id=workspace_agent_principal_id(workspace_id)
     )
     assert agent.actor_principal_id == workspace_agent_principal_id(workspace_id)
+    claimed = await store.claim_run_by_effect(
+        graph,
+        effect_key=f"admit-{uuid4().hex}",
+        actor_principal_id="owner",
+    )
+    assert claimed.claimed is True
+    assert claimed.run.actor_principal_id == "owner"
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await store.claim_run_by_effect(
+            graph,
+            effect_key=f"admit-outsider-{uuid4().hex}",
+            actor_principal_id="outsider",
+        )
+
+
+class _RaisingWorkspaceStore:
+    async def get(self, workspace_id: str, *, principal_id: str | None = None) -> None:
+        from maistro.workspaces.model import WorkspaceNotFound
+
+        raise WorkspaceNotFound(workspace_id)
+
+    async def get_membership(
+        self, workspace_id: str, *, user_id: str, principal_id: str | None = None
+    ) -> None:
+        from maistro.workspaces.model import WorkspaceNotFound
+
+        raise WorkspaceNotFound(workspace_id)
+
+
+class _UnknownRole:
+    value = "guest"
+
+
+class _UnknownMembership:
+    role = _UnknownRole()
+
+
+class _UnknownRoleStore:
+    async def get_membership(
+        self, workspace_id: str, *, user_id: str, principal_id: str | None = None
+    ) -> _UnknownMembership:
+        return _UnknownMembership()
+
+    async def lock_and_read_membership(
+        self, conn: object, workspace_id: str, *, user_id: str
+    ) -> _UnknownMembership:
+        return _UnknownMembership()
+
+
+class _FetchvalConn:
+    def __init__(self, found: object) -> None:
+        self.found = found
+
+    async def fetchval(self, sql: str, workspace_id: str) -> object:
+        return self.found
+
+
+class _SqliteCursor:
+    def __init__(self, row: object) -> None:
+        self.row = row
+
+    async def fetchone(self) -> object:
+        return self.row
+
+
+class _SqliteConn:
+    def __init__(self, row: object) -> None:
+        self.row = row
+
+    async def execute(self, sql: str, params: tuple[str]) -> _SqliteCursor:
+        return _SqliteCursor(self.row)
+
+
+@pytest.mark.asyncio
+async def test_admission_helpers_refuse_the_unusable_principals_and_roles() -> None:
+    from types import SimpleNamespace
+
+    from maistro.runs.admission_membership import (
+        membership_user_id,
+        require_insert_membership,
+        require_membership_role,
+        require_pg_membership,
+        require_store_membership,
+    )
+    from maistro.workspaces.agent_delegation.model import workspace_agent_principal_id
+
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        membership_user_id("maistro-agent:not-an-id")
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        require_membership_role("guest")
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        require_membership_role(None)
+
+    store, workspaces, graph, owner = await _memory()
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await require_store_membership(workspaces, workspace_id=graph.workspace_id, principal_id="")
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await require_store_membership(
+            workspaces, workspace_id="missing-workspace", principal_id=owner
+        )
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await require_store_membership(
+            _RaisingWorkspaceStore(),  # type: ignore[arg-type]
+            workspace_id=graph.workspace_id,
+            principal_id=owner,
+        )
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await require_store_membership(
+            _UnknownRoleStore(),  # type: ignore[arg-type]
+            workspace_id=graph.workspace_id,
+            principal_id=owner,
+        )
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await require_store_membership(
+            _RaisingWorkspaceStore(),  # type: ignore[arg-type]
+            workspace_id="missing-workspace",
+            principal_id=workspace_agent_principal_id("missing-workspace"),
+        )
+    await require_store_membership(None, workspace_id=graph.workspace_id, principal_id=owner)
+
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await require_insert_membership(
+            workspaces, None, workspace_id=graph.workspace_id, principal_id=""
+        )
+    await require_insert_membership(
+        workspaces, None, workspace_id=graph.workspace_id, principal_id=owner
+    )
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await require_insert_membership(
+            _UnknownRoleStore(),  # type: ignore[arg-type]
+            object(),
+            workspace_id=graph.workspace_id,
+            principal_id=owner,
+        )
+    await require_insert_membership(None, None, workspace_id="ws", principal_id=owner)
+
+    assert await _workspace_present(None, "ws") is None
+    assert await _workspace_present(object(), "ws") is None
+    assert await _workspace_present(SimpleNamespace(execute=object()), "ws") is None
+    assert await _workspace_present(SimpleNamespace(execute=_no_fetchone), "ws") is None
+    assert await _workspace_present(_FetchvalConn(1), "ws") is True
+    assert await _workspace_present(_FetchvalConn(None), "ws") is False
+    assert await _workspace_present(_SqliteConn((1,)), "ws") is True
+    assert await _workspace_present(_SqliteConn(None), "ws") is False
+
+    await require_pg_membership(_FetchvalConn("ws"), None, workspace_id="ws", principal_id=owner)
+    await require_pg_membership(
+        _FetchvalConn(graph.workspace_id),
+        workspaces,
+        workspace_id=graph.workspace_id,
+        principal_id=owner,
+    )
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await require_pg_membership(
+            _FetchvalConn(None),
+            workspaces,
+            workspace_id="missing-workspace",
+            principal_id=owner,
+        )
+    assert store is not None
+
+
+async def _workspace_present(conn: object, workspace_id: str) -> bool | None:
+    from maistro.runs.admission_membership import _workspace_present_on_conn
+
+    return await _workspace_present_on_conn(conn, workspace_id)
+
+
+async def _no_fetchone(sql: str, params: tuple[str]) -> object:
+    return object()
+
+
+@pytest.mark.asyncio
+async def test_a_run_store_without_a_workspace_binder_is_left_alone() -> None:
+    from maistro.container import _bind_run_store_workspace
+
+    bound: list[object] = []
+
+    class _Binder:
+        def bind_workspace_store(self, workspace_store: object) -> None:
+            bound.append(workspace_store)
+
+    marker = object()
+    _bind_run_store_workspace(object(), object())
+    _bind_run_store_workspace(_Binder(), marker)
+    assert bound == [marker]
+
+
+@pytest.mark.asyncio
+async def test_the_queue_names_the_workspace_a_submission_admits_into() -> None:
+    from maistro.tasks.queue import TaskQueue
+
+    queue = TaskQueue()
+    assert await queue.effective_admission_workspace("named-workspace") == "named-workspace"

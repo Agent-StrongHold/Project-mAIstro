@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, cast
 
 from maistro.runs.model import Run
 from maistro.workspaces.agent_delegation.identity import AGENT_ID_PREFIX, AgentId
@@ -46,7 +47,7 @@ async def _workspace_present_on_conn(conn: Any, workspace_id: str) -> bool | Non
         return None
     fetchval = getattr(conn, "fetchval", None)
     if callable(fetchval):
-        found = await fetchval(
+        found = await cast(Callable[..., Awaitable[Any]], fetchval)(
             "SELECT 1 FROM canonical_workspaces WHERE workspace_id = $1",
             workspace_id,
         )
@@ -54,14 +55,14 @@ async def _workspace_present_on_conn(conn: Any, workspace_id: str) -> bool | Non
     execute = getattr(conn, "execute", None)
     if not callable(execute):
         return None
-    cursor = await execute(
+    cursor = await cast(Callable[..., Awaitable[Any]], execute)(
         "SELECT 1 FROM canonical_workspaces WHERE workspace_id = ?",
         (workspace_id,),
     )
     fetchone = getattr(cursor, "fetchone", None)
     if not callable(fetchone):
         return None
-    return await fetchone() is not None
+    return await cast(Callable[..., Awaitable[Any]], fetchone)() is not None
 
 
 async def _require_workspace_present(
