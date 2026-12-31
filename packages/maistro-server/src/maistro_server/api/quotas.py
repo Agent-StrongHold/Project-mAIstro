@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, status
 
 from maistro.capabilities.providers.llm_gateway import GatewayEndpoint, discover_gateway_models
+from maistro.quota.billing import cycle_key
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.principal import Principal
 
@@ -129,7 +130,8 @@ async def _provider_panel() -> dict[str, Any]:
             ),
             "providers": [],
         }
-    providers = [_provider_row(row) for row in rows]
+    current = {cycle_key("daily"), cycle_key("monthly")}
+    providers = [_provider_row(row) for row in rows if row.get("cycle_key") in current]
     return {
         **_envelope(
             state="ok" if providers else "no_data",

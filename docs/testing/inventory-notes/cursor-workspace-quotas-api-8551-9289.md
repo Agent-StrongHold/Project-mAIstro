@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +13
+  packages/maistro-server/tests: +14
 ---
 # cursor-workspace-quotas-api-8551-9289
 

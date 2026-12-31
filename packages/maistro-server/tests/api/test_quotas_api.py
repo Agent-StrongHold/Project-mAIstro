@@ -86,6 +86,26 @@ async def test_recorded_usage_is_measured_and_limits_stay_unmeasured(
     assert row["usage_pct"] is None
 
 
+async def test_expired_cycle_usage_is_not_current(api: httpx.AsyncClient) -> None:
+    tracker = api.tracker  # type: ignore[attr-defined]
+    tracker._usage[("openai", "1999-01")] = {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "total_tokens": 15,
+        "request_count": 1,
+    }
+    expired = await api.get("/v1/quotas/providers")
+    assert expired.json()["state"] == "no_data"
+    assert expired.json()["providers"] == []
+    await tracker.record_usage("openai", "monthly", 4, 1)
+    await tracker.record_usage("openai", "daily", 2, 1)
+    current = await api.get("/v1/quotas/providers")
+    body = current.json()
+    assert body["state"] == "ok"
+    assert "1999-01" not in {row["cycle_key"] for row in body["providers"]}
+    assert {row["used_tokens"] for row in body["providers"]} == {5, 3}
+
+
 async def test_unreported_usage_does_not_invent_a_percentage(api: httpx.AsyncClient) -> None:
     await api.tracker.record_unreported("openai", "monthly")  # type: ignore[attr-defined]
     row = (await api.get("/v1/quotas/providers")).json()["providers"][0]

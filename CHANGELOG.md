@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Provider, model, and outcome quotas on maistro-server (no linked issue: Hive capability checklist H-40).** Authenticated callers can read recorded provider usage, the configured gateway's model catalog, and the last seven days of outcomes. `GET /v1/settings/quotas` returns the same provider panel. Unmeasured limits stay empty rather than a plausible zero.
+- **Provider, model, and outcome quotas on maistro-server (no linked issue: Hive capability checklist H-40).** Authenticated callers can read recorded provider usage for the current daily and monthly billing cycles, the configured gateway's model catalog, and the last seven days of outcomes. `GET /v1/settings/quotas` returns the same provider panel. Unmeasured limits stay empty rather than a plausible zero.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
