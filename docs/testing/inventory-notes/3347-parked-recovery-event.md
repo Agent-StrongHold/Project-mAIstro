@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +7
+  packages/maistro-core/tests: +8
 ---
 # 3347-parked-recovery-event
 
@@ -10,4 +10,5 @@ the same for a failed Attempt. The third heals a refused canonical append and
 requires that same tick to publish the event, instead of a manual re-emit.
 Four further cases cover the republish bounds: no publisher or a non-positive
 limit, a tick that stops at its limit, a refused reconcile that leaves the
-event absent, and a node that is not parked or has no Attempt.
+event absent, and a node that is not parked or has no Attempt. One more case
+requires replay of a yielded Attempt to leave a resumed NodeRun running.

@@ -710,3 +710,47 @@ async def test_a_node_that_is_not_parked_or_has_no_attempt_is_not_republished() 
     assert waiting is not None and attempt is not None
     assert attempt.status is AttemptStatus.CREATED
     assert await container._parked_attempt_missing_event(waiting, store) is None
+
+
+async def test_replaying_a_yielded_attempt_does_not_repark_a_resumed_node() -> None:
+    """A parked yield must not pause a NodeRun that has already resumed."""
+    container = await _container()
+    run_id, node_run_id, attempt_id, _after = await _expired_running_attempt(container, _WORKSPACE)
+    attempt = await container.run_store.get_attempt(attempt_id)
+    assert attempt is not None and attempt.execution_lease is not None
+    await container.run_store.transition_attempt(
+        attempt_id,
+        AttemptStatus.RUNNING,
+        fencing_token=attempt.execution_lease.fencing_token,
+    )
+    yielded = await container.run_store.transition_attempt(
+        attempt_id,
+        AttemptStatus.YIELDED,
+        fencing_token=attempt.execution_lease.fencing_token,
+    )
+    reconciler = AttemptLifecycleReconciler(container.run_store)
+    parked = await reconciler.reconcile(yielded)
+    assert parked.status in {RunStatus.WAITING, RunStatus.PAUSED}
+
+    parked_run = await container.run_store.get_run(run_id)
+    assert parked_run is not None
+    if parked_run.status is RunStatus.PAUSED:
+        await container.run_store.transition_run(run_id, RunStatus.QUEUED)
+    await container.run_store.transition_run(run_id, RunStatus.RUNNING)
+    current_node = await container.run_store.get_node_run(node_run_id)
+    assert current_node is not None
+    if current_node.status in {RunStatus.PAUSED, RunStatus.WAITING}:
+        current_node = await container.run_store.transition_node_run(node_run_id, RunStatus.QUEUED)
+    resumed = await container.run_store.transition_node_run(
+        current_node.node_run_id, RunStatus.RUNNING
+    )
+    newer = await container.run_store.create_attempt(
+        resumed.node_run_id, lease_holder="worker-resume", lease_ttl=timedelta(seconds=30)
+    )
+    assert newer.ordinal > yielded.ordinal
+
+    with pytest.raises(Exception, match="superseded"):
+        await reconciler.reconcile(yielded)
+    current = await container.run_store.get_node_run(node_run_id)
+    assert current is not None
+    assert current.status is RunStatus.RUNNING

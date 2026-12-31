@@ -15,7 +15,6 @@ from typing import Protocol, runtime_checkable
 from maistro.runs.aggregation import derive_run_terminal_status, terminal_run_payload
 from maistro.runs.lifecycle import (
     InvalidLifecycleTransition,
-    is_reclaimed_attempt,
     latest_node_runs,
 )
 from maistro.runs.model import (
@@ -233,7 +232,7 @@ class AttemptLifecycleReconciler:
         parked = await self._park_node_run(
             node_run,
             attempt,
-            require_current=is_reclaimed_attempt(attempt),
+            require_current=True,
         )
         await self._park_run_if_inactive(parked.run_id)
         await self._announce(persisted, parked, cancellation or CancellationCause.RECOVERED)
@@ -563,7 +562,11 @@ class AttemptLifecycleReconciler:
         if node_run.status is not RunStatus.RUNNING:
             raise RunIntegrityError("terminal Attempt requires a running logical NodeRun")
         target = RunStatus.PAUSED if _awaits_human(attempt) else RunStatus.WAITING
-        return await self._store.transition_node_run(node_run.node_run_id, target)
+        return await self._store.transition_node_run(
+            node_run.node_run_id,
+            target,
+            expected_current_attempt_id=attempt.attempt_id,
+        )
 
     async def _cancel_node_run(self, node_run: NodeRun, attempt: Attempt) -> NodeRun:
         """Terminalize a NodeRun whose Attempt was cancelled on request (#230).
