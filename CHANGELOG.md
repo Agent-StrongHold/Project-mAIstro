@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace graph runs can be compared by model, node kind, or node (no linked issue: Hive H-55).** `GET /v1/workspaces/{id}/run-compare` ranks recent canonical Attempts. An unmeasured latency cannot win. Feedback is not scored on this door.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
