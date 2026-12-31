@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import asdict
 from typing import Any, Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -40,7 +42,13 @@ __all__ = [
 
 DEFAULT_PAGE_SIZE = 50
 EXPORT_MAX_ENTRIES = 10_000
-SETTINGS_BOUNDARY = "settings"
+APPEND_CONFIRM_PAGES = 5
+SETTINGS_BOUNDARIES = (
+    "profile_preference_set",
+    "settings_patch",
+    "settings_reload",
+    "settings_update",
+)
 
 _AUDIT_LOG: Any = None
 
@@ -89,16 +97,43 @@ def _durable(audit_log: Any) -> bool:
     return callable(getattr(audit_log, "ensure_schema", None))
 
 
+def _integrity(entry: AuditEntry) -> dict[str, str] | None:
+    proof = entry.integrity
+    if proof is None:
+        return None
+    return {
+        "key_id": proof.key_id,
+        "algorithm": proof.algorithm,
+        "signature": proof.signature,
+        "public_key": proof.public_key,
+    }
+
+
 def _project(row_id: int, entry: AuditEntry) -> dict[str, Any]:
+    """Return the stored row, including the evidence a verifier needs."""
     return {
         "id": row_id,
         "timestamp": entry.timestamp.isoformat(),
         "boundary": entry.boundary,
         "user_id": entry.user_id,
+        "org_id": entry.org_id,
+        "team_id": entry.team_id,
+        "agent_id": entry.agent_id,
+        "tool_name": entry.tool_name,
         "action": entry.action,
+        "principal_id": entry.principal_id,
         "verdict": entry.verdict,
         "detail": entry.detail,
+        "trace_id": entry.trace_id,
+        "request_id": entry.request_id,
+        "policy_snapshot": entry.policy_snapshot,
+        "payload": entry.payload,
+        "inputs_hash": entry.inputs_hash,
+        "violations": [asdict(item) for item in entry.violations],
         "signature": entry.signature,
+        "signing_key_id": entry.signing_key_id,
+        "proof_type": entry.proof_type,
+        "integrity": _integrity(entry),
     }
 
 
@@ -198,6 +233,7 @@ async def append_audit_entry(body: AppendAuditBody, auth: RequireAuth) -> dict[s
     principal = _require_principal(auth)
     _require_admin(principal)
     audit_log = _require_log()
+    request_id = uuid4().hex
     entry = AuditEntry(
         boundary=body.boundary,
         user_id=principal.user_id,
@@ -205,23 +241,44 @@ async def append_audit_entry(body: AppendAuditBody, auth: RequireAuth) -> dict[s
         action=body.action,
         detail=body.detail,
         verdict=body.verdict,
+        request_id=request_id,
     )
     try:
         await audit_log.log(entry)
-        page = await audit_log.get_page(limit=1, boundary=body.boundary, user_id=principal.user_id)
+        stored = await _confirmed_append(audit_log, body.boundary, principal.user_id, request_id)
     except Exception as exc:
         logger.warning("audit append failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="audit entry was not persisted",
         ) from exc
-    if not page.records:
+    if stored is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="audit entry was not persisted",
         )
-    row_id, stored = page.records[0]
-    return _project(row_id, stored)
+    return stored
+
+
+async def _confirmed_append(
+    audit_log: Any, boundary: str, user_id: str, request_id: str
+) -> dict[str, Any] | None:
+    """Find the row this append wrote. A newer sibling row is not confirmation."""
+    cursor = None
+    for _ in range(APPEND_CONFIRM_PAGES):
+        page = await audit_log.get_page(
+            limit=MAX_PAGE_SIZE,
+            cursor=cursor,
+            boundary=boundary,
+            user_id=user_id,
+        )
+        for row_id, stored in page.records:
+            if stored.request_id == request_id:
+                return _project(row_id, stored)
+        if not page.records or page.next_cursor is None:
+            return None
+        cursor = page.next_cursor
+    return None
 
 
 @settings_router.get("/audit")
@@ -229,19 +286,28 @@ async def list_settings_audit(
     auth: RequireAuth,
     limit: int = Query(default=100, ge=1, le=1000),
 ) -> list[dict[str, Any]]:
-    """Read settings-boundary rows from the same canonical audit log."""
+    """Read settings-change rows from the same canonical audit log."""
     principal = _require_principal(auth)
     _require_admin(principal)
+    collected: list[dict[str, Any]] = []
+    for boundary in SETTINGS_BOUNDARIES:
+        collected.extend(await _boundary_rows(boundary, limit))
+    collected.sort(key=lambda row: (row["timestamp"], row["id"]), reverse=True)
+    return collected[:limit]
+
+
+async def _boundary_rows(boundary: str, limit: int) -> list[dict[str, Any]]:
+    """Page one settings boundary without reading the rest of the corpus."""
     collected: list[dict[str, Any]] = []
     cursor = None
     while len(collected) < limit:
         page = await _page(
             limit=min(MAX_PAGE_SIZE, limit - len(collected)),
             cursor=cursor,
-            boundary=SETTINGS_BOUNDARY,
+            boundary=boundary,
         )
         collected.extend(page["entries"])
         if not page["entries"] or page["next_cursor"] is None:
             break
         cursor = page["next_cursor"]
-    return collected[:limit]
+    return collected

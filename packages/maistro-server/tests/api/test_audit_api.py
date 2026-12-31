@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
+from datetime import datetime
 
 import httpx
 import pytest
@@ -10,6 +12,7 @@ from fastapi import FastAPI
 
 from maistro.identity import Principal
 from maistro.security.sentinel.audit import InMemoryAuditLog
+from maistro.types.security import AuditEntry
 from maistro_server.api import audit as audit_api
 from maistro_server.api.auth import verify_api_key
 
@@ -110,12 +113,12 @@ async def test_retention_names_the_bounds_and_durability(api: httpx.AsyncClient)
 
 
 async def test_settings_audit_reads_the_same_store(api: httpx.AsyncClient) -> None:
-    await api.post("/v1/audit", json={"action": "settings_update", "boundary": "settings"})
+    await api.post("/v1/audit", json={"action": "save", "boundary": "settings_update"})
     await api.post("/v1/audit", json={"action": "login", "boundary": "auth"})
     trail = await api.get("/v1/settings/audit")
     assert trail.status_code == 200
-    assert [row["action"] for row in trail.json()] == ["settings_update"]
-    await api.post("/v1/audit", json={"action": "settings_reload", "boundary": "settings"})
+    assert [row["boundary"] for row in trail.json()] == ["settings_update"]
+    await api.post("/v1/audit", json={"action": "reload", "boundary": "settings_reload"})
     capped = await api.get("/v1/settings/audit", params={"limit": 1})
     assert len(capped.json()) == 1
 
@@ -162,13 +165,199 @@ async def test_export_and_settings_audit_walk_more_than_one_page(
     for index in range(201):
         created = await api.post(
             "/v1/audit",
-            json={"action": f"settings-{index}", "boundary": "settings"},
+            json={"action": f"settings-{index}", "boundary": "settings_update"},
         )
         assert created.status_code == 201
-    exported = await api.get("/v1/audit/export", params={"boundary": "settings"})
+    exported = await api.get("/v1/audit/export", params={"boundary": "settings_update"})
     assert len([line for line in exported.text.splitlines() if line]) == 201
     trail = await api.get("/v1/settings/audit", params={"limit": 1000})
     assert len(trail.json()) == 201
+
+
+async def test_append_returns_its_own_row_when_another_write_lands_first(
+    api: httpx.AsyncClient,
+) -> None:
+    store = InMemoryAuditLog()
+
+    class RacingLog(InMemoryAuditLog):
+        async def log(self, entry: AuditEntry) -> None:
+            await store.log(entry)
+            await store.log(
+                AuditEntry(
+                    boundary=entry.boundary,
+                    user_id=entry.user_id,
+                    principal_id=entry.principal_id,
+                    action="interloper",
+                    detail="other request",
+                )
+            )
+
+        async def get_page(self, **kwargs: object) -> object:
+            return await store.get_page(**kwargs)  # type: ignore[arg-type]
+
+    audit_api.configure_audit_door(RacingLog())
+    created = await api.post(
+        "/v1/audit",
+        json={"action": "mine", "boundary": "operator", "detail": "this write"},
+    )
+    assert created.status_code == 201
+    assert created.json()["action"] == "mine"
+    assert created.json()["detail"] == "this write"
+
+
+async def test_settings_audit_reads_existing_settings_boundaries(
+    api: httpx.AsyncClient,
+) -> None:
+    store = InMemoryAuditLog()
+    audit_api.configure_audit_door(store)
+    await store.log(
+        AuditEntry(boundary="settings_update", user_id="system", action="settings_update")
+    )
+    await store.log(
+        AuditEntry(
+            boundary="profile_preference_set",
+            user_id="system",
+            action="profile_preference_set",
+        )
+    )
+    await store.log(AuditEntry(boundary="unrelated", user_id="system", action="login"))
+    trail = await api.get("/v1/settings/audit")
+    assert trail.status_code == 200
+    assert {row["boundary"] for row in trail.json()} == {
+        "settings_update",
+        "profile_preference_set",
+    }
+
+
+async def test_reads_and_export_keep_verification_evidence(api: httpx.AsyncClient) -> None:
+    created = await api.post("/v1/audit", json={"action": "prove", "detail": "keep"})
+    assert created.status_code == 201
+    body = created.json()
+    assert body["signing_key_id"]
+    assert body["proof_type"]
+    assert body["principal_id"] == "admin"
+    listed = await api.get("/v1/audit")
+    row = listed.json()["entries"][0]
+    assert row["signing_key_id"] == body["signing_key_id"]
+    exported = await api.get("/v1/audit/export")
+    exported_row = json.loads(exported.text.splitlines()[0])
+    store = audit_api._AUDIT_LOG
+    rebuilt = AuditEntry(
+        timestamp=datetime.fromisoformat(exported_row["timestamp"]),
+        boundary=exported_row["boundary"],
+        user_id=exported_row["user_id"],
+        org_id=exported_row["org_id"],
+        team_id=exported_row["team_id"],
+        agent_id=exported_row["agent_id"],
+        tool_name=exported_row["tool_name"],
+        action=exported_row["action"],
+        principal_id=exported_row["principal_id"],
+        detail=exported_row["detail"],
+        verdict=exported_row["verdict"],
+        trace_id=exported_row["trace_id"],
+        request_id=exported_row["request_id"],
+        policy_snapshot=exported_row["policy_snapshot"],
+        payload=exported_row["payload"],
+        inputs_hash=exported_row["inputs_hash"],
+        signature=exported_row["signature"],
+        signing_key_id=exported_row["signing_key_id"],
+        proof_type=exported_row["proof_type"],
+    )
+    assert store.verify(rebuilt) is True
+
+
+async def test_list_keeps_a_sentinel_integrity_envelope(api: httpx.AsyncClient) -> None:
+    from maistro.persistence.audit_pages import AuditPage
+    from maistro.security.integrity_types import DecisionSignature
+
+    class ProofLog(InMemoryAuditLog):
+        async def get_page(self, **kwargs: object) -> AuditPage:
+            return AuditPage(
+                [
+                    (
+                        7,
+                        AuditEntry(
+                            boundary="operator",
+                            user_id="admin",
+                            action="prove",
+                            integrity=DecisionSignature(
+                                key_id="k1",
+                                algorithm="ed25519",
+                                signature="sig",
+                                public_key="pub",
+                            ),
+                        ),
+                    )
+                ],
+                None,
+            )
+
+    audit_api.configure_audit_door(ProofLog())
+    listed = await api.get("/v1/audit")
+    assert listed.json()["entries"][0]["integrity"] == {
+        "key_id": "k1",
+        "algorithm": "ed25519",
+        "signature": "sig",
+        "public_key": "pub",
+    }
+
+
+async def test_append_is_503_when_confirmation_pages_run_out(
+    api: httpx.AsyncClient,
+) -> None:
+    from maistro.persistence.audit_pages import AuditPage
+
+    class EndlessLog(InMemoryAuditLog):
+        async def log(self, entry: AuditEntry) -> None:
+            return None
+
+        async def get_page(self, **kwargs: object) -> AuditPage:
+            return AuditPage(
+                [(1, AuditEntry(boundary="operator", user_id="admin", request_id="other"))],
+                "bmV4dA",
+            )
+
+    audit_api.configure_audit_door(EndlessLog())
+    app = api._transport.app  # type: ignore[attr-defined]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://t",
+    ) as raw:
+        failed = await raw.post("/v1/audit", json={"action": "mine"})
+    assert failed.status_code == 503
+
+
+async def test_settings_audit_stops_at_the_requested_limit(api: httpx.AsyncClient) -> None:
+    await api.post("/v1/audit", json={"action": "one", "boundary": "settings_update"})
+    await api.post("/v1/audit", json={"action": "two", "boundary": "settings_update"})
+    trail = await api.get("/v1/settings/audit", params={"limit": 1})
+    assert len(trail.json()) == 1
+
+
+async def test_append_confirmation_walks_past_a_newer_page(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit_api, "MAX_PAGE_SIZE", 1)
+    store = InMemoryAuditLog()
+
+    class RacingLog(InMemoryAuditLog):
+        async def log(self, entry: AuditEntry) -> None:
+            await store.log(entry)
+            await store.log(
+                AuditEntry(
+                    boundary=entry.boundary,
+                    user_id=entry.user_id,
+                    action="interloper",
+                )
+            )
+
+        async def get_page(self, **kwargs: object) -> object:
+            return await store.get_page(**kwargs)  # type: ignore[arg-type]
+
+    audit_api.configure_audit_door(RacingLog())
+    created = await api.post("/v1/audit", json={"action": "mine", "detail": "this write"})
+    assert created.status_code == 201
+    assert created.json()["action"] == "mine"
 
 
 async def test_export_stops_at_the_declared_cap(
