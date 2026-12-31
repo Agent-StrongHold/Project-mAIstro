@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -17,6 +19,7 @@ from maistro_server.api.auth import RequireAuth
 from maistro_server.api.principal import Principal
 
 router = APIRouter(prefix="/system-workers", tags=["system-workers"])
+logger = logging.getLogger("maistro_server.system_workers")
 
 _control: WorkerControl | None = None
 
@@ -157,7 +160,8 @@ async def worker_may_run(worker_id: str, operation: str) -> bool:
     An unconfigured control leaves the existing tick behavior unchanged, so a
     process that has not mounted the operator door keeps its current cadence.
     A paused worker returns False. A foreign operation is refused and returns
-    False.
+    False. A pause-state read failure also returns False, so the cadence skips
+    this tick and the next tick can retry.
     """
     control = _control
     if control is None:
@@ -165,5 +169,10 @@ async def worker_may_run(worker_id: str, operation: str) -> bool:
     try:
         await control.require_running(worker_id, operation)
     except (WorkerPaused, WorkerOperationRefused):
+        return False
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("system_worker_pause_read_failed")
         return False
     return True

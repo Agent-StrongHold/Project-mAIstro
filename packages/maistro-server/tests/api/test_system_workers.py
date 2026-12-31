@@ -132,6 +132,30 @@ async def test_paused_recovery_worker_does_not_run_the_abandoned_attempt_tick() 
 
 
 @pytest.mark.asyncio
+async def test_a_pause_read_failure_skips_the_tick_and_does_not_raise() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from maistro_server.abandoned_attempt_recovery import tick_abandoned_attempt_recovery
+    from maistro_server.durable_event_tick import tick_durable_events
+
+    class _BrokenControl:
+        async def require_running(self, worker_id: str, operation: str) -> None:
+            del worker_id, operation
+            raise RuntimeError("event store unavailable")
+
+    system_workers.configure_system_workers(_BrokenControl())  # type: ignore[arg-type]
+    events = MagicMock()
+    events.process_durable_events = AsyncMock(return_value=3)
+    recovery = MagicMock()
+    recovery.recover_abandoned_attempts = AsyncMock(return_value=2)
+
+    assert await tick_durable_events(events) == 0
+    assert await tick_abandoned_attempt_recovery(recovery) == 0
+    events.process_durable_events.assert_not_called()
+    recovery.recover_abandoned_attempts.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_worker_routes_refuse_missing_auth_blank_reason_and_unconfigured_control() -> None:
     app = _app()
     app.dependency_overrides[verify_api_key] = lambda: None
