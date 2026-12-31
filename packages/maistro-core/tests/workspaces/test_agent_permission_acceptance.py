@@ -519,3 +519,206 @@ async def test_a_denied_policy_releases_the_agent_hold(tmp_path: Path) -> None:
         scope="run-after-deny",
     )
     assert later.outcome == "allow"
+
+
+@pytest.mark.asyncio
+async def test_quota_hold_branches_cover_replay_charge_and_release(tmp_path: Path) -> None:
+    quota = await _quota(tmp_path / "quota.sqlite")
+    scene = await Scene().start(quota)
+    agent = await scene.agent(model_budget_cents=50)
+
+    first = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
+        hold_key="run-replay-hold",
+    )
+    assert first.outcome == "allow" and first.reservation_id
+    replay = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
+        hold_key="run-replay-hold",
+    )
+    assert replay.reservation_id == first.reservation_id
+
+    model = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="chat",
+        request={"action": "spend.model", "model_cost_cents": 10},
+        hold_key="run-model-hold",
+    )
+    assert model.outcome == "allow" and model.reservation_id
+    model_replay = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="chat",
+        request={"action": "spend.model", "model_cost_cents": 10},
+        hold_key="run-model-hold",
+    )
+    assert model_replay.reservation_id == model.reservation_id
+
+    await scene.gate.record(
+        first, agent_id=agent.agent_id, invocation_id="inv-replay-hold", scope="run-replay-hold"
+    )
+    unheld = type(first)(
+        "allow",
+        "recorded without a hold",
+        "spend.money",
+        budget_owner=agent.agent_id,
+        amount_minor=25,
+        currency="USD",
+    )
+    await scene.gate.record(
+        unheld, agent_id=agent.agent_id, invocation_id="inv-charge", scope="run-charge"
+    )
+    balance = await quota.balance(scene.gate.money_budget_id(agent.agent_id, "USD"))
+    assert balance.spent == 125
+
+    await scene.gate.release(first)
+    await scene.gate.release(type(first)("allow", "no hold", "spend.money"))
+
+    class _NoLedger:
+        pass
+
+    bare = AgentEffectGate(scene.agents, scene.events, quota=_NoLedger())
+    assert (
+        await bare._hold(
+            agent.agent_id, currency="USD", limit=500, amount=10, model=False, hold_key="k"
+        )
+        == ""
+    )
+    assert (
+        await bare._replayed_hold(agent.agent_id, currency="USD", model=False, hold_key="k") == ""
+    )
+    await bare.release(first)
+    await bare._charge(unheld, 25, "inv-bare")
+    assert await bare._quota_spent(agent, currency="EUR", model=False) == 0
+
+    refused = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
+        hold_key="run-over",
+    )
+    assert refused.outcome == "ask"
+
+    original_hold = quota.hold
+
+    async def deny_hold(**_kwargs: Any) -> None:
+        raise InvocationQuotaDenied("budget cannot hold")
+
+    quota.hold = deny_hold  # type: ignore[method-assign]
+    raced = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 50, "currency": "USD"},
+        hold_key="run-raced",
+    )
+    assert raced.outcome == "ask"
+    model_raced = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="chat",
+        request={"action": "spend.model", "model_cost_cents": 5},
+        hold_key="run-model-raced",
+    )
+    assert model_raced.outcome == "refuse"
+    quota.hold = original_hold  # type: ignore[method-assign]
+    unlimited = await scene.agent(model_budget_cents=None)
+    assert await scene.gate._quota_spent(unlimited, currency="", model=True) == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_invocation_releases_the_hold_and_a_gate_without_release_is_safe(
+    tmp_path: Path,
+) -> None:
+    quota = await _quota(tmp_path / "quota.sqlite")
+    scene = await Scene().start(quota)
+    agent = await scene.agent()
+    service = _service(scene, InMemoryApprovalStore())
+
+    async def resolver(_binding: Binding) -> Any:
+        class _Provider:
+            name = "demo"
+            slot = "spend.money"
+            trust_tier = "trusted"
+
+        return _Provider()
+
+    async def boom(_provider: Any, _request: Any) -> dict[str, str]:
+        raise RuntimeError("provider failed")
+
+    with pytest.raises(RuntimeError, match="provider failed"):
+        await service.invoke(
+            binding=Binding(
+                binding_id="binding-fail",
+                workspace_id=scene.ws,
+                project_id="p1",
+                capability="spend.money",
+            ),
+            run_id="run-fail",
+            node_run_id="node-1",
+            attempt_id="attempt-1",
+            effect_key="pay",
+            request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
+            resolver=resolver,
+            executor=boom,
+            actor_id=agent.agent_id,
+        )
+    balance = await quota.balance(scene.gate.money_budget_id(agent.agent_id, "USD"))
+    assert balance.held == 0
+    assert balance.spent == 0
+
+    async def ok(_provider: Any, _request: Any) -> dict[str, str]:
+        return {"ok": "yes"}
+
+    completed = await service.invoke(
+        binding=Binding(
+            binding_id="binding-ok",
+            workspace_id=scene.ws,
+            project_id="p1",
+            capability="spend.money",
+        ),
+        run_id="run-ok",
+        node_run_id="node-1",
+        attempt_id="attempt-1",
+        effect_key="pay-ok",
+        request={"action": "spend.money", "amount_minor": 50, "currency": "USD"},
+        resolver=resolver,
+        executor=ok,
+        actor_id=agent.agent_id,
+    )
+    from maistro.capabilities.invocation import InvocationStatus
+
+    settled = await service._settle_governed_invocation(
+        completed,
+        agent_decision=None,
+        actor_id=agent.agent_id,
+        run_id="run-ok",
+        causation_id="cause-ok",
+    )
+    assert settled.invocation_id == completed.invocation_id
+    failed_invocation = completed.model_copy(update={"status": InvocationStatus.FAILED})
+    released = await service._settle_governed_invocation(
+        failed_invocation,
+        agent_decision=None,
+        actor_id=agent.agent_id,
+        run_id="run-ok",
+        causation_id="cause-fail",
+    )
+    assert released.status is InvocationStatus.FAILED
+    unknown = completed.model_copy(update={"status": InvocationStatus.UNKNOWN})
+    untouched = await service._settle_governed_invocation(
+        unknown,
+        agent_decision=None,
+        actor_id=agent.agent_id,
+        run_id="run-ok",
+        causation_id="cause-unknown",
+    )
+    assert untouched.status is InvocationStatus.UNKNOWN
+
+    class _Gate:
+        pass
+
+    service._agent_gate = _Gate()
+    await service._release_agent_hold(object())
+    await service._release_agent_hold(None)
