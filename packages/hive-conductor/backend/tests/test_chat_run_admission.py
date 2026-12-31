@@ -671,9 +671,7 @@ def _seed_active_roots(container: Container, workspace_id: str, principals: list
     async def _seed() -> list[str]:
         root = await container.project_scope_store.create_root(workspace_id)
         for principal in principals:
-            await grant_workspace_membership(
-                container.workspace_store, workspace_id, principal
-            )
+            await grant_workspace_membership(container.workspace_store, workspace_id, principal)
         graph = Graph(
             workspace_id=workspace_id,
             project_id=root.project_id,

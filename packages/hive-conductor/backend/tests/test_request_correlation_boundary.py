@@ -92,9 +92,7 @@ async def server_spine(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterat
     await claims.ensure_schema()
     workspaces = InMemoryWorkspaceStore(project_store=scope_store)
     await workspaces.create(creator_user_id="dev", name="default", workspace_id="default")
-    await workspaces.set_membership(
-        "default", user_id="conductor", role=WorkspaceRole.CONTRIBUTOR
-    )
+    await workspaces.set_membership("default", user_id="conductor", role=WorkspaceRole.CONTRIBUTOR)
     run_store.bind_workspace_store(workspaces)
     queue_module.configure_task_queue(admitter=admitter, idempotency_store=claims)
     configure_run_store(run_store)

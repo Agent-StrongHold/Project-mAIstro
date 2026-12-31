@@ -179,7 +179,7 @@ async def test_shared_bridge_admits_the_authenticated_principal(
                     "Authorization": "Bearer service-secret",
                     DELEGATION_HEADER: "any-envelope-at-all",
                 },
-                json={"description": "delegated", "workspace": "/tmp/maistro-workspace"},
+                json={"description": "delegated", "workspace": "/tmp/maistro-workspace"},  # nosec B108 -- refused before the path is used
             )
 
         assert own.status_code == 200

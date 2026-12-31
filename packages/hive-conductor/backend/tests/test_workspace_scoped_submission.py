@@ -276,9 +276,7 @@ async def test_the_http_backend_names_the_workspace_without_a_scope_key(monkeypa
 
     monkeypatch.setattr(backend_mod, "shared_client", lambda **kw: _Client())
     backend = backend_mod.MaistroServerTaskBackend(base_url="http://tasks.invalid", api_key=None)
-    record = await backend.submit(
-        TaskCreate(description="d"), user_id="u", workspace_id="w-alpha"
-    )
+    record = await backend.submit(TaskCreate(description="d"), user_id="u", workspace_id="w-alpha")
     assert record.id == "t-1"
     assert seen[WORKSPACE_ID_HEADER] == "w-alpha"
 
