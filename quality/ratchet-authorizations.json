@@ -101,6 +101,11 @@
     }
   },
   "vulture": {
+    "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'get_run_invocation_payload'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#1036",
+      "reason": "GET /runs/{run_id}/invocations/{invocation_id} returns an Invocation request and result only to a Workspace administrator. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.get decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_run_inspection.py."
+    },
     "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'list_runs'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1036",
