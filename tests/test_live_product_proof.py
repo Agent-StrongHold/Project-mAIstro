@@ -824,3 +824,82 @@ def test_degraded_webhook_route_fails_the_run(live) -> None:
         "stress": [],
     }
     assert live.live_failures(report) == ["api.server:POST /webhooks/github"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_http_401_is_not_a_driven_surface(live) -> None:
+    assert live.classify_http(401, b'{"error":{"message":"Invalid API key"}}') == "denied"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_http_403_is_not_a_driven_surface(live) -> None:
+    assert live.classify_http(403, b'{"error":{"message":"strike recovery unlock denied"}}') == (
+        "denied"
+    )
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_denied_api_route_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [
+            {
+                "id": "api.server:POST /admin/strikes/{target_user_id}/unlock",
+                "outcome": "denied",
+                "status": 403,
+            }
+        ],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["api.server:POST /admin/strikes/{target_user_id}/unlock"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_live_api_starts_with_shipped_auth(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("REQUIRE_AUTH", raising=False)
+    monkeypatch.delenv("API_KEYS", raising=False)
+    monkeypatch.delenv("ADMIN_API_KEYS", raising=False)
+    monkeypatch.delenv("SERVICE_KEY_PROMETHEUS", raising=False)
+    monkeypatch.delenv("SERVICE_SCOPES_PROMETHEUS", raising=False)
+    env = live.live_api_env()
+    assert env["REQUIRE_AUTH"] == "true"
+    assert env["API_KEYS"]
+    assert env["ADMIN_API_KEYS"]
+    assert env["SERVICE_KEY_PROMETHEUS"]
+    assert env["SERVICE_SCOPES_PROMETHEUS"] == "admin:metrics"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_live_api_keeps_operator_auth_keys(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REQUIRE_AUTH", "true")
+    monkeypatch.setenv("API_KEYS", '["operator:operator-user-key"]')
+    monkeypatch.setenv("ADMIN_API_KEYS", '["operator-admin:operator-admin-key"]')
+    env = live.live_api_env()
+    assert env["API_KEYS"] == '["operator:operator-user-key"]'
+    assert env["ADMIN_API_KEYS"] == '["operator-admin:operator-admin-key"]'
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_live_operator_config_grants_strike_recovery(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MAISTRO_CONFIG", raising=False)
+    env = live.live_api_env()
+    text = Path(env["MAISTRO_CONFIG"]).read_text(encoding="utf-8")
+    assert "security.strikes.recover.unlock" in text
+    shipped = (ROOT / "config" / "maistro.yaml").read_text(encoding="utf-8")
+    assert "security.strikes.recover.unlock" not in shipped
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_live_request_sends_the_matching_credential(live) -> None:
+    headers = live.live_request_headers("GET", "/metrics")
+    assert headers["X-Service-Key"]
+    admin = live.live_request_headers("POST", "/v1/admin/strikes/proof/unlock")
+    assert admin["Authorization"].startswith("Bearer ")
+    user = live.live_request_headers("GET", "/v1/tasks")
+    assert user["Authorization"].startswith("Bearer ")
+    assert admin["Authorization"] != user["Authorization"]
+    webhook = live.live_request_headers("POST", "/webhooks/github", body=b'{"action":"opened"}')
+    assert webhook["X-Hub-Signature-256"].startswith("sha256=")
+    anonymous = live.live_request_headers("GET", "/v1/tasks", authenticated=False)
+    assert "Authorization" not in anonymous

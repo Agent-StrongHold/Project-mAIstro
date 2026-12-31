@@ -45,6 +45,7 @@ ac-modules:
   AC-17: '@tool/run-live-product-proof'
   AC-18: '@tool/run-live-product-proof'
   AC-19: '@tool/run-live-product-proof'
+  AC-20: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -101,9 +102,10 @@ PostgreSQL, invokes each CLI command with a real safe subcommand, and
 records whether the live process answered. A `--help` invocation is not a
 drive. A Starlette `Not Found` is a missing surface. An application 404
 such as "Task not found" is a driven route. A 5xx is degraded and stays
-visible. A degraded CLI command or API route fails the live proof.
-Workshop UI
-stays unshipped. The live proof opens each shipped websocket route and
+visible. A 401 or 403 is denied. A degraded or denied CLI command or API
+route fails the live proof. Live API proof starts with the shipped auth
+default, sends the matching credentials, and requires an unauthenticated
+protected route to answer 401. Workshop UI stays unshipped. The live proof opens each shipped websocket route and
 fails a skipped API surface. It also opens each shipped TUI: `launch tui`
 must answer, and the builders app must show its welcome screen. A shipped
 UI must hydrate in a browser and advance its first screen. An unproven
@@ -170,6 +172,8 @@ seed and mutation catalog still runs.
   through the shipped server wiring, and those routes fail the live proof
   if they stay 5xx.
 - [x] **AC-19** A degraded CLI command or API route fails the live proof.
+- [x] **AC-20** Live API proof starts with the shipped auth default, and a
+  401 or 403 surface answer fails the live proof.
 
 ## Testing
 
