@@ -797,7 +797,9 @@ class TestTheRealRepo:
         all_steps_text = "\n".join(str(step.get("run", "")) for step in job["steps"])
         for name, surface in gate.SURFACES.items():
             if surface.audited:
-                assert name in all_steps_text, f"the js-supply-chain job lost its coverage of {name}"
+                assert name in all_steps_text, (
+                    f"the js-supply-chain job lost its coverage of {name}"
+                )
             else:
                 assert name not in all_steps_text, (
                     f"{name} is retained but no longer a JS merge gate"
