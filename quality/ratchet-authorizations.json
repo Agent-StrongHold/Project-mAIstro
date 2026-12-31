@@ -101,6 +101,26 @@
     }
   },
   "vulture": {
+    "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'list_runs'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#1036",
+      "reason": "GET /runs lists the canonical Runs a Workspace member may inspect. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.get decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_run_inspection.py."
+    },
+    "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'list_run_invocations'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#1036",
+      "reason": "GET /runs/{run_id}/invocations returns Invocation summaries for one visible Run and omits payloads. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.get decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_run_inspection.py."
+    },
+    "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'subscribe_run'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#1036",
+      "reason": "WS /runs/{run_id}/subscribe streams canonical Run state until the Run ends, membership ends, or the client leaves. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.websocket decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_run_inspection.py."
+    },
+    "packages/maistro-server/src/maistro_server/api/schemas.py::unused variable 'authorizing_principal'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#1036",
+      "reason": "InvocationSummary.authorizing_principal names the principal that authorized the Run an Invocation belongs to. Vulture reports the Pydantic field as an unused variable at 60% confidence because the field is populated by the response model and read by clients, not by a later attribute access inside the scan surface. This grant lands before the field so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_run_inspection.py."
+    },
     "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'retry_run'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#3336",
