@@ -237,6 +237,7 @@ async def test_reload_failure_keeps_later_reads_unavailable(api: httpx.AsyncClie
     store.write_text("{", encoding="utf-8")
     assert (await api.post("/v1/settings/reload")).status_code == 503
     assert (await api.get("/v1/settings")).status_code == 503
+    assert (await api.get("/v1/settings/volatile")).status_code == 503
 
 
 async def test_volatile_preview_refuses_an_invalid_value(api: httpx.AsyncClient) -> None:
@@ -342,6 +343,59 @@ def test_save_without_values_is_refused(tmp_path: Path) -> None:
         settings_api._save(None, None)
     assert caught.value.status_code == 422
     settings_api.configure_settings_door(None)
+
+
+async def test_scanner_credential_types_are_refused(api: httpx.AsyncClient) -> None:
+    samples = (
+        "xoxb-123456789012-123456789012-abcdefghijklmnopqrstuvwx",
+        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "secret=supersecretvalue",
+    )
+    for sample in samples:
+        refused = await api.put("/v1/settings", json={"default_model": sample})
+        assert refused.status_code == 400
+        assert sample not in refused.text
+    loaded = await api.get("/v1/settings")
+    assert loaded.json()["default_model"] == ""
+
+
+async def test_reload_recovers_after_the_store_is_repaired(api: httpx.AsyncClient) -> None:
+    store = api.store  # type: ignore[attr-defined]
+    store.write_text("{", encoding="utf-8")
+    assert (await api.post("/v1/settings/reload")).status_code == 503
+    store.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "revision": 2,
+                "updated_at": "2026-12-31T00:00:00+00:00",
+                "values": {"theme": "dark"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    reloaded = await api.post("/v1/settings/reload")
+    assert reloaded.status_code == 200
+    assert reloaded.json()["values"]["theme"] == "dark"
+    assert (await api.get("/v1/settings")).json()["theme"] == "dark"
+
+
+async def test_lock_setup_failure_is_503(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(self: Path, *args: object, **kwargs: object) -> None:
+        raise OSError("data directory is not writable")
+
+    monkeypatch.setattr(Path, "mkdir", boom)
+    app = api._transport.app  # type: ignore[attr-defined]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://t",
+    ) as raw:
+        failed = await raw.put("/v1/settings", json={"theme": "dark"})
+        listed = await raw.get("/v1/settings")
+    assert failed.status_code == 503
+    assert listed.status_code == 503
 
 
 async def test_production_server_mounts_the_settings_door(

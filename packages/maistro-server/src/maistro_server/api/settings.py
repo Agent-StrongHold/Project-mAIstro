@@ -47,6 +47,7 @@ CREDENTIAL_TYPES = frozenset(
     {
         "api_key",
         "aws_key",
+        "aws_secret_key",
         "bearer_token",
         "connection_string",
         "github_token",
@@ -54,6 +55,8 @@ CREDENTIAL_TYPES = frozenset(
         "jwt",
         "password",
         "private_key",
+        "secret_assignment",
+        "slack_token",
     }
 )
 
@@ -210,39 +213,47 @@ def _require_admin(principal: Principal) -> None:
         )
 
 
-def _require_store() -> Path:
+def _configured_path() -> Path:
     if _STATE_PATH is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Settings store is not configured",
         )
+    return _STATE_PATH
+
+
+def _require_store() -> Path:
+    path = _configured_path()
     if _LOAD_ERROR is not None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=_LOAD_ERROR,
         )
-    return _STATE_PATH
+    return path
 
 
 @contextmanager
 def _locked_store() -> Iterator[Path]:
     """Hold the process lock and the file lock, then reload the shared file."""
-    path = _require_store()
-    with _UPDATE_LOCK:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        lock_path = path.with_name(path.name + ".lock")
-        with lock_path.open("a+", encoding="utf-8") as handle:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            try:
-                _reload(path)
-                if _LOAD_ERROR is not None:
-                    raise HTTPException(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail=_LOAD_ERROR,
-                    )
-                yield path
-            finally:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    path = _configured_path()
+    try:
+        with _UPDATE_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = path.with_name(path.name + ".lock")
+            with lock_path.open("a+", encoding="utf-8") as handle:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                try:
+                    _reload(path)
+                    if _LOAD_ERROR is not None:
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail=_LOAD_ERROR,
+                        )
+                    yield path
+                finally:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError as exc:
+        raise _storage_failure(exc) from exc
 
 
 def _current() -> dict[str, Any]:
