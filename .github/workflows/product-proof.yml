@@ -1,0 +1,49 @@
+name: Product proof
+
+# Advisory proving gate. These jobs report on pull requests so the factory can
+# see attack-portfolio and product-surface misses before they become required
+# checks. They are intentionally absent from branch-protection.json and from
+# merge_group: ALLGREEN queue grouping would eject a candidate if this workflow
+# failed, and that is not allowed until Warden spaced-mutation gaps close,
+# exploit/chaos boundaries exist, Workshop UI ships, and LLM generation is
+# wired. Do not add this name to required checks in this change.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-proof-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  attack-portfolio:
+    name: attack-portfolio
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: Restore locked repository environment
+        run: uv sync --locked --extra dev
+      - name: Run the attack portfolio
+        run: uv run python scripts/run-attack-portfolio.py
+
+  product-surface:
+    name: product-surface
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: Restore locked repository environment
+        run: uv sync --locked --extra dev
+      - name: Prove shipped API, CLI and TUI surfaces
+        run: uv run python scripts/check-product-surface-proof.py

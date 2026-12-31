@@ -1,0 +1,100 @@
+---
+id: SPEC-123026-2ed6
+title: "Product proof and attack portfolio"
+repo: maistro-engine
+kind: spec
+status: Proposed
+created: 2026-12-30
+history:
+  - status: Proposed
+    date: 2026-12-30
+substrate: []
+implements: []
+related:
+  - maistro-engine#SPEC-231
+  - maistro-engine#ADR-095
+supersedes: []
+blocks: []
+blocked-by: []
+contracts:
+  - boundary
+  - behavioral
+tests:
+  - tests/test_attack_portfolio.py
+  - tests/test_product_surface_proof.py
+layer: Governance
+owners:
+  - '@BlakeMatthews-dev'
+---
+
+# SPEC-123026-2ed6: Product proof and attack portfolio
+
+## Context
+
+Humans approve ADRs through chat. CI has to enforce quality and that approved
+intent. The existing gate set measures code health, coverage, and supply chain.
+It does not keep a growing red-team record, and it does not require every
+shipped capability to be driven through the API, the UI, and the CLI or TUI
+where those surfaces exist.
+
+## Goals
+
+- Keep a durable attack catalog with seed, mutation, and generated sources.
+- Cover exploit, prompt injection, privilege escalation, denial of service,
+  fuzz, and chaos.
+- Fail a new bypass. Record a known miss in the catalog instead of hiding it.
+- Fail a shipped API, CLI, or TUI surface that no test drives.
+- Record Workshop UI as unshipped until `packages/maistro-workshop` exists.
+- Run the proof on pull requests without making it a develop-required check
+  until the recorded misses close.
+
+## Non-goals
+
+- Wiring LLM generation in this slice. `--require-generation` exists and fails
+  closed when no generator ran; CI does not pass that flag yet.
+- Live DoS, fuzz, or chaos against a running stack.
+- Hive Conductor UI proof. Hive is a capability checklist only.
+- Adding these jobs to `branch-protection.json` or the merge queue.
+
+## Decision
+
+`quality/attack-portfolio.json` is the catalog. `scripts/run-attack-portfolio.py`
+mutates every seed (upper, spaced, zero-width, base64), scans through Warden,
+and classifies each case as blocked, bypass, recorded_bypass, or
+stale_known_bypass. A recorded miss that the boundary starts catching must be
+removed from the catalog.
+
+`scripts/check-product-surface-proof.py` builds a ledger of shipped CLI
+commands, TUI entry points, and composed maistro-server routes. Evidence is a
+test file that drives the surface. An unshipped surface is listed and is not
+a pass.
+
+`.github/workflows/product-proof.yml` runs both scripts on pull requests. It
+is not a required check and does not run on merge_group.
+
+## Acceptance criteria
+
+- A catalog missing one of the six attack classes fails.
+- A mutation of a blocked seed that Warden lets through is a bypass unless
+  the catalog names that miss.
+- A catalogued miss that Warden now blocks is a stale_known_bypass failure.
+- `--require-generation` fails when generation produced no attacks.
+- A shipped CLI command, TUI, or API route with no driving test fails.
+- Unshipped Workshop UI is recorded and does not count as proven.
+
+## Testing
+
+Unit tests cover catalog validation, mutation inheritance, bypass
+classification, and ledger discovery. The scripts are the behavioral proof;
+CI runs them on every pull request.
+
+## Open questions
+
+- Which shipped control, other than Warden, owns path-traversal prompts and
+  tool-failure invention.
+- When LLM generation is required on every run versus a scheduled harvest.
+
+## References
+
+- Conductor `red_team.py` weekly red/blue cycle (legacy, not in this tree)
+- [SPEC-231](./SPEC-231-four-tier-branch-model.md)

@@ -51,6 +51,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Product-surface and attack-portfolio proving gates (SPEC-123026-2ed6).** Pull requests run a mutated red-team catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) and fail a shipped API, CLI, or TUI surface with no driving test. Catalogued Warden misses stay visible as recorded bypasses. Workshop UI is listed as unshipped. These jobs are not develop-required yet.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
