@@ -68,6 +68,7 @@ from maistro_server.api import (
     models,
     runs,
     self_improvement,
+    skills,
     strikes,
     tasks,
     user_model,
@@ -387,6 +388,11 @@ def _provider_data_dir() -> Path:
     """Durable directory for provider keys and connection records."""
     configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _load_skill_store() -> None:
+    """Bind and load the durable skill records for this process."""
+    skills.configure_skill_store(_provider_data_dir() / "skills.json")
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
@@ -817,6 +823,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # container to open a second one against the same server.
     container, governed_egress = await _build_container(settings, spine_pool)
     app.state.container = container
+    _load_skill_store()
     run_store = container.run_store
     if spine_pool is None:
         await logger.awarning(
@@ -1226,6 +1233,7 @@ API_V1_PREFIX = "/v1"
 app.include_router(tasks.router, prefix=API_V1_PREFIX)
 app.include_router(runs.router, prefix=API_V1_PREFIX)
 app.include_router(strikes.router, prefix=API_V1_PREFIX)
+app.include_router(skills.router, prefix=API_V1_PREFIX)
 # Keep the admin handlers reachable for static analysis: include_router alone
 # does not count as a use of the decorated callables (#2315). Same for the
 # adoption surface's handlers (#2725).
@@ -1233,6 +1241,14 @@ _ = (
     strikes.unlock_strikes,
     strikes.enable_strikes,
     strikes.remove_strikes,
+    skills.list_skill_records,
+    skills.get_skill,
+    skills.create_skill,
+    skills.update_skill,
+    skills.delete_skill,
+    skills.scan_skills,
+    skills.forge_skill,
+    skills.toggle_skill,
     adoption.register_settlement,
     adoption.get_receipt,
     adoption.get_offer,
@@ -1276,5 +1292,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(skills.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.

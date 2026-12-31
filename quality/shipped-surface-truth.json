@@ -3624,6 +3624,66 @@
       "effect_owner": "strike tracker records + audit log"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/skills.py",
+      "method": "POST",
+      "route": "",
+      "handler": "create_skill",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a stored skill after the content scanner accepts the name, description, and parameters",
+      "effect_owner": "maistro-server skill store under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/skills.py",
+      "method": "POST",
+      "route": "/forge",
+      "handler": "forge_skill",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores a generated skill record from a scanned description",
+      "effect_owner": "maistro-server skill store under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/skills.py",
+      "method": "POST",
+      "route": "/scan",
+      "handler": "scan_skills",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs the skill content scanner over stored skills or one ad-hoc payload",
+      "effect_owner": "maistro.skills.parser.security_scan"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/skills.py",
+      "method": "PUT",
+      "route": "/{skill_id}",
+      "handler": "update_skill",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "updates a stored skill and scans the resulting stored text",
+      "effect_owner": "maistro-server skill store under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/skills.py",
+      "method": "PATCH",
+      "route": "/{skill_id}/toggle",
+      "handler": "toggle_skill",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "flips a stored skill's enabled flag",
+      "effect_owner": "maistro-server skill store under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/skills.py",
+      "method": "DELETE",
+      "route": "/{skill_id}",
+      "handler": "delete_skill",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deletes a stored skill record",
+      "effect_owner": "maistro-server skill store under MAISTRO_DATA_DIR"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
       "method": "POST",
       "route": "/workspaces/{workspace_id}/invites",
