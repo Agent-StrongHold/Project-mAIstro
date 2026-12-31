@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Users can manage Workspace budgets (#3339).** `maistro-server` exposes create, read, change, remove, and usage for money, token, and request limits by node, graph, Run, Goal, or recurring period. Applicable budgets reserve atomically on the Invocation quota door and refuse before the provider. Skipping setup still leaves model spend unlimited.
+
 ### Security
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.

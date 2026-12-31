@@ -252,6 +252,9 @@ EXPECTED_TABLES = frozenset(
         # one row per fact
         # revision, plus the owner-bound statement keys that keep a tombstone
         # blocking every wording its lineage ever held.
+        # User-managed budget settings and model prices (#3339, 082).
+        "user_budgets",
+        "user_model_prices",
         "user_model_facts",
         "user_model_statement_keys",
         "trigger_definitions",

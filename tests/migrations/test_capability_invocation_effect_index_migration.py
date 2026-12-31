@@ -230,8 +230,11 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     # as `078`, Workspace-scoped Workshop Agent delegation grants (#2882,
     # M1-C3) append past that as `079`, and the decision preference heads and
     # feedback events (ADR-121626-ebe5) append past that as `080`, and the
-    # durable Canvas export history (#94) appends past that as `081`.
-    assert directory.get_heads() == ["081"]
+    # durable Canvas export history (#94) appends past that as `081`, and
+    # user-managed budget settings (#3339) append past that as `082`.
+    assert directory.get_heads() == ["082"]
+    assert directory.get_revision("082").down_revision == "081"
+    assert Path(directory.get_revision("082").path).name == "082_user_budgets.py"
     assert directory.get_revision("081").down_revision == "080"
     assert Path(directory.get_revision("081").path).name == "081_canvas_exports.py"
     assert directory.get_revision("080").down_revision == "079"

@@ -96,7 +96,7 @@ GOAL_REVISION = "063"
 #: revision above stays the installed-base
 #: identity this file protects; the head moves every time a reviewed revision
 #: lands after it.
-CHAIN_HEAD = "081"
+CHAIN_HEAD = "082"
 
 GOAL_TABLES = ("canonical_goals", "canonical_goal_revisions", "canonical_goal_transitions")
 USER_MODEL_TABLES = ("user_model_facts", "user_model_statement_keys")

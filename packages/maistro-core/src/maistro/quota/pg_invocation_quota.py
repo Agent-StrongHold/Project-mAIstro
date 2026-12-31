@@ -6,6 +6,7 @@ import json
 import math
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
@@ -15,9 +16,14 @@ from maistro.quota.invocation_quota import (
     EstimateResolver,
     InvocationQuotaDenied,
     Outcome,
+    QuotaBalance,
     QuotaBudget,
     QuotaEvidenceConflict,
     QuotaObservation,
+    admission_reason,
+    applicable_budgets,
+    budget_from_mapping,
+    missing_bound_reason,
     require_amount,
 )
 
@@ -49,28 +55,6 @@ CREATE TABLE IF NOT EXISTS invocation_quota_evidence (
     UNIQUE (invocation_id, evidence_id)
 );
 """
-
-
-#: No budget registered anywhere means quota admission is not configured, and
-#: an unconfigured door admits. Only a *populated* budget table that covers
-#: nothing applicable to this call is a policy gap worth refusing.
-#:
-#: The two were conflated, and the consequence was severe: `create_container`
-#: registers no `QuotaBudget` and the migration creates the table empty, so
-#: every PostgreSQL or file-backed SQLite deployment refused its first governed
-#: effect after upgrading -- model, Jira, Airtable and harness alike -- with
-#: `missing applicable quota policy`, and kept refusing until someone performed
-#: an undocumented post-construction registration (Codex, #1362).
-_UNCONFIGURED = ""
-_NO_APPLICABLE_POLICY = "missing applicable quota policy"
-
-
-def _admission_reason(budgets: list[QuotaBudget], applicable: list[QuotaBudget]) -> str:
-    """Why this call is refused before any budget is checked, or ``""``."""
-
-    if applicable:
-        return _UNCONFIGURED
-    return _UNCONFIGURED if not budgets else _NO_APPLICABLE_POLICY
 
 
 class PgInvocationQuota:
@@ -111,6 +95,54 @@ class PgInvocationQuota:
             if row is None or json.loads(row[0]) != json.loads(definition):
                 raise QuotaEvidenceConflict("budget identity is immutable")
 
+    async def upsert_budget(self, budget: QuotaBudget) -> None:
+        """Replace a user-managed budget definition while keeping its allocations."""
+        if not budget.user_managed:
+            raise ValueError("only user-managed budgets can be upserted")
+        definition = json.dumps(asdict(budget), sort_keys=True)
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT definition::text FROM invocation_quota_budgets WHERE budget_id=$1",
+                budget.budget_id,
+            )
+            if row is None:
+                await conn.execute(
+                    """INSERT INTO invocation_quota_budgets (budget_id, definition)
+                       VALUES ($1, $2::text::jsonb)""",
+                    budget.budget_id,
+                    definition,
+                )
+                return
+            existing = budget_from_mapping(_json_value(row[0]))
+            if not existing.user_managed:
+                raise QuotaEvidenceConflict("budget identity is immutable")
+            await conn.execute(
+                "UPDATE invocation_quota_budgets SET definition=$1::text::jsonb WHERE budget_id=$2",
+                definition,
+                budget.budget_id,
+            )
+
+    async def balance(self, budget_id: str) -> QuotaBalance:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT definition::text FROM invocation_quota_budgets WHERE budget_id=$1",
+                budget_id,
+            )
+            if row is None:
+                raise KeyError(budget_id)
+            budget = budget_from_mapping(_json_value(row[0]))
+            totals = await conn.fetchrow(
+                """SELECT COALESCE(SUM(spent), 0) AS spent, COALESCE(SUM(held), 0) AS held
+                   FROM invocation_quota_allocations WHERE budget_id=$1""",
+                budget_id,
+            )
+        return QuotaBalance(
+            budget.budget_id,
+            budget.limit - budget.reserve,
+            budget.opening_spend + int(totals["spent"]),
+            int(totals["held"]),
+        )
+
     async def reserve(self, invocation: Invocation, binding: Binding) -> None:
         estimate = await self._estimate(invocation, binding)
         identity = _reservation_identity(invocation, binding, estimate)
@@ -140,19 +172,19 @@ class PgInvocationQuota:
         if not math.isfinite(now):
             raise ValueError("invalid admission clock")
         rows = await conn.fetch("SELECT budget_id, definition FROM invocation_quota_budgets")
-        budgets = [QuotaBudget(**_json_value(row["definition"])) for row in rows]
-        return budgets, [
-            budget
-            for budget in budgets
-            if _budget_applies(
-                budget,
-                now=now,
-                provider_name=invocation.binding.provider_name,
-                workspace_id=binding.workspace_id,
-                principal_id=estimate.principal_id,
-                capability=binding.capability,
-            )
-        ]
+        budgets = [budget_from_mapping(_json_value(row["definition"])) for row in rows]
+        return budgets, applicable_budgets(
+            budgets,
+            now=now,
+            provider_name=invocation.binding.provider_name,
+            workspace_id=binding.workspace_id,
+            principal_id=estimate.principal_id,
+            capability=binding.capability,
+            run_id=estimate.run_id or invocation.run_id,
+            node_run_id=estimate.node_run_id or invocation.node_run_id,
+            graph_id=estimate.graph_id,
+            goal_id=estimate.goal_id,
+        )
 
     async def observe(self, invocation: Invocation) -> None:
         """Record the absolute terminal fact, including partial usage facts."""
@@ -265,28 +297,6 @@ async def _already_reserved(conn: Any, invocation_id: str, identity: dict[str, A
     return True
 
 
-def _budget_applies(
-    budget: QuotaBudget,
-    *,
-    now: float,
-    provider_name: str,
-    workspace_id: str | None,
-    principal_id: str | None,
-    capability: str,
-) -> bool:
-    """Whether one budget governs this Invocation. ``None`` on a budget field
-    means "any", so an unscoped budget applies to everything in its period."""
-
-    if not budget.period_start <= now < budget.period_end:
-        return False
-    return (
-        (budget.provider_name is None or budget.provider_name == provider_name)
-        and (budget.workspace_id is None or budget.workspace_id == workspace_id)
-        and (budget.principal_id is None or budget.principal_id == principal_id)
-        and (budget.capability is None or budget.capability == capability)
-    )
-
-
 async def _hold_against(
     conn: Any, budgets: list[QuotaBudget], applicable: list[QuotaBudget], estimate: Any
 ) -> tuple[str, list[tuple[str, int, int]]]:
@@ -297,14 +307,14 @@ async def _hold_against(
     settlement lowers the hold to measured usage afterwards.
     """
 
-    reason = _admission_reason(budgets, applicable)
+    reason = admission_reason(budgets, applicable)
     if reason or not applicable:
         return reason, []
     allocations: list[tuple[str, int, int]] = []
     for budget in applicable:
         maximum = estimate.maximum(budget.unit)
         if maximum is None:
-            return f"missing upper bound for budget {budget.budget_id}", []
+            return missing_bound_reason(budget), []
         row = await conn.fetchrow(
             """SELECT COALESCE(SUM(spent), 0) AS spent, COALESCE(SUM(held), 0) AS held
                FROM invocation_quota_allocations WHERE budget_id=$1""",

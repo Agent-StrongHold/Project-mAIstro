@@ -3074,6 +3074,46 @@
       "effect_owner": "maistro.capabilities.provider_connection.WorkspaceProviderConnections.forget (encrypted credential store)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/budgets.py",
+      "method": "POST",
+      "route": "",
+      "handler": "create_budget",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "creates a user-managed Workspace budget and publishes it to the Invocation quota door",
+      "effect_owner": "maistro.quota.budgets.BudgetService.create (canonical Invocation quota)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/budgets.py",
+      "method": "PATCH",
+      "route": "/{budget_id}",
+      "handler": "update_budget",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "changes a user-managed budget limit or period without resetting recorded spend",
+      "effect_owner": "maistro.quota.budgets.BudgetService.update (canonical Invocation quota)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/budgets.py",
+      "method": "DELETE",
+      "route": "/{budget_id}",
+      "handler": "delete_budget",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "removes a user-managed budget so it no longer constrains spend",
+      "effect_owner": "maistro.quota.budgets.BudgetService.delete (canonical Invocation quota)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/budgets.py",
+      "method": "PUT",
+      "route": "/prices/{model}",
+      "handler": "set_model_price",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records a user-supplied model price used to bound money reservations",
+      "effect_owner": "maistro.quota.budgets.BudgetService.set_price"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/projects.py",
       "method": "DELETE",
       "route": "/{project_id}",

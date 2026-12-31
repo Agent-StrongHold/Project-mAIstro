@@ -23,6 +23,7 @@ from maistro.workspaces import (
 from maistro_server.api import (
     backlog,
     backlog_history,
+    budgets,
     campaigns,
     graph_hooks,
     model_access,
@@ -61,6 +62,7 @@ router.include_router(workshop_agent_grants.router)
 router.include_router(graph_hooks.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
+router.include_router(budgets.router)
 
 # Compatibility for callers/tests from the #37 slice. The implementation now
 # lives in workspace_access so Project and Workspace routes share one boundary.
