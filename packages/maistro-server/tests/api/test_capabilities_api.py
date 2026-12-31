@@ -447,6 +447,17 @@ async def test_unhealthy_self_repair_provider_is_not_run(
     assert provider.runs == 0
 
 
+def test_restore_skips_a_container_without_a_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maistro_server.main import _restore_capability_slots
+
+    monkeypatch.setenv("MAISTRO_DATA_DIR", str(tmp_path))
+    _restore_capability_slots(_Container(None))
+    assert not (tmp_path / "capability-slots.json").exists()
+    capabilities.configure_capability_state(None)
+
+
 async def test_auth_required_when_principal_is_absent(tmp_path: Path) -> None:
     registry = default_capability_registry(entry_points=())
     app = FastAPI()
