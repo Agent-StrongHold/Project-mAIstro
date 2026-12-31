@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Onboarding locking loads on Windows (no linked issue: Hive capability checklist H-49).** The onboarding store no longer imports POSIX `fcntl` when `maistro-server` starts. A failed repository scan records `repository scan failed` and does not return the exception text.
+
 ### Added
 
 - **Project onboarding create, scan, deploy refusal, events, and webhook on maistro-server (no linked issue: Hive capability checklist H-49).** `/v1/projects` records caller-owned onboarding projects separately from Workspace Project scope. Scan refuses a private repository URL and records a scanner failure as an error. A scanner crash, malformed report, or timed-out child process is an error, not a clean scan. Semgrep severities are mapped onto the summary buckets, Git clone does not follow redirects, and a timed-out child is killed. Deploy stays 503 until a builder is configured. The external-build webhook has no default token.

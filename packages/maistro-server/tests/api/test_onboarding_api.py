@@ -104,6 +104,8 @@ async def test_scan_failure_is_not_reported_as_passed(api: httpx.AsyncClient) ->
     scanned = await api.post(f"/v1/projects/{created['id']}/scan")
     assert scanned.status_code == 200
     assert scanned.json()["status"] == "error"
+    assert scanned.json()["error"] == "repository scan failed"
+    assert "clone failed" not in scanned.text
     project = await api.get(f"/v1/projects/{created['id']}")
     assert project.json()["status"] == "scan_failed"
 
@@ -240,6 +242,8 @@ async def test_git_scanner_reports_clone_and_missing_tools(
     monkeypatch.setattr(onboarding, "_clone", boom)
     failed = await scanner.scan("https://github.com/org/demo.git", "main")
     assert failed["status"] == "error"
+    assert failed["error"] == "repository scan failed"
+    assert "clone failed" not in str(failed)
 
     async def cloned(repo_url: str, branch: str, workdir: Path) -> None:
         del repo_url, branch
@@ -496,6 +500,40 @@ async def test_webhook_ignores_an_unrelated_state(api: httpx.AsyncClient) -> Non
     assert response.status_code == 200
     project = await api.get(f"/v1/projects/{created['id']}")
     assert project.json()["status"] == "created"
+
+
+def test_onboarding_module_does_not_import_fcntl_at_load() -> None:
+    assert "fcntl" not in onboarding.__dict__
+    assert "msvcrt" not in onboarding.__dict__
+
+
+def test_onboarding_windows_lock_helpers_use_msvcrt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    calls: list[int] = []
+
+    class FakeMsvcrt:
+        LK_LOCK = 1
+        LK_UNLCK = 2
+
+        @staticmethod
+        def locking(_fd: int, mode: int, _nbytes: int) -> None:
+            calls.append(mode)
+
+    monkeypatch.setattr(onboarding.os, "name", "nt")
+    monkeypatch.setitem(sys.modules, "msvcrt", FakeMsvcrt)
+    empty = tmp_path / "empty.lock"
+    filled = tmp_path / "filled.lock"
+    filled.write_text("0", encoding="utf-8")
+    with empty.open("a+", encoding="utf-8") as handle:
+        onboarding._lock_exclusive(handle)
+        onboarding._unlock_exclusive(handle)
+    with filled.open("a+", encoding="utf-8") as handle:
+        onboarding._lock_exclusive(handle)
+        onboarding._unlock_exclusive(handle)
+    assert calls == [1, 2, 1, 2]
 
 
 async def test_production_server_mounts_the_onboarding_door(

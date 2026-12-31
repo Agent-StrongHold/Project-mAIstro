@@ -9,7 +9,7 @@ default token.
 from __future__ import annotations
 
 import asyncio
-import fcntl
+import importlib
 import json
 import logging
 import os
@@ -103,13 +103,9 @@ class GitRepoScanner:
         try:
             await _clone(repo_url, branch, workdir)
             return await _scan_dir(workdir)
-        except Exception as exc:
-            return {
-                "status": "error",
-                "findings": [],
-                "summary": {"total": 0, "blocking": False},
-                "error": str(exc),
-            }
+        except Exception:
+            logger.exception("onboarding repository scan failed")
+            return _scan_failure()
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
 
@@ -135,6 +131,16 @@ def configure_onboarding_door(
 
 def _empty_state() -> dict[str, Any]:
     return {"schema_version": SCHEMA_VERSION, "projects": {}, "scans": {}, "events": {}}
+
+
+def _scan_failure() -> dict[str, Any]:
+    """Record a scan failure without returning the exception text."""
+    return {
+        "status": "error",
+        "findings": [],
+        "summary": {"total": 0, "blocking": False},
+        "error": "repository scan failed",
+    }
 
 
 def _reload(path: Path) -> None:
@@ -199,6 +205,37 @@ def _configured_path() -> Path:
     return _STATE_PATH
 
 
+def _windows_lock_module() -> Any:
+    return importlib.import_module("msvcrt")
+
+
+def _lock_exclusive(handle: Any) -> None:
+    """Take an exclusive lock on POSIX and on Windows."""
+    if os.name == "nt":
+        locker = _windows_lock_module()
+        handle.seek(0)
+        if handle.read(1) == "":
+            handle.write("0")
+            handle.flush()
+        handle.seek(0)
+        locker.locking(handle.fileno(), locker.LK_LOCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+
+def _unlock_exclusive(handle: Any) -> None:
+    if os.name == "nt":
+        locker = _windows_lock_module()
+        handle.seek(0)
+        locker.locking(handle.fileno(), locker.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 @contextmanager
 def _locked_store() -> Iterator[Path]:
     path = _configured_path()
@@ -207,7 +244,7 @@ def _locked_store() -> Iterator[Path]:
             path.parent.mkdir(parents=True, exist_ok=True)
             lock_path = path.with_name(path.name + ".lock")
             with lock_path.open("a+", encoding="utf-8") as handle:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                _lock_exclusive(handle)
                 try:
                     _reload(path)
                     if _LOAD_ERROR is not None:
@@ -217,7 +254,7 @@ def _locked_store() -> Iterator[Path]:
                         )
                     yield path
                 finally:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                    _unlock_exclusive(handle)
     except HTTPException:
         raise
     except OSError as exc:
@@ -542,13 +579,9 @@ async def scan_onboarding_project(project_id: str, auth: RequireAuth) -> dict[st
     scanner = _SCANNER or GitRepoScanner()
     try:
         result = await scanner.scan(project["repo_url"], project["branch"])
-    except Exception as exc:
-        result = {
-            "status": "error",
-            "findings": [],
-            "summary": {"total": 0, "blocking": False},
-            "error": str(exc),
-        }
+    except Exception:
+        logger.exception("onboarding repository scan failed")
+        result = _scan_failure()
     status_value = "error" if result.get("error") or result.get("status") == "error" else "passed"
     scan = {
         "id": str(uuid.uuid4()),
