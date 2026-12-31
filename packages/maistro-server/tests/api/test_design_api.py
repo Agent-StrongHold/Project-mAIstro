@@ -372,6 +372,47 @@ async def test_design_error_and_missing_pack_package_are_refused(
     assert packs.status_code == 503
 
 
+def test_design_door_binds_postgres_store_when_a_session_factory_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from maistro_server import main as server_main
+
+    bound: list[object] = []
+    monkeypatch.setattr(server_main.memory_store, "get_async_session_factory", lambda: object())
+    monkeypatch.setattr(
+        "maistro_design.stores.PgDesignProjectStore",
+        lambda factory: ("pg", factory),
+    )
+    monkeypatch.setattr(design_api, "bind_design_store", bound.append)
+    server_main._attach_design_door(SimpleNamespace(run_store=object()))
+    assert bound and bound[0][0] == "pg"
+    design_api.configure_design_door()
+
+
+def test_design_door_stays_unbound_when_the_store_package_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import builtins
+    from types import SimpleNamespace
+
+    from maistro_server import main as server_main
+
+    monkeypatch.setattr(server_main.memory_store, "get_async_session_factory", lambda: object())
+    real_import = builtins.__import__
+
+    def missing(name: str, *args: object, **kwargs: object) -> object:
+        if name == "maistro_design.stores":
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", missing)
+    server_main._attach_design_door(SimpleNamespace(run_store=None))
+    assert design_api._STORE is None
+    design_api.configure_design_door()
+
+
 async def test_production_server_mounts_the_design_door(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
