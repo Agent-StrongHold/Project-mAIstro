@@ -284,6 +284,44 @@ def test_canvas_quality_door_binds_the_evaluator_when_present() -> None:
     assert canvas_quality._EGRESS is None
 
 
+async def test_governed_eval_binds_the_run_scope(api: httpx.AsyncClient) -> None:
+    from maistro.observability.correlation import is_run_scoped_effect
+
+    class ScopedEgress:
+        def __init__(self) -> None:
+            self.scoped = False
+
+        async def complete(
+            self, *, context: dict[str, str], request: dict[str, Any]
+        ) -> dict[str, Any]:
+            del request
+            self.scoped = is_run_scoped_effect()
+            if not self.scoped:
+                raise ValueError("node-scoped model call requires node_run_id and attempt_id")
+            return {
+                "body": {"choices": [{"message": {"content": '{"score": 40, "rationale": "ok"}'}}]}
+            }
+
+    egress = ScopedEgress()
+    canvas_quality.configure_canvas_quality_door(egress=egress)
+    response = await api.post(
+        "/v1/canvas/eval",
+        json={"description": "scene", "run_id": api.run_id, "model": "m"},  # type: ignore[attr-defined]
+    )
+    assert response.status_code == 200
+    assert egress.scoped is True
+
+
+async def test_boolean_and_out_of_range_scores_are_502(api: httpx.AsyncClient) -> None:
+    for content in ('{"score": true}', '{"score": -1}', '{"score": 1000}'):
+        canvas_quality.configure_canvas_quality_door(egress=FakeEgress(content))
+        response = await api.post(
+            "/v1/canvas/eval",
+            json={"description": "scene", "run_id": api.run_id, "model": "m"},  # type: ignore[attr-defined]
+        )
+        assert response.status_code == 502
+
+
 async def test_production_server_mounts_the_canvas_quality_door(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +14
+  packages/maistro-server/tests: +16
 ---
 # cursor-workspace-canvas-quality-8551-98fc
 

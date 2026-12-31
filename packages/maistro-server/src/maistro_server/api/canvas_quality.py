@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from maistro.observability.correlation import bind_run_scoped
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.principal import Principal
 from maistro_server.api.runs import get_run_store
@@ -133,8 +134,9 @@ def _parse_score(result: Any) -> dict[str, Any]:
     if not isinstance(content, str):
         raise ValueError("visual quality provider returned non-text message content")
     parsed = json.loads(content)
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("score"), int):
-        raise ValueError("visual quality response must include an integer score")
+    score = parsed.get("score") if isinstance(parsed, dict) else None
+    if type(score) is not int or score < 0 or score > 100:
+        raise ValueError("visual quality response must include an integer score from 0 to 100")
     return parsed
 
 
@@ -169,29 +171,35 @@ async def evaluate_canvas_visual(body: CanvasEvalBody, auth: RequireAuth) -> dic
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     await require_workspace_membership(get_workspace_store(), run.workspace_id, user_id(principal))
     try:
-        result = await _EGRESS.complete(
-            context={
-                "run_id": run.run_id,
-                "workspace_id": run.workspace_id,
-                "project_id": run.project_id,
-                "actor_id": principal.user_id,
-            },
-            request={
-                "model": body.model,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": (
-                            "Score this image description from 0 to 100 and reply with JSON "
-                            'only: {"score": int, "rationale": str}'
-                        ),
-                    },
-                    {"role": "user", "content": body.description},
-                ],
-                "temperature": 0.0,
-                "response_format": {"type": "json_object"},
-            },
-        )
+        with bind_run_scoped(
+            run_id=run.run_id,
+            workspace_id=run.workspace_id,
+            project_id=run.project_id,
+            actor_id=principal.user_id,
+        ):
+            result = await _EGRESS.complete(
+                context={
+                    "run_id": run.run_id,
+                    "workspace_id": run.workspace_id,
+                    "project_id": run.project_id,
+                    "actor_id": principal.user_id,
+                },
+                request={
+                    "model": body.model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                "Score this image description from 0 to 100 and reply with JSON "
+                                'only: {"score": int, "rationale": str}'
+                            ),
+                        },
+                        {"role": "user", "content": body.description},
+                    ],
+                    "temperature": 0.0,
+                    "response_format": {"type": "json_object"},
+                },
+            )
         return _parse_score(result)
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
         raise HTTPException(
