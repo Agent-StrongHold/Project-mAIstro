@@ -18,7 +18,7 @@ import time
 from collections import deque
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from maistro_server.api.auth import RequireAuth
@@ -27,6 +27,7 @@ from maistro_server.api.principal import Principal
 router = APIRouter(prefix="/rum", tags=["rum"])
 
 __all__ = [
+    "ensure_rum_openapi_contract",
     "ingest_rum_events",
     "list_rum_events",
     "router",
@@ -328,7 +329,59 @@ def _parse_batch(body: bytes) -> RumBatchIn:
     return batch
 
 
-@router.post("/events")
+#: The handler reads the body itself so the 64 KiB cap applies before parse.
+#: FastAPI therefore cannot infer the request body from the signature.
+_INGEST_OPENAPI_EXTRA: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RumBatchIn"}}},
+    },
+    "responses": {
+        "422": {
+            "description": "Validation Error",
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}
+            },
+        },
+    },
+}
+
+
+def ensure_rum_openapi_contract(app: FastAPI) -> None:
+    """Register the ingest models that ``openapi_extra`` references."""
+    base_openapi = app.openapi
+
+    def openapi_with_rum_contract() -> Any:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        document = base_openapi()
+        schemas = document.setdefault("components", {}).setdefault("schemas", {})
+        for name, schema in _ingest_component_schemas().items():
+            schemas.setdefault(name, schema)
+        app.openapi_schema = document
+        return document
+
+    app.openapi = openapi_with_rum_contract  # type: ignore[method-assign]
+
+
+def _ingest_component_schemas() -> dict[str, Any]:
+    """Render the ingest models the way a declared body parameter would."""
+    scratch = FastAPI(version="rum-contract")
+
+    @scratch.post("/rum-contract")
+    def _contract(batch: RumBatchIn) -> dict[str, Any]:
+        return {"accepted": len(batch.events), "enabled": True}
+
+    document = scratch.openapi()
+    wanted = {WebVitalEventIn.__name__, ApiRequestEventIn.__name__, RumBatchIn.__name__}
+    return {
+        name: schema
+        for name, schema in document.get("components", {}).get("schemas", {}).items()
+        if name in wanted
+    }
+
+
+@router.post("/events", openapi_extra=_INGEST_OPENAPI_EXTRA)
 async def ingest_rum_events(
     request: Request, response: Response, auth: RequireAuth
 ) -> dict[str, Any]:

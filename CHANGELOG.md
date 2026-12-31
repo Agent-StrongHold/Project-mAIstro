@@ -39,6 +39,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Telemetry ingest publishes its body and caps it before parse (no linked issue: Hive H-61).** `POST /v1/rum/events` documents `RumBatchIn` in OpenAPI. Version negotiation skips that path so a body over 64 KiB is refused before JSON parsing.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.

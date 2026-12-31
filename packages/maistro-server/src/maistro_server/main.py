@@ -1081,6 +1081,7 @@ app = FastAPI(
     version=APP_VERSION,
     lifespan=lifespan,
 )
+rum.ensure_rum_openapi_contract(app)
 set_startup_phase(app, StartupPhase.NOT_STARTED)
 
 # --- Middleware (applied in reverse order — last added = first executed) ---
@@ -1167,6 +1168,10 @@ app.add_middleware(
         "/redoc",
         "/openapi.json",
         "/a2a",
+        # Telemetry ingest caps the body at 64 KiB before parse. Version
+        # negotiation otherwise buffers JSON up to 1 MiB and json.loads it
+        # first, which would defeat that bound.
+        "/v1/rum/events",
     ),
 )
 

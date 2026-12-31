@@ -275,3 +275,41 @@ async def test_ring_evicts_oldest_and_invalid_json_is_refused(
         headers={"content-type": "application/json", "content-length": "12"},
     )
     assert streamed.status_code == 413
+
+
+def test_production_openapi_declares_the_rum_batch_body() -> None:
+    from maistro_server.main import app
+
+    post = app.openapi()["paths"]["/v1/rum/events"]["post"]
+    schema = post["requestBody"]["content"]["application/json"]["schema"]
+    assert schema == {"$ref": "#/components/schemas/RumBatchIn"}
+    assert "RumBatchIn" in app.openapi()["components"]["schemas"]
+
+
+def test_production_stack_refuses_an_oversized_batch_before_json_parse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from maistro_server.main import app
+
+    parsed: list[int] = []
+    original = json.loads
+
+    def tracking_loads(payload: object, *args: object, **kwargs: object) -> object:
+        if isinstance(payload, (bytes, str)):
+            parsed.append(len(payload))
+        return original(payload, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", tracking_loads)
+    monkeypatch.setattr("maistro.api_versioning.json.loads", tracking_loads)
+    body = b'{"schema":"maistro.rum.v1","pad":"' + (b"a" * 70000) + b'"}'
+    response = TestClient(app).post(
+        "/v1/rum/events",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert all(size <= rum.MAX_BATCH_BYTES for size in parsed)
