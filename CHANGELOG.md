@@ -25,7 +25,13 @@ or placeholder-only section.
 
 ### Security
 
+- **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
+
 - **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
+
+### Dependencies
+
+- **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
 
 ### Fixed
 
