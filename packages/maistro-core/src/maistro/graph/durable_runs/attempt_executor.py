@@ -331,6 +331,38 @@ async def resume_durable_graph(
     spine = await traversal._canonical_spine(record, run_store)
     # The fence runs after the canonical spine is reachable. A store outage
     # must abort the tick without counting a recovery attempt.
+    return await _resume_claimed_graph(
+        record,
+        store=store,
+        node_resolver=node_resolver,
+        runtime=runtime,
+        spine=spine,
+        events=events,
+        max_steps=max_steps,
+        claim_now=claim_now,
+        crash_recovery=crash_recovery,
+        recipe_version=recipe_version,
+        code_registry_version=code_registry_version,
+        max_recovery_attempts=max_recovery_attempts,
+    )
+
+
+async def _resume_claimed_graph(
+    record: DurableRunRecord,
+    *,
+    store: DurableRunStore,
+    node_resolver: NodeResolver,
+    runtime: ExecutionRuntime | None,
+    spine: RunStore | None,
+    events: RecoveryEventSink | None,
+    max_steps: int,
+    claim_now: datetime,
+    crash_recovery: bool,
+    recipe_version: str,
+    code_registry_version: str,
+    max_recovery_attempts: int,
+) -> DurableRunRecord:
+    """Admit crash recovery, claim the Run, and walk it."""
     resume_state: dict[str, Any] | None = None
     if crash_recovery:
         record, resume_state = await _admit_crash_recovery(
