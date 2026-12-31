@@ -13,6 +13,8 @@ import pytest
 from maistro.chat.tool_selection import (
     ChatToolDispatcher,
     ChatToolSpec,
+    chat_tool_calls,
+    chat_tool_request,
     default_chat_tool_dispatcher,
 )
 
@@ -197,3 +199,70 @@ async def test_supported_call_does_not_read_an_unrelated_credential_scope() -> N
     assert result == {"credential": "airtable-secret"}
     assert credentials.reads == [("airtable", "alice")]
     assert transport.calls == ["airtable"]
+
+
+def test_chat_tool_spec_rejects_a_blank_name_an_unknown_effect_and_a_blank_alias() -> None:
+    with pytest.raises(ValueError, match="name is required"):
+        ChatToolSpec(name="  ")
+    with pytest.raises(ValueError, match="unknown effect"):
+        ChatToolSpec(name="memory_search", effect="teleport")
+    with pytest.raises(ValueError, match="alias target is required"):
+        ChatToolSpec(name="fetch_program_state", alias_of="  ")
+
+
+def test_alias_resolution_stops_on_a_cycle_and_on_an_empty_target() -> None:
+    dispatcher = ChatToolDispatcher()
+    dispatcher.declare(ChatToolSpec(name="loop_a", alias_of="loop_b"))
+    dispatcher.declare(ChatToolSpec(name="loop_b", alias_of="loop_a"))
+    assert dispatcher.resolve("loop_a") is None
+
+    dispatcher.declare(ChatToolSpec(name="dangling", alias_of="missing"))
+    assert dispatcher.resolve("dangling") is None
+
+
+@pytest.mark.asyncio
+async def test_default_credential_resolver_returns_no_secret() -> None:
+    dispatcher = default_chat_tool_dispatcher()
+
+    async def jira(
+        args: dict[str, object], principal: str, credential: str | None
+    ) -> dict[str, object]:
+        return {"credential": credential, "principal": principal}
+
+    dispatcher.register_handler("poll_jira", jira)
+    result = await dispatcher.dispatch("poll_jira", {}, principal="alice")
+    assert result == {"credential": None, "principal": "alice"}
+
+
+def test_chat_tool_calls_ignores_a_result_that_is_not_a_tool_request() -> None:
+    assert chat_tool_calls({}) == []
+    assert chat_tool_calls({"choices": []}) == []
+    assert chat_tool_calls({"choices": ["nope"]}) == []
+    assert chat_tool_calls({"choices": [{"message": "nope"}]}) == []
+    assert chat_tool_calls({"choices": [{"message": {"tool_calls": "nope"}}]}) == []
+    assert chat_tool_calls(
+        {"choices": [{"message": {"tool_calls": [{"name": "memory_search"}, "skip"]}}]}
+    ) == [{"name": "memory_search"}]
+
+
+def test_chat_tool_request_reads_function_arguments_and_rejects_bad_payloads() -> None:
+    assert chat_tool_request(
+        {"function": {"name": "memory_search", "arguments": '{"q": "kept"}'}}
+    ) == ("memory_search", {"q": "kept"})
+    assert chat_tool_request({"name": "memory_search", "arguments": {"q": "kept"}}) == (
+        "memory_search",
+        {"q": "kept"},
+    )
+    assert chat_tool_request({"function": {"name": "memory_search", "arguments": "{bad"}}) == (
+        "memory_search",
+        {},
+    )
+    assert chat_tool_request({"function": {"name": "memory_search", "arguments": "[1]"}}) == (
+        "memory_search",
+        {},
+    )
+    assert chat_tool_request({"function": {"name": "memory_search", "arguments": 3}}) == (
+        "memory_search",
+        {},
+    )
+    assert chat_tool_request({"function": {"arguments": {}}}) == ("", {})
