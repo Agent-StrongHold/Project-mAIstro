@@ -44,6 +44,7 @@ __all__ = [
 
 _CONTAINER_ID_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}\Z")
 _DOCKER_TIMEOUT_S = 10.0
+_DOCKER_STOP_TIMEOUT_S = 60.0
 _MAX_LOG_TAIL = 10_000
 _RUNTIME: ContainerRuntime | None = None
 
@@ -136,8 +137,8 @@ class DockerSocketError(Exception):
 class _UnixHTTPConnection(http.client.HTTPConnection):
     """HTTP over the Docker Unix socket. Redirects are not followed."""
 
-    def __init__(self, path: str) -> None:
-        super().__init__("localhost", timeout=_DOCKER_TIMEOUT_S)
+    def __init__(self, path: str, timeout: float = _DOCKER_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
         self._unix_path = path
 
     def connect(self) -> None:
@@ -186,10 +187,20 @@ class DockerSocketRuntime:
         self._request("POST", f"/containers/{container_id}/start", ok={204, 304})
 
     def stop(self, container_id: str) -> None:
-        self._request("POST", f"/containers/{container_id}/stop", ok={204, 304})
+        self._request(
+            "POST",
+            f"/containers/{container_id}/stop",
+            ok={204, 304},
+            timeout=_DOCKER_STOP_TIMEOUT_S,
+        )
 
     def restart(self, container_id: str) -> None:
-        self._request("POST", f"/containers/{container_id}/restart", ok={204})
+        self._request(
+            "POST",
+            f"/containers/{container_id}/restart",
+            ok={204},
+            timeout=_DOCKER_STOP_TIMEOUT_S,
+        )
 
     def delete(self, container_id: str) -> None:
         self._request("DELETE", f"/containers/{container_id}?force=true", ok={204})
@@ -203,9 +214,15 @@ class DockerSocketRuntime:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise DockerSocketError(502) from exc
 
-    def _request(self, method: str, path: str, ok: set[int] | None = None) -> bytes:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        ok: set[int] | None = None,
+        timeout: float = _DOCKER_TIMEOUT_S,
+    ) -> bytes:
         accepted = ok or {200}
-        connection = _UnixHTTPConnection(self._socket_path)
+        connection = _UnixHTTPConnection(self._socket_path, timeout=timeout)
         try:
             connection.request(method, path)
             response = connection.getresponse()
@@ -272,9 +289,9 @@ def _parse_started_at(raw: dict[str, Any]) -> datetime | None:
         return None
 
 
-def _published_port_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
+def _list_port_rows(listed: list[Any]) -> list[dict[str, Any]]:
     published: list[dict[str, Any]] = []
-    for item in raw.get("Ports", []):
+    for item in listed:
         if not isinstance(item, dict):
             continue
         entry: dict[str, Any] = {"container": item.get("PrivatePort")}
@@ -282,6 +299,39 @@ def _published_port_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
             entry["host"] = item["PublicPort"]
         published.append(entry)
     return published
+
+
+def _inspect_port_rows(bindings: dict[str, Any]) -> list[dict[str, Any]]:
+    published: list[dict[str, Any]] = []
+    for key, hosts in bindings.items():
+        private = str(key).split("/", 1)[0]
+        try:
+            container_port: int | str = int(private)
+        except ValueError:
+            container_port = private
+        if not isinstance(hosts, list) or not hosts:
+            published.append({"container": container_port})
+            continue
+        for host in hosts:
+            entry: dict[str, Any] = {"container": container_port}
+            if isinstance(host, dict) and host.get("HostPort") not in (None, ""):
+                try:
+                    entry["host"] = int(str(host["HostPort"]))
+                except ValueError:
+                    entry["host"] = host["HostPort"]
+            published.append(entry)
+    return published
+
+
+def _published_port_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    listed = raw.get("Ports")
+    if isinstance(listed, list):
+        return _list_port_rows(listed)
+    settings = raw.get("NetworkSettings")
+    bindings = settings.get("Ports") if isinstance(settings, dict) else None
+    if isinstance(bindings, dict):
+        return _inspect_port_rows(bindings)
+    return []
 
 
 def _parse_state(raw: dict[str, Any]) -> str:

@@ -41,6 +41,9 @@ class FakeRuntime:
             "Created": "2024-01-01T00:00:00Z",
             "State": {"Status": "running", "StartedAt": "2024-06-01T12:00:00Z"},
             "Config": {"Image": "nginx:latest", "Labels": {"role": "web"}},
+            "NetworkSettings": {
+                "Ports": {"80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8080"}]}
+            },
         }
         self.log_text = "ready\n"
         self.fail: Exception | None = None
@@ -117,6 +120,7 @@ async def test_admin_can_list_inspect_control_and_read_logs(
     detail = await http.get("/v1/containers/web")
     assert detail.status_code == 200
     assert detail.json()["status"] == "running"
+    assert detail.json()["ports"] == [{"container": 80, "host": 8080}]
     assert (await http.post("/v1/containers/web/start")).json()["status"] == "started"
     assert (await http.post("/v1/containers/web/stop")).json()["status"] == "stopped"
     assert (await http.post("/v1/containers/web/restart")).json()["status"] == "restarted"
@@ -205,6 +209,11 @@ def test_unix_connection_does_not_follow_redirects() -> None:
     connection = containers._UnixHTTPConnection("/tmp/docker.sock")
     assert connection.timeout == containers._DOCKER_TIMEOUT_S
     connection.close()
+    stopping = containers._UnixHTTPConnection(
+        "/tmp/docker.sock", timeout=containers._DOCKER_STOP_TIMEOUT_S
+    )
+    assert stopping.timeout == containers._DOCKER_STOP_TIMEOUT_S
+    stopping.close()
 
 
 def test_docker_socket_runtime_lists_and_controls_over_the_unix_socket(tmp_path: Path) -> None:
@@ -387,6 +396,28 @@ def test_container_mapping_reads_inspect_and_stats_shapes() -> None:
     projected = view.as_response()
     assert projected["ports"] == [{"container": 80}]
     assert projected["memory_limit_mb"] == 4.0
+    inspected = containers._map_container(
+        {
+            "Id": "abc123def4567890",
+            "Name": "/web",
+            "Created": 0,
+            "State": {"Status": "running"},
+            "NetworkSettings": {
+                "Ports": {
+                    "80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8080"}],
+                    "443/tcp": None,
+                    "bad": [{"HostPort": "noport"}],
+                    "skip": "no",
+                }
+            },
+        }
+    )
+    assert inspected.as_response()["ports"] == [
+        {"container": 80, "host": 8080},
+        {"container": 443},
+        {"container": "bad", "host": "noport"},
+        {"container": "skip"},
+    ]
 
 
 def test_container_mapping_covers_stopped_and_malformed_stats() -> None:
