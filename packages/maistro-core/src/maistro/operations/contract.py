@@ -13,7 +13,14 @@ from maistro.workspaces import WorkspaceAction, WorkspaceAuthorizationDenied, Wo
 from maistro.workspaces.store import WorkspaceStore
 
 _PROJECTS_GET = ("projects.get", "1")
+IDEMPOTENCY_LIMIT = 1024
 _idempotency: dict[tuple[str, str, str], tuple[str, OperationResult]] = {}
+
+
+def _remember(key: tuple[str, str, str], fingerprint: str, result: OperationResult) -> None:
+    _idempotency[key] = (fingerprint, result)
+    while len(_idempotency) > IDEMPOTENCY_LIMIT:
+        _idempotency.pop(next(iter(_idempotency)))
 
 
 @dataclass(frozen=True)
@@ -107,5 +114,5 @@ async def execute_operation(
         prior = _idempotency.get(recorded)
         if prior is not None and prior[0] == fingerprint and result.status == 200:
             return prior[1]
-        _idempotency[recorded] = (fingerprint, result)
+        _remember(recorded, fingerprint, result)
     return result

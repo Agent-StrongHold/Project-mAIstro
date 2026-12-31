@@ -174,3 +174,37 @@ async def test_idempotent_replay_rechecks_membership(stores) -> None:
     assert accepted.status == 200
     assert replay.status == 404
     assert replay.body == {"detail": "Workspace not found"}
+
+
+async def test_idempotency_records_stay_bounded(stores, monkeypatch: pytest.MonkeyPatch) -> None:
+    from maistro.operations import contract
+
+    monkeypatch.setattr(contract, "IDEMPOTENCY_LIMIT", 2)
+    workspaces, projects = stores
+    workspace_id, project_id = await _project(workspaces, projects)
+    for index in range(3):
+        result = await execute_operation(
+            OperationCall(
+                name="projects.get",
+                version="1",
+                principal_id="alice",
+                payload={"workspace_id": workspace_id, "project_id": project_id},
+                idempotency_key=f"key-{index}",
+            ),
+            workspace_store=workspaces,
+            project_store=projects,
+        )
+        assert result.status == 200
+    conflict = await execute_operation(
+        OperationCall(
+            name="projects.get",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id, "project_id": "other"},
+            idempotency_key="key-0",
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    assert conflict.status == 404
+    assert len(contract._idempotency) <= 2

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +5
-  packages/maistro-server/tests: +11
+  packages/maistro-core/tests: +6
+  packages/maistro-server/tests: +12
 ---
 # 3378-projects-get-contract
 
@@ -12,5 +12,7 @@ payload, a missing Project, a Project from another Workspace, a socket with no
 principal, a socket with no stores, a call that is not an object, a
 membership lost while the socket stays open, two sockets that keep
 their own answers, reconnect from a cursor, a reconnect after
-membership loss, and a reconnect that replays a refused call. The core cases also recheck membership on an
-idempotent replay.
+membership loss, a reconnect that replays a refused call, and a
+socket call that exceeds the principal rate budget. The core cases
+also recheck membership on an idempotent replay and keep the
+idempotency record bounded.

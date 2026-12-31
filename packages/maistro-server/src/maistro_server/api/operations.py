@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, s
 from maistro.config.settings import Settings, get_settings
 from maistro.operations import OperationCall, OperationResult, execute_operation
 from maistro.projects.scope_store import ProjectScopeStore
+from maistro.security._types import RateLimitConfig
+from maistro.security.rate_limiter import InMemoryRateLimiter
 from maistro.workspaces import WorkspaceStore
 from maistro_server.api.principal import Principal
 from maistro_server.api.ws import _authorize_ws
@@ -24,6 +26,8 @@ _principal_override: Callable[[], Principal | None] | None = None
 _cursor_lock = asyncio.Lock()
 _next_cursor: dict[str, int] = {}
 _log: dict[str, list[_LoggedReply]] = {}
+_REPLY_LIMIT = 256
+_limiter: InMemoryRateLimiter | None = None
 
 
 @dataclass(frozen=True)
@@ -40,12 +44,13 @@ def configure_operation_stores(
     project_store: ProjectScopeStore | None,
 ) -> None:
     """Install the stores the operation contract reads."""
-    global _workspace_store, _project_store
+    global _workspace_store, _project_store, _limiter
     _workspace_store = workspace_store
     _project_store = project_store
     if workspace_store is None or project_store is None:
         _next_cursor.clear()
         _log.clear()
+        _limiter = None
 
 
 def _stores() -> tuple[WorkspaceStore, ProjectScopeStore] | None:
@@ -86,6 +91,16 @@ async def serve_operations(
             message = await websocket.receive_json()
         except WebSocketDisconnect:
             return
+        if not await _within_budget(principal_id):
+            await _send_logged(
+                websocket,
+                principal_id,
+                _message_id(message),
+                None,
+                429,
+                {"detail": "Too many requests"},
+            )
+            continue
         call = _call_from_message(message, principal_id)
         if isinstance(call, OperationResult):
             await _send_logged(
@@ -153,12 +168,29 @@ async def _send_logged(
     async with _cursor_lock:
         cursor = _next_cursor.get(principal_id, 0) + 1
         _next_cursor[principal_id] = cursor
-        _log.setdefault(principal_id, []).append(
-            _LoggedReply(cursor, message_id, call, status_code, body)
-        )
+        replies = _log.setdefault(principal_id, [])
+        replies.append(_LoggedReply(cursor, message_id, call, status_code, body))
+        del replies[:-_REPLY_LIMIT]
     await websocket.send_json(
         {"id": message_id, "cursor": cursor, "status": status_code, "body": body}
     )
+
+
+async def _within_budget(principal_id: str) -> bool:
+    global _limiter
+    if _limiter is None:
+        settings = get_settings()
+        _limiter = InMemoryRateLimiter(
+            RateLimitConfig(
+                requests_per_minute=settings.rate_limit_per_minute,
+                burst_limit=settings.rate_limit_burst,
+            )
+        )
+    key = ":".join(("principal", principal_id))
+    allowed, _headers = await _limiter.check(key)
+    if allowed:
+        await _limiter.record(key)
+    return allowed
 
 
 def _message_id(message: Any) -> Any:

@@ -408,3 +408,35 @@ async def test_reconnect_replays_a_refused_call(api) -> None:
     assert replay["cursor"] == refused["cursor"]
     assert replay["status"] == 422
     assert replay["body"] == {"detail": "Operation call must be an object"}
+
+
+async def test_operation_socket_charges_the_principal_rate_budget(
+    api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setenv("RATE_LIMIT_BURST", "0")
+    get_settings.cache_clear()
+    app, client, _workspaces, _projects = api
+    workspace_id, project_id, _name = await _owned_project(client, app)
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(
+            {
+                "id": "one",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+            }
+        )
+        first = socket.receive_json()
+        socket.send_json(
+            {
+                "id": "two",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+            }
+        )
+        second = socket.receive_json()
+    assert first["status"] == 200
+    assert second["status"] == 429
+    assert second["body"] == {"detail": "Too many requests"}
