@@ -49,6 +49,8 @@ _SCOPE_POOL = (
     "memory:write",
     "admin:exec",
 )
+
+
 def _valid_context(**overrides: Any) -> DelegationContext:
     base: dict[str, Any] = {
         "caller_principal_id": "principal-alice",
