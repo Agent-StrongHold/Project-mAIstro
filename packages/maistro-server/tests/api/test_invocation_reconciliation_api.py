@@ -11,12 +11,12 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from maistro.capabilities.binding import Binding
+from maistro.capabilities.binding import Binding, ResolvedBinding
 from maistro.capabilities.effect_context import (
     binding_scope_policy,
     new_in_memory_effect_context,
 )
-from maistro.capabilities.invocation import InvocationStatus
+from maistro.capabilities.invocation import Invocation, InvocationStatus
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 from maistro_server.api import workspaces
@@ -225,6 +225,46 @@ async def test_live_dispatch_refuses_settlement(api: Api, monkeypatch: pytest.Mo
             "evidence": {"receipt": None},
         },
     )
+
+
+async def test_omitted_cutoff_does_not_settle_a_live_invocation(api: Api) -> None:
+    started = datetime.now(UTC) - timedelta(minutes=5)
+    binding = Binding(
+        binding_id="binding-live",
+        workspace_id=api.workspace_id,
+        project_id=api.project_id,
+        capability="external_write",
+    )
+    live = await api.effects.invocation_store.create(
+        Invocation(
+            run_id="run-live",
+            node_run_id="node-live",
+            attempt_id="attempt-live",
+            workspace_id=api.workspace_id,
+            project_id=api.project_id,
+            binding=ResolvedBinding.from_provider(binding, _Provider()),
+            effect_key="write:live",
+            effect_scope="logical-write-live",
+            status=InvocationStatus.RUNNING,
+            started_at=started,
+            created_at=started,
+            dispatch_active=True,
+        )
+    )
+    await api.call(
+        "POST",
+        f"/v1/workspaces/{api.workspace_id}/projects/{api.project_id}"
+        f"/invocations/{live.invocation_id}/reconcile",
+        409,
+        json={
+            "disposition": "not_applied",
+            "reason": "provider has no receipt",
+            "evidence": {"receipt": None},
+        },
+    )
+    stored = await api.effects.invocation_store.get(live.invocation_id)
+    assert stored is not None
+    assert stored.status is InvocationStatus.RUNNING
 
 
 async def test_foreign_invocation_is_not_found(api: Api) -> None:

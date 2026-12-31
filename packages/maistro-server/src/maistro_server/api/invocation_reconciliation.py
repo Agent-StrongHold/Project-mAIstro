@@ -7,7 +7,7 @@ carry credentials. Actor and source are written by the server.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -163,7 +163,7 @@ async def reconcile_invocation(
             evidence=body.evidence,
             result=body.result,
             usage=body.usage,
-            stale_before=body.stale_before or datetime.now(UTC),
+            stale_before=body.stale_before,
         )
     except InvocationNotVisible as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invocation not found") from exc
