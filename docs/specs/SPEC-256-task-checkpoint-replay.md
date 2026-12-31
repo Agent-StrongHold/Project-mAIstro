@@ -32,12 +32,12 @@ tests:
 source:
   - packages/maistro-core/src/maistro/tasks/recovery.py
 ac-modules:
-  AC-1: maistro.orchestrator.waves.ensemble
-  AC-2: maistro.orchestrator.waves.ensemble
-  AC-3: maistro.orchestrator.waves.ensemble
-  AC-4: maistro.orchestrator.waves.ensemble
+  AC-1: maistro.tasks.recovery
+  AC-2: maistro.tasks.recovery
+  AC-3: maistro.tasks.recovery
+  AC-4: maistro.tasks.recovery
   AC-5: maistro.tasks.replay
-  AC-6: maistro.orchestrator.waves.ensemble
+  AC-6: maistro.tasks.recovery
 layer: Reliability
 owners:
   - '@BlakeMatthews-dev'
@@ -190,7 +190,7 @@ Scenario: A checkpoint from another code registry version is not resumed
 Scenario: A matching checkpoint still recovers
   Given checkpoints recorded under the running configuration
   When recovery runs
-  Then the saved results are returned without re-running any wave
+  Then the saved results are returned and completed NodeRun results are reused
 
 @AC-4
 Scenario: Repeated recovery quarantines the task
@@ -205,7 +205,7 @@ Scenario: An interruption before completion reports what it left open
   And no completion marker
   When recovery runs
   Then the folded state carries that open call, that pending gate and that spend
-  And folding the checkpoints the ensemble actually writes does not raise
+  And folding the checkpoints canonical recovery still holds does not raise
 
 @AC-6
 Scenario: The recovery decision is on the event stream
@@ -238,9 +238,12 @@ Scenario: The recovery decision is on the event stream
 
 ## Testing
 
-- `packages/maistro-core/tests/tasks/test_checkpoint_replay.py` (new) — replay-fold matrix above,
+- `packages/maistro-core/tests/tasks/test_checkpoint_replay.py` — replay-fold matrix above,
   out-of-order sequencing, `CrashLoopPolicy` threshold reuse of the existing `CircuitBreaker`,
   `version_compatible` matrix, and the Hypothesis property test.
+- `packages/maistro-core/tests/orchestrator/waves/test_recovery_compatibility.py` — canonical
+  `resume_durable_graph` refuses version drift, reuses completed NodeRun results, quarantines a
+  crash loop, and emits the recovery disposition.
 
 ## Open questions
 

@@ -390,6 +390,7 @@ async def _resume_due_candidate(
             run_boundary=run_boundary,
             events=events,
             now=moment,
+            crash_recovery=True,
         )
     except RecoveryInfrastructureError:
         # A store/session failure invalidates the scan; claiming success for
@@ -543,6 +544,7 @@ async def _resume_queued_candidate(
             run_store=run_store,
             run_boundary=run_boundary,
             events=events,
+            crash_recovery=True,
         )
     except LiveAttemptOwned:
         return False

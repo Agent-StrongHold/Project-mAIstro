@@ -1,18 +1,16 @@
-"""Parallel agent waves (ADR-052) + Repertoire wave ensemble (ADR-071).
+"""Parallel agent wave planning (ADR-052) + Repertoire comparison (ADR-071).
 
 Submodules:
   - ``fan_out`` / ``fan_in`` / ``types``: git-based wave fan-out/fan-in (SPEC-255).
-  - ``ensemble``: SuperPlanner waves as a Repertoire ensemble (SPEC-070226-b624).
+  - ``ensemble``: wave planning and result comparison (SPEC-070226-b624).
 
-#2314 absorbs the SPEC-255 helpers onto the Graph/Run fan-out path: they are
-exported here so process imports of ``maistro.orchestrator.waves`` (via the
-ensemble SuperPlanner surface) reach them, and ``validate_fan_out_width`` is
-the shared ceiling ``agent.synth_dag`` / exploration waves consult.
+Execution of a planned wave is a canonical Graph Run. The separate wave
+executor is retired (#3384). ``validate_fan_out_width`` remains the shared
+ceiling ``agent.synth_dag`` and exploration waves consult.
 """
 
 from maistro.orchestrator.waves.ensemble import (
-    CheckpointStore,
-    InMemoryCheckpointStore,
+    AsyncResultComparator,
     LLMJudgeComparator,
     MultiStrategyExpander,
     QualityComparator,
@@ -20,10 +18,7 @@ from maistro.orchestrator.waves.ensemble import (
     SuperPlannerConfig,
     Wave,
     WaveEnsembleError,
-    WaveEnsembleOutput,
-    WaveEnsembleStrategy,
     WaveExpander,
-    WaveOrchestrator,
     WaveResult,
     WaveTask,
 )
@@ -38,10 +33,9 @@ from maistro.orchestrator.waves.types import (
 
 __all__ = [
     "MAX_PARALLEL_CEILING",
-    "CheckpointStore",
+    "AsyncResultComparator",
     "ConflictRecord",
     "FanInResult",
-    "InMemoryCheckpointStore",
     "LLMJudgeComparator",
     "MultiStrategyExpander",
     "QualityComparator",
@@ -49,11 +43,8 @@ __all__ = [
     "SuperPlannerConfig",
     "Wave",
     "WaveEnsembleError",
-    "WaveEnsembleOutput",
-    "WaveEnsembleStrategy",
     "WaveExpander",
     "WaveHandle",
-    "WaveOrchestrator",
     "WaveResult",
     "WaveSpec",
     "WaveTask",

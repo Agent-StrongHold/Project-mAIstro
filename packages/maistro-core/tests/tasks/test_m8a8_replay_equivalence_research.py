@@ -73,7 +73,7 @@ import asyncio
 import random
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -99,19 +99,6 @@ from maistro.events.trigger_store import (
     TriggerDefinition,
 )
 from maistro.graph import Graph, Node
-from maistro.orchestrator.waves.ensemble import (
-    EVENT_RECOVERY_QUARANTINED,
-    EVENT_RECOVERY_REFUSED,
-    EVENT_RECOVERY_RESUMED,
-    STATE_WAVES_COMPLETE,
-    STATE_WAVES_PLANNED,
-    InMemoryCheckpointStore,
-    SuperPlannerConfig,
-    WaveOrchestrator,
-    WaveRecoveryQuarantined,
-    WaveResult,
-    WaveTask,
-)
 from maistro.runs.lifecycle import (
     ATTEMPT_TRANSITIONS,
     RUN_TRANSITIONS,
@@ -150,7 +137,11 @@ from maistro.runs.recovery_events import (
     disposition_of,
 )
 from maistro.tasks.checkpoint import CheckpointKind, TaskCheckpoint
-from maistro.tasks.recovery import version_compatible
+from maistro.tasks.recovery import (
+    RecoveryQuarantined,
+    RecoveryRefused,
+    decide_crash_recovery,
+)
 from maistro.tasks.replay import ResumeState, replay
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
@@ -175,7 +166,6 @@ HARNESS_IMPORT_ALLOWLIST = frozenset(
         "maistro.events.processing",
         "maistro.events.trigger_store",
         "maistro.graph",
-        "maistro.orchestrator.waves.ensemble",
         "maistro.runs.lifecycle",
         "maistro.runs.model",
         "maistro.runs.recovery_events",
@@ -327,11 +317,9 @@ def test_harness_imports_within_pinned_allowlist() -> None:
 def test_checkpoint_kind_surface_is_measured() -> None:
     """Fidelity measurement: which checkpoint kinds does production write?
 
-    The fold (tasks/replay.py) understands every kind; the writers at this
-    head are exactly the ensemble's two task-level markers plus recovery's own
-    counter. The difference is fold surface no producer exercises — the
-    duplicate-SPEND_UPDATE fidelity constraint below is latent precisely
-    because of this gap.
+    The fold (tasks/replay.py) understands every kind. Canonical crash
+    recovery counts RECOVERY_ATTEMPTED rows. MEMORY_PROMOTE is still
+    unreferenced outside its definition.
     """
     core_src = _src_root() / "maistro"
     fold_files = {"tasks/replay.py", "tasks/checkpoint.py"}
@@ -351,10 +339,10 @@ def test_checkpoint_kind_surface_is_measured() -> None:
             supported |= used
         else:
             written |= used
-    assert written == {"WAVE_FAN_OUT", "WAVE_COMPLETED", "RECOVERY_ATTEMPTED"}
-    # The fold branches on these eight; RECOVERY_ATTEMPTED is written but only
-    # ever *counted* (quarantine tally), never folded; MEMORY_PROMOTE is
-    # referenced by no code outside its definition at this head.
+    assert written == {"RECOVERY_ATTEMPTED"}
+    # The fold branches on these eight; RECOVERY_ATTEMPTED is counted by
+    # canonical crash recovery and never folded; MEMORY_PROMOTE is referenced
+    # by no code outside its definition at this head.
     assert supported == {kind.name for kind in CheckpointKind} - {
         "MEMORY_PROMOTE",
         "RECOVERY_ATTEMPTED",
@@ -420,13 +408,13 @@ def test_task_level_markers_do_not_pollute_per_wave_status() -> None:
         _checkpoint(
             1,
             CheckpointKind.WAVE_FAN_OUT,
-            {"state": STATE_WAVES_PLANNED, "task_id": "task-1", "wave_ids": ["w1", "w2"]},
+            {"state": "waves_planned", "task_id": "task-1", "wave_ids": ["w1", "w2"]},
         ),
         _checkpoint(2, CheckpointKind.WAVE_COMPLETED, {"wave_id": "w1"}),
         _checkpoint(
             3,
             CheckpointKind.WAVE_COMPLETED,
-            {"state": STATE_WAVES_COMPLETE, "task_id": "task-1", "results": []},
+            {"state": "waves_complete", "task_id": "task-1", "results": []},
         ),
     )
     assert replay(history).wave_status == {"w1": "completed"}
@@ -467,322 +455,212 @@ def test_duplicate_spend_delivery_double_counts_recorded() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Ensemble fixtures: the recovery boundary where production consumes the fold
+# Canonical recovery fixtures: the boundary where production consumes the fold
 # ---------------------------------------------------------------------------
 
-
-@dataclass
-class _Runner:
-    """Deterministic wave runner: same wave id, same result, every run."""
-
-    calls: list[str]
-
-    async def __call__(self, wave: Any, task: WaveTask) -> WaveResult:
-        self.calls.append(wave.id)
-        index = int(wave.id.split("_")[1])
-        return WaveResult(
-            wave_id=wave.id,
-            task_id=task.id,
-            output=f"out::{wave.id}",
-            metadata={"quality_score": 1.0 / (index + 1)},
-        )
+_MATCHING = {
+    "recipe_version": "v1",
+    "code_registry_version": "v1",
+}
 
 
-def _orchestrator(
-    store: InMemoryCheckpointStore,
-    runner: _Runner,
-) -> tuple[WaveOrchestrator, list[tuple[str, dict[str, Any]]]]:
-    events: list[tuple[str, dict[str, Any]]] = []
-    orchestrator = WaveOrchestrator(
-        runner,
-        checkpoint_store=store,
-        config=SuperPlannerConfig(
-            recipe_version="v1",
-            code_registry_version="v1",
-            max_recovery_attempts=3,
-        ),
-        emit=lambda event, **fields: events.append((event, fields)),
-    )
-    return orchestrator, events
+def _checkpoint_payload(
+    sequence: int, kind: CheckpointKind, payload: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "task_id": "task-1",
+        "sequence": sequence,
+        "kind": kind.value,
+        "payload": payload,
+        "recipe_version": "v1",
+        "code_registry_version": "v1",
+        "created_at": T0.isoformat(),
+    }
 
 
-def _task() -> WaveTask:
-    return WaveTask(id="task-1", description="research fixture")
-
-
-def _planned_marker(
-    sequence: int, *, recipe_version: str = "v1", code_registry_version: str | None = None
-) -> TaskCheckpoint:
-    return _checkpoint(
-        sequence,
-        CheckpointKind.WAVE_FAN_OUT,
-        {
-            "state": STATE_WAVES_PLANNED,
-            "task_id": "task-1",
-            "wave_ids": ["wave_0", "wave_1", "wave_2"],
-        },
-        recipe_version=recipe_version,
-        code_registry_version=code_registry_version,
-    )
-
-
-def _completed_marker(sequence: int, *, recipe_version: str = "v1") -> TaskCheckpoint:
-    results = [
-        WaveResult(
-            wave_id=f"wave_{i}",
-            task_id="task-1",
-            output=f"out::wave_{i}",
-            metadata={"quality_score": 1.0 / (i + 1)},
-        )
-        for i in range(3)
-    ]
-    return _checkpoint(
-        sequence,
-        CheckpointKind.WAVE_COMPLETED,
-        {
-            "state": STATE_WAVES_COMPLETE,
-            "task_id": "task-1",
-            "results": [asdict(result) for result in results],
-        },
-        recipe_version=recipe_version,
-    )
-
-
-async def _seed(store: InMemoryCheckpointStore, *checkpoints: TaskCheckpoint) -> None:
-    for checkpoint in checkpoints:
-        await store.save(checkpoint)
-
-
-def _seed_sync(store: InMemoryCheckpointStore, *checkpoints: TaskCheckpoint) -> None:
-    asyncio.run(_seed(store, *checkpoints))
-
-
-def _load_sync(store: InMemoryCheckpointStore) -> tuple[TaskCheckpoint, ...]:
-    return asyncio.run(store.load("task-1"))
-
-
-def _fresh_baseline() -> tuple[WaveResult, list[str], InMemoryCheckpointStore]:
-    store: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    runner = _Runner(calls=[])
-    orchestrator, _ = _orchestrator(store, runner)
-    winner = asyncio.run(orchestrator.execute(_task()))
-    return winner, runner.calls, store
+def _open_history() -> dict[str, Any]:
+    return {
+        "task_checkpoints": [
+            _checkpoint_payload(0, CheckpointKind.TOOL_CALL_ABOUT_TO_FIRE, {"call_id": "c1"}),
+            _checkpoint_payload(1, CheckpointKind.APPROVAL_GATE_RAISED, {"gate_id": "g1"}),
+            _checkpoint_payload(2, CheckpointKind.SPEND_UPDATE, {"delta": 2.5}),
+        ]
+    }
 
 
 # ---------------------------------------------------------------------------
-# Recovery decision is a pure function of the checkpoint history
+# Recovery decision is a pure function of the recorded history
 # ---------------------------------------------------------------------------
 
 
 def test_recovery_decision_is_pure_function_of_history() -> None:
-    winner, _, _ = _fresh_baseline()
-    recovered_results: list[WaveResult] = []
-    event_logs: list[list[tuple[str, dict[str, Any]]]] = []
-    for _ in range(2):
-        # The identical durable history, a fresh orchestrator each time: the
-        # recovery decision and recovered result must not depend on any
-        # process-local state.
-        store: InMemoryCheckpointStore = InMemoryCheckpointStore()
-        _seed_sync(store, _planned_marker(0), _completed_marker(1))
-        runner = _Runner(calls=[])
-        orchestrator, events = _orchestrator(store, runner)
-        recovered = asyncio.run(orchestrator.recover("task-1"))
-        assert recovered is not None
-        recovered_results.append(recovered)
-        event_logs.append(events)
-    assert recovered_results[0] == recovered_results[1] == winner
-    assert event_logs[0] == event_logs[1]
-    resumed = [entry for entry in event_logs[0] if entry[0] == EVENT_RECOVERY_RESUMED]
-    assert resumed and resumed[0][1]["complete"] is True
+    decisions = [
+        decide_crash_recovery(
+            provenance=_MATCHING,
+            metadata=_open_history(),
+            current_recipe_version="v1",
+            current_code_registry_version="v1",
+        )
+        for _ in range(2)
+    ]
+    assert decisions[0] == decisions[1]
+    assert decisions[0].resume_state["complete"] is False
+    assert decisions[0].resume_state["open_tool_calls"] == 1
+    assert decisions[0].recovery_attempts == 1
 
 
 def test_version_drift_refusal_is_stable_and_blocking() -> None:
-    winner, _, _ = _fresh_baseline()
-    drifted_store: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    _seed_sync(drifted_store, _planned_marker(0, recipe_version="v0"))
-    refusal_logs: list[list[tuple[str, dict[str, Any]]]] = []
+    refusals: list[str] = []
     for _ in range(2):
-        runner = _Runner(calls=[])
-        orchestrator, events = _orchestrator(drifted_store, runner)
-        assert asyncio.run(orchestrator.recover("task-1")) is None
-        assert runner.calls == []  # nothing reused, nothing re-run
-        refusal_logs.append(events)
-    assert refusal_logs[0] == refusal_logs[1]
-    refusals = [entry for entry in refusal_logs[0] if entry[0] == EVENT_RECOVERY_REFUSED]
-    assert refusals and refusals[0][1]["checkpoint_recipe_version"] == "v0"
+        with pytest.raises(RecoveryRefused) as raised:
+            decide_crash_recovery(
+                provenance=_MATCHING,
+                metadata=_open_history(),
+                current_recipe_version="v0",
+                current_code_registry_version="v1",
+            )
+        refusals.append(str(raised.value))
+    assert refusals[0] == refusals[1]
+    assert "v1" in refusals[0] and "v0" in refusals[0]
 
-    # Code-registry drift alone also blocks: the two version axes are
-    # measured independently, so a recipe-only pass must not mask it.
-    registry_drifted_store: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    _seed_sync(registry_drifted_store, _planned_marker(0, code_registry_version="v0"))
-    runner = _Runner(calls=[])
-    orchestrator, events = _orchestrator(registry_drifted_store, runner)
-    assert asyncio.run(orchestrator.recover("task-1")) is None
-    assert runner.calls == []
-    refusals = [entry for entry in events if entry[0] == EVENT_RECOVERY_REFUSED]
-    assert refusals and refusals[0][1]["checkpoint_code_registry_version"] == "v0"
-    assert refusals[0][1]["checkpoint_recipe_version"] == "v1"
+    with pytest.raises(RecoveryRefused) as registry:
+        decide_crash_recovery(
+            provenance=_MATCHING,
+            metadata=_open_history(),
+            current_recipe_version="v1",
+            current_code_registry_version="v0",
+        )
+    assert "code registry" in str(registry.value)
 
-    # The identical history under the matching version recovers: the drift
-    # check, not the fold, was the blocker.
-    compatible_store: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    _seed_sync(compatible_store, _planned_marker(0), _completed_marker(1))
-    newest = max(_load_sync(compatible_store), key=lambda c: c.sequence)
-    assert version_compatible(
-        newest, current_recipe_version="v1", current_code_registry_version="v1"
+    recovered = decide_crash_recovery(
+        provenance=_MATCHING,
+        metadata=_open_history(),
+        current_recipe_version="v1",
+        current_code_registry_version="v1",
     )
-    runner = _Runner(calls=[])
-    orchestrator, _ = _orchestrator(compatible_store, runner)
-    recovered = asyncio.run(orchestrator.recover("task-1"))
-    assert recovered is not None and recovered == winner
+    assert recovered.recovery_attempts == 1
 
 
 # ---------------------------------------------------------------------------
-# Candidate property 2 (ensemble boundary): checkpoint at different prefixes
-# + suffix execution equals the full run
+# Candidate property 2: recovery prefixes stay a pure function of history
 # ---------------------------------------------------------------------------
 
 
 def test_crash_before_any_checkpoint_resume_equals_fresh_run() -> None:
-    winner, base_calls, base_store = _fresh_baseline()
-
-    empty_store: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    runner = _Runner(calls=[])
-    orchestrator, _ = _orchestrator(empty_store, runner)
-    resumed = asyncio.run(orchestrator.execute(_task()))
-
-    assert resumed == winner
-    assert runner.calls == base_calls
-    assert replay(_load_sync(empty_store)) == replay(_load_sync(base_store))
+    fresh = decide_crash_recovery(
+        provenance=_MATCHING,
+        metadata={},
+        current_recipe_version="v1",
+        current_code_registry_version="v1",
+    )
+    again = decide_crash_recovery(
+        provenance=_MATCHING,
+        metadata={},
+        current_recipe_version="v1",
+        current_code_registry_version="v1",
+    )
+    assert fresh == again
+    assert fresh.resume_state["complete"] is True
+    assert fresh.recovery_attempts == 1
 
 
 def test_crash_after_fanout_resume_reruns_and_lands_on_fresh_run() -> None:
-    winner, base_calls, base_store = _fresh_baseline()
-
-    crashed: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    # Exactly what a process crashed right after fan-out leaves: the
-    # task-level planned marker and nothing else.
-    _seed_sync(crashed, _planned_marker(0))
-    runner = _Runner(calls=[])
-    orchestrator, events = _orchestrator(crashed, runner)
-    resumed = asyncio.run(orchestrator.execute(_task()))
-
-    # The waves re-ran (the crash lost their work) and the canonical outcome
-    # equals the full replay's: per-wave results deterministic, comparator
-    # deterministic.
-    assert resumed == winner
-    assert runner.calls == base_calls
-    resumed_events = [entry for entry in events if entry[0] == EVENT_RECOVERY_RESUMED]
-    assert resumed_events and resumed_events[0][1]["complete"] is False
-
-    # The final fold over the segmented history (checkpoint + suffix) equals
-    # the full-history fold: re-running did not duplicate canonical wave
-    # state, and task-level markers carry no per-wave record (#624).
-    empty_state = ResumeState(
-        open_tool_calls=frozenset(),
-        wave_status={},
-        cumulative_spend=0.0,
-        pending_approval_gates=frozenset(),
+    metadata = {
+        "task_checkpoints": [
+            _checkpoint_payload(
+                0,
+                CheckpointKind.WAVE_FAN_OUT,
+                {"state": "waves_planned", "wave_ids": ["wave_0"]},
+            )
+        ]
+    }
+    first = decide_crash_recovery(
+        provenance=_MATCHING,
+        metadata=metadata,
+        current_recipe_version="v1",
+        current_code_registry_version="v1",
     )
-    assert replay(_load_sync(crashed)) == empty_state
-    assert replay(_load_sync(base_store)) == empty_state
-
-    # The suffix run's completion is DURABLE, not just returned: the history
-    # now carries the waves_complete marker, so a fresh orchestrator over the
-    # same store recovers the winner with zero wave re-execution. Without
-    # this, a resume that stopped writing its completion checkpoint entirely
-    # would still pass — the next restart would silently re-run every wave.
-    assert any(c.payload.get("state") == STATE_WAVES_COMPLETE for c in _load_sync(crashed))
-    fresh_runner = _Runner(calls=[])
-    fresh, fresh_events = _orchestrator(crashed, fresh_runner)
-    assert asyncio.run(fresh.recover("task-1")) == winner
-    assert fresh_runner.calls == []
-    fresh_resumed = [entry for entry in fresh_events if entry[0] == EVENT_RECOVERY_RESUMED]
-    assert fresh_resumed and fresh_resumed[0][1]["complete"] is True
+    second = decide_crash_recovery(
+        provenance=_MATCHING,
+        metadata={**metadata, "recovery_attempts": first.recovery_attempts},
+        current_recipe_version="v1",
+        current_code_registry_version="v1",
+    )
+    assert first.resume_state == second.resume_state
+    assert first.resume_state["complete"] is False
+    assert first.resume_state["waves_recorded"] == 0
+    assert second.recovery_attempts == 2
 
 
 def test_crash_after_completion_replays_without_rerun() -> None:
-    winner, _, _ = _fresh_baseline()
-
-    crashed: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    _seed_sync(crashed, _planned_marker(0), _completed_marker(1))
-    runner = _Runner(calls=[])
-    orchestrator, events = _orchestrator(crashed, runner)
-
-    # Recovery alone replays the checkpoint to the canonical final state
-    # without re-executing anything.
-    recovered = asyncio.run(orchestrator.recover("task-1"))
-    assert recovered == winner
-    assert runner.calls == []
-
-    # And execute() over the same store short-circuits the same way.
-    assert asyncio.run(orchestrator.execute(_task())) == winner
-    assert runner.calls == []
-    resumed = [entry for entry in events if entry[0] == EVENT_RECOVERY_RESUMED]
-    assert len(resumed) == 2
-    assert all(entry[1]["complete"] is True for entry in resumed)
+    metadata = {
+        "task_checkpoints": [
+            _checkpoint_payload(
+                0,
+                CheckpointKind.WAVE_COMPLETED,
+                {"state": "waves_complete", "results": []},
+            )
+        ]
+    }
+    first = decide_crash_recovery(
+        provenance=_MATCHING,
+        metadata=metadata,
+        current_recipe_version="v1",
+        current_code_registry_version="v1",
+    )
+    second = decide_crash_recovery(
+        provenance=_MATCHING,
+        metadata=metadata,
+        current_recipe_version="v1",
+        current_code_registry_version="v1",
+    )
+    assert first.resume_state == second.resume_state
+    assert first.resume_state["waves_recorded"] == 0
 
 
 def test_repeated_recovery_is_deterministic_until_crash_loop() -> None:
-    """MEASURED seam constraint: recovery's tally counts `RECOVERY_ATTEMPTED`
-    rows without distinguishing a completed recovery from an interrupted one
-    (the row is appended before the history is searched for completion), so
-    repeated recovery of a task is not idempotent even when every recovery
-    SUCCEEDS — the fourth call opens the durable breaker and the completed
-    result becomes unreachable through `recover`. This is the issue's
-    repeated-replay case failing at the ensemble boundary, not a crash loop:
-    the breaker cannot tell them apart. Latent at this head — nothing in
-    production calls `recover` yet, so no real workload can trip it — but
-    recorded rather than locked in as expected behavior: if a caller ever
-    lands, the tally must distinguish completed from interrupted recovery
-    (routed to the ensemble owner). What IS pinned as sound: the breaker's
-    decision is durable-history-derived and replay-stable — two orchestrators
-    reading the same history reach the same verdict, identically, forever."""
-    winner, _, _ = _fresh_baseline()
+    metadata: dict[str, Any] = {}
+    for expected in (1, 2, 3):
+        decision = decide_crash_recovery(
+            provenance=_MATCHING,
+            metadata=metadata,
+            current_recipe_version="v1",
+            current_code_registry_version="v1",
+            max_recovery_attempts=3,
+        )
+        assert decision.recovery_attempts == expected
+        metadata = {"recovery_attempts": decision.recovery_attempts}
 
-    store: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    _seed_sync(store, _completed_marker(0))
-    runner = _Runner(calls=[])
-    orchestrator, _ = _orchestrator(store, runner)
-
-    # Recoveries 1-3 see 0, 1, 2 recorded attempts — inside the threshold.
-    seen: list[WaveResult] = []
-    for _ in range(3):
-        recovered = asyncio.run(orchestrator.recover("task-1"))
-        assert recovered is not None
-        seen.append(recovered)
-    assert seen == [winner, winner, winner]
-    assert runner.calls == []  # never re-executed
-
-    # The tally grew on every one of those SUCCESSFUL recoveries — that is
-    # the constraint: reads are not free, each one records a "crash".
-    assert sum(1 for c in _load_sync(store) if c.kind is CheckpointKind.RECOVERY_ATTEMPTED) == 3
-    # ...and the task actually completed: the quarantine below fires over a
-    # history that holds the waves_complete marker, which the tally ignores.
-    assert any(c.payload.get("state") == STATE_WAVES_COMPLETE for c in _load_sync(store))
-
-    # Recovery 4 opens the breaker: quarantined — and a second orchestrator
-    # replaying the same store reaches the same verdict.
-    second_runner = _Runner(calls=[])
-    second, second_events = _orchestrator(store, second_runner)
-    with pytest.raises(WaveRecoveryQuarantined):
-        asyncio.run(orchestrator.recover("task-1"))
-    with pytest.raises(WaveRecoveryQuarantined):
-        asyncio.run(second.recover("task-1"))
-    assert second_runner.calls == []
-    quarantined = [entry for entry in second_events if entry[0] == EVENT_RECOVERY_QUARANTINED]
-    assert quarantined and "3 time(s)" in quarantined[0][1]["reason"]
+    with pytest.raises(RecoveryQuarantined) as first:
+        decide_crash_recovery(
+            provenance=_MATCHING,
+            metadata=metadata,
+            current_recipe_version="v1",
+            current_code_registry_version="v1",
+            max_recovery_attempts=3,
+        )
+    with pytest.raises(RecoveryQuarantined) as second:
+        decide_crash_recovery(
+            provenance=_MATCHING,
+            metadata=metadata,
+            current_recipe_version="v1",
+            current_code_registry_version="v1",
+            max_recovery_attempts=3,
+        )
+    assert str(first.value) == str(second.value)
+    assert "the limit is 3" in str(first.value)
 
 
 def test_history_without_completion_stays_unrecovered() -> None:
-    """A history that never reached waves_complete must not yield a result:
-    replay reconstructs what was left open, and the caller re-runs."""
-    store: InMemoryCheckpointStore = InMemoryCheckpointStore()
-    _seed_sync(store, _planned_marker(0))
-    runner = _Runner(calls=[])
-    orchestrator, _ = _orchestrator(store, runner)
-    assert asyncio.run(orchestrator.recover("task-1")) is None
-    assert runner.calls == []
+    decision = decide_crash_recovery(
+        provenance=_MATCHING,
+        metadata=_open_history(),
+        current_recipe_version="v1",
+        current_code_registry_version="v1",
+    )
+    assert decision.resume_state["complete"] is False
+    assert decision.resume_state["pending_approval_gates"] == 1
+    assert decision.resume_state["cumulative_spend"] == 2.5
 
 
 # ---------------------------------------------------------------------------

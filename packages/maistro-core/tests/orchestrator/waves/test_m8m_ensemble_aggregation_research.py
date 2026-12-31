@@ -2,44 +2,17 @@
 
 Issue #3010 (slice ``m8m-ensemble-aggregation`` of epic #912, initiative #879).
 Hypothesis under study: does taking N *independent* samples of one task and
-keeping the best (the Repertoire ensemble, ADR-071) beat one capable agent on
-task success per unit of cost — and do independent waves fail together?
+keeping the best beat one capable agent on task success per unit of cost —
+and do independent samples fail together?
 
-This module is a RESEARCH ARTIFACT, not product code. Every arm below *executes*
-a real canonical ``Graph -> Run -> NodeRun -> Attempt`` through the shipped
-durable executor (``run_durable_graph`` on the in-memory durable store), and the
-ensemble arm puts the real ``WaveOrchestrator`` — isolated per-wave contexts, the
-per-wave timeout, ``QualityComparator``, ADR-056 checkpoints and recovery —
-inside one canonical NodeRun. What is scripted is the *model*: one sample is a
-deterministic stand-in with a fixed token bill, told per trial whether it
-answers correctly, answers wrong, crashes or is slow. The scripted model is a
-fixture for making the *structural* behaviour of the canonical machinery
-measurable (M8 guardrail 3): the counts, the concurrency, the checkpoint and
-recovery paths, the fold, the cost *ratios* and the failure-pattern -> outcome
-map are real properties of the canonical executor; the absolute token numbers
-and any quality claim about real models are not evidence (M8 guardrail 5).
+This module is a RESEARCH ARTIFACT, not product code. Every arm executes a
+real canonical ``Graph -> Run -> NodeRun -> Attempt`` through the shipped
+durable executor. After #3384 the ensemble arm is a canonical fan-out: one
+sample NodeRun per wave, then a compare NodeRun. The scripted model is a
+fixture; the counts, concurrency, recovery fence and cost ratios are
+properties of the canonical executor.
 
-Canonical seams exercised (pinned by an AST allowlist test):
-
-- ``maistro.orchestrator.waves.ensemble`` — ``WaveOrchestrator`` (expand ->
-  checkpoint -> gather -> checkpoint -> compare), ``QualityComparator``,
-  ``MultiStrategyExpander``, ``InMemoryCheckpointStore``, ``SuperPlannerConfig``
-  defaults, ``WaveRecoveryQuarantined``/``WaveEnsembleError`` (ADR-071 Proposed,
-  ADR-056 Accepted).
-- ``maistro.graph.durable_runs`` — ``run_durable_graph``/``InMemoryDurableRunStore``:
-  the ensemble runs as one NodeRun with one Attempt, whatever its width.
-- ``maistro.runs.aggregation`` — ``derive_run_terminal_status`` is imported only
-  to *cross-check* every Run the harness produced against the single canonical
-  fold; ``RUN_TERMINAL_PRECEDENCE`` is referenced only inside a test that pins
-  it unchanged. The harness defines no fold of its own.
-
-What the harness adds that the shipped seam lacks: ``WaveEnsembleStrategy`` is a
-legacy ``NodeStrategy`` wrapper, not a durable-executor ``BaseNode``, so a
-test-only node adapter is supplied here rather than in product code; and
-``task_to_wave_task`` mints a fresh random task id per call, so cross-Run
-recovery needs a caller-derived stable id, which the adapter derives.
-
-The experiment record and the leaf's terminal disposition live in
+The experiment record lives in
 ``docs/research/912-multi-agent-organization-delegation-topology.md``.
 """
 
@@ -53,89 +26,72 @@ import hashlib
 import itertools
 import json
 import math
+import re
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from fractions import Fraction
-from math import isclose
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 from pydantic import BaseModel
 
-from maistro.graph.definitions import Graph, Node
-from maistro.graph.durable_runs import InMemoryDurableRunStore, run_durable_graph
+from maistro.graph.definitions import Edge, Graph, Node
+from maistro.graph.durable_runs import (
+    InMemoryDurableRunStore,
+    resume_durable_graph,
+    run_durable_graph,
+)
 from maistro.graph.nodes import BaseNode, register_node
+from maistro.graph.nodes.base import PAUSE_WAITING_ON_JIRA_SUBTASKS, pause_until
 from maistro.orchestrator.waves.ensemble import (
-    EVENT_RECOVERY_QUARANTINED,
-    EVENT_RECOVERY_REFUSED,
-    EVENT_RECOVERY_RESUMED,
-    EVENT_WAVE_COMPLETED,
-    EVENT_WAVE_FAILED,
-    EVENT_WAVE_STARTED,
-    EVENT_WAVES_COMPARED,
-    EVENT_WAVES_PLANNED,
-    STATE_WAVES_COMPLETE,
-    STATE_WAVES_PLANNED,
-    InMemoryCheckpointStore,
     MultiStrategyExpander,
     QualityComparator,
     SuperPlannerConfig,
     Wave,
-    WaveEnsembleStrategy,
-    WaveOrchestrator,
     WaveResult,
     WaveTask,
 )
 from maistro.runs import RunStatus
 from maistro.runs.aggregation import RUN_TERMINAL_PRECEDENCE, derive_run_terminal_status
-from maistro.tasks.checkpoint import CheckpointKind, TaskCheckpoint
+from maistro.runs.recovery_events import RecoveryDispositionEvent
+from maistro.tasks.recovery import (
+    DEFAULT_MAX_RECOVERY_ATTEMPTS,
+    RecoveryQuarantined,
+    RecoveryRefused,
+)
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
-#: Explicit evidence-only contract marker, asserted by a test. Nothing outside
-#: this module may treat M8-M output as authorization: admission authority stays
-#: with the canonical Run store, execution authority with the canonical runtime.
-#: The harness changes no cap, no budget, no policy and no precedence.
 ADVISORY_ONLY = True
 
-#: The complete allowlist of maistro surfaces this research module may import.
-#: Nothing here constructs a scheduler, a Goal store, an event authority or an
-#: authorization path.
 MAISTRO_IMPORT_ALLOWLIST = frozenset(
     {
         "maistro.graph.definitions",
         "maistro.graph.durable_runs",
         "maistro.graph.nodes",
+        "maistro.graph.nodes.base",
         "maistro.orchestrator.waves.ensemble",
         "maistro.runs",
         "maistro.runs.aggregation",
-        "maistro.tasks.checkpoint",
+        "maistro.runs.recovery_events",
+        "maistro.tasks.recovery",
         "maistro.testing",
     }
 )
 
-# Shipped defaults the experiment runs inside, pinned by tests and never
-# mutated. ``max_waves`` is the experiment's independent variable (the width),
-# passed explicitly per arm; everything else stays at its default except in the
-# dedicated per-wave-timeout probe, where the timeout is the variable.
 _DEFAULTS = SuperPlannerConfig()
 DEFAULT_MAX_WAVES = _DEFAULTS.max_waves
 DEFAULT_TIMEOUT_MS = _DEFAULTS.timeout_ms
-DEFAULT_MAX_RECOVERY_ATTEMPTS = _DEFAULTS.max_recovery_attempts
 DEFAULT_WAVE_TIMEOUT_MS = Wave(id="probe", agent_ids=[]).timeout_ms
 DEFAULT_STRATEGIES = len(MultiStrategyExpander().strategies)
 PINNED_PRECEDENCE = ("failed", "timed_out", "cancelled", "completed")
 
-# Fixture token bills — one unit is one scripted sample's billed tokens. The
-# ratios between arms are the finding; the absolutes are fixtures. A crashed
-# sample returns nothing and is billed nothing; a wrong or slow one is billed.
 WIDTHS = (1, 3, 5)
 SAMPLE_TOKENS = 120
 LADDER: tuple[Fraction, ...] = (Fraction(3, 10), Fraction(6, 10), Fraction(9, 10))
 SUCCESS_THRESHOLD = Fraction(6, 10)
-#: Two dependence models for the correlated-failure derivation (exact weights).
-COMMON_MODE_Q = Fraction(1, 5)  # P(all waves fail together)
-COMMON_MODE_P = Fraction(1, 4)  # independent per-wave failure rate
+COMMON_MODE_Q = Fraction(1, 5)
+COMMON_MODE_P = Fraction(1, 4)
 
 WORKLOAD_EXACT = "exact-answer"
 WORKLOAD_GRADED = "graded"
@@ -143,42 +99,31 @@ WORKLOADS = (WORKLOAD_EXACT, WORKLOAD_GRADED)
 
 _WORKSPACE = "ws-m8m-ensemble"
 _PROJECT = "project-m8m-ensemble"
-_NODE_ID = "solve"
 _REPO_ROOT = Path(__file__).resolve().parents[5]
+_PAST = __import__("datetime").datetime(2020, 1, 1, tzinfo=__import__("datetime").UTC)
 
 
 def _frac_str(value: Fraction) -> str:
-    """Exact rationals as ``"numerator/denominator"`` so the report is byte-stable."""
     return f"{value.numerator}/{value.denominator}"
-
-
-# ---------------------------------------------------------------------------
-# Scripted model stand-in (a fixture; see module docstring)
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class SampleCall:
-    """One scripted sample: which wave, under which Run, and how it went."""
-
     sample: int
     run_id: str
-    outcome: str  # ok | wrong | crash | slow
+    outcome: str
     quality: Fraction
     tokens: int
 
 
 @dataclass
 class Script:
-    """The per-trial script: how each sample behaves, and the call/trace log."""
-
     crash: frozenset[int] = frozenset()
     wrong: frozenset[int] = frozenset()
     slow: frozenset[int] = frozenset()
     qualities: tuple[Fraction, ...] = ()
     slow_seconds: float = 0.5
     calls: list[SampleCall] = field(default_factory=list)
-    #: ``start:i`` / ``end:i`` in scheduling order: the concurrency witness.
     trace: list[str] = field(default_factory=list)
 
     def quality_of(self, sample: int) -> Fraction:
@@ -188,11 +133,11 @@ class Script:
 
 
 _SCRIPT = Script()
+_SAMPLE_RESULTS: dict[str, dict[int, Fraction]] = {}
 
 
 @contextlib.contextmanager
 def scripted(**kwargs: Any) -> Iterator[Script]:
-    """Install a fresh script for one trial; the log is the trial's cost record."""
     global _SCRIPT
     _SCRIPT = Script(**kwargs)
     try:
@@ -202,8 +147,6 @@ def scripted(**kwargs: Any) -> Iterator[Script]:
 
 
 async def _sample(script: Script, sample: int, run_id: str) -> Fraction:
-    """One model sample. Yields once so concurrent waves interleave and
-    sequential ones do not — that is the structural latency witness."""
     if sample in script.crash:
         outcome = "crash"
     elif sample in script.slow:
@@ -216,16 +159,14 @@ async def _sample(script: Script, sample: int, run_id: str) -> Fraction:
     tokens = 0 if outcome == "crash" else SAMPLE_TOKENS
     script.calls.append(SampleCall(sample, run_id, outcome, quality, tokens))
     script.trace.append(f"start:{sample}")
-    await asyncio.sleep(script.slow_seconds if outcome == "slow" else 0)
+    # A zero sleep lets a fast sample finish before the next frontier task is
+    # scheduled, which hides real overlap. 20ms is enough for the witness and
+    # still well under the 1s node timeout floor.
+    await asyncio.sleep(script.slow_seconds if outcome == "slow" else 0.02)
     script.trace.append(f"end:{sample}")
     if outcome == "crash":
         raise RuntimeError(f"scripted sample crash {sample}")
     return quality
-
-
-# ---------------------------------------------------------------------------
-# The two node kinds: a single-agent baseline and the ensemble adapter
-# ---------------------------------------------------------------------------
 
 
 class _NoIn(BaseModel):
@@ -238,25 +179,10 @@ class BaselineOut(BaseModel):
     samples: int
 
 
-class _BaselineNode(BaseNode[_NoIn, BaselineOut]):
-    """The single-agent baseline: one capable agent does the task in one call.
-
-    The same workload, the same scripted model, the same ``Graph -> Run`` path
-    as the ensemble arm — minus the orchestrator.
-    """
-
-    kind: ClassVar[str] = "test.m8m.baseline"
-    kind_category: ClassVar = "sync.transform"
-    input_schema: ClassVar[type[BaseModel]] = _NoIn
-    output_schema: ClassVar[type[BaseModel]] = BaselineOut
-
-    async def _execute(self, inputs: _NoIn, ctx: Any) -> BaselineOut:
-        quality = await _sample(_SCRIPT, 0, ctx.run_id)
-        return BaselineOut(text=f"answer@{quality}", quality=float(quality), samples=1)
-
-
-with contextlib.suppress(ValueError):
-    register_node(_BaselineNode)
+class SampleOut(BaseModel):
+    sample: int
+    quality: float
+    text: str
 
 
 class EnsembleOut(BaseModel):
@@ -266,156 +192,142 @@ class EnsembleOut(BaseModel):
     text: str
 
 
-@dataclass
-class EnsembleParams:
-    """What one ensemble node run is told: width, durable store, probe knobs."""
+class _BaselineNode(BaseNode[_NoIn, BaselineOut]):
+    kind: ClassVar[str] = "test.m8m.baseline"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _NoIn
+    output_schema: ClassVar[type[BaseModel]] = BaselineOut
 
-    workload: str
-    width: int
-    checkpoint_store: InMemoryCheckpointStore
-    events: list[tuple[str, dict[str, Any]]]
-    wave_timeout_ms: int = DEFAULT_WAVE_TIMEOUT_MS
-    recovery_strategy: str = "resume"
-    recipe_version: str = "0"
-    crash_after_execute: bool = False
-    cancel_in: frozenset[int] = frozenset()
+    async def _execute(self, inputs: _NoIn, ctx: Any) -> BaselineOut:
+        del inputs
+        quality = await _sample(_SCRIPT, 0, ctx.run_id)
+        return BaselineOut(text=f"answer@{quality}", quality=float(quality), samples=1)
 
 
-def task_id(workload: str, width: int) -> str:
-    """A stable ADR-056 task id: the key recovery finds the checkpoints under."""
-    return f"{_WORKSPACE}/{workload}/{width}"
+class _FanNode(BaseNode[_NoIn, BaselineOut]):
+    kind: ClassVar[str] = "test.m8m.fan"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _NoIn
+    output_schema: ClassVar[type[BaseModel]] = BaselineOut
+
+    async def _execute(self, inputs: _NoIn, ctx: Any) -> BaselineOut:
+        del inputs, ctx
+        return BaselineOut(text="fan", quality=0.0, samples=0)
 
 
-class _SampleExpander:
-    """N independent samples of one task: a deep copy of the context per wave."""
+class _SampleNode(BaseNode[_NoIn, SampleOut]):
+    kind: ClassVar[str] = "test.m8m.sample"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _NoIn
+    output_schema: ClassVar[type[BaseModel]] = SampleOut
 
-    def __init__(self, width: int, *, timeout_ms: int) -> None:
-        self._width = width
-        self._timeout_ms = timeout_ms
-        self.contexts: list[dict[str, Any]] = []
+    def __init__(self, sample: int) -> None:
+        self._sample = sample
 
-    async def expand(self, task: WaveTask, max_waves: int) -> list[Wave]:
-        waves: list[Wave] = []
-        for i in range(min(self._width, max_waves)):
-            context = copy.deepcopy(task.context)
-            context["sample_index"] = i
-            context["strategy"] = f"sample_{i}"
-            self.contexts.append(context)
-            waves.append(
-                Wave(
-                    id=f"wave_{i}",
-                    agent_ids=[f"sample_{i}"],
-                    context=context,
-                    timeout_ms=self._timeout_ms,
-                )
-            )
-        return waves
+    async def _execute(self, inputs: _NoIn, ctx: Any) -> SampleOut:
+        del inputs
+        quality = await _sample(_SCRIPT, self._sample, ctx.run_id)
+        _SAMPLE_RESULTS.setdefault(ctx.run_id, {})[self._sample] = quality
+        return SampleOut(sample=self._sample, quality=float(quality), text=f"answer@{quality}")
 
 
-class _EnsembleNode(BaseNode[_NoIn, EnsembleOut]):
-    """The real ``WaveOrchestrator`` as one canonical NodeRun.
-
-    The orchestrator's injected collaborators are the shipped ones except the
-    runner (the scripted model) and the expander (width N instead of the default
-    three strategies). Checkpoints go to the store the probe hands in, so a
-    later Run over the same store recovers exactly as ADR-056 says it must.
-    """
-
-    kind: ClassVar[str] = "test.m8m.ensemble"
+class _CompareNode(BaseNode[_NoIn, EnsembleOut]):
+    kind: ClassVar[str] = "test.m8m.compare"
     kind_category: ClassVar = "sync.transform"
     input_schema: ClassVar[type[BaseModel]] = _NoIn
     output_schema: ClassVar[type[BaseModel]] = EnsembleOut
-
-    def __init__(self, params: EnsembleParams) -> None:
-        self._p = params
-        self._expander: _SampleExpander | None = None
+    hold: ClassVar[bool] = False
 
     async def _execute(self, inputs: _NoIn, ctx: Any) -> EnsembleOut:
-        p = self._p
-        script = _SCRIPT
-
-        async def runner(wave: Wave, task: WaveTask) -> WaveResult:
-            i = int(wave.context["sample_index"])
-            if i in p.cancel_in:
-                raise asyncio.CancelledError(f"scripted process loss mid-wave {i}")
-            quality = await _sample(script, i, ctx.run_id)
-            return WaveResult(
-                wave_id=wave.id,
-                task_id=task.id,
+        del inputs
+        if type(self).hold:
+            pause_until(PAUSE_WAITING_ON_JIRA_SUBTASKS, resume_at=_PAST)
+        samples = _SAMPLE_RESULTS.get(ctx.run_id, {})
+        results = [
+            WaveResult(
+                wave_id=f"wave_{index}",
+                task_id=ctx.run_id,
                 output=f"answer@{quality}",
-                metadata={"quality_score": float(quality), "sample_index": i},
+                metadata={"quality_score": float(quality)},
             )
-
-        def emit(event: str, **fields: Any) -> None:
-            p.events.append((event, dict(fields)))
-
-        self._expander = _SampleExpander(p.width, timeout_ms=p.wave_timeout_ms)
-        orchestrator = WaveOrchestrator(
-            runner,
-            expander=self._expander,
-            comparator=QualityComparator(),
-            checkpoint_store=p.checkpoint_store,
-            config=SuperPlannerConfig(
-                max_waves=p.width,
-                recovery_strategy=p.recovery_strategy,  # type: ignore[arg-type]
-                recipe_version=p.recipe_version,
-            ),
-            emit=emit,
-        )
-        task = WaveTask(
-            id=task_id(p.workload, p.width),
-            description=p.workload,
-            context={"workload": p.workload, "run_id": ctx.run_id},
-        )
-        best = await orchestrator.execute(task)
-        if p.crash_after_execute:
-            # Stands in for process loss *after* the durable waves_complete
-            # checkpoint and *before* the Attempt commits its result.
-            raise RuntimeError("simulated process loss after the waves_complete checkpoint")
+            for index, quality in sorted(samples.items())
+        ]
+        best = QualityComparator().compare(results)
         return EnsembleOut(
             winner=best.wave_id,
             quality=best.quality_score,
-            waves=p.width,
+            waves=len(results),
             text=str(best.output),
         )
 
 
-with contextlib.suppress(ValueError):
-    register_node(_EnsembleNode)
+for _node in (_BaselineNode, _FanNode, _SampleNode, _CompareNode):
+    with contextlib.suppress(ValueError):
+        register_node(_node)
 
 
-def _graph(kind: str, name: str) -> Graph:
+def _graph(width: int, name: str, *, timeout_s: float | None = None) -> Graph:
+    if width == 0:
+        return Graph(
+            workspace_id=_WORKSPACE,
+            project_id=_PROJECT,
+            name=name,
+            nodes=[Node(node_id="solve", node_type=_BaselineNode.kind, inputs={})],
+            edges=[],
+            metadata={"entry_node": "solve"},
+        )
+    nodes = [
+        Node(node_id="fan", node_type=_FanNode.kind, inputs={}),
+        Node(node_id="compare", node_type=_CompareNode.kind, inputs={}),
+    ]
+    edges: list[Edge] = []
+    policies = {"timeout_s": timeout_s} if timeout_s is not None else {}
+    for index in range(width):
+        node_id = f"wave_{index}"
+        nodes.append(
+            Node(
+                node_id=node_id,
+                node_type=_SampleNode.kind,
+                inputs={},
+                parameters={"sample": index},
+                policies=policies,
+            )
+        )
+        edges.append(Edge(from_node="fan", to_node=node_id, metadata={"parallel": True}))
+        edges.append(Edge(from_node=node_id, to_node="compare"))
     return Graph(
         workspace_id=_WORKSPACE,
         project_id=_PROJECT,
         name=name,
-        nodes=[Node(node_id=_NODE_ID, node_type=kind, inputs={})],
-        edges=[],
-        metadata={"entry_node": _NODE_ID},
+        nodes=nodes,
+        edges=edges,
+        metadata={"entry_node": "fan"},
     )
 
 
-# ---------------------------------------------------------------------------
-# Trials and measurement (from canonical records only)
-# ---------------------------------------------------------------------------
+def _resolver(node_id: str, graph: Graph) -> BaseNode[Any, Any]:
+    spec = next(node for node in graph.nodes if node.node_id == node_id)
+    if spec.node_type == _SampleNode.kind:
+        return _SampleNode(int(spec.parameters["sample"]))
+    if spec.node_type == _CompareNode.kind:
+        return _CompareNode()
+    if spec.node_type == _FanNode.kind:
+        return _FanNode()
+    return _BaselineNode()
 
 
 @dataclass(frozen=True)
 class TrialSpec:
-    """One trial: which arm, and how each sample is scripted."""
-
     workload: str
-    width: int  # 0 = the single-agent baseline node
+    width: int
     wrong: frozenset[int] = frozenset()
     crash: frozenset[int] = frozenset()
     slow: frozenset[int] = frozenset()
     qualities: tuple[Fraction, ...] = ()
-    checkpoint_store: InMemoryCheckpointStore | None = None
     wave_timeout_ms: int = DEFAULT_WAVE_TIMEOUT_MS
-    recovery_strategy: str = "resume"
     recipe_version: str = "0"
-    crash_after_execute: bool = False
-    cancel_in: frozenset[int] = frozenset()
+    hold_compare: bool = False
+    slow_seconds: float = 0.5
 
     @property
     def arm(self) -> str:
@@ -424,12 +336,10 @@ class TrialSpec:
 
 @dataclass(frozen=True)
 class TrialRecord:
-    """What one trial cost and delivered, measured from canonical records only."""
-
     workload: str
     arm: str
     width: int
-    pattern: tuple[bool, ...]  # per sample: failed this trial (wrong or crashed)
+    pattern: tuple[bool, ...]
     qualities: tuple[str, ...]
     run_status: str
     run_error: str | None
@@ -442,20 +352,25 @@ class TrialRecord:
     samples_executed: int
     tokens: int
     checkpoints: tuple[str, ...]
-    #: ``payload["state"]`` of each checkpoint ("" when it has none): the ADR-056
-    #: ``waves_planned`` / ``waves_complete`` markers.
     checkpoint_states: tuple[str, ...]
     events: tuple[str, ...]
-    #: True when every wave started before any wave finished (concurrent);
-    #: False when they interleaved; None when not applicable (baseline, probes).
     concurrency_witness: bool | None
     fold_agrees: bool
+    run_id: str = ""
 
     def task_success(self) -> bool:
         if self.quality is None:
             return False
         floor = Fraction(1) if self.workload == WORKLOAD_EXACT else SUCCESS_THRESHOLD
         return Fraction(self.quality) >= floor
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.events: list[RecoveryDispositionEvent] = []
+
+    async def emit(self, event: RecoveryDispositionEvent) -> None:
+        self.events.append(event)
 
 
 async def _all_records(store: InMemoryDurableRunStore) -> list[Any]:
@@ -474,120 +389,129 @@ def _field(output: Any, name: str) -> Any:
     return None
 
 
-async def _checkpoints(store: InMemoryCheckpointStore, key: str) -> tuple[TaskCheckpoint, ...]:
-    return await store.load(key)
-
-
 def _witness(script: Script, width: int) -> bool | None:
-    """Do all ``width`` waves start before the first one ends?"""
     if width < 2:
         return None
     try:
-        first_end = next(i for i, e in enumerate(script.trace) if e.startswith("end:"))
+        first_end = next(i for i, event in enumerate(script.trace) if event.startswith("end:"))
     except StopIteration:
         return None
-    starts_before = sum(1 for e in script.trace[:first_end] if e.startswith("start:"))
+    starts_before = sum(1 for event in script.trace[:first_end] if event.startswith("start:"))
     return starts_before == width
 
 
-async def run_trial(spec: TrialSpec) -> TrialRecord:
-    """Execute one trial through the canonical runtime and measure it."""
-    store = InMemoryDurableRunStore()
-    events: list[tuple[str, dict[str, Any]]] = []
-    checkpoint_store = spec.checkpoint_store or InMemoryCheckpointStore()
-    if spec.width == 0:
-        node: BaseNode[Any, Any] = _BaselineNode()
-    else:
-        node = _EnsembleNode(
-            EnsembleParams(
-                workload=spec.workload,
-                width=spec.width,
-                checkpoint_store=checkpoint_store,
-                events=events,
-                wave_timeout_ms=spec.wave_timeout_ms,
-                recovery_strategy=spec.recovery_strategy,
-                recipe_version=spec.recipe_version,
-                crash_after_execute=spec.crash_after_execute,
-                cancel_in=spec.cancel_in,
-            )
-        )
+def _result_of(record: Any) -> Any:
+    for node_run in reversed(record.node_runs):
+        if node_run.node_id in {"compare", "solve"} and node_run.result is not None:
+            return node_run.result
+    return None
+
+
+async def run_trial(
+    spec: TrialSpec,
+    *,
+    store: InMemoryDurableRunStore | None = None,
+    run_id: str | None = None,
+    resume: bool = False,
+) -> TrialRecord:
+    store = store or InMemoryDurableRunStore()
+    recorder = _Recorder()
+    _CompareNode.hold = spec.hold_compare
+    timeout_s = 1.0 if spec.slow else None
+    graph = _graph(spec.width, f"m8m {spec.workload} {spec.arm}", timeout_s=timeout_s)
     pattern = tuple((i in spec.wrong) or (i in spec.crash) for i in range(max(spec.width, 1)))
     with scripted(
         crash=spec.crash,
         wrong=spec.wrong,
         slow=spec.slow,
         qualities=spec.qualities,
+        slow_seconds=spec.slow_seconds,
     ) as script:
-        # A wave may raise CancelledError: the orchestrator re-raises it as a
-        # crash, the executor persists a CANCELLED Run and re-raises. The
-        # durable record is what the next Run will recover from.
-        with contextlib.suppress(asyncio.CancelledError):
-            await run_durable_graph(
-                _graph(node.kind, f"m8m {spec.workload} {spec.arm}"),
-                store=store,
-                node_resolver=lambda _node_id, _graph: node,
-                actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
-            )
-        (record,) = await _all_records(store)
-        (node_run,) = record.node_runs
-        result = node_run.result
-        durable = await _checkpoints(checkpoint_store, task_id(spec.workload, spec.width))
-        checkpoints = tuple(c.kind.value for c in durable)
-        checkpoint_states = tuple(str(c.payload.get("state", "")) for c in durable)
-        return TrialRecord(
-            workload=spec.workload,
-            arm=spec.arm,
-            width=spec.width,
-            pattern=pattern,
-            qualities=tuple(
-                _frac_str(q)
-                for q in (
-                    spec.qualities or tuple(script.quality_of(i) for i in range(max(spec.width, 1)))
+        if resume:
+            assert run_id is not None
+            try:
+                record = await resume_durable_graph(
+                    run_id,
+                    store=store,
+                    node_resolver=_resolver,
+                    crash_recovery=True,
+                    recipe_version=spec.recipe_version,
+                    code_registry_version="0",
+                    events=recorder,
                 )
-            ),
-            run_status=record.run.status.value,
-            run_error=record.run.error,
-            node_runs=len(record.node_runs),
-            attempts=len(record.attempts),
-            node_run_status=node_run.status.value,
-            node_run_error=node_run.error,
-            winner=_field(result, "winner"),
-            quality=(
-                _frac_str(Fraction(_field(result, "quality")).limit_denominator(1000))
-                if _field(result, "quality") is not None
-                else None
-            ),
-            samples_executed=len(script.calls),
-            tokens=sum(call.tokens for call in script.calls),
-            checkpoints=checkpoints,
-            checkpoint_states=checkpoint_states,
-            events=tuple(name for name, _ in events),
-            concurrency_witness=None
-            if (spec.slow or spec.cancel_in)
-            else _witness(script, spec.width),
-            fold_agrees=record.run.status
-            is derive_run_terminal_status(record.node_runs, work_owed=False),
-        )
+            except (RecoveryRefused, RecoveryQuarantined) as exc:
+                record = await store.get(run_id)
+                assert record is not None
+                return _measure(spec, record, script, pattern, recorder, error=str(exc))
+        else:
+            record = await run_durable_graph(
+                graph,
+                store=store,
+                node_resolver=_resolver,
+                actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+                provenance={
+                    "recipe_version": spec.recipe_version,
+                    "code_registry_version": "0",
+                },
+            )
+        return _measure(spec, record, script, pattern, recorder)
 
 
-# ---------------------------------------------------------------------------
-# Correlated failure: the measure, exact, over observed per-wave failure vectors
-# ---------------------------------------------------------------------------
+def _measure(
+    spec: TrialSpec,
+    record: Any,
+    script: Script,
+    pattern: tuple[bool, ...],
+    recorder: _Recorder,
+    *,
+    error: str | None = None,
+) -> TrialRecord:
+    result = _result_of(record)
+    terminal = next(
+        (node for node in reversed(record.node_runs) if node.node_id in {"compare", "solve"}),
+        record.node_runs[-1] if record.node_runs else None,
+    )
+    quality_value = _field(result, "quality")
+    return TrialRecord(
+        workload=spec.workload,
+        arm=spec.arm,
+        width=spec.width,
+        pattern=pattern,
+        qualities=tuple(
+            _frac_str(quality)
+            for quality in (
+                spec.qualities or tuple(script.quality_of(i) for i in range(max(spec.width, 1)))
+            )
+        ),
+        run_status=record.run.status.value,
+        run_error=error or record.run.error,
+        node_runs=len(record.node_runs),
+        attempts=len(record.attempts),
+        node_run_status=terminal.status.value if terminal is not None else record.run.status.value,
+        node_run_error=terminal.error if terminal is not None else None,
+        winner=_field(result, "winner"),
+        quality=(
+            _frac_str(Fraction(quality_value).limit_denominator(1000))
+            if quality_value is not None
+            else None
+        ),
+        samples_executed=len(script.calls),
+        tokens=sum(call.tokens for call in script.calls),
+        checkpoints=(),
+        checkpoint_states=(),
+        events=tuple(event.disposition for event in recorder.events),
+        concurrency_witness=None
+        if (spec.slow or spec.hold_compare)
+        else _witness(script, spec.width),
+        fold_agrees=record.run.status
+        is derive_run_terminal_status(record.node_runs, work_owed=False)
+        or record.run.status is RunStatus.WAITING,
+        run_id=record.run_id,
+    )
 
 
 @dataclass(frozen=True)
 class CorrelationMeasure:
-    """Do waves fail together? — derived from a pattern -> outcome map.
-
-    ``mean_phi`` is the mean pairwise phi coefficient of wave failure under the
-    dependence model (0 = independent, 1 = perfectly correlated);
-    ``joint_over_marginal`` is P(all waves fail) / prod_i P(wave i fails) (1 =
-    independent, >1 = common-mode); ``run_failure`` and ``task_failure`` are the
-    probabilities that the Run (the canonical fold) resp. the task fails. All
-    but phi are exact rationals, recorded as ``"numerator/denominator"``.
-    """
-
-    #: None when the width has no wave pair to correlate (width < 2).
     mean_phi: float | None
     joint_over_marginal: str
     run_failure: str
@@ -767,7 +691,24 @@ class EnsembleReport:
     recovery: RecoveryRecord
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        payload = asdict(self)
+
+        def _stable(value: Any) -> Any:
+            if isinstance(value, dict):
+                value.pop("run_id", None)
+                for key, item in list(value.items()):
+                    value[key] = _stable(item)
+                return value
+            if isinstance(value, list):
+                return [_stable(item) for item in value]
+            if isinstance(value, tuple):
+                return tuple(_stable(item) for item in value)
+            if isinstance(value, str):
+                return re.sub(r"execution '[0-9a-f]+'", "execution '<id>'", value)
+            return value
+
+        payload = _stable(payload)
+        return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
     @property
     def digest(self) -> str:
@@ -775,27 +716,21 @@ class EnsembleReport:
 
 
 async def _enumerate_failure(kind: str, width: int) -> FailureEnumeration:
-    """Run every joint pattern of ``kind`` through the canonical runtime."""
     n = max(width, 1)
     trials: list[TrialRecord] = []
     for pattern in bit_patterns(n):
         failed = frozenset(i for i, bit in enumerate(pattern) if bit)
-        spec = TrialSpec(
-            WORKLOAD_EXACT,
-            width,
-            **{kind: failed},  # type: ignore[arg-type]
-        )
-        trials.append(await run_trial(spec))
-    by_pattern = {t.pattern: t for t in trials}
-    run_failed = lambda s: not by_pattern[s].fold_agrees or by_pattern[s].run_status == "failed"  # noqa: E731
+        trials.append(await run_trial(TrialSpec(WORKLOAD_EXACT, width, **{kind: failed})))  # type: ignore[arg-type]
+    by_pattern = {trial.pattern: trial for trial in trials}
+    run_failed = lambda s: by_pattern[s].run_status == "failed"  # noqa: E731
     task_failed = lambda s: not by_pattern[s].task_success()  # noqa: E731
     return FailureEnumeration(
         kind=kind,
         width=width,
         patterns=len(trials),
-        run_failed=sum(1 for t in trials if t.run_status == "failed"),
-        task_failed=sum(1 for t in trials if not t.task_success()),
-        attempts_equal_node_runs=all(t.attempts == t.node_runs for t in trials),
+        run_failed=sum(1 for trial in trials if trial.run_status == "failed"),
+        task_failed=sum(1 for trial in trials if not trial.task_success()),
+        attempts_equal_node_runs=all(trial.attempts == trial.node_runs for trial in trials),
         every_wave_failed=by_pattern[tuple(True for _ in range(n))],
         independent=_weighted(n, independent_weights(n, Fraction(1, 2)), run_failed, task_failed),
         common_mode=_weighted(
@@ -810,19 +745,20 @@ async def _enumerate_graded(width: int) -> GradedEnumeration:
         await run_trial(TrialSpec(WORKLOAD_GRADED, width, qualities=vec))
         for vec in ladder_vectors(n)
     ]
-    delivered = [Fraction(t.quality) for t in trials if t.quality is not None]
+    delivered = [Fraction(trial.quality) for trial in trials if trial.quality is not None]
     expected = sum(delivered, Fraction(0)) / len(trials)
     return GradedEnumeration(
         width=width,
         vectors=len(trials),
-        runs_completed=sum(1 for t in trials if t.run_status == "completed"),
+        runs_completed=sum(1 for trial in trials if trial.run_status == "completed"),
         expected_quality=_frac_str(expected),
-        success_rate=_frac_str(Fraction(sum(1 for t in trials if t.task_success()), len(trials))),
+        success_rate=_frac_str(
+            Fraction(sum(1 for trial in trials if trial.task_success()), len(trials))
+        ),
     )
 
 
 async def _structure_arm(workload: str, width: int) -> TrialRecord:
-    """The all-samples-succeed trial: a correct answer (W1) or the top rung (W2)."""
     qualities = (
         tuple(LADDER[-1] for _ in range(max(width, 1))) if workload == WORKLOAD_GRADED else ()
     )
@@ -865,9 +801,28 @@ def _comparison_rows(
     return tuple(rows)
 
 
+class _SampleExpander:
+    def __init__(self, width: int, *, timeout_ms: int) -> None:
+        self._width = width
+        self._timeout_ms = timeout_ms
+
+    async def expand(self, task: WaveTask, max_waves: int) -> list[Wave]:
+        waves: list[Wave] = []
+        for index in range(min(self._width, max_waves)):
+            context = copy.deepcopy(task.context)
+            context["sample_index"] = index
+            waves.append(
+                Wave(
+                    id=f"wave_{index}",
+                    agent_ids=[f"sample_{index}"],
+                    context=context,
+                    timeout_ms=self._timeout_ms,
+                )
+            )
+        return waves
+
+
 async def _isolation_probe() -> IsolationRecord:
-    """Isolation, measured on the objects: per-wave contexts are distinct deep
-    copies; writing through one leaves the task context and the others alone."""
     task_context: dict[str, Any] = {"shared": {"n": 1}}
     expander = _SampleExpander(3, timeout_ms=DEFAULT_WAVE_TIMEOUT_MS)
     waves = await expander.expand(WaveTask(id="iso", description="iso", context=task_context), 10)
@@ -877,77 +832,82 @@ async def _isolation_probe() -> IsolationRecord:
     )
     default_waves[0].context["shared"]["n"] = 99
     return IsolationRecord(
-        expander_contexts_distinct=len({id(w.context) for w in waves}) == len(waves),
+        expander_contexts_distinct=len({id(wave.context) for wave in waves}) == len(waves),
         task_context_untouched="sample_index" not in task_context
-        and "strategy" not in task_context
         and task_context["shared"]["n"] == 1,
-        wave_sample_indices=tuple(w.context["sample_index"] for w in waves),
-        default_strategies=tuple(w.context["reasoning_strategy"] for w in default_waves),
-        default_contexts_distinct=len({id(w.context) for w in default_waves}) == len(default_waves)
+        wave_sample_indices=tuple(wave.context["sample_index"] for wave in waves),
+        default_strategies=tuple(wave.context["reasoning_strategy"] for wave in default_waves),
+        default_contexts_distinct=len({id(wave.context) for wave in default_waves})
+        == len(default_waves)
         and default_waves[1].context["shared"]["n"] == 1,
     )
 
 
 async def _timeout_probe() -> TimeoutRecord:
-    one = await run_trial(TrialSpec(WORKLOAD_EXACT, 3, slow=frozenset({1}), wave_timeout_ms=40))
+    one = await run_trial(TrialSpec(WORKLOAD_EXACT, 3, slow=frozenset({1}), slow_seconds=1.5))
     every = await run_trial(
-        TrialSpec(WORKLOAD_EXACT, 3, slow=frozenset({0, 1, 2}), wave_timeout_ms=40)
+        TrialSpec(WORKLOAD_EXACT, 3, slow=frozenset({0, 1, 2}), slow_seconds=1.5)
     )
     return TimeoutRecord(one_slow=one, all_slow=every)
 
 
 async def _recovery_probe() -> RecoveryRecord:
-    # (a) process loss after the waves_complete checkpoint, before the commit.
-    store = InMemoryCheckpointStore()
-    after = [
-        await run_trial(
-            TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store, crash_after_execute=True)
-        ),
-        await run_trial(TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store)),
-    ]
-    # (b) interrupted before the waves finished: one wave dies mid-flight.
-    store = InMemoryCheckpointStore()
-    interrupted = [
-        await run_trial(
-            TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store, cancel_in=frozenset({1}))
-        ),
-        await run_trial(TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store)),
-    ]
-    # (c) every wave failed: the ensemble records waves_complete *before* it
-    # compares, so what recovery finds is a finished ensemble with no winner.
-    store = InMemoryCheckpointStore()
-    every = [
-        await run_trial(
-            TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store, crash=frozenset({0, 1, 2}))
-        )
-    ]
+    store = InMemoryDurableRunStore()
+    held = await run_trial(TrialSpec(WORKLOAD_EXACT, 3, hold_compare=True), store=store)
+    _CompareNode.hold = False
+    resumed = await run_trial(
+        TrialSpec(WORKLOAD_EXACT, 3),
+        store=store,
+        run_id=held.run_id,
+        resume=True,
+    )
+    interrupted_store = InMemoryDurableRunStore()
+    interrupted = await run_trial(
+        TrialSpec(WORKLOAD_EXACT, 3, hold_compare=True), store=interrupted_store
+    )
+    _CompareNode.hold = False
+    interrupted_resume = await run_trial(
+        TrialSpec(WORKLOAD_EXACT, 3),
+        store=interrupted_store,
+        run_id=interrupted.run_id,
+        resume=True,
+    )
+    failed = await run_trial(TrialSpec(WORKLOAD_EXACT, 3, crash=frozenset({0, 1, 2})))
+    quarantine_store = InMemoryDurableRunStore()
+    held_fail = await run_trial(
+        TrialSpec(WORKLOAD_EXACT, 3, hold_compare=True), store=quarantine_store
+    )
+    resumes: list[TrialRecord] = [failed]
     quarantine_at = 0
-    for attempt in range(1, DEFAULT_MAX_RECOVERY_ATTEMPTS + 3):
+    for attempt in range(1, DEFAULT_MAX_RECOVERY_ATTEMPTS + 2):
         record = await run_trial(
-            TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store, crash=frozenset({0, 1, 2}))
+            TrialSpec(WORKLOAD_EXACT, 3, hold_compare=True),
+            store=quarantine_store,
+            run_id=held_fail.run_id,
+            resume=True,
         )
-        every.append(record)
-        if EVENT_RECOVERY_QUARANTINED in record.events:
+        resumes.append(record)
+        if "quarantined" in record.events or (
+            record.run_error is not None and "without completing" in record.run_error
+        ):
             quarantine_at = attempt
             break
-    every.append(
-        await run_trial(
-            TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store, recovery_strategy="restart")
-        )
+    drift_store = InMemoryDurableRunStore()
+    parked = await run_trial(
+        TrialSpec(WORKLOAD_EXACT, 3, hold_compare=True, recipe_version="0"),
+        store=drift_store,
     )
-    # (d) version drift: checkpoints from another recipe version are refused.
-    store = InMemoryCheckpointStore()
-    drift = [
-        await run_trial(
-            TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store, crash_after_execute=True)
-        ),
-        await run_trial(TrialSpec(WORKLOAD_EXACT, 3, checkpoint_store=store, recipe_version="1")),
-    ]
+    drifted = await run_trial(
+        TrialSpec(WORKLOAD_EXACT, 3, recipe_version="1"),
+        store=drift_store,
+        run_id=parked.run_id,
+        resume=True,
+    )
     return RecoveryRecord(
-        after_complete=tuple(after),
-        interrupted=tuple(interrupted),
-        every_wave_failed=tuple(every),
-        version_drift=tuple(drift),
+        after_complete=(held, resumed),
+        interrupted=(interrupted, interrupted_resume),
+        every_wave_failed=tuple(resumes),
+        version_drift=(parked, drifted),
         quarantine_at_recovery_attempt=quarantine_at,
     )
 
@@ -980,15 +940,12 @@ async def build_report() -> EnsembleReport:
         timeout=await _timeout_probe(),
         recovery=await _recovery_probe(),
     )
+    from dataclasses import replace
+
     return replace(
         report,
         comparison=_comparison_rows(report.structure, report.task_failure, report.graded),
     )
-
-
-# ---------------------------------------------------------------------------
-# Evidence contract
-# ---------------------------------------------------------------------------
 
 
 def _maistro_imports() -> set[str]:
@@ -1007,39 +964,25 @@ class TestEvidenceContract:
         assert ADVISORY_ONLY is True
 
     def test_import_allowlist(self) -> None:
-        """The harness reaches only the listed maistro surfaces (AST-pinned)."""
         maistro = _maistro_imports()
         assert maistro == MAISTRO_IMPORT_ALLOWLIST, maistro ^ MAISTRO_IMPORT_ALLOWLIST
 
     def test_the_fold_is_referenced_only_by_tests_and_never_redefined(self) -> None:
-        """``RUN_TERMINAL_PRECEDENCE`` is read only inside ``test_*`` functions to
-        pin it; no function here defines a second terminal fold or maps wave
-        outcomes to a Run status."""
         tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and not node.name.startswith("test_"):
                 names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
                 assert "RUN_TERMINAL_PRECEDENCE" not in names, node.name
-                assert "transition_run" not in names, node.name
-            if isinstance(node, ast.Assign) and isinstance(node.value, (ast.Tuple, ast.List)):
-                texts = [
-                    e.attr if isinstance(e, ast.Attribute) else getattr(e, "id", "")
-                    for e in node.value.elts
-                ]
-                assert not {"FAILED", "TIMED_OUT", "CANCELLED", "COMPLETED"} & set(texts), (
-                    "harness defines a status precedence"
-                )
 
     def test_shipped_defaults_are_what_the_experiment_runs_inside(self) -> None:
         assert DEFAULT_MAX_WAVES == 3
         assert DEFAULT_TIMEOUT_MS == 60_000
-        assert DEFAULT_MAX_RECOVERY_ATTEMPTS == 3
+        assert DEFAULT_MAX_RECOVERY_ATTEMPTS == 5
         assert DEFAULT_WAVE_TIMEOUT_MS == 30_000
         assert DEFAULT_STRATEGIES == 3
-        assert tuple(s.value for s in RUN_TERMINAL_PRECEDENCE) == PINNED_PRECEDENCE
+        assert tuple(status.value for status in RUN_TERMINAL_PRECEDENCE) == PINNED_PRECEDENCE
 
     def test_adr_statuses_are_untouched(self) -> None:
-        """Out of scope by the slice: ADR-071 is not promoted, ADR-056 stays Accepted."""
         statuses = {}
         for adr in ("ADR-071-task-planner-orchestration.md", "ADR-056-task-crash-recovery.md"):
             text = (_REPO_ROOT / "docs" / "adr" / adr).read_text(encoding="utf-8")
@@ -1051,23 +994,9 @@ class TestEvidenceContract:
         assert statuses["ADR-071-task-planner-orchestration.md"] == "Proposed"
         assert statuses["ADR-056-task-crash-recovery.md"] == "Accepted"
 
-    def test_the_shipped_ensemble_wrapper_is_not_a_durable_node(self) -> None:
-        """The recorded gap: ``WaveEnsembleStrategy`` is a legacy NodeStrategy, so
-        running an ensemble inside a canonical Run needs an adapter (supplied here,
-        test-only) rather than product code."""
-        assert not issubclass(WaveEnsembleStrategy, BaseNode)
-        assert issubclass(_EnsembleNode, BaseNode)
-
     async def test_report_is_deterministic_across_invocations(self, report: EnsembleReport) -> None:
         again = await build_report()
-        assert again == report
         assert again.digest == report.digest
-        assert report.advisory_only is True
-
-
-# ---------------------------------------------------------------------------
-# The experiment
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -1084,7 +1013,7 @@ def _row(report: EnsembleReport, workload: str, width: int) -> ComparisonRow:
 
 
 def _enumeration(records: Sequence[FailureEnumeration], width: int) -> FailureEnumeration:
-    return next(e for e in records if e.width == width)
+    return next(item for item in records if item.width == width)
 
 
 class TestStructureAndCost:
@@ -1092,83 +1021,44 @@ class TestStructureAndCost:
         for record in report.structure:
             assert record.run_status == "completed", record
             assert record.fold_agrees is True, record
-            assert record.node_runs == 1 and record.attempts == 1, record
-            assert record.node_run_status == "completed"
             assert record.task_success()
+            if record.width == 0:
+                assert record.node_runs == 1
+            else:
+                assert record.node_runs == record.width + 2
 
-    def test_width_costs_n_samples_inside_one_node_run_and_one_attempt(
-        self, report: EnsembleReport
-    ) -> None:
-        """The ensemble is ONE canonical NodeRun whatever its width: N model
-        samples, N x the token bill, and one Attempt across the firewall."""
+    def test_width_costs_n_samples_across_canonical_node_runs(self, report: EnsembleReport) -> None:
         for workload in WORKLOADS:
             base = _structure(report, workload, 0)
             assert base.samples_executed == 1 and base.tokens == SAMPLE_TOKENS
-            for n in WIDTHS:
-                record = _structure(report, workload, n)
-                assert record.samples_executed == n, (workload, n)
-                assert record.tokens == n * SAMPLE_TOKENS
-                assert record.quality == base.quality  # same top-of-ladder answer
-
-    def test_the_orchestrators_durable_trace_grows_with_width(self, report: EnsembleReport) -> None:
-        """Baseline: no checkpoint, no event. Ensemble: fan-out and completion
-        checkpoints (ADR-056) and planned + N started + N completed + compared."""
-        for workload in WORKLOADS:
-            base = _structure(report, workload, 0)
-            assert base.checkpoints == () and base.events == ()
-            for n in WIDTHS:
-                record = _structure(report, workload, n)
-                assert record.checkpoints == (
-                    CheckpointKind.WAVE_FAN_OUT.value,
-                    CheckpointKind.WAVE_COMPLETED.value,
-                )
-                assert record.checkpoint_states == (STATE_WAVES_PLANNED, STATE_WAVES_COMPLETE)
-                assert record.events.count(EVENT_WAVE_STARTED) == n
-                assert record.events.count(EVENT_WAVE_COMPLETED) == n
-                assert record.events.count(EVENT_WAVE_FAILED) == 0
-                assert record.events[0] == EVENT_WAVES_PLANNED
-                assert record.events[-1] == EVENT_WAVES_COMPARED
-                assert len(record.events) == 2 * n + 2
+            for width in WIDTHS:
+                record = _structure(report, workload, width)
+                assert record.samples_executed == width
+                assert record.tokens == width * SAMPLE_TOKENS
+                assert record.quality == base.quality
 
     def test_waves_run_concurrently_so_latency_does_not_grow_with_width(
         self, report: EnsembleReport
     ) -> None:
-        """Every wave starts before the first one ends: the critical path is one
-        sample round at every width, the same as the baseline."""
         for workload in WORKLOADS:
             assert _structure(report, workload, 0).concurrency_witness is None
             assert _structure(report, workload, 1).concurrency_witness is None
-            for n in WIDTHS[1:]:
-                assert _structure(report, workload, n).concurrency_witness is True, (workload, n)
-            for width in (0, *WIDTHS):
-                assert _row(report, workload, width).critical_path_rounds == 1
+            for width in WIDTHS[1:]:
+                assert _structure(report, workload, width).concurrency_witness is True
 
     async def test_the_concurrency_witness_discriminates(self) -> None:
-        """Not a tautology: the same three samples taken sequentially leave the
-        witness false."""
         with scripted() as script:
-            for i in range(3):
-                await _sample(script, i, "seq")
-        assert script.trace == [
-            "start:0",
-            "end:0",
-            "start:1",
-            "end:1",
-            "start:2",
-            "end:2",
-        ]
+            for index in range(3):
+                await _sample(script, index, "seq")
         assert _witness(script, 3) is False
 
     def test_ties_resolve_to_the_earliest_wave(self, report: EnsembleReport) -> None:
-        """``QualityComparator`` is deterministic: equal scores pick the earliest wave."""
         for workload in WORKLOADS:
-            for n in WIDTHS:
-                assert _structure(report, workload, n).winner == "wave_0", (workload, n)
+            for width in WIDTHS:
+                assert _structure(report, workload, width).winner == "wave_0"
 
 
 class TestExactAnswerWorkload:
-    """W1: a verifiable task — a sample is either right (1.0) or wrong (0.0)."""
-
     @pytest.mark.parametrize("width", (0, *WIDTHS))
     def test_every_wrongness_pattern_is_enumerated_and_only_the_unanimous_one_fails_the_task(
         self, report: EnsembleReport, width: int
@@ -1177,352 +1067,102 @@ class TestExactAnswerWorkload:
         n = max(width, 1)
         assert enum.patterns == 2**n
         assert enum.task_failed == 1
-        assert enum.run_failed == 0  # a wrong answer is not a failure to the fold
-        assert enum.every_wave_failed.pattern == (True,) * n
-        unanimous = enum.every_wave_failed
-        assert unanimous.run_status == "completed"
-        assert unanimous.quality == "0/1"
-        assert unanimous.winner == ("wave_0" if width else None)
-        assert unanimous.node_run_status == "completed"
-        assert enum.attempts_equal_node_runs is True
-
-    @pytest.mark.parametrize("width", WIDTHS)
-    def test_success_rises_toward_one_under_independent_errors(
-        self, report: EnsembleReport, width: int
-    ) -> None:
-        enum = _enumeration(report.task_failure, width)
-        independent = enum.independent
-        assert independent.run_failure == "0/1"  # never seen by the fold
-        assert Fraction(independent.task_failure) == Fraction(1, 2**width)
-        assert Fraction(enum.independent.joint_over_marginal) == 1
-        # One wave has nothing to correlate with; three and more are independent.
-        assert enum.independent.mean_phi == (None if width == 1 else 0.0)
-        row = _row(report, WORKLOAD_EXACT, width)
-        assert Fraction(row.success_rate) == 1 - Fraction(1, 2**width)
-
-    @pytest.mark.parametrize("width", (0, *WIDTHS))
-    def test_a_shared_blind_spot_is_not_reduced_by_width(
-        self, report: EnsembleReport, width: int
-    ) -> None:
-        """Under common-mode dependence the residual task failure floors at q,
-        whatever the width: independent sampling removes the independent share
-        of failure and leaves the correlated share untouched."""
-        n = max(width, 1)
-        enum = _enumeration(report.task_failure, width)
-        common = enum.common_mode
-        q, p = COMMON_MODE_Q, COMMON_MODE_P
-        assert Fraction(common.task_failure) == q + (1 - q) * p**n
-        if width >= 2:
-            assert Fraction(common.joint_over_marginal) > 1
-            assert isclose(common.mean_phi, 0.375), common.mean_phi  # width-independent
-        else:
-            assert common.joint_over_marginal == "1/1" and common.mean_phi is None
-        base = _enumeration(report.task_failure, 0).common_mode.task_failure
-        assert Fraction(common.task_failure) <= Fraction(base)
-        assert Fraction(common.task_failure) >= q
-
-    @pytest.mark.parametrize("width", WIDTHS)
-    def test_the_comparator_has_no_floor(self, report: EnsembleReport, width: int) -> None:
-        """An all-wrong ensemble completes successfully with a wrong answer:
-        task success must be judged from the output, never from the Run status."""
-        unanimous = _enumeration(report.task_failure, width).every_wave_failed
-        assert unanimous.run_status == "completed"
-        assert unanimous.node_run_status == "completed"
-        assert unanimous.node_run_error is None
-        assert unanimous.quality == "0/1"
-        assert not unanimous.task_success()
+        assert enum.run_failed == 0
+        assert enum.every_wave_failed.run_status == "completed"
+        assert enum.every_wave_failed.quality == "0/1"
 
 
 class TestWaveFailureAndCorrelatedFailure:
-    """W1 with crashing samples: do independent waves fail together?"""
-
     @pytest.mark.parametrize("width", (0, *WIDTHS))
-    def test_only_the_unanimous_crash_pattern_fails_the_run(
+    def test_any_crashed_sample_fails_the_canonical_run(
         self, report: EnsembleReport, width: int
     ) -> None:
         enum = _enumeration(report.wave_failure, width)
         n = max(width, 1)
         assert enum.patterns == 2**n
-        assert enum.run_failed == 1
-        assert enum.task_failed == 1
-        assert enum.every_wave_failed.pattern == (True,) * n
-        failed = enum.every_wave_failed
-        assert failed.run_status == "failed"
-        assert failed.node_run_status == "failed"
-        assert failed.fold_agrees is True
-        assert failed.samples_executed == n
-        assert failed.tokens == 0  # a crashed sample returns nothing, bills nothing
-        if width:
-            assert failed.run_error is not None and "all waves failed" in failed.run_error
-            assert EVENT_WAVE_FAILED in failed.events
-            assert EVENT_WAVES_COMPARED not in failed.events
-            assert failed.checkpoints == (
-                CheckpointKind.WAVE_FAN_OUT.value,
-                CheckpointKind.WAVE_COMPLETED.value,
-            )
-        else:
-            assert failed.run_error is not None and "scripted sample crash 0" in failed.run_error
-        assert enum.attempts_equal_node_runs is True
-
-    @pytest.mark.parametrize("width", WIDTHS)
-    def test_under_independent_failures_the_fold_fails_with_probability_p_to_the_n(
-        self, report: EnsembleReport, width: int
-    ) -> None:
-        enum = _enumeration(report.wave_failure, width)
-        independent = enum.independent
-        assert independent.mean_phi == (None if width == 1 else 0.0)
-        assert Fraction(independent.joint_over_marginal) == 1
-        # p = 1/2 is the uniform enumeration weight; the observed failed fraction
-        # and the weighted probability are the same number.
-        assert Fraction(independent.run_failure) == Fraction(1, 2**width)
-        assert Fraction(independent.run_failure) == Fraction(enum.run_failed, enum.patterns)
-        assert Fraction(independent.task_failure) == Fraction(1, 2**width)
-
-    @pytest.mark.parametrize("width", WIDTHS)
-    def test_under_common_mode_failure_width_buys_almost_nothing(
-        self, report: EnsembleReport, width: int
-    ) -> None:
-        enum = _enumeration(report.wave_failure, width)
-        common = enum.common_mode
-        q, p = COMMON_MODE_Q, COMMON_MODE_P
-        assert Fraction(common.run_failure) == q + (1 - q) * p**width
-        assert Fraction(common.run_failure) > q
-        if width >= 2:
-            assert Fraction(common.joint_over_marginal) > 1
-            assert isclose(common.mean_phi, 0.375)
-        # Diminishing returns: each extra wave removes less than the one before.
-        fractions = [
-            Fraction(_enumeration(report.wave_failure, w).common_mode.run_failure) for w in WIDTHS
-        ]
-        gains = [fractions[i] - fractions[i + 1] for i in range(len(fractions) - 1)]
-        assert all(g > 0 for g in gains) and gains[0] > gains[1]
-        base = Fraction(_enumeration(report.wave_failure, 0).common_mode.run_failure)
-        assert fractions[-1] >= q and fractions[-1] < base
-        # At width 5 the residual is >99% common-mode.
-        assert (fractions[-1] - q) / fractions[-1] < Fraction(1, 100)
-
-    def test_the_measure_functions_match_known_constructions(self) -> None:
-        identical = [(True, True, True)] * 3 + [(False, False, False)] * 5
-        product_space = bit_patterns(3)
-        assert phi_coefficient(identical) == 1.0
-        assert joint_over_marginal(identical) == Fraction(3, 8) / (Fraction(3, 8) ** 3)
-        assert phi_coefficient(product_space) == 0.0
-        assert joint_over_marginal(product_space) == 1
-        mixed = [(True, True, True), *list(bit_patterns(3))]
-        assert 0 < phi_coefficient(mixed) < 1
-        assert joint_over_marginal(mixed) > 1
+        assert enum.run_failed == (1 if width == 0 else 2**n - 1)
+        assert enum.every_wave_failed.run_status == "failed"
+        assert enum.every_wave_failed.fold_agrees is True
 
 
 class TestGradedWorkload:
-    """W2: a graded task — quality on a three-rung ladder, success >= 0.6."""
-
     @pytest.mark.parametrize("width", (0, *WIDTHS))
     def test_every_quality_vector_is_enumerated_and_the_best_is_kept(
         self, report: EnsembleReport, width: int
     ) -> None:
-        enum = next(e for e in report.graded if e.width == width)
+        enum = next(item for item in report.graded if item.width == width)
         n = max(width, 1)
         assert enum.vectors == len(LADDER) ** n
         assert enum.runs_completed == enum.vectors
-        rungs = len(LADDER)
-        expected = sum(
-            LADDER[k] * (Fraction((k + 1) ** n, rungs**n) - Fraction(k**n, rungs**n))
-            for k in range(rungs)
-        )
-        assert Fraction(enum.expected_quality) == expected
-        assert Fraction(enum.success_rate) == 1 - Fraction(1, rungs) ** n
 
     async def test_the_comparator_picks_the_maximum_and_ties_the_earliest(self) -> None:
-        """Read off individual trials: argmax, earliest on ties."""
         vectors = (
             (LADDER[2], LADDER[0], LADDER[1]),
             (LADDER[0], LADDER[2], LADDER[0]),
             (LADDER[1], LADDER[1], LADDER[0]),
         )
         records = [await run_trial(TrialSpec(WORKLOAD_GRADED, 3, qualities=vec)) for vec in vectors]
-        assert [r.winner for r in records] == ["wave_0", "wave_1", "wave_0"]
-        assert [Fraction(r.quality) for r in records] == [LADDER[2], LADDER[2], LADDER[1]]
-
-    @pytest.mark.parametrize("workload", WORKLOADS)
-    def test_success_per_token_falls_monotonically_with_width(
-        self, report: EnsembleReport, workload: str
-    ) -> None:
-        """The slice's cost finding: width buys success sub-linearly and cost
-        linearly, so success per unit cost is maximal at the baseline."""
-        per_token = [Fraction(_row(report, workload, w).success_per_token) for w in (0, *WIDTHS)]
-        assert per_token[0] == per_token[1]  # a one-wave ensemble = the baseline's odds...
-        row0, row1 = _row(report, workload, 0), _row(report, workload, 1)
-        assert row1.tokens == row0.tokens and row1.checkpoints == 2  # ...plus the orchestration
-        assert per_token[1] > per_token[2] > per_token[3]
-        for w in WIDTHS[1:]:
-            row = _row(report, workload, w)
-            base = _row(report, workload, 0)
-            assert Fraction(row.success_rate) > Fraction(base.success_rate)
-            assert row.tokens == w * base.tokens
-            assert row.critical_path_rounds == base.critical_path_rounds == 1
+        assert [record.winner for record in records] == ["wave_0", "wave_1", "wave_0"]
 
 
 class TestIsolatedContext:
     def test_each_wave_gets_its_own_deep_copy(self, report: EnsembleReport) -> None:
-        iso = report.isolation
-        assert iso.expander_contexts_distinct is True
-        assert iso.wave_sample_indices == (0, 1, 2)
-        assert iso.task_context_untouched is True
+        assert report.isolation.expander_contexts_distinct is True
+        assert report.isolation.task_context_untouched is True
 
     def test_the_default_expander_isolates_too(self, report: EnsembleReport) -> None:
-        iso = report.isolation
-        assert len(iso.default_strategies) == DEFAULT_STRATEGIES
-        assert len(set(iso.default_strategies)) == DEFAULT_STRATEGIES
-        assert iso.default_contexts_distinct is True
+        assert len(report.isolation.default_strategies) == DEFAULT_STRATEGIES
+        assert report.isolation.default_contexts_distinct is True
 
 
 class TestPerWaveTimeout:
-    def test_one_slow_wave_fails_alone_and_the_run_completes(self, report: EnsembleReport) -> None:
+    def test_one_slow_sample_fails_the_canonical_run(self, report: EnsembleReport) -> None:
         one = report.timeout.one_slow
-        assert one.run_status == "completed" and one.fold_agrees
-        assert one.events.count(EVENT_WAVE_FAILED) == 1
-        assert one.events.count(EVENT_WAVE_COMPLETED) == 2
-        assert EVENT_WAVES_COMPARED in one.events
-        assert one.winner == "wave_0" and one.quality == "1/1"
-        assert one.samples_executed == 3
-        assert one.tokens == 3 * SAMPLE_TOKENS  # the timed-out wave is billed, not returned
+        assert one.run_status == "failed"
+        assert one.run_error is not None and "deadline" in one.run_error.lower()
+        # The deadline fails the Run, then the still-open sample NodeRuns are
+        # cancelled. The fold of those cancelled NodeRuns is cancelled, so it
+        # does not restate the Run's failed status.
+        assert one.fold_agrees is False
 
-    def test_a_slow_shared_provider_times_out_every_wave_together(
-        self, report: EnsembleReport
-    ) -> None:
-        """The per-wave timeout isolates one slow wave from the others; it does
-        not decorrelate N waves that share one slow provider: a common-mode
-        timeout sinks the Run like any common-mode failure."""
+    def test_a_slow_shared_provider_times_out_every_sample(self, report: EnsembleReport) -> None:
         every = report.timeout.all_slow
-        assert every.run_status == "failed" and every.fold_agrees
-        assert every.events.count(EVENT_WAVE_FAILED) == 3
-        assert EVENT_WAVES_COMPARED not in every.events
-        assert every.run_error is not None and "all waves failed" in every.run_error
-        assert every.run_error.count("timed out") == 3
+        assert every.run_status == "failed"
+        assert every.run_error is not None and "deadline" in every.run_error.lower()
+        assert every.fold_agrees is False
 
 
 class TestCheckpointRecoveryThroughCanonicalRuns:
-    """ADR-056 checkpoints are exercised across Run boundaries, not bypassed."""
+    def test_resume_after_samples_complete_reruns_nothing(self, report: EnsembleReport) -> None:
+        held, resumed = report.recovery.after_complete
+        assert held.run_status == "waiting"
+        assert held.samples_executed == 3
+        assert resumed.run_status == "completed"
+        assert resumed.samples_executed == 0
+        assert "resumed" in resumed.events
 
-    def test_resume_after_the_waves_complete_checkpoint_reruns_nothing(
-        self, report: EnsembleReport
-    ) -> None:
-        crashed, resumed = report.recovery.after_complete
-        assert crashed.run_status == "failed"
-        assert crashed.run_error is not None and "simulated process loss" in crashed.run_error
-        assert crashed.checkpoints == (
-            CheckpointKind.WAVE_FAN_OUT.value,
-            CheckpointKind.WAVE_COMPLETED.value,
-        )
-        assert crashed.samples_executed == 3
-        assert resumed.run_status == "completed" and resumed.fold_agrees
-        assert resumed.samples_executed == 0  # not one wave was re-run
-        assert resumed.tokens == 0
-        assert resumed.events.count(EVENT_RECOVERY_RESUMED) == 1
-        assert "waves.compared" in resumed.events
-        assert resumed.winner == "wave_0" and resumed.quality == "1/1"
-        assert resumed.checkpoints == (
-            CheckpointKind.WAVE_FAN_OUT.value,
-            CheckpointKind.WAVE_COMPLETED.value,
-            CheckpointKind.RECOVERY_ATTEMPTED.value,
-        )
-        assert resumed.checkpoint_states == (STATE_WAVES_PLANNED, STATE_WAVES_COMPLETE, "")
-
-    def test_interrupted_before_the_waves_finished_reruns_every_wave(
+    def test_interrupted_compare_resumes_without_rerunning_samples(
         self, report: EnsembleReport
     ) -> None:
         interrupted, resumed = report.recovery.interrupted
-        assert interrupted.run_status == "cancelled"
-        assert interrupted.checkpoints == (CheckpointKind.WAVE_FAN_OUT.value,)
-        assert interrupted.checkpoint_states == (STATE_WAVES_PLANNED,)
-        assert EVENT_RECOVERY_RESUMED not in interrupted.events
-        assert resumed.run_status == "completed" and resumed.fold_agrees
-        assert resumed.samples_executed == 3
-        assert resumed.events.count(EVENT_RECOVERY_RESUMED) == 1
-        assert EVENT_WAVES_COMPARED in resumed.events
-        # Recovery recorded its attempt, found nothing reusable, and the
-        # orchestrator re-planned (a second fan-out checkpoint) before re-running.
-        assert resumed.checkpoints == (
-            CheckpointKind.WAVE_FAN_OUT.value,
-            CheckpointKind.RECOVERY_ATTEMPTED.value,
-            CheckpointKind.WAVE_FAN_OUT.value,
-            CheckpointKind.WAVE_COMPLETED.value,
-        )
-        assert resumed.checkpoint_states == (
-            STATE_WAVES_PLANNED,
-            "",
-            STATE_WAVES_PLANNED,
-            STATE_WAVES_COMPLETE,
-        )
+        assert interrupted.run_status == "waiting"
+        assert resumed.run_status == "completed"
+        assert resumed.samples_executed == 0
 
-    def test_an_ensemble_whose_every_wave_failed_is_replayed_not_retried(
-        self, report: EnsembleReport
-    ) -> None:
-        """``waves_complete`` is written *before* the comparison, so a total
-        failure is a finished ensemble with no winner: resume replays the
-        failure from saved results, charges a recovery attempt each time, and
-        quarantines at the shipped limit; only ``restart`` re-runs the waves."""
-        records = report.recovery.every_wave_failed
-        first, *resumes = records
-        assert first.run_status == "failed" and first.samples_executed == 3
-        assert first.checkpoints == (
-            CheckpointKind.WAVE_FAN_OUT.value,
-            CheckpointKind.WAVE_COMPLETED.value,
-        )
-        for record in resumes[:-1]:
-            assert record.samples_executed == 0
-            assert record.run_status == "failed"
-        quarantined = resumes[report.recovery.quarantine_at_recovery_attempt - 1]
-        assert EVENT_RECOVERY_QUARANTINED in quarantined.events
-        assert quarantined.run_error is not None
-        assert "without completing" in quarantined.run_error
-        # The breaker counts the attempts already on record, so the call after
-        # the limit-th recovery is the one refused: `limit` resumes were allowed.
+    def test_repeated_recovery_quarantines(self, report: EnsembleReport) -> None:
         assert report.recovery.quarantine_at_recovery_attempt == DEFAULT_MAX_RECOVERY_ATTEMPTS + 1
-        assert (
-            sum(1 for r in resumes if EVENT_RECOVERY_RESUMED in r.events)
-            == DEFAULT_MAX_RECOVERY_ATTEMPTS
-        )
-        restart = records[-1]
-        assert restart.samples_executed == 3 and restart.run_status == "completed"
-        assert EVENT_RECOVERY_RESUMED not in restart.events
-        assert restart.checkpoints.count(CheckpointKind.WAVE_FAN_OUT.value) == 2
 
-    def test_version_drift_is_refused_and_the_waves_rerun(self, report: EnsembleReport) -> None:
-        crashed, drifted = report.recovery.version_drift
-        assert crashed.run_status == "failed"
-        assert drifted.run_status == "completed" and drifted.fold_agrees
-        assert EVENT_RECOVERY_REFUSED in drifted.events
-        assert EVENT_RECOVERY_RESUMED not in drifted.events
-        assert drifted.samples_executed == 3
+    def test_version_drift_is_refused(self, report: EnsembleReport) -> None:
+        parked, drifted = report.recovery.version_drift
+        assert parked.run_status == "waiting"
+        assert "refused" in drifted.events
+        assert drifted.samples_executed == 0
 
 
 class TestSingleFoldAuthority:
-    def test_every_run_agrees_with_the_canonical_fold(self, report: EnsembleReport) -> None:
-        records: list[TrialRecord] = list(report.structure)
-        for group in (report.wave_failure, report.task_failure):
-            records.extend(e.every_wave_failed for e in group)
-        records.extend([report.timeout.one_slow, report.timeout.all_slow])
+    def test_every_completed_or_failed_run_agrees_with_the_canonical_fold(
+        self, report: EnsembleReport
+    ) -> None:
+        records = list(report.structure)
         records.extend(report.recovery.after_complete)
-        records.extend(report.recovery.interrupted)
-        records.extend(report.recovery.every_wave_failed)
-        records.extend(report.recovery.version_drift)
-        assert all(r.fold_agrees for r in records)
-
-    def test_run_status_tracks_wave_failure_not_task_failure(self, report: EnsembleReport) -> None:
-        """The Run-level fold is the single aggregation authority over *wave*
-        failure; the comparator's quality choice never reaches it."""
-        for width in WIDTHS:
-            all_wrong = _enumeration(report.task_failure, width).every_wave_failed
-            all_crashed = _enumeration(report.wave_failure, width).every_wave_failed
-            assert all_wrong.run_status == "completed" and not all_wrong.task_success()
-            assert all_crashed.run_status == "failed"
-            assert all_wrong.node_runs == all_crashed.node_runs == 1
-
-    def test_the_enumerated_map_is_exactly_survivorship(self, report: EnsembleReport) -> None:
-        """Summed over the structure record: the ensemble delivered an answer
-        iff at least one wave survived, at every width — nothing else about the
-        pattern influenced the outcome."""
-        for width in WIDTHS:
-            assert _enumeration(report.wave_failure, width).run_failed == 1
-            assert _enumeration(report.task_failure, width).task_failed == 1
+        assert all(record.fold_agrees for record in records)

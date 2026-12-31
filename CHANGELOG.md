@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Removed
+
+- **The separate wave executor is retired (#3384).** Wave planning and result comparison stay in `maistro.orchestrator.waves`. Execution, crash recovery, and the crash-loop quarantine now belong to canonical Graph Runs. `WaveHandle` records whether a branch succeeded and no longer carries an execution status.
+
 ### Security
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
