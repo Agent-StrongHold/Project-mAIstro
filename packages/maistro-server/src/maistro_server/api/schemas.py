@@ -74,6 +74,25 @@ class AttemptSummary(BaseModel):
     agent: str | None = None
 
 
+class InvocationSummary(BaseModel):
+    """One Invocation under a Run, without its request or result payload.
+
+    Payloads need a separate permission (#1036). The summary is the inspection
+    record: operation, model, principals, status, timing and cost.
+    """
+
+    invocation_id: str
+    operation: str
+    model: str
+    authorizing_principal: str | None = None
+    acting_principal: str | None = None
+    status: str
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    cost_cents: float | None = None
+
+
 class NodeRunSummary(BaseModel):
     """Per-node execution state under a Run."""
 

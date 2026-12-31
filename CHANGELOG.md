@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Run inspection lists, summarizes Invocations, and streams canonical state (#1036).** `GET /v1/runs` returns the caller's Workspace Runs, `GET /v1/runs/{id}/invocations` returns operation, model, principals, status, timing and cost without payloads, and `WS /v1/runs/{id}/subscribe` follows the canonical Run until it ends or membership ends.
+
 ### Security
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.

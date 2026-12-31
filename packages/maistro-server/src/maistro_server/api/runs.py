@@ -12,12 +12,16 @@ canonical state and put us back where #41 started.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, status
+from starlette.websockets import WebSocketDisconnect
 
+from maistro.capabilities.invocation import Invocation, InvocationStore
+from maistro.config.settings import Settings, get_settings
 from maistro.runs.chat_execution import ATTEMPT_AGENT_KEY, CHAT_EXECUTOR_ID
-from maistro.runs.model import Attempt
+from maistro.runs.model import TERMINAL_RUN_STATUSES, Attempt, Run
 from maistro.runs.scoped_reads import RunNotVisible
 from maistro.runs.service import RunExecutionService
 from maistro.runs.sources import ADMISSION_SOURCE
@@ -33,16 +37,21 @@ from maistro_server.api.delegation import resolve_delegated_identity
 from maistro_server.api.schemas import (
     AttemptCancellationSummary,
     AttemptSummary,
+    InvocationSummary,
     NodeRunSummary,
     RunCancellationResponse,
     RunSummary,
 )
+from maistro_server.api.ws import _authorize_ws
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 _run_store: RunStore | None = None
 _run_boundary: RunStoreBoundary | None = None
 _retry_container: Any = None
+_invocation_store: InvocationStore | None = None
+_SUBSCRIBE_INTERVAL_S = 0.5
+_subscribe_interval_s = _SUBSCRIBE_INTERVAL_S
 
 
 def configure_run_store(store: RunStore | None) -> None:
@@ -55,6 +64,18 @@ def configure_run_retry(container: Any) -> None:
     """Install the Container that retries an interrupted Run on request."""
     global _retry_container
     _retry_container = container
+
+
+def configure_invocation_store(store: InvocationStore | None) -> None:
+    """Install the Invocation store Run inspection summarizes."""
+    global _invocation_store
+    _invocation_store = store
+
+
+def configure_run_subscribe_interval(interval_s: float | None) -> None:
+    """Set the subscribe poll interval. ``None`` restores the default."""
+    global _subscribe_interval_s
+    _subscribe_interval_s = _SUBSCRIBE_INTERVAL_S if interval_s is None else interval_s
 
 
 def configure_run_boundary(boundary: RunStoreBoundary | None) -> None:
@@ -76,6 +97,15 @@ def get_run_store() -> RunStore:
             detail="No Run store is configured",
         )
     return _run_store
+
+
+def get_invocation_store() -> InvocationStore:
+    if _invocation_store is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No Invocation store is configured",
+        )
+    return _invocation_store
 
 
 def get_run_boundary() -> RunStoreBoundary:
@@ -103,16 +133,7 @@ async def _require_visible_run(run_id: str, owner: str) -> Any:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
 
 
-@router.get("/{run_id}")
-async def get_run(
-    run_id: str,
-    auth: RequireAuth,
-    store: Annotated[RunStore, Depends(get_run_store)],
-    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
-) -> RunSummary:
-    """The canonical execution state behind a submitted task."""
-    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
-    run = await _require_visible_run(run_id, owner)
+def _run_summary(run: Run) -> RunSummary:
     return RunSummary(
         run_id=run.run_id,
         status=run.status.value,
@@ -125,6 +146,56 @@ async def get_run(
         result=run.result,
         error=run.error,
     )
+
+
+def _invocation_summary(invocation: Invocation, run: Run) -> InvocationSummary:
+    usage = invocation.usage
+    acting = invocation.actor_id or run.acting_principal_id
+    authorizing = run.initiating_principal_id or run.actor_principal_id
+    return InvocationSummary(
+        invocation_id=invocation.invocation_id,
+        operation=invocation.binding.capability,
+        model="" if usage is None else usage.model,
+        authorizing_principal=authorizing,
+        acting_principal=acting or None,
+        status=invocation.status.value,
+        created_at=invocation.created_at,
+        started_at=invocation.started_at,
+        finished_at=invocation.finished_at,
+        cost_cents=None if usage is None else usage.cost_cents,
+    )
+
+
+@router.get("")
+async def list_runs(
+    auth: RequireAuth,
+    workspace_id: Annotated[str, Query(min_length=1)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> list[RunSummary]:
+    """Recent canonical Runs in one Workspace the caller may see."""
+    get_run_store()
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    try:
+        runs = await get_run_boundary().list_recent_runs(
+            workspace_id, principal_id=owner, limit=limit
+        )
+    except RunNotVisible:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
+    return [_run_summary(run) for run in runs]
+
+
+@router.get("/{run_id}")
+async def get_run(
+    run_id: str,
+    auth: RequireAuth,
+    store: Annotated[RunStore, Depends(get_run_store)],
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> RunSummary:
+    """The canonical execution state behind a submitted task."""
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    run = await _require_visible_run(run_id, owner)
+    return _run_summary(run)
 
 
 @router.post("/{run_id}/retry")
@@ -157,18 +228,7 @@ async def retry_run(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
-    return RunSummary(
-        run_id=run.run_id,
-        status=run.status.value,
-        workspace_id=run.workspace_id,
-        project_id=run.project_id,
-        graph_id=run.graph.graph_id,
-        provenance=dict(run.provenance),
-        created_at=run.created_at,
-        finished_at=run.finished_at,
-        result=run.result,
-        error=run.error,
-    )
+    return _run_summary(run)
 
 
 @router.post("/{run_id}/cancel")
@@ -285,6 +345,58 @@ async def list_node_runs(
         )
         for node_run in await store.list_node_runs(run_id)
     ]
+
+
+@router.get("/{run_id}/invocations")
+async def list_run_invocations(
+    run_id: str,
+    auth: RequireAuth,
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> list[InvocationSummary]:
+    """Invocation summaries for one visible Run. Payloads stay off this route."""
+    get_run_store()
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    run = await _require_visible_run(run_id, owner)
+    store = get_invocation_store()
+    return [_invocation_summary(item, run) for item in await store.list_for_run(run.run_id)]
+
+
+@router.websocket("/{run_id}/subscribe")
+async def subscribe_run(
+    websocket: WebSocket,
+    run_id: str,
+    settings: Annotated[Settings, Depends(get_settings)],
+    token: str | None = Query(None),
+) -> None:
+    """Stream canonical Run state until the Run ends or membership ends."""
+    owner_id = await _authorize_ws(websocket, token, settings)
+    if owner_id is None or _run_store is None or _run_boundary is None:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    try:
+        run = await _run_boundary.require_run(run_id, principal_id=owner_id)
+    except RunNotVisible:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    await websocket.accept()
+    last = ""
+    try:
+        while True:
+            payload = _run_summary(run).model_dump(mode="json")
+            encoded = str(payload)
+            if encoded != last:
+                await websocket.send_json(payload)
+                last = encoded
+            if run.status in TERMINAL_RUN_STATUSES:
+                return
+            await asyncio.sleep(_subscribe_interval_s)
+            try:
+                run = await _run_boundary.require_run(run_id, principal_id=owner_id)
+            except RunNotVisible:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
+    except WebSocketDisconnect:
+        return
 
 
 def _attempt_summary(attempt: Attempt) -> AttemptSummary:

@@ -3244,6 +3244,16 @@
       "effect_owner": "maistro.runs.service.RunExecutionService.cancel_run (Run transition + physical Attempt cancellation)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/runs.py",
+      "method": "WEBSOCKET",
+      "route": "/{run_id}/subscribe",
+      "handler": "subscribe_run",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "streams one Workspace-visible Run's canonical state until the Run ends or membership ends; the socket authenticates itself and rechecks membership on every poll",
+      "effect_owner": "maistro.runs.store_boundary.RunStoreBoundary.require_run"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/tasks.py",
       "method": "DELETE",
       "route": "/{task_id}",

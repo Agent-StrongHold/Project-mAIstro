@@ -63,6 +63,13 @@ class RunStoreBoundary:
     async def require_run(self, run_id: str, *, principal_id: str) -> Run:
         return await self._reader().get_run(run_id, principal_id=principal_id)
 
+    async def list_recent_runs(
+        self, workspace_id: str, *, principal_id: str, limit: int = 100
+    ) -> list[Run]:
+        return await self._reader().list_recent_runs(
+            workspace_id, principal_id=principal_id, limit=limit
+        )
+
     async def require_run_mutation(self, run_id: str, *, principal_id: str) -> Run:
         """Admit a lifecycle mutation on one visible Run.
 

@@ -352,6 +352,16 @@ class SqliteInvocationStore:
             )
         ]
 
+    async def list_for_run(self, run_id: str) -> list[Invocation]:
+        cursor = await self._conn.execute(
+            """SELECT payload_json, scope_kind FROM capability_invocations
+               WHERE run_id = ?
+               ORDER BY created_at ASC, invocation_id ASC""",
+            (run_id,),
+        )
+        rows = await cursor.fetchall()
+        return [_row_to_invocation(row) for row in rows]
+
     @staticmethod
     def _row_values(invocation: Invocation) -> tuple[object, ...]:
         # Node effects fall back to their physical node_run_id. Run effects

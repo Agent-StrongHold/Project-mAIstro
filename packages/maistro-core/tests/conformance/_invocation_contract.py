@@ -351,6 +351,31 @@ async def list_effect_matches_scope_spans_node_runs_and_orders_by_creation(
         )
 
 
+async def list_for_run_returns_only_that_runs_invocations(store: Any, leg: Any) -> None:
+    """Inspection reads one Run's Invocations, in creation order, and no other Run's."""
+    ns = uuid.uuid4().hex
+    first = _invocation(ns, f"inv-{ns}-a", effect_key="write:a")
+    second = _invocation(ns, f"inv-{ns}-b", effect_key="write:b")
+    other = _invocation(
+        ns,
+        f"inv-{ns}-other",
+        effect_key="write:other",
+        run_id=f"run-{ns}-other",
+        node_run_id="node-run-other",
+    )
+    await store.create(first)
+    await store.create(second)
+    await store.create(other)
+    listed = await store.list_for_run(f"run-{ns}")
+    if [item.invocation_id for item in listed] != [f"inv-{ns}-a", f"inv-{ns}-b"]:
+        raise _fail(
+            "list_for_run must return that Run's Invocations in creation order, got "
+            f"{[item.invocation_id for item in listed]}"
+        )
+    if await store.list_for_run(f"run-{ns}-missing"):
+        raise _fail("list_for_run must return an empty list for a Run with no Invocations")
+
+
 async def list_ambiguous_selects_unknown_and_stale_nonterminal_only(store: Any, leg: Any) -> None:
     """UNKNOWN is always ambiguous; CREATED/RUNNING only once stale; terminal never."""
     ns = uuid.uuid4().hex
@@ -578,6 +603,7 @@ INVOCATION_CHECKS: dict[str, tuple[Callable[[Any, Any], Awaitable[None]], type |
         only_a_failed_prior_is_retryable,
         create_refuses_a_duplicate_invocation_id,
         list_effect_matches_scope_spans_node_runs_and_orders_by_creation,
+        list_for_run_returns_only_that_runs_invocations,
         list_ambiguous_selects_unknown_and_stale_nonterminal_only,
         list_effect_orders_created_at_ties_by_invocation_id,
     )
