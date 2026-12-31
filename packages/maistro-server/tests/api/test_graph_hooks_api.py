@@ -570,3 +570,96 @@ async def test_canvas_image_returns_before_the_provider_finishes(api: Api) -> No
         release.set()
         asset = await _wait_generated_asset(api, image.json()["asset_id"])
     assert asset["run_id"] == image.json()["run_id"]
+
+
+async def test_cancelling_an_image_run_leaves_no_generated_asset(api: Api) -> None:
+    import asyncio
+    import base64
+
+    import httpx
+
+    from maistro.capabilities.binding import Binding
+    from maistro.capabilities.providers.image_gateway import IMAGE_GENERATE_CAPABILITY
+    from maistro.capabilities.providers.llm_gateway import (
+        DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
+        MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+    )
+    from maistro.credentials.types import CredentialRecord
+    from maistro.http import override_transport
+    from maistro.runs.model import RunStatus
+    from maistro.runs.store_boundary import RunStoreBoundary
+    from maistro_canvas.canvas.asset_store import InMemoryAssetStore
+    from maistro_canvas.canvas.generation_hook import canvas_image_binding_id
+    from maistro_server.api import runs as runs_api
+
+    root = await api.container.project_scope_store.root_for_workspace(api.ws)
+    api.container.capability_effects.credentials.add(
+        workspace_id=api.ws,
+        project_id=root.project_id,
+        record=CredentialRecord(
+            key_id=DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
+            provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+            api_key="sk-test",
+        ),
+    )
+    await api.container.capability_effects.bindings.put(
+        Binding(
+            binding_id=canvas_image_binding_id(api.ws, root.project_id),
+            workspace_id=api.ws,
+            project_id=root.project_id,
+            capability=IMAGE_GENERATE_CAPABILITY,
+            credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
+        )
+    )
+    runtime = api.app.state.canvas_generation
+    runtime.default_image_model = "flux-dev"
+    assets = InMemoryAssetStore()
+    runtime.assets = assets
+    api.app.state.canvas_asset_store = assets
+    api.app.include_router(runs_api.router)
+    runs_api.configure_run_store(api.container.run_store)
+    runs_api.configure_run_boundary(
+        RunStoreBoundary(
+            api.container.run_store,
+            api.container.workspace_store,
+            api.container.project_scope_store,
+        )
+    )
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    png = b"\x89PNG\r\n\x1a\nfake"
+
+    async def gateway(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png).decode()}]})
+
+    try:
+        with override_transport(httpx.MockTransport(gateway)):
+            image = await api.client.post(
+                "/v2/canvas/image", json={"prompt": "a fox", "model_id": "flux-dev"}
+            )
+            assert image.status_code == 202, image.text
+            run_id = image.json()["run_id"]
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            cancelled = await api.client.post(f"/runs/{run_id}/cancel")
+            assert cancelled.status_code == 200, cancelled.text
+            assert cancelled.json()["status"] == "cancelled"
+            release.set()
+            tasks = list(getattr(api.app.state, "canvas_generation_tasks", ()))
+            if tasks:
+                await asyncio.wait(tasks, timeout=5)
+        run = await api.container.run_store.get_run(run_id)
+        assert run is not None
+        assert run.status is RunStatus.CANCELLED
+        missing = await api.client.get(
+            f"/v2/canvas/generated-assets/{image.json()['asset_id']}",
+            params={"workspace_id": api.ws},
+        )
+        assert missing.status_code == 404
+        api.as_user("mallory")
+        foreign = await api.client.post(f"/runs/{run_id}/cancel")
+        assert foreign.status_code == 404
+    finally:
+        runs_api.configure_run_store(None)
+        runs_api.configure_run_boundary(None)
