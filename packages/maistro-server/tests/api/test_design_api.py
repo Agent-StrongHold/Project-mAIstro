@@ -191,6 +191,21 @@ async def test_consistency_refuses_a_mismatched_snapshot(api: httpx.AsyncClient)
     )
     assert evaluated.status_code == 200
     assert "passed" in evaluated.json()
+    empty = await api.post(
+        f"/v1/design/projects/{project_id}/consistency",
+        params={"workspace_id": workspace_id},
+        json={},
+    )
+    invalid_version = await api.post(
+        f"/v1/design/projects/{project_id}/consistency",
+        params={"workspace_id": workspace_id},
+        json={
+            "project_id": project_id,
+            "brief": {"brief_id": "b1", "version": "nope", "goal_revision": "g1"},
+        },
+    )
+    assert empty.status_code == 422
+    assert invalid_version.status_code == 422
 
 
 async def test_missing_store_and_spine_are_503(api: httpx.AsyncClient) -> None:

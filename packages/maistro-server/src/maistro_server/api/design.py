@@ -378,9 +378,14 @@ async def evaluate_design_consistency(
 ) -> dict[str, Any]:
     """Evaluate one creative snapshot. The evaluation does not rewrite the project."""
     await _scoped_project(project_id, auth, workspace_id)
+    from pydantic import ValidationError
+
     from maistro_design.consistency import CreativeProjectSnapshot, evaluate_project_snapshot
 
-    parsed = CreativeProjectSnapshot.model_validate(snapshot)
+    try:
+        parsed = CreativeProjectSnapshot.model_validate(snapshot)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="consistency snapshot is invalid") from exc
     if parsed.project_id != project_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
