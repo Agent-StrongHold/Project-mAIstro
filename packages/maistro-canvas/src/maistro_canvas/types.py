@@ -243,26 +243,38 @@ class CompositeResult:
 
 
 class CanvasError(AgentError):
+    """Base error for Canvas domain failures."""
+
     code = "CANVAS_ERROR"
 
 
 class CanvasNotFoundError(CanvasError):
+    """The requested Canvas does not exist in this scope."""
+
     code = "CANVAS_NOT_FOUND"
 
 
 class CanvasArchivedError(CanvasError):
+    """The Canvas is archived and cannot be changed."""
+
     code = "CANVAS_ARCHIVED"
 
 
 class CanvasHasLayersError(CanvasError):
+    """The Canvas still has layers and cannot be removed."""
+
     code = "CANVAS_HAS_LAYERS"
 
 
 class LayerNotFoundError(CanvasError):
+    """The requested layer does not exist on this Canvas."""
+
     code = "LAYER_NOT_FOUND"
 
 
 class LayerLimitExceededError(CanvasError):
+    """The Canvas already holds the maximum number of layers."""
+
     code = "LAYER_LIMIT_EXCEEDED"
 
 
