@@ -274,9 +274,35 @@ async def _refuse_private_repo(repo_url: str) -> None:
         ) from exc
 
 
+_SCAN_TIMEOUT_S = 120
+_FINDING_EXIT = {
+    "bandit": {0, 1},
+    "semgrep": {0, 1},
+    "trivy": {0, 1},
+}
+_SEMGREP_SEVERITY = {
+    "error": "high",
+    "warning": "medium",
+    "info": "info",
+}
+
+
+async def _communicate(proc: asyncio.subprocess.Process, timeout: float) -> tuple[bytes, bytes]:
+    """Read a child process and reap it if the wait is cancelled or times out."""
+    try:
+        return await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except (TimeoutError, asyncio.CancelledError):
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        raise
+
+
 async def _clone(repo_url: str, branch: str, workdir: Path) -> None:
     proc = await asyncio.create_subprocess_exec(
         "git",
+        "-c",
+        "http.followRedirects=false",
         "clone",
         "--depth",
         "1",
@@ -287,7 +313,7 @@ async def _clone(repo_url: str, branch: str, workdir: Path) -> None:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+    _, stderr = await _communicate(proc, _SCAN_TIMEOUT_S)
     if proc.returncode != 0:
         raise RuntimeError(f"git clone failed: {stderr.decode()[:500]}")
 
@@ -315,43 +341,59 @@ async def _scan_dir(workdir: Path) -> dict[str, Any]:
     return {"status": "passed", "findings": findings, "summary": summary}
 
 
-async def _run_tool(tool: str, args: list[str], workdir: Path) -> list[dict[str, Any]]:
+async def _scanner_document(tool: str, args: list[str]) -> dict[str, Any] | None:
+    """Run one scanner and return its JSON object, or None for a clean empty report."""
     proc = await asyncio.create_subprocess_exec(
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+    stdout, stderr = await _communicate(proc, _SCAN_TIMEOUT_S)
+    if proc.returncode not in _FINDING_EXIT.get(tool, {0}):
+        detail = stderr.decode(errors="replace")[:500] or "scanner produced no diagnostic output"
+        raise RuntimeError(f"{tool} failed with exit {proc.returncode}: {detail}")
     if not stdout.strip():
-        return []
+        if proc.returncode == 0:
+            return None
+        raise RuntimeError(f"{tool} failed with exit {proc.returncode} and no JSON output")
     try:
         data = json.loads(stdout)
-    except json.JSONDecodeError:
-        return []
-    if tool == "bandit":
-        return [
-            {
-                "tool": "bandit",
-                "severity": str(row.get("issue_severity", "medium")).lower(),
-                "file": str(row.get("filename", "")),
-                "line": row.get("line_number"),
-                "rule_id": row.get("test_id", ""),
-                "message": row.get("issue_text", ""),
-            }
-            for row in data.get("results", [])
-        ]
-    if tool == "semgrep":
-        return [
-            {
-                "tool": "semgrep",
-                "severity": str(row.get("extra", {}).get("severity", "medium")).lower(),
-                "file": str(row.get("path", "")),
-                "line": row.get("start", {}).get("line"),
-                "rule_id": row.get("check_id", ""),
-                "message": row.get("extra", {}).get("message", ""),
-            }
-            for row in data.get("results", [])
-        ]
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"{tool} returned malformed JSON") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError(f"{tool} returned a non-object JSON document")
+    return data
+
+
+def _bandit_findings(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "tool": "bandit",
+            "severity": str(row.get("issue_severity", "medium")).lower(),
+            "file": str(row.get("filename", "")),
+            "line": row.get("line_number"),
+            "rule_id": row.get("test_id", ""),
+            "message": row.get("issue_text", ""),
+        }
+        for row in data.get("results", [])
+    ]
+
+
+def _semgrep_findings(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "tool": "semgrep",
+            "severity": _semgrep_severity(row.get("extra", {}).get("severity", "medium")),
+            "file": str(row.get("path", "")),
+            "line": row.get("start", {}).get("line"),
+            "rule_id": row.get("check_id", ""),
+            "message": row.get("extra", {}).get("message", ""),
+        }
+        for row in data.get("results", [])
+    ]
+
+
+def _trivy_findings(data: dict[str, Any]) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     for result in data.get("Results", []):
         for vuln in result.get("Vulnerabilities", []):
@@ -366,6 +408,28 @@ async def _run_tool(tool: str, args: list[str], workdir: Path) -> list[dict[str,
                 }
             )
     return findings
+
+
+async def _run_tool(tool: str, args: list[str], workdir: Path) -> list[dict[str, Any]]:
+    del workdir
+    data = await _scanner_document(tool, args)
+    if data is None:
+        return []
+    parsers = {
+        "bandit": _bandit_findings,
+        "semgrep": _semgrep_findings,
+        "trivy": _trivy_findings,
+    }
+    parser = parsers.get(tool)
+    if parser is None:
+        raise RuntimeError(f"unknown scanner {tool}")
+    return parser(data)
+
+
+def _semgrep_severity(value: object) -> str:
+    """Map Semgrep's ERROR/WARNING/INFO vocabulary onto the scan summary buckets."""
+    raw = str(value).lower()
+    return _SEMGREP_SEVERITY.get(raw, raw)
 
 
 def _summarize(findings: list[dict[str, Any]]) -> dict[str, Any]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -261,8 +262,9 @@ async def test_git_scanner_reports_clone_and_missing_tools(
 
 async def test_tool_output_parsers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     class Proc:
-        def __init__(self, stdout: bytes) -> None:
+        def __init__(self, stdout: bytes, returncode: int = 0) -> None:
             self._stdout = stdout
+            self.returncode = returncode
 
         async def communicate(self) -> tuple[bytes, bytes]:
             return self._stdout, b""
@@ -284,6 +286,8 @@ async def test_tool_output_parsers(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     monkeypatch.setattr(onboarding.asyncio, "create_subprocess_exec", semgrep)
     rows = await onboarding._run_tool("semgrep", ["semgrep"], tmp_path)
     assert rows[0]["rule_id"] == "r"
+    assert rows[0]["severity"] == "high"
+    assert onboarding._summarize(rows)["blocking"] is True
 
     async def trivy(*_args: object, **_kwargs: object) -> Proc:
         return Proc(
@@ -304,7 +308,15 @@ async def test_tool_output_parsers(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         return Proc(b"not-json")
 
     monkeypatch.setattr(onboarding.asyncio, "create_subprocess_exec", bad)
-    assert await onboarding._run_tool("bandit", ["bandit"], tmp_path) == []
+    with pytest.raises(RuntimeError, match="malformed JSON"):
+        await onboarding._run_tool("bandit", ["bandit"], tmp_path)
+
+    async def crashed(*_args: object, **_kwargs: object) -> Proc:
+        return Proc(b"", returncode=2)
+
+    monkeypatch.setattr(onboarding.asyncio, "create_subprocess_exec", crashed)
+    with pytest.raises(RuntimeError, match="bandit failed"):
+        await onboarding._run_tool("bandit", ["bandit"], tmp_path)
 
 
 async def test_clone_failure_and_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -322,11 +334,17 @@ async def test_clone_failure_and_success(monkeypatch: pytest.MonkeyPatch, tmp_pa
     with pytest.raises(RuntimeError, match="git clone failed"):
         await onboarding._clone("https://github.com/org/demo.git", "main", tmp_path)
 
-    async def ok(*_args: object, **_kwargs: object) -> Proc:
+    seen: dict[str, tuple[object, ...]] = {}
+
+    async def ok(*args: object, **_kwargs: object) -> Proc:
+        seen["args"] = args
         return Proc(0)
 
     monkeypatch.setattr(onboarding.asyncio, "create_subprocess_exec", ok)
     await onboarding._clone("https://github.com/org/demo.git", "main", tmp_path)
+    argv = [str(part) for part in seen["args"]]
+    assert "http.followRedirects=false" in argv
+    assert argv.index("http.followRedirects=false") < argv.index("clone")
 
 
 async def test_git_scheme_repo_is_checked(api: httpx.AsyncClient) -> None:
@@ -427,6 +445,37 @@ async def test_skip_scan_and_configured_builder_stay_unavailable(
 def test_unknown_scan_severity_is_ignored() -> None:
     summary = onboarding._summarize([{"severity": "weird"}])
     assert summary["total"] == 0
+
+
+async def test_timed_out_scanner_process_is_killed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class Hung:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.killed = False
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            await asyncio.sleep(5)
+            return b"", b""
+
+        def kill(self) -> None:
+            self.killed = True
+            self.returncode = -9
+
+        async def wait(self) -> int:
+            return -9
+
+    hung = Hung()
+
+    async def start(*_args: object, **_kwargs: object) -> Hung:
+        return hung
+
+    monkeypatch.setattr(onboarding.asyncio, "create_subprocess_exec", start)
+    monkeypatch.setattr(onboarding, "_SCAN_TIMEOUT_S", 0.01)
+    with pytest.raises(TimeoutError):
+        await onboarding._run_tool("bandit", ["bandit"], tmp_path)
+    assert hung.killed is True
 
 
 async def test_webhook_ignores_an_unrelated_state(api: httpx.AsyncClient) -> None:
