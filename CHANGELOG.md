@@ -31,6 +31,8 @@ or placeholder-only section.
 
 - **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
 
+- **GuardDog WHOIS timeouts no longer fail the JS supply-chain gate (no linked issue: flaky maintainer-domain lookups).** A timed-out `unclaimed_maintainer_email_domain` or `potentially_compromised_email_domain` lookup does not fail CI. A completed lookup that fires, and every other GuardDog scanner error, still fails the gate.
+
 ### Dependencies
 
 - **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
@@ -42,6 +44,15 @@ or placeholder-only section.
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
 
 ### Changed
+
+- **Delegated agent effects check the live authority record (#3374).** A
+  Workshop Agent effect outside its permissions, tools, resources or memory
+  is refused before it runs. The bound capability decides the action, and a
+  conflicting caller declaration is refused. Always-ask actions, unclassified
+  actions, user approval rules, and real-money spend with no budget or over
+  budget ask for approval. Model spend stays unlimited until a model budget
+  is set; a set budget counts completed usage. Narrowing the record stops the
+  next effect, and a task agent's spend draws on its parent across runs.
 
 - **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.
 
