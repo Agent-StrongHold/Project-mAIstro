@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +18
   packages/maistro-server/tests: +4
-  tests/: +79
+  tests/: +82
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -108,3 +108,7 @@ strike recovery, and each live request sends the matching credential.
 
 Added three live CLI exit-code tests. A non-zero CLI exit is not a driven
 surface, a zero exit is driven, and a connection refusal stays degraded.
+
+Added three live approvals tests. The live drive starts Hive instead of a
+stub inbox, a missing inbox fails the run, and `maistro approvals list`
+without that inbox stays degraded.

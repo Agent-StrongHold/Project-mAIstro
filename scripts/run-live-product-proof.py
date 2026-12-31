@@ -2,16 +2,17 @@
 """Drive shipped CLI and API surfaces against a live process.
 
 The product-surface ledger proves a test invokes each surface. This script
-starts the shipped API against PostgreSQL, invokes each CLI command with a
-real safe subcommand, and records whether the live process answered. A
-`--help` invocation is not a drive. A 404 is a missing surface. A 4xx other
-than 404 is still a driven route. A 5xx is degraded, not hidden. A 401 or 403 is
-denied. A degraded or denied CLI command or API route fails the run.
+starts the shipped API against PostgreSQL, starts the Hive approvals inbox,
+invokes each CLI command with a real safe subcommand, and records whether
+the live process answered. A `--help` invocation is not a drive. A 404 is a
+missing surface. A 4xx other than 401, 403, or 404 is still a driven route.
+A 5xx is degraded, not hidden. A 401 or 403 is denied. A degraded or denied
+CLI command or API route fails the run.
 The live API starts with the shipped auth default. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
 process. A shipped UI is opened in a browser, hydrated, and advanced.
-A skipped API surface, a missing TUI, an unproven shipped UI, or a
-help-only CLI invocation fails the run.
+A skipped API surface, a missing TUI, an unproven shipped UI, a
+help-only CLI invocation, or a stub approvals inbox fails the run.
 Workshop UI stays unshipped until that package exists. After the surface
 drive, the same process is fuzzed, a default-limit process is burst until
 it rate-limits, and a killed process must recover health after restart.
@@ -38,11 +39,9 @@ import subprocess
 import sys
 import tempfile
 import termios
-import threading
 import time
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -435,38 +434,102 @@ def classify_cli(returncode: int, output: str, argv: list[str]) -> str:
     return "missing"
 
 
-class _LoopbackHTTPServer(ThreadingHTTPServer):
-    def server_bind(self) -> None:
-        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.socket.bind(self.server_address)
-        self.server_address = self.socket.getsockname()
-        self.server_name = "127.0.0.1"
-        self.server_port = int(self.server_address[1])
+_HIVE_URL: str | None = None
+_HIVE_TOKEN: str | None = None
+_HIVE_ADMIN_PASS = "live-proof-admin-pass"
+_HIVE_USER_PASS = "live-proof-user-pass"
 
 
-@contextlib.contextmanager
-def _approvals_stub() -> Any:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            body = b'{"pending":[]}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-    server = _LoopbackHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+def _hive_json(
+    base: str,
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    token: str | None = None,
+) -> tuple[int, bytes, str]:
+    data = None if payload is None else json.dumps(payload).encode()
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Connection": "close",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{base}{path}", data=data, method=method, headers=headers)
     try:
-        host, port = server.server_address[:2]
-        yield f"http://{host}:{port}"  # DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31 -- loopback approvals stub for the CLI drive
-    finally:
-        server.shutdown()
-        thread.join(timeout=2)
+        with urllib.request.urlopen(request, timeout=10) as response:
+            cookie = response.headers.get("Set-Cookie", "")
+            return int(response.status), response.read(), cookie
+    except urllib.error.HTTPError as exc:
+        return int(exc.code), exc.read(), exc.headers.get("Set-Cookie", "")
+
+
+def _session_from_cookie(cookie: str) -> str:
+    for part in cookie.split(";"):
+        item = part.strip()
+        if item.startswith("hive_session="):
+            return item.split("=", 1)[1]
+    return ""
+
+
+def start_hive() -> tuple[subprocess.Popen[str], str, str]:
+    data_dir = Path(tempfile.mkdtemp(prefix="live-hive-"))
+    port = _free_port()
+    env = os.environ.copy()
+    env["CONDUCTOR_DATA_DIR"] = str(data_dir)
+    env["SESSION_COOKIE_SECURE"] = "false"
+    env["ALLOW_INSECURE_TRANSPORT"] = "true"
+    env["PYTHONPATH"] = _pythonpath()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "main:app",
+            "--app-dir",
+            str(REPO_ROOT / "packages" / "hive-conductor" / "backend"),
+            "--host",
+            "127.0.0.1",  # DevSkim: ignore DS162092 until 2027-12-31 -- CI loopback bind for the live proof process
+            "--port",
+            str(port),
+        ],
+        cwd=REPO_ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    base = f"http://127.0.0.1:{port}"  # DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31 -- loopback HTTP to the Hive process this job started
+    _wait_health(base, proc)
+    status, body, _cookie = _hive_json(
+        base,
+        "POST",
+        "/v1/setup/complete",
+        {"admin_password": _HIVE_ADMIN_PASS, "user_password": _HIVE_USER_PASS},
+    )
+    if status != 200:
+        _stop_api(proc)
+        raise LiveProofError(
+            "live approvals inbox setup failed: " + body.decode("utf-8", errors="replace")[-300:]
+        )
+    status, body, cookie = _hive_json(
+        base,
+        "POST",
+        "/v1/auth/login",
+        {"username": "maistro-user", "password": _HIVE_USER_PASS},
+    )
+    token = _session_from_cookie(cookie)
+    if status != 200 or not token:
+        _stop_api(proc)
+        raise LiveProofError("live approvals inbox login failed")
+    status, body, _cookie = _hive_json(base, "GET", "/v1/capabilities/approvals", token=token)
+    if status != 200:
+        _stop_api(proc)
+        raise LiveProofError(
+            "live approvals inbox did not answer: " + body.decode("utf-8", errors="replace")[-300:]
+        )
+    return proc, base, token
 
 
 def drive_cli(command: str) -> dict[str, Any]:
@@ -500,20 +563,27 @@ def drive_cli(command: str) -> dict[str, Any]:
         if command == "repair":
             env["DATABASE_URL"] = f"sqlite:///{workdir / 'repair.sqlite3'}"
         timeout = 60 if command == "eval-workspace" else 30
-        stub = _approvals_stub() if command == "approvals" else contextlib.nullcontext(None)
-        with stub as approvals_url:
-            if approvals_url:
-                env["MAISTRO_API_URL"] = approvals_url
-                env["NO_PROXY"] = "127.0.0.1,localhost"
-            proc = subprocess.run(
-                [*_cli_executable(), *realized],
-                cwd=REPO_ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
+        if command == "approvals":
+            if not _HIVE_URL or not _HIVE_TOKEN:
+                return {
+                    "id": "cli.approvals",
+                    "argv": argv,
+                    "returncode": None,
+                    "outcome": "degraded",
+                    "detail": "live approvals inbox is not running",
+                }
+            env["MAISTRO_API_URL"] = _HIVE_URL
+            env["MAISTRO_API_TOKEN"] = _HIVE_TOKEN
+            env["NO_PROXY"] = "127.0.0.1,localhost"
+        proc = subprocess.run(
+            [*_cli_executable(), *realized],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
     output = (proc.stdout or "") + (proc.stderr or "")
     outcome = classify_cli(proc.returncode, output, argv)
     return {
@@ -1135,7 +1205,14 @@ def seed_live_strike(base: str) -> None:
 def run_live() -> dict[str, Any]:
     require_postgres()
     surface = _load_surface_module()
-    cli = [drive_cli(command) for command in surface._cli_commands()]
+    global _HIVE_URL, _HIVE_TOKEN
+    hive_proc, _HIVE_URL, _HIVE_TOKEN = start_hive()
+    try:
+        cli = [drive_cli(command) for command in surface._cli_commands()]
+    finally:
+        _stop_api(hive_proc)
+        _HIVE_URL = None
+        _HIVE_TOKEN = None
     tui = [drive_tui(surface_id) for surface_id in tui_surfaces()]
     proc, base = start_api()
     try:

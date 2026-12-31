@@ -47,6 +47,7 @@ ac-modules:
   AC-19: '@tool/run-live-product-proof'
   AC-20: '@tool/run-live-product-proof'
   AC-21: '@tool/run-live-product-proof'
+  AC-22: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -99,15 +100,17 @@ by HTTP method and path. Evidence is a test file that invokes the surface
 Incidental text is not a pass. An unshipped surface is listed and is not a pass.
 
 `scripts/run-live-product-proof.py` starts the shipped API against
-PostgreSQL, invokes each CLI command with a real safe subcommand, and
-records whether the live process answered. A `--help` invocation is not a
-drive. A CLI command that exits non-zero is not a driven surface. A
-Starlette `Not Found` is a missing surface. An application 404
-such as "Task not found" is a driven route. A 5xx is degraded and stays
-visible. A 401 or 403 is denied. A degraded or denied CLI command or API
-route fails the live proof. Live API proof starts with the shipped auth
-default, sends the matching credentials, and requires an unauthenticated
-protected route to answer 401. Workshop UI stays unshipped. The live proof opens each shipped websocket route and
+PostgreSQL, starts the Hive approvals inbox, invokes each CLI command with
+a real safe subcommand, and records whether the live process answered. A
+`--help` invocation is not a drive. A CLI command that exits non-zero is
+not a driven surface. `maistro approvals list` is driven against that live
+inbox. A stub inbox is not a drive. A Starlette `Not Found` is a missing
+surface. An application 404 such as "Task not found" is a driven route. A
+5xx is degraded and stays visible. A 401 or 403 is denied. A degraded or
+denied CLI command or API route fails the live proof. Live API proof
+starts with the shipped auth default, sends the matching credentials, and
+requires an unauthenticated protected route to answer 401. Workshop UI
+stays unshipped. The live proof opens each shipped websocket route and
 fails a skipped API surface. It also opens each shipped TUI: `launch tui`
 must answer, and the builders app must show its welcome screen. A shipped
 UI must hydrate in a browser and advance its first screen. An unproven
@@ -177,6 +180,8 @@ seed and mutation catalog still runs.
 - [x] **AC-20** Live API proof starts with the shipped auth default, and a
   401 or 403 surface answer fails the live proof.
 - [x] **AC-21** A CLI command that exits non-zero is not a driven surface.
+- [x] **AC-22** `maistro approvals list` is driven against a live Hive
+  inbox, and a stub inbox is not a drive.
 
 ## Testing
 

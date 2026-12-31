@@ -919,3 +919,31 @@ def test_cli_zero_exit_is_a_driven_surface(live) -> None:
 @pytest.mark.ac("SPEC-123026-2ed6/AC-21")
 def test_cli_connection_refused_stays_degraded(live) -> None:
     assert live.classify_cli(1, "connection refused", ["approvals", "list"]) == "degraded"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-22")
+def test_live_approvals_drive_does_not_use_a_stub(live) -> None:
+    source = (ROOT / "scripts" / "run-live-product-proof.py").read_text(encoding="utf-8")
+    assert "_approvals_stub" not in source
+    assert "start_hive" in source
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-22")
+def test_live_approvals_without_an_inbox_fails_the_run(live) -> None:
+    report = {
+        "cli": [{"id": "cli.approvals", "outcome": "degraded"}],
+        "api": [],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["cli.approvals"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-22")
+def test_live_approvals_drive_without_hive_is_degraded(live) -> None:
+    live._HIVE_URL = None
+    live._HIVE_TOKEN = None
+    result = live.drive_cli("approvals")
+    assert result["outcome"] == "degraded"
+    assert result["returncode"] is None
+    assert "inbox" in str(result.get("detail", "")).lower()
