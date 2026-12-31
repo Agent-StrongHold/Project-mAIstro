@@ -72,12 +72,6 @@ def configure_invocation_store(store: InvocationStore | None) -> None:
     _invocation_store = store
 
 
-def configure_run_subscribe_interval(interval_s: float | None) -> None:
-    """Set the subscribe poll interval. ``None`` restores the default."""
-    global _subscribe_interval_s
-    _subscribe_interval_s = _SUBSCRIBE_INTERVAL_S if interval_s is None else interval_s
-
-
 def configure_run_boundary(boundary: RunStoreBoundary | None) -> None:
     """Install the Workspace-membership boundary the routes authorize through.
 
@@ -379,7 +373,13 @@ async def subscribe_run(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     await websocket.accept()
+    await _stream_run(websocket, run, run_id=run_id, owner_id=owner_id)
+
+
+async def _stream_run(websocket: WebSocket, run: Run, *, run_id: str, owner_id: str) -> None:
+    """Send Run snapshots until the Run ends, membership ends, or the client leaves."""
     last = ""
+    receive_task: asyncio.Task[Any] | None = None
     try:
         while True:
             payload = _run_summary(run).model_dump(mode="json")
@@ -388,15 +388,38 @@ async def subscribe_run(
                 await websocket.send_json(payload)
                 last = encoded
             if run.status in TERMINAL_RUN_STATUSES:
+                await websocket.close()
                 return
-            await asyncio.sleep(_subscribe_interval_s)
-            try:
-                run = await _run_boundary.require_run(run_id, principal_id=owner_id)
-            except RunNotVisible:
-                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            if receive_task is None:
+                receive_task = asyncio.create_task(websocket.receive())
+            done, _pending = await asyncio.wait({receive_task}, timeout=_subscribe_interval_s)
+            if receive_task in done:
+                message = receive_task.result()
+                receive_task = None
+                if message.get("type") == "websocket.disconnect":
+                    return
+                continue
+            refreshed = await _refresh_subscribed_run(websocket, run_id, owner_id)
+            if refreshed is None:
                 return
+            run = refreshed
     except WebSocketDisconnect:
         return
+    finally:
+        if receive_task is not None and not receive_task.done():
+            receive_task.cancel()
+
+
+async def _refresh_subscribed_run(websocket: WebSocket, run_id: str, owner_id: str) -> Run | None:
+    """Re-read a subscribed Run, closing the socket when membership ends."""
+    if _run_boundary is None:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+    try:
+        return await _run_boundary.require_run(run_id, principal_id=owner_id)
+    except RunNotVisible:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
 
 
 def _attempt_summary(attempt: Attempt) -> AttemptSummary:

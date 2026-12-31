@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,6 +18,7 @@ from maistro.capabilities.invocation import (
     InvocationUsage,
 )
 from maistro.graph.definitions import Graph, Node
+from maistro.runs.model import RunStatus
 from maistro.runs.scoped_reads import RunNotVisible
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.runs.wiring import wire_execution_spine
@@ -56,7 +58,8 @@ async def wired():
     runs_api.configure_run_store(run_store)
     runs_api.configure_run_boundary(RunStoreBoundary(run_store, workspaces, scope_store))
     runs_api.configure_invocation_store(invocations)
-    runs_api.configure_run_subscribe_interval(0.01)
+    previous_interval = runs_api._subscribe_interval_s
+    runs_api._subscribe_interval_s = 0.01
     try:
         yield {
             "runs": run_store,
@@ -70,7 +73,7 @@ async def wired():
         runs_api.configure_run_retry(None)
         runs_api.configure_run_boundary(None)
         runs_api.configure_invocation_store(None)
-        runs_api.configure_run_subscribe_interval(None)
+        runs_api._subscribe_interval_s = previous_interval
 
 
 @pytest.fixture
@@ -213,6 +216,50 @@ async def test_subscribe_sends_canonical_state_and_stops_when_membership_ends(
         assert first["finished_at"] is None
         with pytest.raises(WebSocketDisconnect):
             socket.receive_json()
+
+
+async def test_subscribe_closes_after_the_terminal_snapshot(wired, client: TestClient) -> None:
+    created = _submit(client)
+    run_id = created["run_id"]
+    store = wired["runs"]
+    run = await store.get_run(run_id)
+    assert run is not None
+    for status in (RunStatus.RUNNING, RunStatus.COMPLETED):
+        run = await store.transition_run(run_id, status)
+
+    with client.websocket_connect(f"/runs/{run_id}/subscribe") as socket:
+        snapshot = socket.receive_json()
+        assert snapshot["run_id"] == run_id
+        assert snapshot["status"] == "completed"
+        with pytest.raises(WebSocketDisconnect):
+            socket.receive_json()
+
+
+async def test_subscribe_stops_when_the_client_leaves_an_unchanged_run(
+    wired, client: TestClient
+) -> None:
+    created = _submit(client)
+    run_id = created["run_id"]
+
+    class _CountingBoundary:
+        def __init__(self, inner: RunStoreBoundary) -> None:
+            self._inner = inner
+            self.calls = 0
+
+        async def require_run(self, run_id: str, *, principal_id: str) -> Any:
+            self.calls += 1
+            return await self._inner.require_run(run_id, principal_id=principal_id)
+
+    boundary = _CountingBoundary(runs_api.get_run_boundary())  # type: ignore[arg-type]
+    runs_api.configure_run_boundary(boundary)  # type: ignore[arg-type]
+
+    with client.websocket_connect(f"/runs/{run_id}/subscribe") as socket:
+        first = socket.receive_json()
+        assert first["status"] == "queued"
+    await asyncio.sleep(0.05)
+    settled = boundary.calls
+    await asyncio.sleep(0.08)
+    assert boundary.calls == settled
 
 
 async def test_subscribe_to_a_missing_run_closes(wired, client: TestClient) -> None:
