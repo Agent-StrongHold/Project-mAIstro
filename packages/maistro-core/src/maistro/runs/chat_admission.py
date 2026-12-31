@@ -115,15 +115,37 @@ def failure_category(exc: BaseException) -> str:
 
     Matched on the exception type rather than its message for the same reason
     the message is not recorded: the type is ours, the message is whatever the
-    provider sent.
+    provider sent. Gateway timeouts, HTTP failures, and an unreachable gateway
+    are included so a chat Run does not record them as internal errors.
     """
     from maistro.agents.types import LLMProviderError
+    from maistro.capabilities.invocation import EffectNotApplied
 
-    if isinstance(exc, TimeoutError):
+    if isinstance(exc, TimeoutError) or _httpx_timeout(exc):
         return TIMEOUT_FAILURE
-    if isinstance(exc, LLMProviderError):
+    if isinstance(exc, (LLMProviderError, EffectNotApplied)) or _httpx_transport_error(exc):
         return UPSTREAM_FAILURE
     return INTERNAL_FAILURE
+
+
+def _httpx_timeout(exc: BaseException) -> bool:
+    """True for an httpx timeout, without importing the HTTP client here.
+
+    Importing ``httpx`` would put this module in the outbound-fetch census even
+    though it never opens a connection.
+    """
+    return any(
+        cls.__module__.startswith("httpx") and cls.__name__ == "TimeoutException"
+        for cls in type(exc).mro()
+    )
+
+
+def _httpx_transport_error(exc: BaseException) -> bool:
+    """True for a non-timeout httpx failure, without importing the HTTP client."""
+    return any(
+        cls.__module__.startswith("httpx") and cls.__name__ in {"HTTPError", "RequestError"}
+        for cls in type(exc).mro()
+    )
 
 
 def chat_turn_outcome(response: dict[str, Any]) -> dict[str, Any]:
