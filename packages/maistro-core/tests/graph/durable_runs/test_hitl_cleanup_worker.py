@@ -434,3 +434,26 @@ async def test_announce_skips_a_pending_record_that_lost_its_marker(
     )
     assert await announce_pending_hitl_expiries(store, events=publisher, limit=1) == 0
     assert await events.get(hitl_expiry_event_id("cleanup-marker", "ask")) is None
+
+
+@pytest.mark.asyncio
+async def test_a_pending_announcement_behind_older_timeouts_is_still_found() -> None:
+    store = InMemoryDurableRunStore()
+    events, publisher = _publisher()
+    for index in range(3):
+        run_id = f"announced-{index}"
+        record = _paused_record(run_id)
+        await store.create(record)
+        await expire_cleanup_hitl_pauses(store, events=publisher, now=_AFTER)
+    pending = _paused_record("still-pending")
+    await store.create(pending)
+
+    class _FailingPublisher:
+        async def emit(self, event: EventEnvelope) -> EventEnvelope:
+            raise RuntimeError("event store unavailable")
+
+    with pytest.raises(RuntimeError, match="event store unavailable"):
+        await expire_cleanup_hitl_pauses(store, events=_FailingPublisher(), now=_AFTER)
+    found = await announce_pending_hitl_expiries(store, events=publisher, limit=1)
+    assert found == 1
+    assert await events.get(hitl_expiry_event_id("still-pending", "ask")) is not None

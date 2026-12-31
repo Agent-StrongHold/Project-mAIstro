@@ -46,7 +46,6 @@ CLEANUP_HITL_ACTION = "hitl.expire"
 CLEANUP_HITL_REASON = "stored HITL deadline elapsed"
 HITL_EXPIRY_EVENT_TYPE = "hitl.pause_expired"
 HITL_EXPIRY_ANNOUNCEMENT_KEY = "hitl_expiry_announcement"
-_PENDING_ANNOUNCEMENT_SCAN = 1000
 
 
 class HitlExpiryEventSink(Protocol):
@@ -762,13 +761,14 @@ async def _pending_expiry_records(
 ) -> list[DurableRunRecord]:
     found: list[DurableRunRecord] = []
     after: tuple[str, str] | None = None
-    inspected = 0
-    while len(found) < limit and inspected < _PENDING_ANNOUNCEMENT_SCAN:
+    # Walk the whole TIMED_OUT index. Already-announced rows stay in that
+    # status, so a scan that always restarted and stopped after a fixed
+    # prefix would never reach a later pending announcement.
+    while len(found) < limit:
         page = await store.list_by_status(RunStatus.TIMED_OUT, limit=limit, after=after)
         if not page:
             break
         for record in page:
-            inspected += 1
             if _pending_expiry_announcement(record) is not None:
                 found.append(record)
                 if len(found) >= limit:
