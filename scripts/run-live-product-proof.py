@@ -5,9 +5,8 @@ The product-surface ledger proves a test invokes each surface. This script
 starts the shipped API against PostgreSQL, invokes each CLI command with a
 real safe subcommand, and records whether the live process answered. A
 `--help` invocation is not a drive. A 404 is a missing surface. A 4xx other
-than 404 is still a driven route. A 5xx is degraded, not hidden. A durable
-API route that stays 5xx fails the run. Canvas asset listing and admin
-strike recovery fail the run if they stay 5xx. A shipped websocket
+than 404 is still a driven route. A 5xx is degraded, not hidden. A degraded CLI
+command or API route fails the run. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
 process. A shipped UI is opened in a browser, hydrated, and advanced.
 A skipped API surface, a missing TUI, an unproven shipped UI, or a
@@ -181,35 +180,7 @@ def cli_argv(command: str) -> list[str]:
 
 
 _PG_SCHEMES = frozenset({"postgresql", "postgres"})
-_DURABLE_API_PREFIXES = ("/health/ready", "/user-model", "/decisions", "/v2/canvas")
-_CONFIGURED_API_PREFIXES = ("/webhooks/github", "/adoption", "/agent-keys")
-_RECOVERY_API_PREFIXES = ("/admin/strikes",)
 _LIVE_CONFIG_DIR: Path | None = None
-
-
-def _api_path(surface_id: str) -> str:
-    parts = surface_id.split(" ", 1)
-    return parts[1] if len(parts) == 2 else ""
-
-
-def _durable_api_path(path: str) -> bool:
-    trimmed = path[3:] if path.startswith("/v1/") else path
-    return trimmed == "/health/ready" or trimmed.startswith(_DURABLE_API_PREFIXES[1:])
-
-
-def _configured_api_path(path: str) -> bool:
-    trimmed = path[3:] if path.startswith("/v1/") else path
-    return trimmed.startswith(_CONFIGURED_API_PREFIXES) or trimmed.endswith("/agent-access")
-
-
-def _recovery_api_path(path: str) -> bool:
-    trimmed = path[3:] if path.startswith("/v1/") else path
-    return trimmed.startswith(_RECOVERY_API_PREFIXES)
-
-
-def _canvas_assets_path(path: str) -> bool:
-    trimmed = path[3:] if path.startswith("/v1/") else path
-    return trimmed == "/v2/canvas/assets"
 
 
 def live_operator_config() -> str:
@@ -282,29 +253,12 @@ def require_postgres() -> dict[str, str]:
     return settings
 
 
-def _durable_degraded(report: dict[str, Any]) -> list[str]:
-    failed: list[str] = []
-    for item in report.get("api", []):
-        if item.get("outcome") != "degraded":
-            continue
-        path = _api_path(str(item["id"]))
-        if _canvas_assets_path(path) or _recovery_api_path(path):
-            failed.append(str(item["id"]))
-            continue
-        if item.get("status") == 501:
-            continue
-        if _durable_api_path(path) or _configured_api_path(path):
-            failed.append(str(item["id"]))
-    return failed
-
-
 def live_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = []
     for group in ("cli", "api", "tui"):
         for item in report.get(group, []):
-            if item.get("outcome") in {"missing", "skipped"}:
+            if item.get("outcome") in {"missing", "skipped", "degraded"}:
                 failures.append(str(item["id"]))
-    failures.extend(_durable_degraded(report))
     for item in report.get("ui", []):
         if item.get("outcome") in {"missing", "skipped", "unproven"}:
             failures.append(str(item["id"]))

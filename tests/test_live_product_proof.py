@@ -45,6 +45,34 @@ def test_http_500_is_recorded_as_degraded_not_missing(live) -> None:
     assert live.classify_http(500, b"{}") == "degraded"
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-19")
+def test_degraded_api_route_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [
+            {
+                "id": "api.server:GET /tasks",
+                "outcome": "degraded",
+                "status": 500,
+            }
+        ],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["api.server:GET /tasks"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-19")
+def test_degraded_cli_command_fails_the_run(live) -> None:
+    report = {
+        "cli": [{"id": "cli.install", "outcome": "degraded"}],
+        "api": [],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["cli.install"]
+
+
 @pytest.mark.ac("SPEC-123026-2ed6/AC-12")
 def test_skipped_api_surface_fails_the_run(live) -> None:
     report = {

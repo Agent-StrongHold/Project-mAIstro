@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +18
   packages/maistro-server/tests: +4
-  tests/: +67
+  tests/: +69
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -97,3 +97,6 @@ proof writes an operator YAML that arms strike tracking, keeps an operator
 Added four maistro-server tests. AssetInstance wiring lists a registered
 canvas asset and keeps an injected registry. Operator YAML can arm strike
 tracking, and the shipped YAML keeps it off.
+
+Added two live degraded-surface tests. A degraded API route and a degraded
+CLI command now fail the live proof.

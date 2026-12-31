@@ -44,6 +44,7 @@ ac-modules:
   AC-16: '@tool/run-live-product-proof'
   AC-17: '@tool/run-live-product-proof'
   AC-18: '@tool/run-live-product-proof'
+  AC-19: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -100,9 +101,8 @@ PostgreSQL, invokes each CLI command with a real safe subcommand, and
 records whether the live process answered. A `--help` invocation is not a
 drive. A Starlette `Not Found` is a missing surface. An application 404
 such as "Task not found" is a driven route. A 5xx is degraded and stays
-visible. A durable route that stays 5xx fails the live proof. Canvas
-asset listing and admin strike recovery also fail the live proof if they
-stay 5xx. Workshop UI
+visible. A degraded CLI command or API route fails the live proof.
+Workshop UI
 stays unshipped. The live proof opens each shipped websocket route and
 fails a skipped API surface. It also opens each shipped TUI: `launch tui`
 must answer, and the builders app must show its welcome screen. A shipped
@@ -169,6 +169,7 @@ seed and mutation catalog still runs.
 - [x] **AC-18** Live API proof lists canvas assets and recovers strikes
   through the shipped server wiring, and those routes fail the live proof
   if they stay 5xx.
+- [x] **AC-19** A degraded CLI command or API route fails the live proof.
 
 ## Testing
 

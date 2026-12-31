@@ -73,7 +73,8 @@ factory era that cites no tests leaves the approved decision unenforced.
    stays 5xx fails the live proof. Live API proof also configures the
    shipped fail-closed webhook, adoption, and delegation secrets.
    Canvas asset listing and admin strike recovery fail the live proof
-   if they stay 5xx.
+   if they stay 5xx. A degraded CLI command or API route fails the live
+   proof.
 4. **Intent.** An Accepted ADR created on or after 2026-12-28 must cite tests.
    Those paths must exist. Factory-era citations must pass. Older Accepted
    ADRs with no cited tests stay recorded gaps.
