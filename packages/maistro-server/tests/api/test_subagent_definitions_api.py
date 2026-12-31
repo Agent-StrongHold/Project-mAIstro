@@ -14,7 +14,7 @@ from maistro.identity import Principal
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.workspaces.model import WorkspaceRole
 from maistro.workspaces.store import InMemoryWorkspaceStore
-from maistro_server.api import subagents
+from maistro_server.api import subagent_definitions
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.workspace_access import configure_workspace_store
 from maistro_server.main import lifespan
@@ -43,9 +43,9 @@ class Api:
         self.workspaces = InMemoryWorkspaceStore(project_store=InMemoryProjectScopeStore())
         self.definitions = InMemorySubagentDefinitions()
         configure_workspace_store(self.workspaces)
-        subagents.configure_subagent_definitions(self.definitions)
+        subagent_definitions.configure_subagent_definitions(self.definitions)
         app = FastAPI()
-        app.include_router(subagents.router)
+        app.include_router(subagent_definitions.router)
         app.dependency_overrides[verify_api_key] = lambda: Principal(
             user_id=self.user, roles=frozenset({"user"})
         )
@@ -65,7 +65,7 @@ async def api() -> AsyncIterator[Api]:
     api = Api()
     api.ws = (await api.workspaces.create(creator_user_id=OWNER, name="W")).workspace_id
     yield api
-    subagents.configure_subagent_definitions(None)
+    subagent_definitions.configure_subagent_definitions(None)
     configure_workspace_store(None)
     await api.http.aclose()
 
@@ -121,7 +121,7 @@ async def test_path_identity_must_match_the_definition(api: Api) -> None:
 async def test_missing_store_and_missing_delete_are_refused(api: Api) -> None:
     path = f"/workspaces/{api.ws}/subagent-definitions/researcher"
     await api.call("DELETE", path, status=404)
-    subagents.configure_subagent_definitions(None)
+    subagent_definitions.configure_subagent_definitions(None)
     await api.call("GET", f"/workspaces/{api.ws}/subagent-definitions", status=503)
 
 
@@ -137,6 +137,6 @@ async def test_lifespan_installs_and_clears_the_definition_store(
     test_app = MagicMock()
     test_app.state = MagicMock()
     async with lifespan(test_app):
-        assert subagents.get_subagent_definitions() is not None
+        assert subagent_definitions.get_subagent_definitions() is not None
     with pytest.raises(Exception, match="No Subagent definition store"):
-        subagents.get_subagent_definitions()
+        subagent_definitions.get_subagent_definitions()

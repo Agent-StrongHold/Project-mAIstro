@@ -69,7 +69,7 @@ from maistro_server.api import (
     runs,
     self_improvement,
     strikes,
-    subagents,
+    subagent_definitions,
     tasks,
     user_model,
     webhooks,
@@ -882,7 +882,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
-    subagents.configure_subagent_definitions(container.subagent_definitions)
+    subagent_definitions.configure_subagent_definitions(container.subagent_definitions)
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
@@ -1022,7 +1022,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
-        subagents.configure_subagent_definitions(None)
+        subagent_definitions.configure_subagent_definitions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
         # External interaction gateway cleanup (#2719)
@@ -1243,7 +1243,7 @@ _ = (
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
-app.include_router(subagents.router, prefix=API_V1_PREFIX)
+app.include_router(subagent_definitions.router, prefix=API_V1_PREFIX)
 app.include_router(agent_custody.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
