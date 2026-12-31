@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Security
 
+- **Hive Conductor lockfile moves `js-yaml` 4.3.2 to 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The frontend carried the high uncontrolled-resource advisory through `@redocly/openapi-core` 1.34.24. 4.3.3 is the first fixed 4.x release, and openapi-core 1.34.25 is the release that depends on it.
+
 - **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
 
 - **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
