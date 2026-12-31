@@ -10,19 +10,20 @@ another Workspace, or a missing id, gets one Run-not-found answer.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from maistro.builders.hunk_apply import DiffHunk, HunkDecision, apply_selected_hunks
 from maistro.memory.types import Outcome
 from maistro.runs.scoped_reads import RunNotVisible
 from maistro.runs.service import RunExecutionService
 from maistro.runs.sources import ADMISSION_SOURCE
-from maistro.runs.store import RunStore
+from maistro.runs.store import RunIntegrityError, RunStore
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.runtime import PythonExecutionRuntime
 from maistro.tasks.admission import TASK_ID_KEY, TASK_QUEUE_SOURCE
@@ -138,7 +139,10 @@ async def _visible_run(
     store: RunStore,
 ) -> Any:
     await require_workspace_membership(workspaces, workspace_id, caller)
-    run = await store.get_run(run_id)
+    try:
+        run = await store.get_run(run_id)
+    except (RunIntegrityError, ValidationError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
     if run is None or run.workspace_id != workspace_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     return run
@@ -334,6 +338,7 @@ async def _record_feedback(
     node_id: str,
     body: FeedbackBody,
     caller: str,
+    org_id: str,
 ) -> dict[str, Any]:
     container = _container(request)
     store = _run_store(container)
@@ -355,6 +360,7 @@ async def _record_feedback(
             task_type=body.task_type or "dag_run",
             success=True,
             user_id=caller,
+            org_id=org_id,
             project_id=project_id,
             dag_run_id=run.run_id,
             dag_id=body.dag_id,
@@ -455,7 +461,9 @@ async def apply_workspace_run_hunks(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="no accepted hunks selected",
         )
-    _apply_hunks_or_raise(repo_root, body.file_header, diff_hunks, accepted)
+    await asyncio.to_thread(
+        _apply_hunks_or_raise, repo_root, body.file_header, diff_hunks, accepted
+    )
     return {
         "run_id": run.run_id,
         "applied": True,
@@ -484,6 +492,7 @@ async def submit_workspace_run_feedback(
         node_id="",
         body=body,
         caller=user_id(auth),
+        org_id="" if auth is None else (auth.org_id or ""),
     )
 
 
@@ -506,6 +515,7 @@ async def submit_workspace_node_feedback(
         node_id=node_id,
         body=body,
         caller=user_id(auth),
+        org_id="" if auth is None else (auth.org_id or ""),
     )
 
 

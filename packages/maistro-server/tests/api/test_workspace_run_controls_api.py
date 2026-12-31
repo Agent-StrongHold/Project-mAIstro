@@ -472,6 +472,44 @@ async def test_a_member_records_run_and_node_feedback(api: SimpleNamespace) -> N
     assert node_row.attempt_id == attempt.attempt_id
 
 
+async def test_feedback_keeps_the_callers_organization(api: SimpleNamespace) -> None:
+    run = await _run(api)
+    principal = Principal(user_id="member", roles=frozenset({"user"}), org_id="acme")
+    api.app.dependency_overrides[verify_api_key] = lambda: principal
+
+    recorded = await api.client.post(
+        f"/workspaces/{api.workspace_id}/runs/{run.run_id}/feedback",
+        json={"thumb": "down", "comment": "scoped"},
+    )
+    assert recorded.status_code == 200, recorded.text
+    scoped = await api.container.outcome_store.list_outcomes(
+        org_id="acme", project_id=run.project_id
+    )
+    assert len(scoped) == 1
+    assert scoped[0].org_id == "acme"
+    assert scoped[0].thumb == "down"
+
+
+async def test_an_unreadable_run_is_not_found(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maistro.runs.store import ArchivedPayloadUnavailable
+
+    run = await _run(api)
+    _as_user(api.app, "member")
+
+    async def _unreadable(run_id: str, **_kwargs: Any) -> Any:
+        raise ArchivedPayloadUnavailable(run_id, "archive/key")
+
+    monkeypatch.setattr(api.container.run_store, "get_run", _unreadable)
+    refused = await api.client.post(
+        f"/workspaces/{api.workspace_id}/runs/{run.run_id}/feedback",
+        json={"thumb": "up"},
+    )
+    assert refused.status_code == 404
+    assert refused.json()["detail"] == "Run not found"
+
+
 async def test_node_feedback_without_an_attempt_still_records(api: SimpleNamespace) -> None:
     run = await _run(api)
     await api.container.run_store.create_node_run(run.run_id, node_id="write")
