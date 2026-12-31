@@ -32,7 +32,7 @@
       "tests/cross_product_parity/test_cross_product_parity.py::test_inspection_golden_product_observation"
     ]
   },
-  "change_reason": "Captured canonical inspection, reopen evidence and stale schedule projection reconciliation.",
+  "change_reason": "Captured canonical inspection, reopen evidence and stale schedule projection reconciliation. Hive schedule projections now carry pause_reason (#3344).",
   "locked": true,
   "product": "inspection",
   "scenarios": [
@@ -505,7 +505,8 @@
           "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
           "timezone": "UTC",
           "user_id": "builders-parity-owner",
-          "workspace_id": "parity-schedule-ws"
+          "workspace_id": "parity-schedule-ws",
+          "pause_reason": null
         },
         "before": {
           "catchup_window_seconds": 3600.0,
@@ -522,7 +523,8 @@
           "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
           "timezone": "UTC",
           "user_id": "builders-parity-owner",
-          "workspace_id": "parity-schedule-ws"
+          "workspace_id": "parity-schedule-ws",
+          "pause_reason": null
         },
         "deleted_canonical": null,
         "deleted_projection": null
@@ -578,6 +580,7 @@
             "mission_template_id",
             "name",
             "next_run",
+            "pause_reason",
             "project_id",
             "timezone",
             "user_id",
@@ -595,6 +598,7 @@
             "mission_template_id",
             "name",
             "next_run",
+            "pause_reason",
             "project_id",
             "timezone",
             "user_id",

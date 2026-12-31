@@ -32,7 +32,7 @@
       "tests/cross_product_parity/test_cross_product_parity.py::test_schedules_golden_product_observation"
     ]
   },
-  "change_reason": "Canonical admission audit records queued before execution; v1 asserted completed. Cursor and restart are captured from the real scheduler.",
+  "change_reason": "Canonical admission audit records queued before execution; v1 asserted completed. Cursor and restart are captured from the real scheduler. Canonical schedule dumps now include pause_reason (#3344).",
   "locked": true,
   "product": "schedules",
   "scenarios": [
@@ -182,7 +182,8 @@
         "schedule_id": "parity-schedule",
         "template_version": null,
         "timezone": "UTC",
-        "workspace_id": "parity-schedule-ws"
+        "workspace_id": "parity-schedule-ws",
+        "pause_reason": null
       },
       "expect": {
         "equals": {
@@ -222,7 +223,8 @@
           "schedule_id": "parity-schedule",
           "template_version": null,
           "timezone": "UTC",
-          "workspace_id": "parity-schedule-ws"
+          "workspace_id": "parity-schedule-ws",
+          "pause_reason": null
         },
         "before": {
           "actor_principal_id": "builders-parity-owner",
@@ -245,7 +247,8 @@
           "schedule_id": "parity-schedule",
           "template_version": null,
           "timezone": "UTC",
-          "workspace_id": "parity-schedule-ws"
+          "workspace_id": "parity-schedule-ws",
+          "pause_reason": null
         },
         "runs": [
           {
