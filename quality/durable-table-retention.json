@@ -1577,6 +1577,19 @@
       "notes": "Recorded, attributed lifecycle moves and Agent reassignments; the audit half of the Goal store (#1572). Bounded only by a Goal deletion that does not exist yet."
     },
     {
+      "table": "user_budgets",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/quota/budgets.py",
+      "data_class": "configuration",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#3339",
+      "notes": "User-managed budget settings. Delete marks the row deleted and keeps it; no production purge removes the row. #3339."
+    },
+    {
       "table": "user_model_facts",
       "backends": [
         "postgres"
@@ -1587,6 +1600,19 @@
       "deletion_path": null,
       "issue": "#1047",
       "notes": "One row per UserModelFact revision (ADR-092526-4391: facts never decay; only an explicit revision or tombstone changes them). Tombstoning a lineage deletes its content revisions and keeps a single tombstone revision recording who deleted the fact and why, so deletion is itself the retention decision; live rows persist until the owner deletes them."
+    },
+    {
+      "table": "user_model_prices",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/quota/budgets.py",
+      "data_class": "configuration",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#3339",
+      "notes": "User-set model prices used when a model has no catalog price. No production purge removes a price row. #3339."
     },
     {
       "table": "user_model_statement_keys",

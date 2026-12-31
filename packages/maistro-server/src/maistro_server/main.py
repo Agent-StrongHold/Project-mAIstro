@@ -889,7 +889,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
     model_access.configure_model_access(access)
-    budgets.configure_budgets(getattr(container, "budget_service", None))
+    budgets.configure_budgets(container.budget_service)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the

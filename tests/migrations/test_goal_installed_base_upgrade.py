@@ -495,7 +495,8 @@ class TestTheMergedIdentities:
         assert revisions["078"].down_revision == "077"
         assert revisions["079"].down_revision == "078"
         assert revisions["080"].down_revision == "079"
-        assert revisions[CHAIN_HEAD].down_revision == "080"
+        assert revisions["081"].down_revision == "080"
+        assert revisions[CHAIN_HEAD].down_revision == "081"
         assert script_directory.get_heads() == [CHAIN_HEAD]
         # The filenames carry the merged identities too — a renamed file
         # and a moved id are the same silent reassignment in two clothes.
