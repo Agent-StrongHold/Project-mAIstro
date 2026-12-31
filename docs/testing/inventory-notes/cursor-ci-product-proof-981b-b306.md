@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +16
-  tests/: +43
+  tests/: +48
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -59,3 +59,11 @@ Added five live UI tests. They fail the run when a shipped UI is missing,
 keep an unshipped Workshop UI from failing the run, count the Canvas Studio
 shell as driven, treat a closed port as missing, and require the UI drive
 to ask for HTML rather than JSON.
+
+Added two live UI hydration tests. An HTML shell that never hydrates is
+missing, and a hydrated wizard that advances to the next step counts as
+driven.
+
+Added three product-surface tests. An incidental canvas test file is not UI
+evidence, a `drive_canvas_ui` call is UI evidence, and the shipped canvas
+UI ledger entry cites invocation-shaped evidence.

@@ -185,7 +185,16 @@ def test_canvas_ui_drive_counts_the_shipped_shell_as_driven(live) -> None:
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            self.wfile.write(b'<!doctype html><title>Canvas Studio</title><div id="root"></div>')
+            self.wfile.write(
+                b"""<!doctype html><title>Canvas Studio</title><div id="root"></div>
+<script>
+const root = document.getElementById('root');
+root.innerHTML = '<div>CANVAS STUDIO</div><h2>Who is in the story?</h2><button>Next</button>';
+root.querySelector('button').onclick = () => {
+  root.innerHTML = '<div>CANVAS STUDIO</div><h2>Illustration style</h2>';
+};
+</script>"""
+            )
 
         def log_message(self, format: str, *args: object) -> None:
             return
@@ -201,7 +210,7 @@ def test_canvas_ui_drive_counts_the_shipped_shell_as_driven(live) -> None:
         server.shutdown()
         thread.join(timeout=2)
     assert result["id"] == "ui.canvas"
-    assert result["outcome"] == "driven"
+    assert result["outcome"] == "driven", result
 
 
 @pytest.mark.ac("SPEC-123026-2ed6/AC-14")
@@ -226,6 +235,43 @@ def test_canvas_ui_drive_asks_for_html_not_json(live) -> None:
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
+            self.wfile.write(
+                b"""<!doctype html><title>Canvas Studio</title><div id="root"></div>
+<script>
+const root = document.getElementById('root');
+root.innerHTML = '<div>CANVAS STUDIO</div><h2>Who is in the story?</h2><button>Next</button>';
+root.querySelector('button').onclick = () => {
+  root.innerHTML = '<div>CANVAS STUDIO</div><h2>Illustration style</h2>';
+};
+</script>"""
+            )
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.server_bind = lambda: ThreadingHTTPServer.server_bind(server)  # type: ignore[method-assign]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        result = live.drive_canvas_ui(f"http://{host}:{port}")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["outcome"] == "driven", result
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_canvas_ui_html_shell_without_hydration_is_missing(live) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
             self.wfile.write(b'<!doctype html><title>Canvas Studio</title><div id="root"></div>')
 
         def log_message(self, format: str, *args: object) -> None:
@@ -241,7 +287,48 @@ def test_canvas_ui_drive_asks_for_html_not_json(live) -> None:
     finally:
         server.shutdown()
         thread.join(timeout=2)
-    assert result["outcome"] == "driven"
+    assert result["id"] == "ui.canvas"
+    assert result["outcome"] == "missing"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_canvas_ui_drive_hydrates_and_advances_the_wizard(live) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    page = b"""<!doctype html><title>Canvas Studio</title><div id="root"></div>
+<script>
+const root = document.getElementById('root');
+root.innerHTML = '<div class="logo">CANVAS STUDIO</div><h2>Who is in the story?</h2><button>Next</button>';
+root.querySelector('button').onclick = () => {
+  root.innerHTML = '<div class="logo">CANVAS STUDIO</div><h2>Illustration style</h2>';
+};
+</script>"""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(page)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.server_bind = lambda: ThreadingHTTPServer.server_bind(server)  # type: ignore[method-assign]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        result = live.drive_canvas_ui(f"http://{host}:{port}")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["id"] == "ui.canvas"
+    assert result["outcome"] == "driven", result
+    assert result.get("hydrated") is True
+    assert result.get("advanced") is True
 
 
 @pytest.mark.ac("SPEC-123026-2ed6/AC-13")

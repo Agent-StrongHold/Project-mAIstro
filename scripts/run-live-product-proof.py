@@ -6,8 +6,8 @@ starts the shipped API, invokes each CLI command, and records whether the
 live process answered. A 404 is a missing surface. A 4xx other than 404 is
 still a driven route. A 5xx is degraded, not hidden. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
-process. A shipped UI is opened on the live process. A skipped API
-surface, a missing TUI, or an unproven shipped UI fails the run.
+process. A shipped UI is opened in a browser, hydrated, and advanced.
+A skipped API surface, a missing TUI, or an unproven shipped UI fails the run.
 Workshop UI stays unshipped until that package exists. After the surface
 drive, the same process is fuzzed, a default-limit process is burst until
 it rate-limits, and a killed process must recover health after restart.
@@ -29,6 +29,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 import urllib.error
@@ -544,15 +545,175 @@ def _request_html(base: str, path: str) -> tuple[int | None, bytes, str | None]:
         return None, b"", str(exc)
 
 
-def drive_canvas_ui(base: str) -> dict[str, Any]:
+def _canvas_shell_ready(base: str) -> dict[str, Any]:
     status, body, error = _request_html(base, "/")
     text = body.decode("utf-8", errors="replace")
-    driven = status == 200 and "Canvas Studio" in text and 'id="root"' in text
+    ready = status == 200 and "Canvas Studio" in text and 'id="root"' in text
+    return {
+        "id": "ui.canvas",
+        "outcome": "driven" if ready else "missing",
+        "status": status,
+        "detail": None if ready else (error or text[-500:] or "canvas UI did not answer"),
+    }
+
+
+def _chrome_bin() -> str | None:
+    configured = os.environ.get("CHROME_BIN")
+    if configured and Path(configured).is_file():
+        return configured
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        found = shutil.which(name)
+        if found:
+            return found
+    mac = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    if mac.is_file():
+        return str(mac)
+    for root in (Path("/opt/ms-playwright"), Path.home() / "Library/Caches/ms-playwright"):
+        matches = sorted(root.glob("chromium-*/chrome-mac*/**/Google Chrome for Testing"))
+        if matches:
+            return str(matches[-1])
+        linux = sorted(root.glob("chromium-*/chrome-linux*/chrome"))
+        if linux:
+            return str(linux[-1])
+    return None
+
+
+def _cdp_call(conn: Any, method: str, params: dict[str, Any] | None = None, id_: int = 1) -> Any:
+    conn.send(json.dumps({"id": id_, "method": method, "params": params or {}}))
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        message = json.loads(conn.recv(timeout=8))
+        if message.get("id") == id_:
+            return message
+    raise LiveProofError(f"canvas UI browser did not answer {method}")
+
+
+def _cdp_text(conn: Any, id_: int) -> str:
+    result = _cdp_call(
+        conn,
+        "Runtime.evaluate",
+        {"expression": "document.body && document.body.innerText", "returnByValue": True},
+        id_=id_,
+    )
+    value = result.get("result", {}).get("result", {}).get("value")
+    return value if isinstance(value, str) else ""
+
+
+def _wait_cdp_text(conn: Any, needle: str, start_id: int) -> str:
+    text = ""
+    for offset in range(20):
+        text = _cdp_text(conn, start_id + offset)
+        if needle in text:
+            return text
+        time.sleep(0.25)
+    return text
+
+
+def _hydrate_canvas_ui(base: str) -> dict[str, Any]:
+    chrome = _chrome_bin()
+    if chrome is None:
+        return {"hydrated": False, "advanced": False, "detail": "canvas UI browser is missing"}
+    debug_port = _free_port()
+    profile = tempfile.mkdtemp(prefix="canvas-ui-")
+    proc = subprocess.Popen(
+        [
+            chrome,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-sandbox",
+            "--no-proxy-server",
+            "--remote-allow-origins=*",
+            f"--remote-debugging-port={debug_port}",
+            f"--user-data-dir={profile}",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        page = None
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            try:
+                with (
+                    urllib.request.urlopen(
+                        f"http://127.0.0.1:{debug_port}/json/list",  # DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31 -- loopback CDP to the browser this drive started
+                        timeout=1,
+                    ) as response
+                ):
+                    pages = json.loads(response.read().decode("utf-8"))
+                page = next((item for item in pages if item.get("type") == "page"), None)
+                if page:
+                    break
+            except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+                time.sleep(0.2)
+        if page is None:
+            return {
+                "hydrated": False,
+                "advanced": False,
+                "detail": "canvas UI browser did not start",
+            }
+        from websockets.sync.client import connect
+
+        with connect(page["webSocketDebuggerUrl"], open_timeout=5, proxy=None) as conn:
+            _cdp_call(conn, "Page.enable", id_=1)
+            _cdp_call(conn, "Runtime.enable", id_=2)
+            _cdp_call(conn, "Page.navigate", {"url": f"{base}/"}, id_=3)
+            text = _wait_cdp_text(conn, "CANVAS STUDIO", 10)
+            hydrated = "CANVAS STUDIO" in text and (
+                "Who is in the story?" in text or "Your Books" in text
+            )
+            if not hydrated:
+                return {
+                    "hydrated": False,
+                    "advanced": False,
+                    "detail": text[-500:] or "canvas UI did not hydrate",
+                }
+            clicked = _cdp_call(
+                conn,
+                "Runtime.evaluate",
+                {
+                    "expression": (
+                        "(() => { const btn = [...document.querySelectorAll('button')]"
+                        ".find(b => (b.textContent || '').trim() === 'Next');"
+                        " if (!btn) return false; btn.click(); return true; })()"
+                    ),
+                    "returnByValue": True,
+                },
+                id_=40,
+            )
+            advanced = bool(clicked.get("result", {}).get("result", {}).get("value"))
+            if advanced:
+                text = _wait_cdp_text(conn, "Illustration style", 50)
+                advanced = "Illustration style" in text
+            return {
+                "hydrated": True,
+                "advanced": advanced,
+                "detail": None if advanced else (text[-500:] or "canvas UI did not advance"),
+            }
+    except (LiveProofError, OSError, TimeoutError, http.client.HTTPException) as exc:
+        return {"hydrated": False, "advanced": False, "detail": str(exc)}
+    finally:
+        _stop_api(proc)
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def drive_canvas_ui(base: str) -> dict[str, Any]:
+    shell = _canvas_shell_ready(base)
+    if shell["outcome"] != "driven":
+        return shell
+    hydrated = _hydrate_canvas_ui(base)
+    if not (hydrated.get("hydrated") and hydrated.get("advanced")):
+        hydrated = _hydrate_canvas_ui(base)
+    driven = bool(hydrated.get("hydrated") and hydrated.get("advanced"))
     return {
         "id": "ui.canvas",
         "outcome": "driven" if driven else "missing",
-        "status": status,
-        "detail": None if driven else (error or text[-500:] or "canvas UI did not answer"),
+        "status": shell.get("status"),
+        "hydrated": bool(hydrated.get("hydrated")),
+        "advanced": bool(hydrated.get("advanced")),
+        "detail": None if driven else hydrated.get("detail"),
     }
 
 
@@ -593,7 +754,7 @@ def start_canvas_ui() -> tuple[subprocess.Popen[str], str]:
     while time.time() < deadline:
         if proc.poll() is not None:
             raise LiveProofError("canvas UI exited before serving")
-        result = drive_canvas_ui(base)
+        result = _canvas_shell_ready(base)
         if result["outcome"] == "driven":
             return proc, base
         time.sleep(0.3)
@@ -658,8 +819,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {item}", file=sys.stderr)
     if failures:
         print("live product proof missing surfaces:", file=sys.stderr)
+        details = {
+            str(item["id"]): item.get("detail")
+            for group in ("cli", "api", "tui", "ui", "stress")
+            for item in report.get(group, [])
+        }
         for item in failures:
-            print(f"  {item}", file=sys.stderr)
+            detail = details.get(item)
+            print(f"  {item}" + (f": {detail}" if detail else ""), file=sys.stderr)
         return 1
     print(
         f"live product proof held: {len(report['cli'])} CLI, "

@@ -166,3 +166,40 @@ def test_helper_call_and_composed_base_are_invocations(proof, tmp_path: Path) ->
         kind="api",
         method="POST",
     )
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-7")
+def test_incidental_canvas_test_file_is_not_ui_evidence(proof, tmp_path: Path) -> None:
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "generationRoutes.test.js").write_text(
+        'describe("canvas api", () => {\n'
+        '  it("mentions Canvas Studio", () => {\n'
+        '    expect("Canvas Studio").toBeTruthy();\n'
+        "  });\n"
+        "});\n"
+    )
+    assert proof._ui_evidence([tmp_path]) == []
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-7")
+def test_canvas_ui_driver_call_is_ui_evidence(proof, tmp_path: Path) -> None:
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_canvas_ui.py").write_text(
+        "def test_open(live):\n"
+        '    result = live.drive_canvas_ui("http://127.0.0.1:4173")\n'
+        '    assert result["outcome"] == "driven"\n'
+    )
+    hits = proof._ui_evidence([tmp_path])
+    assert hits == ["tests/test_canvas_ui.py"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-7")
+def test_shipped_canvas_ui_has_invocation_shaped_evidence(proof) -> None:
+    ledger = proof.build_ledger(ROOT)
+    canvas = next(item for item in ledger["surfaces"] if item["id"] == "ui.canvas")
+    assert canvas["shipped"] is True
+    assert canvas["evidence"]
+    assert "generationRoutes.test.js" not in " ".join(canvas["evidence"])
+    assert "ui.canvas" not in " ".join(proof.unproven(ledger))

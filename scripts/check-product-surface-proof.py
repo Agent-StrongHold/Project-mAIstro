@@ -2,7 +2,7 @@
 """Fail when a shipped product surface has no API, UI, or CLI/TUI proof.
 
 The ledger names each shipped surface and the test files that exercise it.
-Evidence is an actual client or CLI invocation, not incidental text. An
+Evidence is an actual client, CLI, or UI invocation, not incidental text. An
 unshipped surface is recorded as absent. It is not treated as proven.
 """
 
@@ -303,6 +303,38 @@ def _cli_driven(text: str, command: str) -> bool:
     return False
 
 
+def _is_ui_test_file(path: Path) -> bool:
+    name = path.name
+    if name.startswith("test") and name.endswith(".py"):
+        return True
+    return ".test." in name or name.endswith((".spec.js", ".spec.ts", ".spec.jsx", ".spec.tsx"))
+
+
+def _ui_test_files(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    return [path for path in root.rglob("*") if path.is_file() and _is_ui_test_file(path)]
+
+
+def _ui_driven(text: str) -> bool:
+    if re.search(r"\bdrive_(?:live_)?canvas_ui\s*\(", text):
+        return True
+    return bool(re.search(r"page\.goto\([^)]*", text) and "canvas" in text.lower())
+
+
+def _ui_evidence(roots: list[Path]) -> list[str]:
+    hits: list[str] = []
+    for root in roots:
+        for path in _ui_test_files(root):
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if _ui_driven(text):
+                hits.append(_rel_evidence(path, root))
+    return sorted(set(hits))
+
+
 def _tui_driven(text: str, needle: str) -> bool:
     if needle == "builders":
         return bool(re.search(r"""\.invoke\([^[\]]*\[\s*["']builders["']""", text)) or (
@@ -435,13 +467,12 @@ def build_ledger(root: Path) -> dict[str, Any]:
             "evidence": [],
         }
     )
-    canvas_tests = list(CANVAS_UI.rglob("*.test.*")) if CANVAS_UI.is_dir() else []
     surfaces.append(
         {
             "id": "ui.canvas",
             "kind": "ui",
             "shipped": CANVAS_UI.is_dir(),
-            "evidence": [str(path.relative_to(REPO_ROOT)) for path in canvas_tests[:20]],
+            "evidence": _ui_evidence([CANVAS_UI, root / "tests"]),
         }
     )
     ledger = {"schema": 1, "surfaces": surfaces}

@@ -88,8 +88,8 @@ allowed` case that Warden rejects fails the run.
 `scripts/check-product-surface-proof.py` builds a ledger of shipped CLI
 commands, TUI entry points, and composed maistro-server operations identified
 by HTTP method and path. Evidence is a test file that invokes the surface
-(client call, CLI `invoke`, or the Typer command function). Incidental text is
-not a pass. An unshipped surface is listed and is not a pass.
+(client call, CLI `invoke`, the Typer command function, or a UI drive).
+Incidental text is not a pass. An unshipped surface is listed and is not a pass.
 
 `scripts/run-live-product-proof.py` starts the shipped API, invokes each CLI
 command, and records whether the live process answered. A Starlette
@@ -98,7 +98,8 @@ found" is a driven route. A 5xx is degraded and stays visible. Workshop UI
 stays unshipped. The live proof opens each shipped websocket route and
 fails a skipped API surface. It also opens each shipped TUI: `launch tui`
 must answer, and the builders app must show its welcome screen. A shipped
-UI must serve its document. An unproven shipped UI fails the live proof.
+UI must hydrate in a browser and advance its first screen. An unproven
+shipped UI fails the live proof.
 After the surface drive, a fresh process is fuzzed with malformed JSON, an
 oversized body, and a missing path, and must still answer `/health`. A
 second process starts at the shipped rate-limit baseline, is burst on
@@ -147,9 +148,9 @@ seed and mutation catalog still runs.
   and a skipped API surface fails the live proof.
 - [x] **AC-13** A shipped TUI is opened on the live process, and a
   missing TUI surface fails the live proof.
-- [x] **AC-14** A shipped UI is opened on the live process, and an
-  unproven shipped UI fails the live proof. Workshop UI stays unshipped
-  until that package exists.
+- [x] **AC-14** A shipped UI is opened in a browser, hydrated, and
+  advanced, and an unproven shipped UI fails the live proof. Workshop UI
+  stays unshipped until that package exists.
 
 ## Testing
 
