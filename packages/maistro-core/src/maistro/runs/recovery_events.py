@@ -31,6 +31,7 @@ class RecoveryDispositionEvent:
     disposition: str
     error: str | None
     source: str
+    decision_key: str = ""
 
     def payload(self) -> dict[str, Any]:
         """Project the recovery-specific fact into a canonical Event payload."""
@@ -43,6 +44,7 @@ class RecoveryDispositionEvent:
             "cancellation_cause": self.cancellation_cause,
             "disposition": self.disposition,
             "error": self.error,
+            "decision_key": self.decision_key,
         }
 
     def to_legacy_event(self) -> Any:
@@ -117,6 +119,7 @@ def _recovery_event_id(event: RecoveryDispositionEvent) -> str:
             event.attempt_id,
             event.disposition,
             event.cancellation_cause,
+            *((event.decision_key,) if event.decision_key else ()),
         )
     )
     return f"recovery-{sha256(identity.encode('utf-8')).hexdigest()}"

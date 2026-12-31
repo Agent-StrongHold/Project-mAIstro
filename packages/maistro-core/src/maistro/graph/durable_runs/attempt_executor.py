@@ -364,6 +364,9 @@ async def _resume_claimed_graph(
 ) -> DurableRunRecord:
     """Admit crash recovery, claim the Run, and walk it."""
     resume_state: dict[str, Any] | None = None
+    # Lease refusal stays read-only, including the crash-recovery admission
+    # checkpoint. A live worker still owns the previous continuation version.
+    _require_no_live_attempts(record, now=datetime.now(UTC))
     if crash_recovery:
         record, resume_state = await _admit_crash_recovery(
             record,
@@ -373,10 +376,6 @@ async def _resume_claimed_graph(
             code_registry_version=code_registry_version,
             max_recovery_attempts=max_recovery_attempts,
         )
-    # Lease refusal stays read-only. Win the original optimistic version
-    # BEFORE reconciliation can mutate Attempts or reread a competing claim;
-    # adopting that newer version would let both callers become walkers.
-    _require_no_live_attempts(record, now=datetime.now(UTC))
 
     claim_until = claim_now + GRAPH_RECOVERY_CLAIM_TTL
     claim_state = traversal._replace_state(
@@ -415,6 +414,7 @@ async def _emit_recovery_decision(
     run_id: str,
     disposition: str,
     error: str | None,
+    decision_key: str,
 ) -> None:
     if events is None:
         return
@@ -429,6 +429,7 @@ async def _emit_recovery_decision(
             disposition=disposition,
             error=error,
             source="maistro.tasks.recovery",
+            decision_key=decision_key,
         )
     )
 
@@ -454,12 +455,20 @@ async def _admit_crash_recovery(
         )
     except RecoveryRefused as exc:
         await _emit_recovery_decision(
-            events, run_id=record.run_id, disposition="refused", error=str(exc)
+            events,
+            run_id=record.run_id,
+            disposition="refused",
+            error=str(exc),
+            decision_key=str(exc),
         )
         raise
     except RecoveryQuarantined as exc:
         await _emit_recovery_decision(
-            events, run_id=record.run_id, disposition="quarantined", error=str(exc)
+            events,
+            run_id=record.run_id,
+            disposition="quarantined",
+            error=str(exc),
+            decision_key=str(exc),
         )
         raise
     metadata[RECOVERY_ATTEMPTS_KEY] = decision.recovery_attempts
@@ -474,6 +483,7 @@ async def _admit_crash_recovery(
         run_id=record.run_id,
         disposition="resumed",
         error=None,
+        decision_key=str(decision.recovery_attempts),
     )
     return updated, decision.resume_state
 

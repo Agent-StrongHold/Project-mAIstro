@@ -20,6 +20,7 @@ from maistro.runs.model import Run, RunStatus
 from maistro.runs.recovery_events import RecoveryEventSink
 from maistro.runs.store import RunStore, run_cursor_key
 from maistro.runtime import ExecutionRuntime
+from maistro.tasks.recovery import DEFAULT_CODE_REGISTRY_VERSION, DEFAULT_RECIPE_VERSION
 
 from . import executor as traversal
 from .attempt_executor import LiveAttemptOwned, NodeResolver, resume_durable_graph
@@ -277,6 +278,8 @@ async def resume_due_graph_runs(
     eligible: QueuedRunPredicate | None = None,
     events: RecoveryEventSink | None = None,
     scan: ScanContinuation[tuple[str, str]] | None = None,
+    recipe_version: str = DEFAULT_RECIPE_VERSION,
+    code_registry_version: str = DEFAULT_CODE_REGISTRY_VERSION,
 ) -> int:
     """Resume elapsed durable Graph waits or expired recovery claims.
 
@@ -358,6 +361,8 @@ async def resume_due_graph_runs(
             run_boundary=run_boundary,
             moment=moment,
             events=events,
+            recipe_version=recipe_version,
+            code_registry_version=code_registry_version,
         ):
             resumed += 1
 
@@ -374,6 +379,8 @@ async def _resume_due_candidate(
     run_boundary: RunStoreBoundary | None,
     moment: datetime,
     events: RecoveryEventSink | None,
+    recipe_version: str,
+    code_registry_version: str,
 ) -> bool:
     """Attempt one candidate and isolate only failures that belong to it."""
     candidate_store = cast(DurableRunStore, _CandidateStore(store))
@@ -390,7 +397,9 @@ async def _resume_due_candidate(
             run_boundary=run_boundary,
             events=events,
             now=moment,
-            crash_recovery=True,
+            crash_recovery=candidate.run.status is RunStatus.RUNNING,
+            recipe_version=recipe_version,
+            code_registry_version=code_registry_version,
         )
     except RecoveryInfrastructureError:
         # A store/session failure invalidates the scan; claiming success for
@@ -530,6 +539,8 @@ async def _resume_queued_candidate(
     runtime: ExecutionRuntime | None,
     run_boundary: RunStoreBoundary | None,
     events: RecoveryEventSink | None,
+    recipe_version: str,
+    code_registry_version: str,
 ) -> bool:
     current = await _claim_initial_continuation(store, run)
     if current is None or current.run.status is not RunStatus.QUEUED:
@@ -545,6 +556,8 @@ async def _resume_queued_candidate(
             run_boundary=run_boundary,
             events=events,
             crash_recovery=True,
+            recipe_version=recipe_version,
+            code_registry_version=code_registry_version,
         )
     except LiveAttemptOwned:
         return False
@@ -594,6 +607,8 @@ async def recover_queued_graph_runs(
     admission_source: str | None = None,
     events: RecoveryEventSink | None = None,
     scan: ScanContinuation[tuple[str, str]] | None = None,
+    recipe_version: str = DEFAULT_RECIPE_VERSION,
+    code_registry_version: str = DEFAULT_CODE_REGISTRY_VERSION,
 ) -> int:
     """Recover admitted durable Graph Runs around checkpoint 1.
 
@@ -658,6 +673,8 @@ async def recover_queued_graph_runs(
             runtime=runtime,
             run_boundary=run_boundary,
             events=events,
+            recipe_version=recipe_version,
+            code_registry_version=code_registry_version,
         ):
             recovered += 1
     return recovered

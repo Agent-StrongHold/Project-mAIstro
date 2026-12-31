@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Canonical Graph recovery keeps timer wakes, live leases, and recorded versions (#3384).** An elapsed wait no longer counts toward the crash-loop limit. A live Attempt lease refuses before the recovery checkpoint. Background recovery compares the versions the Run recorded, and separate recovery decisions keep distinct canonical event identities.
+
 ### Removed
 
 - **The separate wave executor is retired (#3384).** Wave planning and result comparison stay in `maistro.orchestrator.waves`. Execution, crash recovery, and the crash-loop quarantine now belong to canonical Graph Runs. `WaveHandle` records whether a branch succeeded and no longer carries an execution status.
