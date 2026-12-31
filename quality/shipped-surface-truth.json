@@ -3672,6 +3672,56 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/onboarding.py",
+      "method": "POST",
+      "route": "",
+      "handler": "create_onboarding_project",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-49: creates one caller-owned onboarding project",
+      "effect_owner": "maistro-server onboarding store under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/onboarding.py",
+      "method": "DELETE",
+      "route": "/{project_id}",
+      "handler": "delete_onboarding_project",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-49: deletes one caller-owned onboarding project",
+      "effect_owner": "maistro-server onboarding store under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/onboarding.py",
+      "method": "POST",
+      "route": "/{project_id}/scan",
+      "handler": "scan_onboarding_project",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-49: scans one onboarding repository after outbound policy allows the URL",
+      "effect_owner": "maistro-server onboarding scanner"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/onboarding.py",
+      "method": "POST",
+      "route": "/{project_id}/deploy",
+      "handler": "deploy_onboarding_project",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-49: refuses deploy until a builder is configured and a blocking scan is cleared or forced",
+      "effect_owner": "maistro-server onboarding store under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/onboarding.py",
+      "method": "POST",
+      "route": "/webhooks/external-build",
+      "handler": "external_build_webhook",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-49: accepts an external build callback only when a token is configured",
+      "effect_owner": "maistro-server onboarding store under MAISTRO_DATA_DIR"
     }
   ],
   "frontend_surfaces": [

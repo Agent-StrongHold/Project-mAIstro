@@ -66,6 +66,7 @@ from maistro_server.api import (
     metrics,
     model_access,
     models,
+    onboarding,
     runs,
     self_improvement,
     strikes,
@@ -387,6 +388,14 @@ def _provider_data_dir() -> Path:
     """Durable directory for provider keys and connection records."""
     configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _attach_onboarding_door() -> None:
+    """Bind the durable onboarding store and the configured callback token."""
+    onboarding.configure_onboarding_door(
+        path=_provider_data_dir() / "onboarding.json",
+        callback_token=onboarding.production_callback_token(),
+    )
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
@@ -888,6 +897,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
     model_access.configure_model_access(access)
+    _attach_onboarding_door()
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -1022,6 +1032,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspaces.configure_workspace_store(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        onboarding.configure_onboarding_door(path=None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1237,6 +1248,15 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    onboarding.create_onboarding_project,
+    onboarding.list_onboarding_projects,
+    onboarding.get_onboarding_project,
+    onboarding.delete_onboarding_project,
+    onboarding.scan_onboarding_project,
+    onboarding.get_onboarding_scan,
+    onboarding.deploy_onboarding_project,
+    onboarding.list_onboarding_events,
+    onboarding.external_build_webhook,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
@@ -1253,6 +1273,7 @@ app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
 app.include_router(decisions.router, prefix=API_V1_PREFIX)
+app.include_router(onboarding.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)
@@ -1276,5 +1297,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(onboarding.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.
