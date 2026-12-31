@@ -1171,17 +1171,52 @@ class CanonicalDurableRunStore:
         between the index read and this read, the same disposition
         ``scan_due_page`` gives its own vanished candidates.
         """
-        record = await self.get(run_id)
-        if record is None:
+        continuation = await self._continuations.get(run_id)
+        if continuation is None:
             return None
-        position = (cursor_time(record.run.created_at), record.run_id)
-        if (
+        loaded = await self._hitl_record_or_orphan(run_id)
+        if loaded is None:
+            return None
+        position = self._hitl_cursor(continuation, loaded)
+        if position is None:
+            return None
+        if isinstance(loaded, DurableRunRecord) and self._hitl_record_eligible(
+            loaded, workspace_id
+        ):
+            return position, loaded
+        return position, None
+
+    def _hitl_cursor(
+        self,
+        continuation: GraphContinuation,
+        loaded: DurableRunRecord | str,
+    ) -> tuple[str, str] | None:
+        """Keyset position of one pause-index row.
+
+        The index orders by the continuation timestamp. The spine Run can
+        carry an earlier ``created_at``, and a cursor taken from that earlier
+        instant leaves this row inside every later page.
+        """
+        if continuation.created_at is not None:
+            return self._continuation_cursor(continuation)
+        if isinstance(loaded, DurableRunRecord):
+            return cursor_time(loaded.run.created_at), loaded.run_id
+        return None
+
+    async def _hitl_record_or_orphan(self, run_id: str) -> DurableRunRecord | str | None:
+        """Assemble one candidate, or name a continuation whose Run is gone."""
+        try:
+            return await self.get(run_id)
+        except RunIntegrityError:
+            return "orphan"
+
+    @staticmethod
+    def _hitl_record_eligible(record: DurableRunRecord, workspace_id: str | None) -> bool:
+        return (
             record.run.status is RunStatus.PAUSED
             and record_has_hitl_pause(record)
             and (workspace_id is None or record.run.workspace_id == workspace_id)
-        ):
-            return position, record
-        return position, None
+        )
 
     async def list_due(
         self,

@@ -945,3 +945,82 @@ async def test_walk_reaches_the_workspace_behind_a_full_page_of_foreign_pauses()
 
     assert [record.run_id for record in scan.records] == [mine_id]
     assert scan.exhausted is True  # the projection's real end, not a foreign page
+
+
+async def test_hitl_cursor_follows_the_continuation_timestamp() -> None:
+    """The pause index pages by the continuation timestamp. A cursor taken
+    from the spine Run stalls when those timestamps differ, and a Workspace
+    behind a full page of foreign pauses never appears in the pending list."""
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root(WORKSPACE)
+    other_root = await projects.create_root(OTHER_WORKSPACE)
+    run_store = InMemoryRunStore(project_store=projects)
+    continuations = InMemoryGraphContinuationStore()
+    store = CanonicalDurableRunStore(run_store, continuations)
+    foreign_ids: list[str] = []
+    for index in range(100):
+        foreign_ids.append(
+            await _canonical_row(
+                run_store,
+                continuations,
+                run_id=f"foreign-shifted-{index:03d}",
+                workspace_id=OTHER_WORKSPACE,
+                project_id=other_root.project_id,
+            )
+        )
+    last_foreign = await continuations.get(foreign_ids[-1])
+    assert last_foreign is not None
+    assert last_foreign.created_at is not None
+    shifted = last_foreign.created_at + timedelta(seconds=5)
+    await continuations.update(
+        last_foreign.model_copy(update={"version": last_foreign.version + 1, "created_at": shifted})
+    )
+    mine_id = await _canonical_row(
+        run_store,
+        continuations,
+        run_id="mine-behind-the-shifted-cursor",
+        workspace_id=WORKSPACE,
+        project_id=root.project_id,
+    )
+    mine = await continuations.get(mine_id)
+    assert mine is not None
+    await continuations.update(
+        mine.model_copy(
+            update={"version": mine.version + 1, "created_at": shifted + timedelta(seconds=1)}
+        )
+    )
+
+    scan = await pending_hitl_records(
+        store,
+        authorization=_authorization(WORKSPACE),
+        workspace_id=WORKSPACE,
+        project_id=None,
+        limit=10,
+    )
+
+    assert [record.run_id for record in scan.records] == [mine_id]
+
+
+async def test_orphaned_pause_projection_does_not_hide_later_work() -> None:
+    """A continuation whose canonical Run is gone is not a pending pause.
+    Discovery skips that row and still returns the Workspace pause behind it."""
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root(WORKSPACE)
+    run_store = InMemoryRunStore(project_store=projects)
+    continuations = InMemoryGraphContinuationStore()
+    store = CanonicalDurableRunStore(run_store, continuations)
+    await _plant(
+        continuations,
+        _record("orphan-before-the-pause", created_at=BASE),
+    )
+    mine_id = await _canonical_row(
+        run_store,
+        continuations,
+        run_id="mine-behind-the-orphan",
+        workspace_id=WORKSPACE,
+        project_id=root.project_id,
+    )
+
+    page = await store.list_hitl_paused(limit=5, workspace_id=WORKSPACE)
+
+    assert [record.run_id for record in page.items] == [mine_id]

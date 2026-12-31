@@ -1,11 +1,17 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +26
+  packages/maistro-core/tests: +2
+  packages/maistro-server/tests: +28
 ---
 
 # maistro-server HITL answer door (#2926)
 
-`packages/maistro-server/tests/api/test_hitl_answer_door.py` adds 26 tests.
+`packages/maistro-core/tests/graph/durable_runs/test_hitl_paused_index.py` adds
+two tests: a pending scan pages past a continuation whose timestamp differs from
+the spine Run, and an orphaned continuation does not hide the Workspace pause
+behind it.
+
+`packages/maistro-server/tests/api/test_hitl_answer_door.py` adds 28 tests.
 They pin the unconfigured 503, Workspace-scoped pending discovery, the shared
 404 for missing and foreign Runs, an ordinary answer that queues the paused
 node, refusal of a reserved `_pause` key and of an injection answer, a second
@@ -18,6 +24,8 @@ a missing approval receipt, a mismatched effect key, denial, an answer to a
 node that is not waiting, a missing durable store, an approval answer with no
 expected receipt, an ApprovalStore outage, an approval pause that carries no
 optional effect fields, a retry that finishes a pause left after the same
-approval decision, and the shipped app mounting the door.
+approval decision, the shipped app mounting the door, and a capability-approval
+pause that survives a SQLite restart and a PostgreSQL restart and is then
+consumed once.
 
 No tests were removed and no skips were added.

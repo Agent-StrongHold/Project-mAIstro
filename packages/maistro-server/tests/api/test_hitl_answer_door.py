@@ -9,24 +9,43 @@ pause resolves the durable ApprovalStore before the Graph answer is queued.
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
+import aiosqlite
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
-from maistro.capabilities.approval_store import DurableApproval, InMemoryApprovalStore
+from maistro.capabilities.approval_store import (
+    DurableApproval,
+    InMemoryApprovalStore,
+    PgApprovalStore,
+    SqliteApprovalStore,
+)
 from maistro.capabilities.slots.approval import ApprovalRequest
 from maistro.graph import Graph, Node
-from maistro.graph.durable_runs.stores import InMemoryDurableRunStore
+from maistro.graph.durable_runs.canonical_store import CanonicalDurableRunStore
+from maistro.graph.durable_runs.pg_continuation import PgGraphContinuationStore
+from maistro.graph.durable_runs.stores import InMemoryDurableRunStore, SqliteDurableRunStore
 from maistro.graph.durable_runs.types import DurableRunRecord
 from maistro.graph.execution_state import GraphExecutionState
 from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_ANSWER, PAUSE_AWAITING_HUMAN_APPROVAL
+from maistro.persistence import get_pool, release_pool
+from maistro.projects.pg_scope_store import PgProjectScopeStore
+from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
 from maistro.runs.lifecycle import transition_attempt, transition_node_run, transition_run
 from maistro.runs.model import Attempt, AttemptStatus, GraphSnapshot, NodeRun, Run, RunStatus
+from maistro.runs.pg_store import PgRunStore
+from maistro.testing.postgres import postgres_dsn
 from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
+from maistro.workspaces.pg_store import PgWorkspaceStore
+from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
 from maistro_server.api import hitl as hitl_api
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.principal import Principal
@@ -616,3 +635,300 @@ def test_shipped_app_mounts_the_hitl_door() -> None:
     assert "get" in paths["/v1/hitl/pending"]
     assert "get" in paths["/v1/hitl/{run_id}/{node_id}"]
     assert "post" in paths["/v1/hitl/{run_id}/{node_id}/answer"]
+
+
+async def _open_sqlite_workspaces(path: Path) -> tuple[aiosqlite.Connection, SqliteWorkspaceStore]:
+    conn = await aiosqlite.connect(path)
+    projects = SqliteProjectScopeStore(conn)
+    await projects.ensure_schema()
+    workspaces = SqliteWorkspaceStore(conn, project_store=projects)
+    await workspaces.ensure_schema()
+    return conn, workspaces
+
+
+async def _seed_sqlite_approval_pause(tmp_path: Path) -> None:
+    workspace_conn, workspaces = await _open_sqlite_workspaces(tmp_path / "workspaces.sqlite3")
+    try:
+        await workspaces.create(
+            creator_user_id="dev",
+            name="hitl",
+            workspace_id="ws-hitl",
+        )
+        project = await workspaces.project_store.root_for_workspace("ws-hitl")
+        record = paused_record(
+            "run-approve",
+            project_id=project.project_id,
+            reason=PAUSE_AWAITING_HUMAN_APPROVAL,
+            pause_metadata={
+                "paused_reason": PAUSE_AWAITING_HUMAN_APPROVAL,
+                "approval_request_id": "apr-restart",
+                "effect_key": "effect-1",
+                "binding_id": "bind-1",
+                "request_digest": "a" * 64,
+            },
+        )
+        runs = SqliteDurableRunStore(tmp_path / "runs.sqlite3")
+        await runs.create(record)
+        async with aiosqlite.connect(tmp_path / "approvals.sqlite3") as approval_conn:
+            approvals = SqliteApprovalStore(approval_conn)
+            await approvals.ensure_schema()
+            await approvals.create(
+                DurableApproval(
+                    request=ApprovalRequest(
+                        action="model.chat",
+                        params={"prompt": "judge"},
+                        tier="high",
+                        requester="agent",
+                        request_id="apr-restart",
+                    ),
+                    workspace_id="ws-hitl",
+                    project_id=project.project_id,
+                    run_id="run-approve",
+                    node_run_id=record.node_runs[0].node_run_id,
+                    attempt_id=record.attempts[0].attempt_id,
+                    binding_id="bind-1",
+                    effect_key="effect-1",
+                    request_digest="a" * 64,
+                )
+            )
+    finally:
+        await workspace_conn.close()
+
+
+def _sqlite_door(
+    runs: SqliteDurableRunStore,
+    workspaces: SqliteWorkspaceStore,
+    approvals: SqliteApprovalStore,
+) -> TestClient:
+    app = FastAPI()
+    app.include_router(hitl_api.router, prefix="/v1")
+    app.dependency_overrides[verify_api_key] = lambda: _principal("dev")
+    hitl_api.configure_hitl(runs, workspaces, approvals)
+    return TestClient(app)
+
+
+async def test_approval_pause_survives_sqlite_restart_and_is_consumed(tmp_path: Path) -> None:
+    await _seed_sqlite_approval_pause(tmp_path)
+
+    workspace_conn, workspaces = await _open_sqlite_workspaces(tmp_path / "workspaces.sqlite3")
+    runs = SqliteDurableRunStore(tmp_path / "runs.sqlite3")
+    try:
+        async with aiosqlite.connect(tmp_path / "approvals.sqlite3") as approval_conn:
+            approvals = SqliteApprovalStore(approval_conn)
+            await approvals.ensure_schema()
+            client = _sqlite_door(runs, workspaces, approvals)
+            try:
+                listed = client.get("/v1/hitl/pending", params={"workspace_id": "ws-hitl"})
+                assert listed.status_code == 200
+                items = listed.json()["items"]
+                assert len(items) == 1
+                assert items[0]["run_id"] == "run-approve"
+                assert items[0]["approval_request_id"] == "apr-restart"
+
+                answered = client.post(
+                    "/v1/hitl/run-approve/ask/answer",
+                    json={"approved": True, "expected_approval_request_id": "apr-restart"},
+                )
+                assert answered.status_code == 200
+                assert answered.json()["run_status"] == "queued"
+            finally:
+                hitl_api.configure_hitl(None, None, None)
+
+            settled = await approvals.get("apr-restart")
+            assert settled is not None
+            assert settled.status.value == "approved"
+            assert settled.actor == "dev"
+            stored = await runs.get("run-approve")
+            assert stored is not None
+            assert stored.run.status is RunStatus.QUEUED
+    finally:
+        await workspace_conn.close()
+
+    workspace_conn, workspaces = await _open_sqlite_workspaces(tmp_path / "workspaces.sqlite3")
+    runs = SqliteDurableRunStore(tmp_path / "runs.sqlite3")
+    try:
+        async with aiosqlite.connect(tmp_path / "approvals.sqlite3") as approval_conn:
+            approvals = SqliteApprovalStore(approval_conn)
+            await approvals.ensure_schema()
+            settled = await approvals.get("apr-restart")
+            assert settled is not None
+            assert settled.status.value == "approved"
+            assert settled.actor == "dev"
+            stored = await runs.get("run-approve")
+            assert stored is not None
+            assert stored.run.status is RunStatus.QUEUED
+
+            client = _sqlite_door(runs, workspaces, approvals)
+            try:
+                again = client.post(
+                    "/v1/hitl/run-approve/ask/answer",
+                    json={"approved": True, "expected_approval_request_id": "apr-restart"},
+                )
+                assert again.status_code == 409
+            finally:
+                hitl_api.configure_hitl(None, None, None)
+    finally:
+        await workspace_conn.close()
+
+
+def _require_pg() -> str:
+    dsn = postgres_dsn()
+    if dsn:
+        return dsn
+    if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+        raise RuntimeError(
+            "MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_PG_DSN is empty: "
+            "the HITL restart leg cannot run and must not be silently skipped"
+        )
+    pytest.skip("MAISTRO_TEST_PG_DSN is unset; the HITL restart leg needs a real PostgreSQL")
+
+
+async def _pg_stores(
+    dsn: str,
+) -> tuple[Any, CanonicalDurableRunStore, PgWorkspaceStore, PgApprovalStore, PgRunStore]:
+    pool = await get_pool(dsn, min_size=1, max_size=4)
+    projects = PgProjectScopeStore(pool)
+    workspaces = PgWorkspaceStore(pool, project_store=projects)
+    runs = PgRunStore(pool, project_store=projects, workspace_store=workspaces)
+    durable = CanonicalDurableRunStore(runs, PgGraphContinuationStore(pool))
+    approvals = PgApprovalStore(pool)
+    await approvals.ensure_schema()
+    return pool, durable, workspaces, approvals, runs
+
+
+async def test_approval_pause_survives_postgres_restart_and_is_consumed() -> None:
+    dsn = _require_pg()
+    suffix = uuid4().hex[:10]
+    workspace_id = f"ws-hitl-{suffix}"
+    request_id = f"apr-{suffix}"
+
+    pool, durable, workspaces, approvals, run_store = await _pg_stores(dsn)
+    try:
+        await workspaces.create(
+            creator_user_id="dev",
+            name="hitl",
+            workspace_id=workspace_id,
+        )
+        project = await workspaces.project_store.root_for_workspace(workspace_id)
+        created = await run_store.create_run(
+            _graph(workspace_id=workspace_id, project_id=project.project_id),
+            actor_principal_id="dev",
+        )
+        for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+            created = await run_store.transition_run(created.run_id, status)
+        node_run = await run_store.create_node_run(created.run_id, node_id="ask")
+        for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+            node_run = await run_store.transition_node_run(node_run.node_run_id, status)
+        attempt = await run_store.create_attempt(node_run.node_run_id)
+        if attempt.status is AttemptStatus.CREATED:
+            attempt = await run_store.transition_attempt(attempt.attempt_id, AttemptStatus.RUNNING)
+        attempt = await run_store.transition_attempt(
+            attempt.attempt_id,
+            AttemptStatus.YIELDED,
+            result={
+                "status": "paused",
+                "paused_reason": PAUSE_AWAITING_HUMAN_APPROVAL,
+                "resume_at": _DEADLINE.isoformat(),
+            },
+        )
+        node_run = await run_store.transition_node_run(node_run.node_run_id, RunStatus.PAUSED)
+        created = await run_store.transition_run(created.run_id, RunStatus.PAUSED)
+        pause = {
+            "kind": "hitl",
+            "metadata": {
+                "question": "Ship it?",
+                "paused_reason": PAUSE_AWAITING_HUMAN_APPROVAL,
+                "approval_request_id": request_id,
+                "effect_key": "effect-1",
+                "binding_id": "bind-1",
+                "request_digest": "a" * 64,
+            },
+            "paused_at": _PAUSED_AT.isoformat(),
+            "resume_at": _DEADLINE.isoformat(),
+        }
+        record = DurableRunRecord(
+            run=created,
+            graph_state=GraphExecutionState(
+                run_id=created.run_id,
+                active_node_ids=("ask",),
+                metadata={
+                    "initial_inputs": {},
+                    "hitl_answers": {},
+                    "pauses": {"ask": pause},
+                    "pause": pause,
+                },
+            ),
+            node_runs=(node_run,),
+            attempts=(attempt,),
+            resume_at=_DEADLINE,
+            version=1,
+        )
+        await durable.create(record)
+        await approvals.create(
+            DurableApproval(
+                request=ApprovalRequest(
+                    action="model.chat",
+                    params={"prompt": "judge"},
+                    tier="high",
+                    requester="agent",
+                    request_id=request_id,
+                ),
+                workspace_id=workspace_id,
+                project_id=project.project_id,
+                run_id=created.run_id,
+                node_run_id=node_run.node_run_id,
+                attempt_id=attempt.attempt_id,
+                binding_id="bind-1",
+                effect_key="effect-1",
+                request_digest="a" * 64,
+            )
+        )
+        run_id = created.run_id
+    finally:
+        await release_pool(pool)
+
+    pool, durable, workspaces, approvals, _run_store = await _pg_stores(dsn)
+    try:
+        app = FastAPI()
+        app.include_router(hitl_api.router, prefix="/v1")
+        app.dependency_overrides[verify_api_key] = lambda: _principal("dev")
+        hitl_api.configure_hitl(durable, workspaces, approvals)
+        try:
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                listed = await client.get("/v1/hitl/pending", params={"workspace_id": workspace_id})
+                assert listed.status_code == 200
+                items = [item for item in listed.json()["items"] if item["run_id"] == run_id]
+                assert len(items) == 1
+                assert items[0]["approval_request_id"] == request_id
+
+                answered = await client.post(
+                    f"/v1/hitl/{run_id}/ask/answer",
+                    json={"approved": True, "expected_approval_request_id": request_id},
+                )
+                assert answered.status_code == 200
+                assert answered.json()["run_status"] == "queued"
+        finally:
+            hitl_api.configure_hitl(None, None, None)
+
+        settled = await approvals.get(request_id)
+        assert settled is not None
+        assert settled.status.value == "approved"
+        assert settled.actor == "dev"
+        stored = await durable.get(run_id)
+        assert stored is not None
+        assert stored.run.status is RunStatus.QUEUED
+    finally:
+        await release_pool(pool)
+
+    pool, durable, workspaces, approvals, _run_store = await _pg_stores(dsn)
+    try:
+        settled = await approvals.get(request_id)
+        assert settled is not None
+        assert settled.status.value == "approved"
+        assert settled.actor == "dev"
+        stored = await durable.get(run_id)
+        assert stored is not None
+        assert stored.run.status is RunStatus.QUEUED
+    finally:
+        await release_pool(pool)
