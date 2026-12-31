@@ -24,7 +24,7 @@ MAISTRO_API_TOKEN (bearer session token).
 
 from __future__ import annotations
 
-from typer import Context, Typer
+from typer import Typer
 
 app = Typer(
     name="maistro",
@@ -51,11 +51,11 @@ from maistro.cli._sandbox import app as _sandbox_app  # noqa: E402
 from maistro.cli._security import app as _security_app  # noqa: E402
 from maistro.cli._upgrade import app as _upgrade_app  # noqa: E402
 
-
-@app.command("install", context_settings=INSTALL_CONTEXT)
-def _install_command(ctx: Context) -> None:
-    """Add, remove, and configure maistro components."""
-    install_main(ctx)
+app.command(
+    "install",
+    context_settings=INSTALL_CONTEXT,
+    help="Add, remove, and configure maistro components.",
+)(install_main)
 
 
 app.add_typer(_upgrade_app, name="upgrade")

@@ -593,7 +593,6 @@
         "packages/maistro-core/src/maistro/cli/_archive.py::unused function 'archive_list'",
         "packages/maistro-core/src/maistro/cli/_archive.py::unused function 'archive_show'",
         "packages/maistro-core/src/maistro/cli/_builders.py::unused function 'builders_main'",
-        "packages/maistro-core/src/maistro/cli/_install.py::unused function 'install_main'",
         "packages/maistro-core/src/maistro/cli/_launch.py::unused function 'launch_server'",
         "packages/maistro-core/src/maistro/cli/_launch.py::unused function 'launch_tui'",
         "packages/maistro-core/src/maistro/cli/_repair.py::unused function 'attempt_outputs'",

@@ -382,7 +382,7 @@ def _evidence_for(
 
 def _cli_commands() -> list[str]:
     text = CLI_INIT.read_text(encoding="utf-8")
-    commands = re.findall(r'@app\.command\("([^"]+)"', text)
+    commands = re.findall(r'app\.command\(\s*"([^"]+)"', text)
     groups = re.findall(r'add_typer\([^,]+,\s*name="([^"]+)"\)', text)
     return [*commands, *groups]
 
