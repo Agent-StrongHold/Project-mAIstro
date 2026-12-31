@@ -53,7 +53,7 @@ Three further rules follow from the columns' meanings. A `KEEP` column whose eve
 | Graph execution | `maistro.graph` | Graph, Node, GraphExecutionState | `graph.durable_runs.canonical_store` over `maistro.runs` + `graph.durable_runs.continuation` | `graph.durable_runs.stores` (document-shaped; kept for pre-convergence records) | — |
 | Request front door and DI | `maistro.conduit`, `maistro.container` | Request admission | none — Conduit decides and delegates, holds no state | — | container-wired Warden/Sentinel |
 | Task queue and runner | `maistro.tasks` | Admission receipt | `tasks.queue` + `tasks.status` (second universal lifecycle) | with a database, a QUEUED canonical Run committed before the `202` and recovered at startup (#91); `TaskRecord` upsert otherwise (ADR-018) | `security.task_policy` |
-| A2A delegation | `maistro.a2a` | Child Run | `a2a.lifecycle` worker pool (third universal lifecycle) | — | `a2a.guest_peers` trust tiers |
+| A2A delegation | `maistro.a2a` | Child Run | `a2a.delegate` admits an ordinary child Run | — | `a2a.guest_peers` trust tiers |
 | Recurrence / schedules | `maistro.scheduling` | Trigger definition → Run | canonical: `evaluate()` decides, the Run owns execution | `scheduling.store` + `scheduling.pg_store` (PostgreSQL, SQLite, in-memory) | schedule's `actor_principal_id` |
 | Repo tooling | `scripts`, `_vulture_whitelist` | CI gate / ratchet ledger | the workflow step that runs it | `quality/*.json` ledgers | — |
 | Planning and wave orchestration | `maistro.orchestrator` | Graph synthesis | wave state in `orchestrator.waves` | — | — |
