@@ -84,11 +84,11 @@ def configure_credential_door(
         return
     try:
         payload = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning("credential config could not be read: %s", exc)
+    except (OSError, json.JSONDecodeError):
+        logger.warning("saved provider config could not be read")
         return
     if not isinstance(payload, dict):
-        logger.warning("credential config is not an object")
+        logger.warning("saved provider config is not an object")
         return
     for key, value in payload.items():
         if isinstance(key, str) and isinstance(value, dict):
@@ -271,7 +271,8 @@ async def get_credential_config(provider_id: str, auth: RequireAuth) -> dict[str
     """Return this user's non-secret config for one provider."""
     principal = _require_principal(auth)
     _provider_or_404(provider_id)
-    config = _read_config(user_id(principal), provider_id)
+    owner = user_id(principal)
+    config = _read_config(owner, provider_id)
     return {
         "provider": provider_id,
         "config": _public_config(config),

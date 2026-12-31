@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -466,3 +467,18 @@ async def test_user_supplied_endpoint_stays_off_the_outbound_allowlist(
     )
     assert probed.status_code == 422
     assert current_outbound_policy().allows(loopback) is False
+
+
+def test_unreadable_config_log_omits_file_contents(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    path = tmp_path / "user-provider-config.json"
+    leaked = "sk-live-should-not-be-logged"
+    path.write_text('{"alice:jira": {"token": "' + leaked + '"', encoding="utf-8")
+    store = UserCredentialStore(tmp_path, master_key=Fernet.generate_key())
+    with caplog.at_level(logging.WARNING, logger="maistro_server.credentials"):
+        credentials.configure_credential_door(store, path)
+    assert leaked not in caplog.text
+    assert "saved provider config could not be read" in caplog.text
+    credentials.configure_credential_door(None, None)
