@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from maistro.operations import OperationCall, execute_operation, reset_idempotency
+from maistro.projects.scope import ProjectNotFound, ProjectScopeDenied
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 
@@ -208,3 +209,143 @@ async def test_idempotency_records_stay_bounded(stores, monkeypatch: pytest.Monk
     )
     assert conflict.status == 404
     assert len(contract._idempotency) <= 2
+
+
+async def test_member_lists_children_and_reads_the_root(stores) -> None:
+    workspaces, projects = stores
+    workspace_id, child_id = await _project(workspaces, projects)
+    root = await projects.root_for_workspace(workspace_id)
+    children = await execute_operation(
+        OperationCall(
+            name="projects.children",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id, "project_id": root.project_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    found = await execute_operation(
+        OperationCall(
+            name="projects.root",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    assert children.status == 200
+    assert [item["project_id"] for item in children.body["children"]] == [child_id]
+    assert found.status == 200
+    assert found.body["project_id"] == root.project_id
+
+
+async def test_root_and_children_hide_a_foreign_workspace(stores) -> None:
+    workspaces, projects = stores
+    workspace_id, _child_id = await _project(workspaces, projects)
+    root = await projects.root_for_workspace(workspace_id)
+    children = await execute_operation(
+        OperationCall(
+            name="projects.children",
+            version="1",
+            principal_id="mallory",
+            payload={"workspace_id": workspace_id, "project_id": root.project_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    found = await execute_operation(
+        OperationCall(
+            name="projects.root",
+            version="1",
+            principal_id="mallory",
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    assert children.status == 404
+    assert children.body == {"detail": "Workspace not found"}
+    assert found.status == 404
+    assert found.body == {"detail": "Workspace not found"}
+
+
+async def test_root_refuses_a_blank_workspace_and_a_missing_principal(stores) -> None:
+    workspaces, projects = stores
+    blank = await execute_operation(
+        OperationCall(name="projects.root", version="1", principal_id="alice", payload={}),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    anonymous = await execute_operation(
+        OperationCall(
+            name="projects.root",
+            version="1",
+            principal_id=None,
+            payload={"workspace_id": "workspace"},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    assert blank.status == 422
+    assert blank.body == {"detail": "workspace_id is required"}
+    assert anonymous.status == 401
+    assert anonymous.body == {"detail": "Not authenticated"}
+
+
+async def test_root_and_children_hide_a_store_refusal(
+    stores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspaces, projects = stores
+    workspace_id, _child_id = await _project(workspaces, projects)
+    root = await projects.root_for_workspace(workspace_id)
+
+    async def _refuse_root(*_args: object, **_kwargs: object) -> object:
+        raise ProjectScopeDenied("hidden")
+
+    async def _refuse_children(*_args: object, **_kwargs: object) -> object:
+        raise ProjectScopeDenied("hidden")
+
+    async def _missing_root(*_args: object, **_kwargs: object) -> object:
+        raise ProjectNotFound("missing")
+
+    monkeypatch.setattr(projects, "list_children", _refuse_children)
+    children = await execute_operation(
+        OperationCall(
+            name="projects.children",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id, "project_id": root.project_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    monkeypatch.setattr(projects, "root_for_workspace", _refuse_root)
+    refused = await execute_operation(
+        OperationCall(
+            name="projects.root",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    monkeypatch.setattr(projects, "root_for_workspace", _missing_root)
+    missing = await execute_operation(
+        OperationCall(
+            name="projects.root",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    assert children.status == 404
+    assert children.body == {"detail": "Project not found"}
+    assert refused.status == 404
+    assert refused.body == {"detail": "Project not found"}
+    assert missing.status == 404
+    assert missing.body == {"detail": "Project not found"}
