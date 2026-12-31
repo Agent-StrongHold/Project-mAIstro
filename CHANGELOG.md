@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Capability slots are listable on `maistro-server` (no linked issue: Hive capability checklist H-34).** `GET /v1/capabilities` reports each slot, its providers, and health. An administrator can rediscover providers, patch a slot, and run a registered self-repair provider. Slot changes persist under `MAISTRO_DATA_DIR` and restore on restart. Approval resolution stays on the human-pause surface.
+
 ### Security
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.

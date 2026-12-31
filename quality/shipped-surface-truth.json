@@ -3624,6 +3624,36 @@
       "effect_owner": "strike tracker records + audit log"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/capabilities.py",
+      "method": "POST",
+      "route": "/discover",
+      "handler": "discover_capabilities",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "re-runs the capability entry-point sweep and registers newly installed providers without activating them",
+      "effect_owner": "maistro.capabilities.discovery.discover_into"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/capabilities.py",
+      "method": "POST",
+      "route": "/self-repair/run",
+      "handler": "self_repair_run",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "runs one cycle on the already-registered self_repair provider; 503 when the slot is disabled or empty",
+      "effect_owner": "registered self_repair provider run_once"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/capabilities.py",
+      "method": "PATCH",
+      "route": "/{slot}",
+      "handler": "patch_capability",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "updates enabled or active-provider slot state and persists it under MAISTRO_DATA_DIR; a failed persist restores the previous registry state",
+      "effect_owner": "Container.capabilities + capability-slots.json"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
       "method": "POST",
       "route": "/workspaces/{workspace_id}/invites",
