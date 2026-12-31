@@ -39,6 +39,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
