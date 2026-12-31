@@ -13,7 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 from maistro.config.settings import Settings, get_settings
 from maistro.operations import OperationCall, execute_operation, reset_idempotency
 from maistro.projects.scope_store import InMemoryProjectScopeStore
-from maistro.workspaces import InMemoryWorkspaceStore
+from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 from maistro_server.api import operations as operations_api
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
@@ -258,3 +258,64 @@ async def test_operations_socket_refuses_a_call_that_is_not_an_object(api) -> No
     assert refused["status"] == 422
     assert bad_payload["status"] == 422
     assert blank_key["status"] == 422
+
+
+async def test_losing_membership_ends_the_open_operations_socket(api) -> None:
+    app, client, workspaces, _projects = api
+    workspace_id, project_id, _name = await _owned_project(client, app)
+    await workspaces.set_membership(workspace_id, user_id="bob", role=WorkspaceRole.CONTRIBUTOR)
+    _as_user(app, "bob")
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(
+            {
+                "id": "before",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+            }
+        )
+        assert socket.receive_json()["status"] == 200
+        await workspaces.remove_membership(workspace_id, user_id="bob")
+        socket.send_json(
+            {
+                "id": "after",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+            }
+        )
+        refused = socket.receive_json()
+    assert refused["id"] == "after"
+    assert refused["status"] == 404
+    assert refused["body"] == {"detail": "Workspace not found"}
+
+
+async def test_parallel_operation_sockets_keep_their_own_answers(api) -> None:
+    app, client, _workspaces, _projects = api
+    workspace_id, project_id, _name = await _owned_project(client, app)
+    with (
+        client.websocket_connect("/operations") as first,
+        client.websocket_connect("/operations") as second,
+    ):
+        first.send_json(
+            {
+                "id": "one",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+            }
+        )
+        second.send_json(
+            {
+                "id": "two",
+                "name": "projects.get",
+                "version": "9",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+            }
+        )
+        first_reply = first.receive_json()
+        second_reply = second.receive_json()
+    assert first_reply["id"] == "one"
+    assert first_reply["status"] == 200
+    assert second_reply["id"] == "two"
+    assert second_reply["status"] == 422
