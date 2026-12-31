@@ -4,8 +4,8 @@
 chat compensation, and durable Graph recovery as bounded, idempotent,
 operator-scheduled ticks and never starts them (ADR-019). Hive Conductor is
 the process that currently calls them. This cadence is the same caller on
-``maistro-server``, so queued Runs start, elapsed waits resume, and crashed
-Graphs recover with Hive absent.
+``maistro-server``, so queued Runs start, elapsed waits resume, remote and
+harness completions are polled, and crashed Graphs recover with Hive absent.
 
 The cadence owns no lifecycle of its own. The Container's Run, Attempt lease
 and fence decide what each tick may do. One failing half does not silence the
@@ -23,6 +23,7 @@ from typing import Any
 
 from maistro.graph.durable_runs import (
     ScanContinuation,
+    poll_external_results,
     recover_queued_graph_runs,
     resume_due_graph_runs,
 )
@@ -90,6 +91,21 @@ async def _recover_graphs(container: Any, *, limit: int) -> int:
         return resolver()
 
     events = _recovery_events(container)
+    guest_peers = getattr(container, "guest_peers", None)
+    harness_adapters = getattr(container, "harness_adapters", None) or {}
+    effects = getattr(container, "capability_effects", None)
+    polled = 0
+    if guest_peers is not None or harness_adapters:
+        polled = await poll_external_results(
+            store=store,
+            guest_peers=guest_peers,
+            harness_adapters=harness_adapters,
+            eligible=_graph_traversal,
+            limit=limit,
+            scan=_scan("poll_external_results", store),
+            invocation_store=getattr(effects, "invocation_store", None),
+            binding_store=getattr(effects, "bindings", None),
+        )
     recovered = await recover_queued_graph_runs(
         store=store,
         run_store=run_store,
@@ -108,7 +124,7 @@ async def _recover_graphs(container: Any, *, limit: int) -> int:
         limit=limit,
         scan=_scan("resume_due_graph_runs", store),
     )
-    return recovered + resumed
+    return polled + recovered + resumed
 
 
 def _bound(container: Any, name: str) -> Any:

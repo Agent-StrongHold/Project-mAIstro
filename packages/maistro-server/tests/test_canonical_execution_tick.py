@@ -18,11 +18,14 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel
 
+from maistro.a2a.guest_peers import DelegationResult
 from maistro.container import Container, create_container
 from maistro.graph import Edge, Graph, Node
+from maistro.graph.durable_runs import recover_queued_graph_runs
 from maistro.graph.durable_runs.launch import durable_graph_launch_provenance
 from maistro.graph.nodes import BaseNode, NodeContext, register_node
 from maistro.graph.nodes.base import (
+    PAUSE_AWAITING_REMOTE_DELEGATION,
     PAUSE_WAITING_ON_JIRA_SUBTASKS,
     pause_until,
     resumed_pause,
@@ -67,6 +70,44 @@ class _PollingNode(BaseNode[_PauseIn, _PauseOut]):
         return _PauseOut(text="unreachable")
 
 
+class _RemoteWaitNode(BaseNode[_PauseIn, _PauseOut]):
+    """Parks for a cross-instance peer, then completes from the polled result."""
+
+    kind: ClassVar[str] = "test.server_canonical_execution.remote"
+    kind_category: ClassVar = "wait"
+    input_schema: ClassVar[type[BaseModel]] = _PauseIn
+    output_schema: ClassVar[type[BaseModel]] = _PauseOut
+
+    async def _execute(self, inputs: _PauseIn, ctx: NodeContext) -> _PauseOut:
+        del inputs
+        answers = (ctx.metadata or {}).get("hitl_answers") or {}
+        resumed = answers.get(ctx.node_id)
+        if isinstance(resumed, dict) and resumed.get("status") == "completed":
+            return _PauseOut(text=str(resumed.get("result") or ""))
+        pause_until(
+            PAUSE_AWAITING_REMOTE_DELEGATION,
+            resume_at=datetime.now(UTC) + timedelta(hours=1),
+            metadata={"peer_name": "hub", "task_id": "remote-1"},
+        )
+        return _PauseOut(text="unreachable")
+
+
+class _Peer:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def poll_result(self, peer_name: str, task_id: str) -> DelegationResult:
+        self.calls += 1
+        assert peer_name == "hub"
+        assert task_id == "remote-1"
+        return DelegationResult(
+            task_id=task_id,
+            peer_name=peer_name,
+            status="completed",
+            result="peer-done",
+        )
+
+
 class _StepNode(BaseNode[_PauseIn, _PauseOut]):
     """Completes immediately so a queued Graph can finish on recovery."""
 
@@ -82,6 +123,7 @@ class _StepNode(BaseNode[_PauseIn, _PauseOut]):
 
 with contextlib.suppress(ValueError):
     register_node(_PollingNode)
+    register_node(_RemoteWaitNode)
     register_node(_StepNode)
 
 
@@ -598,3 +640,101 @@ async def test_the_running_cadence_starts_a_queued_graph_without_a_manual_tick(
 
     assert finished.status is RunStatus.COMPLETED
     assert finished.result == {"text": "m"}
+
+
+async def test_tick_polls_a_remote_delegation_and_finishes_the_graph(
+    container: Container,
+) -> None:
+    """A parked remote wait is woken by the server cadence, not by Hive."""
+    workspace = "server-canonical-execution"
+    if await container.workspace_store.get(workspace) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace, workspace_id=workspace
+        )
+    root = await container.project_scope_store.create_root(workspace)
+    graph = Graph(
+        workspace_id=workspace,
+        project_id=root.project_id,
+        name="remote wait",
+        nodes=[
+            Node(node_id="a", node_type=_RemoteWaitNode.kind, parameters={"marker": "m"}),
+            Node(node_id="b", node_type=_StepNode.kind, parameters={"marker": "m"}),
+        ],
+        edges=[Edge(from_node="a", to_node="b")],
+    )
+    run = await container.run_store.create_run(
+        graph,
+        provenance={
+            ADMISSION_SOURCE: SCHEDULE_SOURCE,
+            "executor": "durable_graph",
+            **durable_graph_launch_provenance(inputs={"marker": "m"}),
+        },
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+
+    await tick_canonical_execution(container)
+    parked = await container.run_store.get_run(run.run_id)
+    assert parked is not None and parked.status is RunStatus.PAUSED
+
+    peer = _Peer()
+    container.guest_peers = peer
+    await tick_canonical_execution(container)
+
+    finished = await container.run_store.get_run(run.run_id)
+    assert peer.calls == 1
+    assert finished is not None and finished.status is RunStatus.COMPLETED
+    assert finished.result == {"text": "m"}
+
+
+async def test_tick_leaves_a_hive_legacy_remote_wait_parked(container: Container) -> None:
+    """Hive legacy Graphs keep their own recovery owner, including remote waits."""
+    workspace = "server-canonical-execution"
+    if await container.workspace_store.get(workspace) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace, workspace_id=workspace
+        )
+    root = await container.project_scope_store.create_root(workspace)
+    graph = Graph(
+        workspace_id=workspace,
+        project_id=root.project_id,
+        name="hive remote wait",
+        nodes=[
+            Node(node_id="a", node_type=_RemoteWaitNode.kind, parameters={"marker": "m"}),
+            Node(node_id="b", node_type=_StepNode.kind, parameters={"marker": "m"}),
+        ],
+        edges=[Edge(from_node="a", to_node="b")],
+    )
+    run = await container.run_store.create_run(
+        graph,
+        provenance={
+            ADMISSION_SOURCE: "hive_legacy_dag",
+            "executor": "durable_graph",
+            **durable_graph_launch_provenance(inputs={"marker": "m"}),
+        },
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert container.graph_run_store is not None
+    resolver = container.node_resolver
+
+    def _resolver(_run: object) -> object:
+        return resolver()
+
+    await recover_queued_graph_runs(
+        store=container.graph_run_store,
+        run_store=container.run_store,
+        node_resolver_factory=_resolver,
+        eligible=lambda run: run.provenance.get(ADMISSION_SOURCE) == "hive_legacy_dag",
+        admission_source="hive_legacy_dag",
+    )
+    parked = await container.run_store.get_run(run.run_id)
+    assert parked is not None and parked.status is RunStatus.PAUSED
+
+    peer = _Peer()
+    container.guest_peers = peer
+    await tick_canonical_execution(container)
+
+    held = await container.run_store.get_run(run.run_id)
+    assert peer.calls == 0
+    assert held is not None and held.status is RunStatus.PAUSED
