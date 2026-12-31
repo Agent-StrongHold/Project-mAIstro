@@ -85,3 +85,116 @@ async def test_running_tick_drives_the_container_without_a_caller(
     stopped_at = calls
     await asyncio.sleep(0.05)
     assert calls == stopped_at, "a stopped cadence makes no further ticks"
+
+
+async def test_settle_failure_is_logged_and_the_tick_still_counts(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Container:
+        async def execute_admitted_runs(self, *, limit: int = 100) -> int:
+            del limit
+            return 2
+
+        async def settle_in_process_handoffs(self, *, limit: int = 100) -> int:
+            del limit
+            raise RuntimeError("settle failed")
+
+    assert await tick_admitted_runs(Container()) == 2
+    assert "admitted_run_handoff_settle_failed" in caplog.text
+
+
+async def test_stop_joins_a_cadence_that_already_finished() -> None:
+    class Container:
+        async def execute_admitted_runs(self, *, limit: int = 100) -> int:
+            del limit
+            return 0
+
+    assert start_admitted_run_tick(Container())
+    task = cadence._task
+    assert task is not None
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await stop_admitted_run_tick()
+    assert cadence._task is None
+
+
+async def test_stop_cancels_a_tick_that_exceeds_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = asyncio.Event()
+
+    class Container:
+        async def execute_admitted_runs(self, *, limit: int = 100) -> int:
+            del limit
+            started.set()
+            await asyncio.sleep(30)
+            return 0
+
+    monkeypatch.setattr(cadence, "_INTERVAL_S", 0.01)
+    monkeypatch.setattr(cadence, "_STOP_TIMEOUT_S", 0.01)
+    assert start_admitted_run_tick(Container())
+    await asyncio.wait_for(started.wait(), timeout=5)
+    await stop_admitted_run_tick()
+    assert cadence._task is None
+
+
+async def test_tick_accepts_a_settle_that_is_not_awaitable() -> None:
+    class Container:
+        async def execute_admitted_runs(self, *, limit: int = 100) -> int:
+            del limit
+            return 1
+
+        def settle_in_process_handoffs(self, *, limit: int = 100) -> int:
+            del limit
+            return 0
+
+    assert await tick_admitted_runs(Container()) == 1
+
+
+async def test_tick_without_a_settle_hook_still_counts() -> None:
+    class Container:
+        async def execute_admitted_runs(self, *, limit: int = 100) -> int:
+            del limit
+            return 4
+
+    assert await tick_admitted_runs(Container()) == 4
+
+
+async def test_stop_without_a_wake_event_still_joins() -> None:
+    finished = asyncio.Event()
+
+    async def _linger() -> None:
+        await finished.wait()
+
+    cadence._stopping = None
+    cadence._task = asyncio.create_task(_linger())
+    finished.set()
+    await stop_admitted_run_tick()
+    assert cadence._task is None
+
+
+async def test_cancelled_stop_reraises_when_the_cadence_is_still_running() -> None:
+    started = asyncio.Event()
+
+    class Container:
+        async def execute_admitted_runs(self, *, limit: int = 100) -> int:
+            del limit
+            started.set()
+            await asyncio.sleep(30)
+            return 0
+
+    assert start_admitted_run_tick(Container())
+    await asyncio.wait_for(started.wait(), timeout=5)
+    stopper = asyncio.create_task(stop_admitted_run_tick())
+    await asyncio.sleep(0)
+    stopper.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopper
+    task = cadence._task
+    if task is not None:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    cadence._task = None
+    cadence._stopping = None
