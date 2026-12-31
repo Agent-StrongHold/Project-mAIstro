@@ -442,3 +442,27 @@ async def test_store_write_failure_is_unavailable(
     failed = await api.put("/v1/credentials/jira", json={"secret": SECRET})
     assert failed.status_code == 503
     assert SECRET not in failed.text
+
+
+async def test_user_supplied_endpoint_stays_off_the_outbound_allowlist(
+    api: httpx.AsyncClient,
+) -> None:
+    from maistro.security.outbound import current_outbound_policy, reset_outbound_policy
+
+    reset_outbound_policy()
+    loopback = "http://127.0.0.1:9"
+    saved = await api.put(
+        "/v1/credentials/openai_compatible/config",
+        json={"config": {"display_name": "Local", "base_url": loopback}},
+    )
+    assert saved.status_code == 200
+    assert current_outbound_policy().allows(loopback) is False
+    probed = await api.post(
+        "/v1/credentials/openai_compatible/test",
+        json={
+            "config": {"display_name": "Local", "base_url": loopback},
+            "secret": KEY,
+        },
+    )
+    assert probed.status_code == 422
+    assert current_outbound_policy().allows(loopback) is False

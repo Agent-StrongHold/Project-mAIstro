@@ -25,7 +25,6 @@ from maistro.credentials.store import (
     CredentialStoreUnavailable,
     UserCredentialStore,
 )
-from maistro.security.outbound import configure_outbound_policy
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.principal import Principal
 from maistro_server.api.workspace_access import user_id
@@ -191,7 +190,6 @@ def _validate_openai_config(config: dict[str, str]) -> dict[str, str]:
         result[field] = result.get(field, "").strip()
         if len(result[field]) > 256:
             raise HTTPException(status_code=422, detail=f"{field} exceeds 256 characters")
-    configure_outbound_policy(base_url)
     return result
 
 
