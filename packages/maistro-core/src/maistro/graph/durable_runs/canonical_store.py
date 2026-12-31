@@ -414,6 +414,11 @@ class CanonicalDurableRunStore:
                 )
             )
         except Exception:
+            # Another writer may have persisted this continuation first.
+            # Cancelling then would discard a valid child.
+            existing = await self.get(child.run_id)
+            if existing is not None:
+                return existing
             # The spine row is already durable. Leaving it QUEUED would block
             # the parent and give recovery a child with no forked state.
             await self._run_store.transition_run(

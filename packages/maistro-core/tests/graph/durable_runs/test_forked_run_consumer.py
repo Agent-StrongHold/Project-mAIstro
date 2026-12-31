@@ -2,16 +2,54 @@
 
 from __future__ import annotations
 
+import contextlib
+from datetime import UTC, datetime, timedelta
+from typing import ClassVar
+
 import pytest
+from pydantic import BaseModel
 
 from maistro.container import create_container
 from maistro.graph import Graph, Node
 from maistro.graph.durable_runs import run_durable_graph
+from maistro.graph.nodes import BaseNode, NodeContext, pause_until, register_node
 from maistro.runs.model import RunStatus
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.types.config import AgentConfig
 
 _WORKSPACE = "ws-fork-consumer"
+
+
+class _ForkWaitIn(BaseModel):
+    pass
+
+
+class _ForkWaitOut(BaseModel):
+    done: bool = True
+
+
+_FORK_WAIT_REACHES: dict[str, int] = {}
+
+
+class _ForkWaitNode(BaseNode):
+    kind: ClassVar[str] = "test.fork_due_wait"
+    kind_category: ClassVar = "wait"
+    input_schema: ClassVar[type[BaseModel]] = _ForkWaitIn
+    output_schema: ClassVar[type[BaseModel]] = _ForkWaitOut
+
+    async def _execute(self, inputs: _ForkWaitIn, ctx: NodeContext) -> _ForkWaitOut:
+        reaches = _FORK_WAIT_REACHES.get(ctx.run_id, 0) + 1
+        _FORK_WAIT_REACHES[ctx.run_id] = reaches
+        if reaches == 1:
+            pause_until(
+                "waiting_on_jira_subtasks",
+                resume_at=datetime.now(UTC) - timedelta(seconds=1),
+            )
+        return _ForkWaitOut()
+
+
+with contextlib.suppress(ValueError):
+    register_node(_ForkWaitNode)
 
 
 async def _completed_parent() -> tuple[object, str]:
@@ -197,6 +235,9 @@ async def test_recovery_cancels_a_partial_fork_when_the_store_cannot_load_state(
         async def create(self, record: object) -> object:
             return await self._inner.create(record)  # type: ignore[attr-defined]
 
+        async def list_due(self, **kwargs: object) -> object:
+            return await self._inner.list_due(**kwargs)  # type: ignore[attr-defined]
+
     container.graph_run_store = _NoLoad(store)
     try:
         await container.recover_forked_graph_runs()
@@ -206,3 +247,63 @@ async def test_recovery_cancels_a_partial_fork_when_the_store_cannot_load_state(
     settled = await container.run_store.get_run(child.run_id)
     assert settled is not None
     assert settled.status is RunStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_a_continuation_collision_does_not_cancel_the_fork() -> None:
+    container, parent_id = await _completed_parent()
+    continuations = container.graph_run_store._continuations
+    original = continuations.create
+
+    async def _collide(continuation: object) -> None:
+        await original(continuation)
+        raise ValueError("run_id collision")
+
+    continuations.create = _collide  # type: ignore[method-assign]
+    child = await container.graph_run_store.fork_from_state(
+        parent_id, 1, "replay the completed step"
+    )
+    settled = await container.run_store.get_run(child.run.run_id)
+    assert settled is not None
+    assert settled.status is RunStatus.QUEUED
+    assert await container.graph_run_store.get(child.run.run_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_a_due_forked_wait_is_resumed_by_the_recovery_tick() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    if await container.workspace_store.get(_WORKSPACE) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=_WORKSPACE, workspace_id=_WORKSPACE
+        )
+    root = await container.project_scope_store.create_root(_WORKSPACE)
+    graph = Graph(
+        workspace_id=_WORKSPACE,
+        project_id=root.project_id,
+        name="due wait",
+        nodes=[Node(node_id="wait", node_type="test.fork_due_wait")],
+    )
+    run = await container.run_store.create_run(
+        graph,
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    waiting = await run_durable_graph(
+        graph,
+        store=container.graph_run_store,
+        node_resolver=container.node_resolver(),
+        run_id=run.run_id,
+        run_store=container.run_store,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert waiting.status is RunStatus.WAITING
+    parent = await container.graph_run_store.get(run.run_id)
+    assert parent is not None
+    child = await container.graph_run_store.fork_from_state(run.run_id, 4, "replay the wait")
+    # The queued child starts, parks on an already-elapsed wait, and the same
+    # tick resumes that due continuation. Queued recovery alone would leave it
+    # WAITING.
+    await container.recover_forked_graph_runs()
+    settled = await container.run_store.get_run(child.run.run_id)
+    assert settled is not None
+    assert settled.status is RunStatus.COMPLETED

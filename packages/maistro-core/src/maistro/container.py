@@ -562,6 +562,10 @@ class Container:
     #: Next parked-Run scan offset for `retry_interrupted_runs`. Separate from
     #: the resume scan so one tick cannot hide rows from the other.
     _interrupted_scan_offsets: dict[RunStatus, int] = field(default_factory=dict)
+    #: Due-continuation scan for forked Graph Runs. In-process, like the other
+    #: recovery scans: a restart starts the lap again, and a held cursor keeps
+    #: a long prefix of another consumer's waits from hiding a due fork.
+    _fork_due_scan: Any = field(default=None)
     #: Task executor used to retry an interrupted task Run. The server installs
     #: the same callable the task runner uses. Absent, a task retry asks.
     interrupted_task_executor: Any = None
@@ -1619,21 +1623,42 @@ class Container:
         continuation never landed, then resumes the rest through the durable
         Graph executor.
         """
-        from maistro.graph.durable_runs.recovery import recover_queued_graph_runs
+        from maistro.graph.durable_runs.recovery import (
+            recover_queued_graph_runs,
+            resume_due_graph_runs,
+        )
         from maistro.runs.sources import ADMISSION_SOURCE, DURABLE_GRAPH_FORK_SOURCE
 
         if self.graph_run_store is None or limit <= 0:
             return 0
         await self._repair_partial_fork_admissions(limit=limit)
-        return await recover_queued_graph_runs(
+
+        def owned(run: Any) -> bool:
+            return bool(run.provenance.get(ADMISSION_SOURCE) == DURABLE_GRAPH_FORK_SOURCE)
+
+        if self._fork_due_scan is None:
+            from maistro.graph.durable_runs.fair_scan import ScanContinuation
+
+            self._fork_due_scan = ScanContinuation()
+        started = await recover_queued_graph_runs(
             store=self.graph_run_store,
             run_store=self.run_store,
             node_resolver_factory=lambda _run: self.node_resolver(),
-            eligible=lambda run: run.provenance.get(ADMISSION_SOURCE) == DURABLE_GRAPH_FORK_SOURCE,
+            eligible=owned,
             admission_source=DURABLE_GRAPH_FORK_SOURCE,
             events=self._recovery_events(),
             limit=limit,
         )
+        resumed = await resume_due_graph_runs(
+            store=self.graph_run_store,
+            run_store=self.run_store,
+            node_resolver_factory=lambda _run: self.node_resolver(),
+            eligible=owned,
+            events=self._recovery_events(),
+            limit=limit,
+            scan=self._fork_due_scan,
+        )
+        return started + resumed
 
     async def _repair_partial_fork_admissions(self, *, limit: int) -> None:
         """Finish or cancel a forked child whose continuation write never landed."""
@@ -1676,6 +1701,8 @@ class Container:
                     )
                 )
             except Exception:
+                if await store.get(run.run_id) is not None:
+                    continue
                 logger.warning(
                     "partial fork %s could not be repaired",
                     run.run_id,
