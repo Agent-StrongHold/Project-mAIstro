@@ -11,7 +11,12 @@ import pytest
 from maistro.capabilities.binding import Binding, ResolvedBinding
 from maistro.capabilities.invocation import Invocation
 from maistro.quota.budgets import BudgetScope, BudgetService, BudgetUnit, PgBudgetStore
-from maistro.quota.invocation_quota import InvocationQuotaDenied, QuotaEstimate
+from maistro.quota.invocation_quota import (
+    InvocationQuotaDenied,
+    QuotaBudget,
+    QuotaEstimate,
+    QuotaEvidenceConflict,
+)
 from maistro.quota.pg_invocation_quota import PgInvocationQuota
 
 
@@ -90,5 +95,99 @@ async def test_pg_user_budget_reserves_and_survives_a_limit_change() -> None:
         assert loaded.limit == 3
         balance = await quota.balance(created.budget_id)
         assert balance.held == 3
+        assert await store.get_price(workspace, "missing-model") is None
+        await store.set_price(workspace, "frontier", 7)
+        assert await store.get_price(workspace, "frontier") == 7
+        assert [
+            row.budget_id for row in await store.list_all() if row.workspace_id == workspace
+        ] == [created.budget_id]
+        fresh = f"{created.budget_id}-fresh"
+        await quota.upsert_budget(
+            QuotaBudget(
+                budget_id=fresh,
+                unit="requests",
+                limit=2,
+                period_start=0,
+                period_end=2**62,
+                coverage_ref=f"user-budget:{fresh}",
+                opening_spend=0,
+                workspace_id=workspace,
+                user_managed=True,
+            )
+        )
+        assert (await quota.balance(fresh)).ceiling == 2
+        with pytest.raises(KeyError):
+            await quota.balance(f"missing-{suffix}")
+        operator = QuotaBudget(
+            budget_id=f"operator-{suffix}",
+            unit="requests",
+            limit=1,
+            period_start=0,
+            period_end=2**62,
+            coverage_ref="operator",
+            opening_spend=0,
+            workspace_id=workspace,
+        )
+        with pytest.raises(ValueError, match="user-managed"):
+            await quota.upsert_budget(operator)
+        await quota.register_budget(operator)
+        with pytest.raises(QuotaEvidenceConflict, match="immutable"):
+            await quota.upsert_budget(
+                QuotaBudget(
+                    budget_id=operator.budget_id,
+                    unit="requests",
+                    limit=2,
+                    period_start=0,
+                    period_end=2**62,
+                    coverage_ref="operator",
+                    opening_spend=0,
+                    workspace_id=workspace,
+                    user_managed=True,
+                )
+            )
+
+        async def unbounded(_invocation: Invocation, _binding: Binding) -> QuotaEstimate:
+            return QuotaEstimate(principal_id="user-a", run_id=_invocation.run_id)
+
+        money = BudgetService(store, quota, clock=lambda: datetime(2024, 1, 1, tzinfo=UTC))
+        priced = await money.create(
+            workspace_id=workspace,
+            actor_id="user-a",
+            unit=BudgetUnit.MONEY,
+            limit=50,
+            scope=BudgetScope.WORKSPACE,
+        )
+        bare = PgInvocationQuota(pool, estimate=unbounded, clock=lambda: 1_704_067_200)
+        with pytest.raises(
+            InvocationQuotaDenied, match=f"missing price for budget {priced.budget_id}"
+        ):
+            await bare.reserve(
+                invocation.model_copy(
+                    update={
+                        "invocation_id": f"inv-{suffix}-money",
+                        "run_id": f"run-{suffix}-money",
+                    }
+                ),
+                binding,
+            )
     finally:
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "DELETE FROM invocation_quota_evidence WHERE invocation_id LIKE $1",
+                f"inv-{suffix}-%",
+            )
+            await conn.execute(
+                "DELETE FROM invocation_quota_allocations WHERE invocation_id LIKE $1",
+                f"inv-{suffix}-%",
+            )
+            await conn.execute(
+                "DELETE FROM invocation_quota_reservations WHERE invocation_id LIKE $1",
+                f"inv-{suffix}-%",
+            )
+            await conn.execute(
+                "DELETE FROM invocation_quota_budgets WHERE definition::jsonb ->> 'workspace_id' = $1",
+                workspace,
+            )
+            await conn.execute("DELETE FROM user_budgets WHERE workspace_id = $1", workspace)
+            await conn.execute("DELETE FROM user_model_prices WHERE workspace_id = $1", workspace)
         await pool.close()
