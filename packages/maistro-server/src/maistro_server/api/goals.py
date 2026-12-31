@@ -84,7 +84,10 @@ def _view(goal: Goal, revision: GoalRevision) -> GoalView:
 
 
 async def _current_revision(reader: ScopedGoalStore, goal: Goal, principal_id: str) -> GoalRevision:
-    revisions = await reader.list_goal_revisions(goal.goal_id, principal_id=principal_id)
+    try:
+        revisions = await reader.list_goal_revisions(goal.goal_id, principal_id=principal_id)
+    except GoalNotVisible as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Goal not found") from exc
     for revision in revisions:
         if revision.revision == goal.current_revision:
             return revision

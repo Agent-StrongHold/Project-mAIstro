@@ -268,3 +268,38 @@ async def test_a_goal_list_refusal_after_membership_stays_workspace_not_found(
     refused = api.client.get(f"/workspaces/{workspace_id}/goals")
     assert refused.status_code == 404
     assert refused.json()["detail"] == "Workspace not found"
+
+
+async def test_a_revision_refusal_after_the_goal_lookup_stays_goal_not_found(
+    api: SimpleNamespace,
+) -> None:
+    from maistro.goals.authorization import GoalNotVisible
+
+    workspace_id, project_id = await _workspace(api, "owner", "Alpha")
+    await _goal(
+        api,
+        workspace_id,
+        project_id,
+        desired_state="Visible goal",
+        goal_id="goal-alpha",
+    )
+    inner = api.app.state.container.goal_reader
+
+    class _RevokedBeforeRevision:
+        async def list_goals(self, *args: object, **kwargs: object) -> list[object]:
+            return await inner.list_goals(*args, **kwargs)
+
+        async def get_goal(self, goal_id: str, *, principal_id: str) -> object:
+            return await inner.get_goal(goal_id, principal_id=principal_id)
+
+        async def list_goal_revisions(self, goal_id: str, *, principal_id: str) -> list[object]:
+            raise GoalNotVisible
+
+    _as_user(api.app, "member")
+    api.app.state.container = SimpleNamespace(goal_reader=_RevokedBeforeRevision())
+    listed = api.client.get(f"/workspaces/{workspace_id}/goals")
+    assert listed.status_code == 404
+    assert listed.json()["detail"] == "Goal not found"
+    opened = api.client.get(f"/workspaces/{workspace_id}/goals/goal-alpha")
+    assert opened.status_code == 404
+    assert opened.json()["detail"] == "Goal not found"
