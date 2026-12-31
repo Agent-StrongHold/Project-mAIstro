@@ -363,8 +363,26 @@ async def test_inspect_returns_the_pending_question(door) -> None:  # type: igno
     response = client.get("/v1/hitl/run-ask/ask")
     assert response.status_code == 200
     assert response.json()["question"] == "Ship it?"
+    assert "approval_request_id" not in response.json()
     missing = client.get("/v1/hitl/run-ask/other")
     assert missing.status_code == 404
+
+
+async def test_approval_inspection_returns_the_receipt_the_answer_must_echo(
+    door,  # type: ignore[no-untyped-def]
+) -> None:
+    client, runs, approvals, workspaces = door
+    await _approval_pause(runs, approvals, workspaces)
+
+    inspected = client.get("/v1/hitl/run-approve/ask")
+    assert inspected.status_code == 200
+    assert inspected.json()["approval_request_id"] == "apr-1"
+
+    listed = client.get("/v1/hitl/pending", params={"workspace_id": "ws-hitl"})
+    assert listed.status_code == 200
+    approve = [item for item in listed.json()["items"] if item["run_id"] == "run-approve"]
+    assert len(approve) == 1
+    assert approve[0]["approval_request_id"] == "apr-1"
 
 
 async def test_bound_reviewer_hides_the_pause_from_other_members(door) -> None:  # type: ignore[no-untyped-def]
@@ -380,6 +398,13 @@ async def test_bound_reviewer_hides_the_pause_from_other_members(door) -> None: 
     client.app.dependency_overrides[verify_api_key] = lambda: _principal("member")
     response = client.get("/v1/hitl/run-bound/ask")
     assert response.status_code == 404
+    listed = client.get("/v1/hitl/pending", params={"workspace_id": "ws-hitl"})
+    assert listed.status_code == 200
+    assert "run-bound" not in [item["run_id"] for item in listed.json()["items"]]
+
+    client.app.dependency_overrides[verify_api_key] = lambda: _principal("dev")
+    owner_list = client.get("/v1/hitl/pending", params={"workspace_id": "ws-hitl"})
+    assert "run-bound" in [item["run_id"] for item in owner_list.json()["items"]]
 
 
 async def test_approval_without_a_store_fails_closed(door) -> None:  # type: ignore[no-untyped-def]

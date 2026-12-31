@@ -163,9 +163,13 @@ def _intended_reviewer(record: DurableRunRecord, node_id: str) -> str | None:
     return None
 
 
-def _require_reviewer(record: DurableRunRecord, node_id: str, principal_id: str) -> None:
+def _reviewer_allows(record: DurableRunRecord, node_id: str, principal_id: str) -> bool:
     intended = _intended_reviewer(record, node_id)
-    if intended is not None and intended != principal_id:
+    return intended is None or intended == principal_id
+
+
+def _require_reviewer(record: DurableRunRecord, node_id: str, principal_id: str) -> None:
+    if not _reviewer_allows(record, node_id, principal_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
 
 
@@ -183,7 +187,7 @@ def _is_approval_pause(record: DurableRunRecord, node_id: str) -> bool:
 
 def _pending_item(record: DurableRunRecord, node_id: str) -> dict[str, Any]:
     metadata = _pause_metadata(record, node_id) or {}
-    return {
+    item = {
         "run_id": record.run_id,
         "node_id": node_id,
         "workspace_id": record.run.workspace_id,
@@ -191,6 +195,10 @@ def _pending_item(record: DurableRunRecord, node_id: str) -> dict[str, Any]:
         "paused_reason": metadata.get("paused_reason"),
         "question": metadata.get("question"),
     }
+    request_id = metadata.get("approval_request_id")
+    if isinstance(request_id, str) and request_id.strip():
+        item["approval_request_id"] = request_id.strip()
+    return item
 
 
 def _scan_answer(answer: Mapping[str, Any]) -> None:
@@ -384,6 +392,7 @@ async def list_pending_hitl(
         _pending_item(record, node_id)
         for record in scan.records
         for node_id in pending_hitl_node_ids(record)
+        if _reviewer_allows(record, node_id, principal)
     ]
     return {"items": items, "exhausted": scan.exhausted}
 
