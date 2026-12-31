@@ -912,12 +912,18 @@ async def _recovery_probe() -> RecoveryRecord:
     )
 
 
-async def build_report() -> EnsembleReport:
-    structure = tuple([await _structure_arm(w, n) for w in WORKLOADS for n in (0, *WIDTHS)])
-    wave_failure = tuple([await _enumerate_failure("crash", n) for n in (0, *WIDTHS)])
-    task_failure = tuple([await _enumerate_failure("wrong", n) for n in (0, *WIDTHS)])
-    graded = tuple([await _enumerate_graded(n) for n in (0, *WIDTHS)])
-    report = EnsembleReport(
+async def build_graded() -> tuple[GradedEnumeration, ...]:
+    return tuple([await _enumerate_graded(n) for n in (0, *WIDTHS)])
+
+
+async def build_base_report() -> EnsembleReport:
+    """Build every report section except the graded enumeration.
+
+    The graded ladder is 3^5 trials at width 5. Under branch coverage that
+    section alone approaches the 30 second suite timeout, and building it in
+    the same fixture as the rest of the report exceeds the timeout.
+    """
+    return EnsembleReport(
         advisory_only=ADVISORY_ONLY,
         pinned_max_waves=DEFAULT_MAX_WAVES,
         pinned_timeout_ms=DEFAULT_TIMEOUT_MS,
@@ -931,21 +937,29 @@ async def build_report() -> EnsembleReport:
         success_threshold=_frac_str(SUCCESS_THRESHOLD),
         common_mode_q=_frac_str(COMMON_MODE_Q),
         common_mode_p=_frac_str(COMMON_MODE_P),
-        structure=structure,
-        wave_failure=wave_failure,
-        task_failure=task_failure,
-        graded=graded,
+        structure=tuple([await _structure_arm(w, n) for w in WORKLOADS for n in (0, *WIDTHS)]),
+        wave_failure=tuple([await _enumerate_failure("crash", n) for n in (0, *WIDTHS)]),
+        task_failure=tuple([await _enumerate_failure("wrong", n) for n in (0, *WIDTHS)]),
+        graded=(),
         comparison=(),
         isolation=await _isolation_probe(),
         timeout=await _timeout_probe(),
         recovery=await _recovery_probe(),
     )
+
+
+def assemble_report(base: EnsembleReport, graded: tuple[GradedEnumeration, ...]) -> EnsembleReport:
     from dataclasses import replace
 
     return replace(
-        report,
-        comparison=_comparison_rows(report.structure, report.task_failure, report.graded),
+        base,
+        graded=graded,
+        comparison=_comparison_rows(base.structure, base.task_failure, graded),
     )
+
+
+async def build_report() -> EnsembleReport:
+    return assemble_report(await build_base_report(), await build_graded())
 
 
 def _maistro_imports() -> set[str]:
@@ -994,20 +1008,39 @@ class TestEvidenceContract:
         assert statuses["ADR-071-task-planner-orchestration.md"] == "Proposed"
         assert statuses["ADR-056-task-crash-recovery.md"] == "Accepted"
 
-    def test_report_fixture_builds_inside_the_suite_timeout(self, report: EnsembleReport) -> None:
-        # The module fixture builds the full report once. pytest-timeout charges
-        # that setup to the first test that requests it, so this case owns the
-        # build and the determinism case only pays for the second invocation.
-        assert len(report.digest) == 64
+    def test_report_fixture_builds_inside_the_suite_timeout(
+        self, graded_report: tuple[GradedEnumeration, ...]
+    ) -> None:
+        # pytest-timeout charges module fixture setup to the first test that
+        # requests it. The graded enumeration is the section that approaches
+        # the 30 second suite timeout, so this case owns that build.
+        assert len(graded_report) == len((0, *WIDTHS))
+        assert all(item.vectors == len(LADDER) ** max(item.width, 1) for item in graded_report)
 
     async def test_report_is_deterministic_across_invocations(self, report: EnsembleReport) -> None:
-        again = await build_report()
-        assert again.digest == report.digest
+        again = await build_base_report()
+        assert again.to_json() == report.to_json()
+
+    async def test_graded_report_is_deterministic_across_invocations(
+        self,
+        report: EnsembleReport,
+        graded_report: tuple[GradedEnumeration, ...],
+    ) -> None:
+        again = await build_graded()
+        assert again == graded_report
+        assert (
+            assemble_report(report, again).digest == assemble_report(report, graded_report).digest
+        )
 
 
 @pytest.fixture(scope="module")
 def report() -> EnsembleReport:
-    return asyncio.run(build_report())
+    return asyncio.run(build_base_report())
+
+
+@pytest.fixture(scope="module")
+def graded_report() -> tuple[GradedEnumeration, ...]:
+    return asyncio.run(build_graded())
 
 
 def _structure(report: EnsembleReport, workload: str, width: int) -> TrialRecord:
@@ -1094,9 +1127,9 @@ class TestWaveFailureAndCorrelatedFailure:
 class TestGradedWorkload:
     @pytest.mark.parametrize("width", (0, *WIDTHS))
     def test_every_quality_vector_is_enumerated_and_the_best_is_kept(
-        self, report: EnsembleReport, width: int
+        self, graded_report: tuple[GradedEnumeration, ...], width: int
     ) -> None:
-        enum = next(item for item in report.graded if item.width == width)
+        enum = next(item for item in graded_report if item.width == width)
         n = max(width, 1)
         assert enum.vectors == len(LADDER) ** n
         assert enum.runs_completed == enum.vectors
