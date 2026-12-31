@@ -8,7 +8,9 @@ configuration fails closed.
 
 from __future__ import annotations
 
+import base64
 import os
+import time
 from typing import Any
 
 import httpx
@@ -62,6 +64,39 @@ def generate_image_data_url(prompt: str, *, timeout: float, model: str = "") -> 
     response.raise_for_status()
     body = response.json()
     image = body.get("image") if isinstance(body, dict) else None
-    if not isinstance(image, str) or not image.startswith("data:"):
+    if isinstance(image, str) and image.startswith("data:"):
+        return image
+    if not isinstance(body, dict) or response.status_code != 202:
         raise RuntimeError("Canvas image generation returned no image")
-    return image
+    return _await_generated_image(base, token, body, timeout=timeout)
+
+
+def _await_generated_image(
+    base: str, token: str, admitted: dict[str, Any], *, timeout: float
+) -> str:
+    """Follow a background image Run until its asset bytes are readable."""
+    asset_id = admitted.get("asset_id")
+    workspace_id = admitted.get("workspace_id")
+    if not isinstance(asset_id, str) or not isinstance(workspace_id, str):
+        raise RuntimeError("Canvas image generation returned no image")
+    headers = {"Authorization": f"Bearer {token}"}
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        asset = httpx.get(
+            f"{base}/v2/canvas/generated-assets/{asset_id}",
+            params={"workspace_id": workspace_id},
+            headers=headers,
+            timeout=timeout,
+        )
+        if asset.status_code == 200:
+            image_url = asset.json().get("image_url")
+            if not isinstance(image_url, str):
+                raise RuntimeError("Canvas image generation returned no image")
+            blob = httpx.get(f"{base}{image_url}", headers=headers, timeout=timeout)
+            blob.raise_for_status()
+            encoded = base64.b64encode(blob.content).decode("ascii")
+            return f"data:image/png;base64,{encoded}"
+        if asset.status_code != 404:
+            asset.raise_for_status()
+        time.sleep(0.1)
+    raise RuntimeError("Canvas image generation did not finish")

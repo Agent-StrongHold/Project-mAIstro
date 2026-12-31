@@ -829,12 +829,7 @@ class TestCanvasAbilityWiring:
 
 
 class TestLifespanCanvasRunnerStart:
-    """#2311: the lifespan's Canvas-runner start/skip decision.
-
-    The real ``_start_canvas_job_runner`` runs (only the composition it
-    delegates to is patched), so the decision itself — durable spine and
-    wired store, or a truthful logged skip — is what's under test.
-    """
+    """#2311 / #93: the lifespan does not start the retired generation worker."""
 
     @pytest.fixture(autouse=True)
     def _no_database_configured(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -850,7 +845,7 @@ class TestLifespanCanvasRunnerStart:
         test_app.state = MagicMock()
         test_app.state.canvas_store = object()  # a wired store: the spine decides
 
-        for spine_pool, expected_calls in ((object(), 1), (None, 0)):
+        for spine_pool, expected_calls in ((object(), 0), (None, 0)):
             composed = AsyncMock(return_value=None)
             mock_container = MagicMock()
             mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
@@ -955,7 +950,5 @@ class TestLifespanCanvasRunnerStart:
 
     @pytest.mark.contract("behavioral")
     async def test_the_opt_out_defaults_off_so_default_composition_is_unchanged(self) -> None:
-        """Default Settings keep the built-in consumer on: the default
-        composition still owns a reachable consumer (#2311), and the flag only
-        ever removes one."""
+        """The retired worker stays off the default composition (#93)."""
         assert Settings(api_keys=[], require_auth=True).canvas_server_consumer_enabled is True

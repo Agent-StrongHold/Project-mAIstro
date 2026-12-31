@@ -161,6 +161,7 @@ def _wire_generation(app: Any, container: Any, hooks: GraphHooks, store: Any) ->
         chat_binding_ids=bindings,
         default_image_model=os.environ.get("MAISTRO_CANVAS_DEFAULT_DRAFT_MODEL", ""),
         ensure_credentials=ensure_credentials,
+        assets=getattr(app.state, "canvas_asset_store", None),
     )
     container.hook_services.provide(CANVAS_CHAT_HOOK, runtime)
     names = {definition.name for definition in hooks.list_hooks()}

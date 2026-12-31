@@ -60,6 +60,33 @@ async def test_a_registered_asset_survives_a_new_store_on_the_same_database() ->
             "durable-farmhouse", org_id="org-other"
         )
         assert foreign is None
+        from maistro_canvas.canvas.generation_hook import record_generated_image
+
+        sheet = await record_generated_image(
+            store,
+            run_id="run-durable",
+            workspace_id="org-durable",
+            project_id="project-durable",
+            prompt="a fox",
+            blob_refs=["blob-durable"],
+            invocation_id="inv-durable",
+        )
+        assert sheet.revision == 1
+        replay = await record_generated_image(
+            fresh.state.canvas_asset_store,
+            run_id="run-durable",
+            workspace_id="org-durable",
+            project_id="project-durable",
+            prompt="a fox",
+            blob_refs=["blob-durable"],
+            invocation_id="inv-durable",
+        )
+        assert replay.revision == 1
+        assert replay.generation_params["run_id"] == "run-durable"
+        foreign_sheet = await fresh.state.canvas_asset_store.get_sheet(
+            "canvas-image:run-durable", org_id="org-other"
+        )
+        assert foreign_sheet is None
     finally:
         from sqlalchemy import text
 
@@ -67,6 +94,10 @@ async def test_a_registered_asset_survives_a_new_store_on_the_same_database() ->
             await conn.execute(
                 text("DELETE FROM asset_definitions WHERE asset_id = :asset_id"),
                 {"asset_id": "durable-farmhouse"},
+            )
+            await conn.execute(
+                text("DELETE FROM asset_definitions WHERE asset_id = :asset_id"),
+                {"asset_id": "canvas-image:run-durable"},
             )
         await engine.dispose()
 

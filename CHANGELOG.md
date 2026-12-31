@@ -45,6 +45,8 @@ or placeholder-only section.
 
 ### Changed
 
+- **Canvas image generation returns a background Run (#2311, #93).** `POST /v2/canvas/image` admits a `canvas.image` Run and returns immediately. The completed Run leaves a durable, versioned asset that records the producing Run. An authorized caller can retrieve that asset, and a foreign or revoked caller cannot. The default server no longer starts the `generation_jobs` worker.
+
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory
   is refused before it runs. The bound capability decides the action, and a

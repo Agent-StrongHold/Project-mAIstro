@@ -345,6 +345,20 @@ async def test_publish_route_respects_graph_defaults(api: Api) -> None:
     assert latest["options"]["quality"] == 55
 
 
+async def _wait_generated_asset(api: Api, asset_id: str) -> dict[str, Any]:
+    import asyncio
+
+    for _ in range(80):
+        response = await api.client.get(
+            f"/v2/canvas/generated-assets/{asset_id}",
+            params={"workspace_id": api.ws},
+        )
+        if response.status_code == 200:
+            return response.json()
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"generated asset {asset_id} was not stored")
+
+
 async def test_canvas_chat_and_image_routes_admit_hook_runs(api: Api) -> None:
     import base64
 
@@ -388,9 +402,14 @@ async def test_canvas_chat_and_image_routes_admit_hook_runs(api: Api) -> None:
             api_key="sk-test",
         ),
     )
+    from maistro_canvas.canvas.asset_store import InMemoryAssetStore
+
     runtime = api.app.state.canvas_generation
     runtime.chat_binding_ids = ("canvas-chat",)
     runtime.default_image_model = "flux-dev"
+    assets = InMemoryAssetStore()
+    runtime.assets = assets
+    api.app.state.canvas_asset_store = assets
     png = b"\x89PNG\r\n\x1a\nfake"
 
     def gateway(request: httpx.Request) -> httpx.Response:
@@ -414,14 +433,102 @@ async def test_canvas_chat_and_image_routes_admit_hook_runs(api: Api) -> None:
         image = await api.client.post(
             "/v2/canvas/image", json={"prompt": "a fox", "model_id": "flux-dev"}
         )
+        assert image.status_code == 202, image.text
+        asset = await _wait_generated_asset(api, image.json()["asset_id"])
     assert chat.status_code == 200, chat.text
     assert chat.json()["choices"][0]["message"]["content"] == "hello"
     assert chat.headers["x-maistro-run-id"] == chat.json()["run_id"]
     run = await api.container.run_store.get_run(chat.json()["run_id"])
     assert run.provenance["graph_hook"] == "canvas.chat"
-    assert image.status_code == 200, image.text
-    assert image.json()["image"].startswith("data:image/png;base64,")
-    assert image.json()["media_types"] == ["image/png"]
+    assert image.json()["status"] == "queued"
+    assert image.json()["asset_id"] == f"canvas-image:{image.json()['run_id']}"
     image_run = await api.container.run_store.get_run(image.json()["run_id"])
     assert image_run.provenance["graph_hook"] == "canvas.image"
+    assert asset["run_id"] == image.json()["run_id"]
+    assert asset["revision"] == 1
+    assert asset["image_url"].startswith("/v2/canvas/blobs/")
+    api.as_user("mallory")
+    foreign = await api.client.get(
+        f"/v2/canvas/generated-assets/{image.json()['asset_id']}",
+        params={"workspace_id": api.ws},
+    )
+    assert foreign.status_code == 404
+    api.as_user("alice")
+    await api.container.workspace_store.remove_membership(
+        api.ws, user_id="cara", principal_id="alice"
+    )
+    api.as_user("cara")
+    revoked = await api.client.get(
+        f"/v2/canvas/generated-assets/{image.json()['asset_id']}",
+        params={"workspace_id": api.ws},
+    )
+    assert revoked.status_code == 404
+    api.as_user("alice")
     assert (await api.client.post("/v2/canvas/chat", json={"messages": []})).status_code == 422
+
+
+async def test_canvas_image_returns_before_the_provider_finishes(api: Api) -> None:
+    import asyncio
+    import base64
+
+    import httpx
+
+    from maistro.capabilities.binding import Binding
+    from maistro.capabilities.providers.image_gateway import IMAGE_GENERATE_CAPABILITY
+    from maistro.capabilities.providers.llm_gateway import (
+        DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
+        MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+    )
+    from maistro.credentials.types import CredentialRecord
+    from maistro.http import override_transport
+    from maistro_canvas.canvas.asset_store import InMemoryAssetStore
+    from maistro_canvas.canvas.generation_hook import canvas_image_binding_id
+
+    root = await api.container.project_scope_store.root_for_workspace(api.ws)
+    api.container.capability_effects.credentials.add(
+        workspace_id=api.ws,
+        project_id=root.project_id,
+        record=CredentialRecord(
+            key_id=DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
+            provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+            api_key="sk-test",
+        ),
+    )
+    await api.container.capability_effects.bindings.put(
+        Binding(
+            binding_id=canvas_image_binding_id(api.ws, root.project_id),
+            workspace_id=api.ws,
+            project_id=root.project_id,
+            capability=IMAGE_GENERATE_CAPABILITY,
+            credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
+        )
+    )
+    runtime = api.app.state.canvas_generation
+    runtime.default_image_model = "flux-dev"
+    assets = InMemoryAssetStore()
+    runtime.assets = assets
+    api.app.state.canvas_asset_store = assets
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    png = b"\x89PNG\r\n\x1a\nfake"
+
+    async def gateway(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png).decode()}]})
+
+    with override_transport(httpx.MockTransport(gateway)):
+        image = await api.client.post(
+            "/v2/canvas/image", json={"prompt": "a fox", "model_id": "flux-dev"}
+        )
+        assert image.status_code == 202, image.text
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        assert not release.is_set()
+        pending = await api.client.get(
+            f"/v2/canvas/generated-assets/{image.json()['asset_id']}",
+            params={"workspace_id": api.ws},
+        )
+        assert pending.status_code == 404
+        release.set()
+        asset = await _wait_generated_asset(api, image.json()["asset_id"])
+    assert asset["run_id"] == image.json()["run_id"]

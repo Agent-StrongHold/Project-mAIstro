@@ -973,14 +973,14 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # canonical Event whose bridge append failed never reached the durable log
     # and trigger dispatch never ran. The tick is replica-safe and idempotent.
     _require_durable_event_tick(container)
-    # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
-    # shipped server process owns a live claim/lease/reap loop over the same
-    # durable generation_jobs queue the Canvas surfaces write to, so admitted
-    # jobs have a reachable consumer with no external runner. Truthful skip
-    # (logged) when the deployment has no durable spine or no Canvas store —
-    # an in-process spine cannot see admitted Runs, the same refusal the
-    # maistro-canvas-worker service makes for the same reason.
-    canvas_runner = await _start_canvas_job_runner(app, settings, container, spine_pool)
+    # ADR-122926-98a4 / #2311 / #93: Canvas generation is a background Run.
+    # The separate generation_jobs worker is retired, so this process does
+    # not start CanvasJobRunner.
+    canvas_runner = None
+    await logger.ainfo(
+        "canvas_runner_retired",
+        detail="Canvas generation runs as a background Run; the generation_jobs worker is retired",
+    )
     await logger.ainfo("maistro_engine_started", version=APP_VERSION)
 
     # No signal handler is installed here. Uvicorn owns SIGTERM/SIGINT for the

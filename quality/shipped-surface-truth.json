@@ -2750,8 +2750,8 @@
       "handler": "canvas_image",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "runs the canvas.image graph hook as a canonical Run and returns the governed image",
-      "effect_owner": "maistro.graph.hooks.GraphHooks.trigger + governed image.generate Invocation"
+      "reason": "admits the canvas.image graph hook as a background Run and returns the Run immediately",
+      "effect_owner": "maistro.graph.hooks.GraphHooks.admit + governed image.generate Invocation"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",

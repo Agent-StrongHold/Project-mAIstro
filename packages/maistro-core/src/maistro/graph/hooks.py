@@ -227,6 +227,19 @@ class HookResult:
 
 
 @dataclass(frozen=True)
+class HookAdmission:
+    """A hook Run admitted as QUEUED and not yet executed."""
+
+    hook: str
+    run_id: str
+    graph: Graph
+    launch: dict[str, Any]
+    definition: HookDefinition
+    template: GraphTemplate
+    owner_principal_id: str
+
+
+@dataclass(frozen=True)
 class HookView:
     """A hook's active graph and every stored version."""
 
@@ -610,7 +623,7 @@ class GraphHooks:
         except ProjectNotFound:
             return ""
 
-    async def trigger(
+    async def admit(
         self,
         name: str,
         *,
@@ -619,11 +632,13 @@ class GraphHooks:
         project_id: str | None = None,
         actor_principal_id: str | None = None,
         delegate: HookDelegate | None = None,
-    ) -> HookResult:
-        """Run the hook's active graph as a canonical Run.
+    ) -> HookAdmission:
+        """Admit the hook's active graph as a QUEUED canonical Run.
 
-        A delegate signs twice: once for these inputs before they are
-        prepared, and once for the exact Graph and admission parameters.
+        Execution is a separate step so a caller can return the Run before
+        the graph finishes. A delegate signs twice: once for these inputs
+        before they are prepared, and once for the exact Graph and admission
+        parameters.
         """
         definition = self.definition(name)
         raw = inputs.model_dump() if isinstance(inputs, BaseModel) else dict(inputs)
@@ -654,19 +669,56 @@ class GraphHooks:
             "graph_hook_template_version": template.version,
         }
         run_id = await self._admit(authority, name, graph, provenance)
+        return HookAdmission(
+            hook=name,
+            run_id=run_id,
+            graph=graph,
+            launch=launch,
+            definition=definition,
+            template=template,
+            owner_principal_id=caller.owner_principal_id,
+        )
+
+    async def execute(self, admission: HookAdmission) -> HookResult:
+        """Run one previously admitted hook graph to a terminal result."""
         record = await run_durable_graph(
-            graph,
+            admission.graph,
             store=self._graph_runs,
             node_resolver=self._resolver,
-            inputs=launch,
-            run_id=run_id,
+            inputs=admission.launch,
+            run_id=admission.run_id,
             run_store=self._runs,
             run_boundary=self._boundary,
         )
         return replace(
-            self._result(definition, template, record),
-            owner_principal_id=caller.owner_principal_id,
+            self._result(admission.definition, admission.template, record),
+            owner_principal_id=admission.owner_principal_id,
         )
+
+    async def trigger(
+        self,
+        name: str,
+        *,
+        workspace_id: str,
+        inputs: BaseModel | Mapping[str, Any],
+        project_id: str | None = None,
+        actor_principal_id: str | None = None,
+        delegate: HookDelegate | None = None,
+    ) -> HookResult:
+        """Run the hook's active graph as a canonical Run.
+
+        A delegate signs twice: once for these inputs before they are
+        prepared, and once for the exact Graph and admission parameters.
+        """
+        admission = await self.admit(
+            name,
+            workspace_id=workspace_id,
+            inputs=inputs,
+            project_id=project_id,
+            actor_principal_id=actor_principal_id,
+            delegate=delegate,
+        )
+        return await self.execute(admission)
 
     async def _request(
         self, definition: HookDefinition, caller: HookCaller, raw: dict[str, Any]
@@ -902,6 +954,7 @@ __all__ = [
     "HOOK_REQUEST_KEY",
     "MAX_HOOK_NODES",
     "GraphHooks",
+    "HookAdmission",
     "HookCaller",
     "HookCandidateInvalid",
     "HookDefinition",
