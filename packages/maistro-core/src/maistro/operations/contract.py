@@ -13,6 +13,8 @@ from maistro.workspaces import WorkspaceAction, WorkspaceAuthorizationDenied, Wo
 from maistro.workspaces.store import WorkspaceStore
 
 _PROJECTS_GET = ("projects.get", "1")
+_PROJECTS_CHILDREN = ("projects.children", "1")
+_OPERATIONS = {_PROJECTS_GET, _PROJECTS_CHILDREN}
 IDEMPOTENCY_LIMIT = 1024
 _idempotency: dict[tuple[str, str, str], tuple[str, OperationResult]] = {}
 
@@ -90,6 +92,24 @@ async def _projects_get(
     return OperationResult(200, project.model_dump(mode="json"))
 
 
+async def _projects_children(
+    call: OperationCall,
+    *,
+    workspace_store: WorkspaceStore,
+    project_store: ProjectScopeStore,
+) -> OperationResult:
+    parent = await _projects_get(call, workspace_store=workspace_store, project_store=project_store)
+    if parent.status != 200:
+        return parent
+    try:
+        children = await project_store.list_children(
+            parent.body["project_id"], principal_id=call.principal_id
+        )
+    except ProjectScopeDenied:
+        return OperationResult(404, {"detail": "Project not found"})
+    return OperationResult(200, {"children": [child.model_dump(mode="json") for child in children]})
+
+
 async def execute_operation(
     call: OperationCall,
     *,
@@ -97,7 +117,7 @@ async def execute_operation(
     project_store: ProjectScopeStore,
 ) -> OperationResult:
     """Run one operation. Transports translate the result; they do not re-decide it."""
-    if (call.name, call.version) != _PROJECTS_GET:
+    if (call.name, call.version) not in _OPERATIONS:
         return OperationResult(422, {"detail": "Unknown operation version"})
     fingerprint = _fingerprint(call)
     recorded: tuple[str, str, str] | None = None
@@ -109,7 +129,8 @@ async def execute_operation(
             return OperationResult(
                 409, {"detail": "Idempotency key reused with a different request"}
             )
-    result = await _projects_get(call, workspace_store=workspace_store, project_store=project_store)
+    handler = _projects_children if call.name == "projects.children" else _projects_get
+    result = await handler(call, workspace_store=workspace_store, project_store=project_store)
     if recorded is not None:
         prior = _idempotency.get(recorded)
         if prior is not None and prior[0] == fingerprint and result.status == 200:

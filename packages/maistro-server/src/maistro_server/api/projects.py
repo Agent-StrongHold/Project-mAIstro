@@ -208,14 +208,19 @@ async def list_project_children(
     project_store: Annotated[ProjectScopeStore, Depends(get_project_scope_store)],
 ) -> list[Project]:
     requester = user_id(auth)
-    await require_workspace_membership(workspace_store, workspace_id, requester)
-    await _require_project(
-        project_store,
-        workspace_id=workspace_id,
-        project_id=project_id,
-        principal_id=requester,
+    result = await execute_operation(
+        OperationCall(
+            name="projects.children",
+            version="1",
+            principal_id=requester,
+            payload={"workspace_id": workspace_id, "project_id": project_id},
+        ),
+        workspace_store=workspace_store,
+        project_store=project_store,
     )
-    return await _authorized_read(project_store.list_children(project_id, principal_id=requester))
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return [Project.model_validate(item) for item in result.body["children"]]
 
 
 @router.post("", response_model=Project, status_code=status.HTTP_201_CREATED)

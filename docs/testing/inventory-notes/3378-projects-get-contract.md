@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +6
-  packages/maistro-server/tests: +12
+  packages/maistro-server/tests: +14
 ---
 # 3378-projects-get-contract
 
@@ -15,4 +15,5 @@ their own answers, reconnect from a cursor, a reconnect after
 membership loss, a reconnect that replays a refused call, and a
 socket call that exceeds the principal rate budget. The core cases
 also recheck membership on an idempotent replay and keep the
-idempotency record bounded.
+idempotency record bounded. `projects.children` is checked on the
+same three transports, including a caller outside the Workspace.

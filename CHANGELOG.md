@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **`projects.get` is one operation contract (#3378).** The existing Project read, an in-process call, and `WS /operations` apply the same validation, Workspace authorization, and idempotency key. A reconnect resumes from its cursor, and a lost membership is rechecked before a stored result is returned.
+- **`projects.get` is one operation contract (#3378).** The existing Project read, an in-process call, and `WS /operations` apply the same validation, Workspace authorization, and idempotency key. A reconnect resumes from its cursor, and a lost membership is rechecked before a stored result is returned. `projects.children` uses the same contract, and the existing child listing returns that operation's result.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
