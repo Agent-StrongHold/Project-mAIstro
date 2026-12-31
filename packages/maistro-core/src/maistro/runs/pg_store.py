@@ -104,6 +104,7 @@ from maistro.runs.store import (
     RunNotFound,
     StaleExecutionFence,
     admit_in_state,
+    attempt_fence_for_node_transition,
     matches_chat_admission_snapshot,
     outcome_embeds_attempt,
     refuse_child_under_terminal_parent,
@@ -1505,19 +1506,16 @@ class PgRunStore:
             node_run = NodeRun.model_validate(
                 await self._locked(conn, "canonical_node_runs", "node_run_id", node_run_id)
             )
-            if expected_current_attempt_id is not None:
+            fence = attempt_fence_for_node_transition(expected_current_attempt_id, accepted_outcome)
+            if fence is not None:
                 current_attempt_id = await conn.fetchval(
                     """SELECT attempt_id FROM canonical_attempts
                        WHERE node_run_id = $1 ORDER BY ordinal DESC LIMIT 1""",
                     node_run_id,
                 )
-                if (
-                    current_attempt_id is not None
-                    and current_attempt_id != expected_current_attempt_id
-                ):
+                if current_attempt_id is not None and current_attempt_id != fence:
                     raise RunIntegrityError(
-                        f"Attempt {expected_current_attempt_id!r} was superseded by "
-                        f"{current_attempt_id!r}"
+                        f"Attempt {fence!r} was superseded by {current_attempt_id!r}"
                     )
             if accepted_outcome is not None:
                 if accepted_outcome.node_run_id != node_run_id:

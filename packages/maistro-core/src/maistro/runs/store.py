@@ -158,6 +158,29 @@ class DuplicateOccurrence(RunIntegrityError):
         )
 
 
+def attempt_fence_for_node_transition(
+    expected_current_attempt_id: str | None,
+    accepted_outcome: AcceptedNodeOutcome | None,
+) -> str | None:
+    """The Attempt a NodeRun transition must still be current for.
+
+    An accepted outcome names the Attempt it settles. A caller that omits
+    ``expected_current_attempt_id`` still cannot commit that outcome after a
+    newer Attempt has claimed the NodeRun (#3346).
+    """
+    if accepted_outcome is None:
+        return expected_current_attempt_id
+    outcome_attempt_id = accepted_outcome.attempt_result.attempt_id
+    if (
+        expected_current_attempt_id is not None
+        and expected_current_attempt_id != outcome_attempt_id
+    ):
+        raise RunIntegrityError(
+            "accepted outcome attempt does not match the expected current Attempt"
+        )
+    return outcome_attempt_id
+
+
 def validate_accepted_outcome_against_attempt(
     outcome: AcceptedNodeOutcome,
     attempt: Attempt,
@@ -1809,12 +1832,13 @@ class InMemoryRunStore:
     ) -> NodeRun:
         node_run = self._require_node_run(node_run_id)
         self._refuse_under_terminal_run(node_run)
-        if expected_current_attempt_id is not None:
+        fence = attempt_fence_for_node_transition(expected_current_attempt_id, accepted_outcome)
+        if fence is not None:
             attempts = [a for a in self._attempts.values() if a.node_run_id == node_run_id]
             current = max(attempts, key=lambda a: a.ordinal, default=None)
-            if current is not None and current.attempt_id != expected_current_attempt_id:
+            if current is not None and current.attempt_id != fence:
                 raise RunIntegrityError(
-                    f"Attempt {expected_current_attempt_id!r} was superseded by {current.attempt_id!r}"
+                    f"Attempt {fence!r} was superseded by {current.attempt_id!r}"
                 )
         if accepted_outcome is not None:
             if accepted_outcome.node_run_id != node_run_id:
