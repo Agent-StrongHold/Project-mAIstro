@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from maistro.capabilities.approval_store import InMemoryApprovalStore
-from maistro.capabilities.binding import Binding
+from maistro.capabilities.binding import Binding, ResolvedBinding
 from maistro.capabilities.governed_invocation import (
     GovernedInvocationExecutionService,
     InvocationApprovalPending,
@@ -18,7 +18,9 @@ from maistro.capabilities.governed_invocation import (
 )
 from maistro.capabilities.invocation import (
     InMemoryInvocationStore,
+    Invocation,
     InvocationExecutionService,
+    InvocationUsage,
 )
 from maistro.events.envelope import InMemoryEventStore
 from maistro.policy.types import Decision, PolicyVerdict
@@ -263,7 +265,7 @@ async def test_concurrent_holds_cannot_oversubscribe_an_agent_budget(tmp_path: P
 
     outcomes = await asyncio.gather(spend("run-a"), spend("run-b"))
     assert sorted(outcomes) == ["allow", "ask"]
-    budget_id = scene.gate.money_budget_id(agent.agent_id, "USD", 500)
+    budget_id = scene.gate.money_budget_id(agent.agent_id, "USD")
     balance = await quota.balance(budget_id)
     assert balance.held + balance.spent <= 500
 
@@ -276,7 +278,7 @@ async def test_quota_hold_refuses_a_charge_past_the_ceiling(tmp_path: Path) -> N
     from maistro.quota.invocation_quota import QuotaBudget
 
     budget = QuotaBudget(
-        budget_id=scene.gate.money_budget_id(agent.agent_id, "USD", 500),
+        budget_id=scene.gate.money_budget_id(agent.agent_id, "USD"),
         unit="micro_usd",
         limit=500,
         period_start=0,
@@ -288,3 +290,232 @@ async def test_quota_hold_refuses_a_charge_past_the_ceiling(tmp_path: Path) -> N
     await quota.hold(budget=budget, hold_id="hold-1", amount=400)
     with pytest.raises(InvocationQuotaDenied):
         await quota.hold(budget=budget, hold_id="hold-2", amount=200)
+
+
+class _Provider:
+    name = "demo"
+    slot = "model.chat"
+    trust_tier = "trusted"
+
+
+def _bound(scene: Scene, capability: str = "model.chat") -> Binding:
+    return Binding(
+        binding_id=f"binding-{capability}",
+        workspace_id=scene.ws,
+        project_id="p1",
+        capability=capability,
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_agent_hold_does_not_become_an_invocation_admission_policy(
+    tmp_path: Path,
+) -> None:
+    quota = await _quota(tmp_path / "quota.sqlite")
+    scene = await Scene().start(quota)
+    agent = await scene.agent()
+    held = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
+        scope="run-admit",
+    )
+    assert held.outcome == "allow"
+    bound = _bound(scene)
+    invocation = Invocation(
+        invocation_id="inv-after-agent-hold",
+        run_id="run-admit",
+        node_run_id="node-1",
+        attempt_id="attempt-1",
+        actor_id=agent.agent_id,
+        binding=ResolvedBinding.from_provider(bound, _Provider()),
+        effect_key="chat",
+    )
+    await quota.reserve(invocation, bound)
+    other = invocation.model_copy(
+        update={"invocation_id": "inv-other-principal", "actor_id": "user:someone-else"}
+    )
+    await quota.reserve(other, bound)
+
+
+@pytest.mark.asyncio
+async def test_completed_model_usage_reduces_the_quota_budget(tmp_path: Path) -> None:
+    quota = await _quota(tmp_path / "quota.sqlite")
+    scene = await Scene().start(quota)
+    agent = await scene.agent(model_budget_cents=50)
+
+    async def policy(*_args: Any) -> PolicyVerdict:
+        return PolicyVerdict(Decision.ALLOW, reason="ok", rule="allow")
+
+    async def resolver(_binding: Binding) -> Any:
+        return _Provider()
+
+    async def executor(_provider: Any, _request: Any) -> dict[str, str]:
+        return {"ok": "yes"}
+
+    def usage_from(_body: Any) -> InvocationUsage:
+        return InvocationUsage(input_units=3, output_units=2, cost_cents=40)
+
+    service = GovernedInvocationExecutionService(
+        invocation_service=InvocationExecutionService(store=InMemoryInvocationStore(), quota=quota),
+        event_store=scene.events,
+        policy_evaluator=policy,
+        agent_gate=scene.gate,
+    )
+    await service.invoke(
+        binding=_bound(scene),
+        run_id="run-model-quota",
+        node_run_id="node-1",
+        attempt_id="attempt-1",
+        effect_key="chat",
+        request={"messages": [{"role": "user", "content": "hi"}]},
+        resolver=resolver,
+        executor=executor,
+        usage_from=usage_from,
+        actor_id=agent.agent_id,
+    )
+    assert await scene.gate.remaining_model_cents(agent.agent_id) == 10
+    exhausted = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="chat",
+        request={"action": "spend.model", "model_cost_cents": 20},
+        capability="model.chat",
+    )
+    assert exhausted.outcome == "refuse"
+
+
+@pytest.mark.asyncio
+async def test_narrowing_a_budget_keeps_the_spend_already_recorded(tmp_path: Path) -> None:
+    quota = await _quota(tmp_path / "quota.sqlite")
+    scene = await Scene().start(quota)
+    agent = await scene.agent()
+    first = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
+        scope="run-narrow",
+    )
+    assert first.outcome == "allow"
+    await scene.gate.record(
+        first, agent_id=agent.agent_id, invocation_id="inv-narrow", scope="run-narrow"
+    )
+    narrowed = await scene.agents.update(
+        scene.user,
+        agent.agent_id,
+        _limits(budget=Budget(amount_minor=450, currency="USD")),
+        expected_revision=agent.revision,
+    )
+    later = await scene.gate.decide(
+        narrowed.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
+        scope="run-narrow-2",
+    )
+    assert later.outcome == "ask"
+
+
+@pytest.mark.asyncio
+async def test_a_child_hold_counts_against_the_parent_ceiling(tmp_path: Path) -> None:
+    quota = await _quota(tmp_path / "quota.sqlite")
+    scene = await Scene().start(quota)
+    parent = await scene.agent()
+    child = await scene.agents.create_task(
+        scene.user,
+        parent_id=parent.agent_id,
+        task_id="pay",
+        limits=_limits(budget=Budget(amount_minor=300, currency="USD")),
+    )
+    spent = await scene.gate.decide(
+        child.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 200, "currency": "USD"},
+        scope="run-child",
+    )
+    assert spent.outcome == "allow"
+    await scene.gate.record(
+        spent, agent_id=child.agent_id, invocation_id="inv-child", scope="run-child"
+    )
+    parent_later = await scene.gate.decide(
+        parent.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 350, "currency": "USD"},
+        scope="run-parent",
+    )
+    assert parent_later.outcome == "ask"
+
+
+@pytest.mark.asyncio
+async def test_replaying_a_completed_spend_does_not_charge_again(tmp_path: Path) -> None:
+    quota = await _quota(tmp_path / "quota.sqlite")
+    scene = await Scene().start(quota)
+    agent = await scene.agent()
+    approvals = InMemoryApprovalStore()
+
+    async def policy(*_args: Any) -> PolicyVerdict:
+        return PolicyVerdict(Decision.ALLOW, reason="ok", rule="allow")
+
+    service = GovernedInvocationExecutionService(
+        invocation_service=InvocationExecutionService(store=InMemoryInvocationStore(), quota=quota),
+        event_store=scene.events,
+        policy_evaluator=policy,
+        approval_store=approvals,
+        agent_gate=scene.gate,
+    )
+    first, called = await _invoke(
+        service,
+        scene,
+        agent.agent_id,
+        action="spend.money",
+        payload={"amount_minor": 200, "currency": "USD"},
+        run_id="run-replay",
+    )
+    assert called["provider"] is True
+    replay, replayed = await _invoke(
+        service,
+        scene,
+        agent.agent_id,
+        action="spend.money",
+        payload={"amount_minor": 200, "currency": "USD"},
+        run_id="run-replay",
+    )
+    assert replay.invocation_id == first.invocation_id
+    assert replayed["provider"] is False
+    balance = await quota.balance(scene.gate.money_budget_id(agent.agent_id, "USD"))
+    assert balance.spent == 200
+    assert balance.held == 0
+
+
+@pytest.mark.asyncio
+async def test_a_denied_policy_releases_the_agent_hold(tmp_path: Path) -> None:
+    quota = await _quota(tmp_path / "quota.sqlite")
+    scene = await Scene().start(quota)
+    agent = await scene.agent()
+
+    async def policy(*_args: Any) -> PolicyVerdict:
+        return PolicyVerdict(Decision.DENY, reason="no", rule="deny")
+
+    service = GovernedInvocationExecutionService(
+        invocation_service=InvocationExecutionService(store=InMemoryInvocationStore(), quota=quota),
+        event_store=scene.events,
+        policy_evaluator=policy,
+        agent_gate=scene.gate,
+    )
+    with pytest.raises(InvocationDenied):
+        await _invoke(
+            service,
+            scene,
+            agent.agent_id,
+            action="spend.money",
+            payload={"amount_minor": 200, "currency": "USD"},
+            run_id="run-denied",
+        )
+    balance = await quota.balance(scene.gate.money_budget_id(agent.agent_id, "USD"))
+    assert balance.held == 0
+    assert balance.spent == 0
+    later = await scene.gate.decide(
+        agent.agent_id,
+        effect_key="pay",
+        request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
+        scope="run-after-deny",
+    )
+    assert later.outcome == "allow"

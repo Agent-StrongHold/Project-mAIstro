@@ -136,6 +136,7 @@ class AgentEffectGate:
         request: Any,
         capability: str = "",
         scope: str = "",
+        hold_key: str = "",
     ) -> AgentEffectDecision:
         if not is_agent_id(agent_id):
             return AgentEffectDecision("allow", "actor is not a delegated agent", "")
@@ -145,7 +146,9 @@ class AgentEffectGate:
         parent = await self._limiting_parent(agent)
         if parent is False:
             return AgentEffectDecision("refuse", "agent authority exceeds its parent", "")
-        return await self._decide_live(agent, parent, effect_key, request, capability, scope)
+        return await self._decide_live(
+            agent, parent, effect_key, request, capability, scope, hold_key
+        )
 
     async def _live_agent(self, agent_id: str) -> DelegatedAgent | None:
         agent = await self._agents._rows.load(agent_id)
@@ -161,6 +164,7 @@ class AgentEffectGate:
         request: Any,
         capability: str,
         scope: str,
+        hold_key: str,
     ) -> AgentEffectDecision:
         facts = classify_effect(effect_key, request, capability)
         action = str(facts["action"])
@@ -174,7 +178,7 @@ class AgentEffectGate:
         if refused:
             return AgentEffectDecision("refuse", refused, action)
         owner = parent if isinstance(parent, DelegatedAgent) else agent
-        decision = await self._permitted(agent, owner, action, facts)
+        decision = await self._permitted(agent, owner, action, facts, hold_key)
         if decision.outcome == "allow" and _needs_approval(agent, parent, action):
             return _approval_ask(decision, action, facts)
         return decision
@@ -185,11 +189,12 @@ class AgentEffectGate:
         owner: DelegatedAgent,
         action: str,
         facts: Mapping[str, Any],
+        hold_key: str,
     ) -> AgentEffectDecision:
         if action == "spend.money":
-            return await self._money(agent, owner, facts)
+            return await self._money(agent, owner, facts, hold_key)
         if action == "spend.model":
-            return await self._model(agent, owner, facts)
+            return await self._model(agent, owner, facts, hold_key)
         return AgentEffectDecision("allow", f"{action} is within the live authority", action)
 
     async def record(
@@ -200,15 +205,12 @@ class AgentEffectGate:
         invocation_id: str,
         scope: str,
     ) -> None:
-        if decision.outcome == "refuse" or (
-            decision.amount_minor <= 0 and decision.model_cost_cents <= 0
-        ):
+        if not _records_spend(decision):
             return
         agent = await self._agents._rows.load(agent_id)
         if agent is None:
             return
-        if self._quota is not None and decision.reservation_id:
-            await self._quota.settle(decision.reservation_id)
+        await self._persist_quota_charge(decision, invocation_id)
         await self._events.append(
             EventEnvelope(
                 type=SPEND_EVENT,
@@ -228,6 +230,20 @@ class AgentEffectGate:
                 },
             )
         )
+
+    async def _persist_quota_charge(
+        self, decision: AgentEffectDecision, invocation_id: str
+    ) -> None:
+        if self._quota is None:
+            return
+        charge = (
+            decision.model_cost_cents if decision.action == "spend.model" else decision.amount_minor
+        )
+        if decision.reservation_id:
+            await self._quota.settle(decision.reservation_id, amount=charge or None)
+            return
+        if charge > 0:
+            await self._charge(decision, charge, invocation_id)
 
     async def _limiting_parent(self, agent: DelegatedAgent) -> DelegatedAgent | bool | None:
         """Return the Workspace parent whose limits bind this agent.
@@ -254,11 +270,11 @@ class AgentEffectGate:
         agent: DelegatedAgent,
         owner: DelegatedAgent,
         facts: Mapping[str, Any],
+        hold_key: str,
     ) -> AgentEffectDecision:
         amount = int(facts["amount_minor"])
         currency = str(facts["currency"])
         budget = _tighter(agent.limits.budget, owner.limits.budget)
-        spent = await self._spent(owner, currency=currency, model=False)
         decision = AgentEffectDecision(
             "ask",
             "real-money spend needs approval",
@@ -269,10 +285,29 @@ class AgentEffectGate:
         )
         if amount <= 0 or not currency:
             return decision
+        replayed = await self._replayed_hold(
+            owner.agent_id, currency=currency, model=False, hold_key=hold_key
+        )
+        if replayed:
+            return AgentEffectDecision(
+                "allow",
+                "real-money spend is within budget",
+                "spend.money",
+                budget_owner=owner.agent_id,
+                amount_minor=amount,
+                currency=currency,
+                reservation_id=replayed,
+            )
+        spent = await self._spent(owner, currency=currency, model=False)
         if budget is None or budget.currency != currency or spent + amount > budget.amount_minor:
             return decision
         reservation_id = await self._hold(
-            owner.agent_id, currency=currency, limit=budget.amount_minor, amount=amount, model=False
+            owner.agent_id,
+            currency=currency,
+            limit=budget.amount_minor,
+            amount=amount,
+            model=False,
+            hold_key=hold_key,
         )
         if reservation_id is None:
             return decision
@@ -291,18 +326,36 @@ class AgentEffectGate:
         agent: DelegatedAgent,
         owner: DelegatedAgent,
         facts: Mapping[str, Any],
+        hold_key: str,
     ) -> AgentEffectDecision:
         cost = int(facts["model_cost_cents"])
         limit = _tighter_model(agent.limits.model_budget_cents, owner.limits.model_budget_cents)
         if limit is None:
             return AgentEffectDecision("allow", "model spend has no budget", "spend.model")
+        replayed = await self._replayed_hold(
+            owner.agent_id, currency="", model=True, hold_key=hold_key
+        )
+        if replayed:
+            return AgentEffectDecision(
+                "allow",
+                "model spend is within budget",
+                "spend.model",
+                budget_owner=owner.agent_id,
+                model_cost_cents=cost,
+                reservation_id=replayed,
+            )
         spent = await self._spent(owner, currency="", model=True)
         if spent >= limit or (cost > 0 and spent + cost > limit):
             return AgentEffectDecision("refuse", "model budget is exhausted", "spend.model")
         reservation_id = ""
         if cost > 0:
             held = await self._hold(
-                owner.agent_id, currency="", limit=limit, amount=cost, model=True
+                owner.agent_id,
+                currency="",
+                limit=limit,
+                amount=cost,
+                model=True,
+                hold_key=hold_key,
             )
             if held is None:
                 return AgentEffectDecision("refuse", "model budget is exhausted", "spend.model")
@@ -329,11 +382,55 @@ class AgentEffectGate:
         spent = await self._spent(owner, currency="", model=True)
         return max(0, limit - spent)
 
-    def money_budget_id(self, owner_id: str, currency: str, limit: int) -> str:
-        return f"agent:{owner_id}:money:{currency}:{limit}"
+    def money_budget_id(self, owner_id: str, currency: str) -> str:
+        return f"agent:{owner_id}:money:{currency}"
 
-    def model_budget_id(self, owner_id: str, limit: int) -> str:
-        return f"agent:{owner_id}:model:{limit}"
+    def model_budget_id(self, owner_id: str) -> str:
+        return f"agent:{owner_id}:model"
+
+    def _ledger_budget(self, owner_id: str, *, currency: str, model: bool) -> Any:
+        from maistro.quota.invocation_quota import SQLITE_MAX_INTEGER, QuotaBudget
+
+        budget_id = (
+            self.model_budget_id(owner_id) if model else self.money_budget_id(owner_id, currency)
+        )
+        return QuotaBudget(
+            budget_id=budget_id,
+            unit="micro_usd",
+            limit=SQLITE_MAX_INTEGER,
+            period_start=0,
+            period_end=2**62,
+            coverage_ref="agent-model-budget" if model else "agent-money-budget",
+            opening_spend=0,
+            principal_id=owner_id,
+        )
+
+    async def _replayed_hold(
+        self, owner_id: str, *, currency: str, model: bool, hold_key: str
+    ) -> str:
+        if self._quota is None or not hold_key or not hasattr(self._quota, "reservation_state"):
+            return ""
+        budget = self._ledger_budget(owner_id, currency=currency, model=model)
+        hold_id = f"{budget.budget_id}:{hold_key}"
+        state = await self._quota.reservation_state(hold_id)
+        return hold_id if state in {"held", "settled"} else ""
+
+    async def release(self, decision: AgentEffectDecision) -> None:
+        """Drop a hold whose effect will not dispatch."""
+        if self._quota is None or not decision.reservation_id:
+            return
+        release = getattr(self._quota, "release", None)
+        if release is not None:
+            await release(decision.reservation_id)
+
+    async def _charge(self, decision: AgentEffectDecision, amount: int, invocation_id: str) -> None:
+        model = decision.action == "spend.model"
+        budget = self._ledger_budget(decision.budget_owner, currency=decision.currency, model=model)
+        charge = getattr(self._quota, "charge", None)
+        if charge is None:
+            return
+        charge_id = f"{budget.budget_id}:charge:{invocation_id}"
+        await charge(budget=budget, charge_id=charge_id, amount=amount)
 
     async def _hold(
         self,
@@ -343,53 +440,23 @@ class AgentEffectGate:
         limit: int,
         amount: int,
         model: bool,
+        hold_key: str,
     ) -> str | None:
         if self._quota is None:
             return ""
-        from maistro.quota.invocation_quota import InvocationQuotaDenied, QuotaBudget
+        from maistro.quota.invocation_quota import InvocationQuotaDenied
 
-        budget_id = (
-            self.model_budget_id(owner_id, limit)
-            if model
-            else self.money_budget_id(owner_id, currency, limit)
-        )
-        budget = QuotaBudget(
-            budget_id=budget_id,
-            unit="micro_usd",
-            limit=limit,
-            period_start=0,
-            period_end=2**62,
-            coverage_ref="agent-model-budget" if model else "agent-money-budget",
-            opening_spend=0,
-            principal_id=owner_id,
-        )
-        hold_id = f"{budget_id}:{uuid4().hex}"
+        budget = self._ledger_budget(owner_id, currency=currency, model=model)
+        hold_id = f"{budget.budget_id}:{hold_key or uuid4().hex}"
         try:
-            await self._quota.hold(budget=budget, hold_id=hold_id, amount=amount)
+            await self._quota.hold(budget=budget, hold_id=hold_id, amount=amount, ceiling=limit)
         except InvocationQuotaDenied:
             return None
         return hold_id
 
     async def _spent(self, owner: DelegatedAgent, *, currency: str, model: bool) -> int:
         if self._quota is not None:
-            limit = owner.limits.model_budget_cents if model else None
-            if not model:
-                budget = owner.limits.budget
-                if budget is None or budget.currency != currency:
-                    return 0
-                limit = budget.amount_minor
-            if limit is None:
-                return 0
-            budget_id = (
-                self.model_budget_id(owner.agent_id, limit)
-                if model
-                else self.money_budget_id(owner.agent_id, currency, limit)
-            )
-            try:
-                balance = await self._quota.balance(budget_id)
-            except KeyError:
-                return 0
-            return int(balance.spent) + int(balance.held)
+            return await self._quota_spent(owner, currency=currency, model=model)
         total = 0
         after = 0
         stream = f"scope:delegated-agents:{owner.user_id}"
@@ -403,6 +470,35 @@ class AgentEffectGate:
             if len(page) < 100:
                 return total
 
+    async def _quota_spent(self, owner: DelegatedAgent, *, currency: str, model: bool) -> int:
+        budget_id = _quota_budget_id(self, owner, currency=currency, model=model)
+        if self._quota is None or not budget_id:
+            return 0
+        try:
+            balance = await self._quota.balance(budget_id)
+        except KeyError:
+            return 0
+        return int(balance.spent) + int(balance.held)
+
+
+def _quota_budget_id(
+    gate: AgentEffectGate, owner: DelegatedAgent, *, currency: str, model: bool
+) -> str:
+    if model:
+        return (
+            "" if owner.limits.model_budget_cents is None else gate.model_budget_id(owner.agent_id)
+        )
+    budget = owner.limits.budget
+    if budget is None or budget.currency != currency:
+        return ""
+    return gate.money_budget_id(owner.agent_id, currency)
+
+
+def _records_spend(decision: AgentEffectDecision) -> bool:
+    if decision.outcome == "refuse":
+        return False
+    return decision.amount_minor > 0 or decision.model_cost_cents > 0
+
 
 def _approval_ask(
     decision: AgentEffectDecision, action: str, facts: Mapping[str, Any]
@@ -415,6 +511,7 @@ def _approval_ask(
         amount_minor=decision.amount_minor or int(facts["amount_minor"]),
         currency=decision.currency or str(facts["currency"]),
         model_cost_cents=decision.model_cost_cents or int(facts["model_cost_cents"]),
+        reservation_id=decision.reservation_id,
     )
 
 

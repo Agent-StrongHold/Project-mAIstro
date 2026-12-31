@@ -37,6 +37,7 @@ from maistro.quota.invocation_quota import (
     QuotaEstimate,
     QuotaEvidenceConflict,
     QuotaObservation,
+    is_agent_ledger_budget,
     require_amount,
 )
 
@@ -261,8 +262,11 @@ class SqliteInvocationQuota:
             if not math.isfinite(now):
                 raise ValueError("invalid admission clock")
             budgets = [
-                QuotaBudget(**json.loads(row["definition"]))
+                budget
                 for row in conn.execute("SELECT definition FROM invocation_quota_budgets")
+                if not is_agent_ledger_budget(
+                    budget := QuotaBudget(**json.loads(row["definition"]))
+                )
             ]
             applicable = [
                 b
@@ -448,9 +452,30 @@ class SqliteInvocationQuota:
 
         await self._run(apply)
 
-    async def hold(self, *, budget: QuotaBudget, hold_id: str, amount: int) -> None:
+    async def reservation_state(self, hold_id: str) -> str | None:
+        """Return the durable state of one agent hold, if it exists."""
+
+        def read(conn: sqlite3.Connection) -> str | None:
+            row = conn.execute(
+                "SELECT state FROM invocation_quota_reservations WHERE invocation_id = ?",
+                (hold_id,),
+            ).fetchone()
+            return None if row is None else str(row["state"])
+
+        return await self._run(read)
+
+    async def hold(
+        self,
+        *,
+        budget: QuotaBudget,
+        hold_id: str,
+        amount: int,
+        ceiling: int | None = None,
+    ) -> None:
         """Reserve ``amount`` against one agent budget before the effect runs."""
         require_amount(amount, "amount")
+        if ceiling is not None:
+            require_amount(ceiling, "ceiling")
         await self.register_budget(budget)
 
         def admit(conn: sqlite3.Connection) -> None:
@@ -458,28 +483,46 @@ class SqliteInvocationQuota:
                 "SELECT state FROM invocation_quota_reservations WHERE invocation_id = ?",
                 (hold_id,),
             ).fetchone()
-            if existing is not None:
+            if existing is not None and existing["state"] in {"held", "settled"}:
                 return
             balance = self._balance(conn, budget)
-            if balance.spent + balance.held + amount > balance.ceiling:
+            limit = balance.ceiling if ceiling is None else ceiling
+            if balance.spent + balance.held + amount > limit:
                 raise InvocationQuotaDenied(f"budget {budget.budget_id!r} cannot hold {amount}")
+            identity = _json({"budget_id": budget.budget_id, "amount": amount})
+            if existing is None:
+                conn.execute(
+                    "INSERT INTO invocation_quota_reservations "
+                    "(invocation_id, identity_json, state, reason, revision) "
+                    "VALUES (?, ?, 'held', '', 0)",
+                    (hold_id, identity),
+                )
+                conn.execute(
+                    "INSERT INTO invocation_quota_allocations "
+                    "(invocation_id, budget_id, maximum, held, spent, measured) "
+                    "VALUES (?, ?, ?, ?, 0, 0)",
+                    (hold_id, budget.budget_id, amount, amount),
+                )
+                return
             conn.execute(
-                "INSERT INTO invocation_quota_reservations "
-                "(invocation_id, identity_json, state, reason, revision) "
-                "VALUES (?, ?, 'held', '', 0)",
-                (hold_id, _json({"budget_id": budget.budget_id, "amount": amount})),
+                "UPDATE invocation_quota_reservations "
+                "SET state = 'held', identity_json = ?, reason = '', revision = 0 "
+                "WHERE invocation_id = ?",
+                (identity, hold_id),
             )
             conn.execute(
-                "INSERT INTO invocation_quota_allocations "
-                "(invocation_id, budget_id, maximum, held, spent, measured) "
-                "VALUES (?, ?, ?, ?, 0, 0)",
-                (hold_id, budget.budget_id, amount, amount),
+                "UPDATE invocation_quota_allocations "
+                "SET maximum = ?, held = ?, spent = 0, measured = 0 "
+                "WHERE invocation_id = ?",
+                (amount, amount, hold_id),
             )
 
         await self._run(admit)
 
-    async def settle(self, hold_id: str) -> None:
+    async def settle(self, hold_id: str, amount: int | None = None) -> None:
         """Turn one held agent reservation into recorded spend."""
+        if amount is not None:
+            require_amount(amount, "amount")
 
         def apply(conn: sqlite3.Connection) -> None:
             row = conn.execute(
@@ -488,15 +531,71 @@ class SqliteInvocationQuota:
             ).fetchone()
             if row is None or row["state"] == "settled":
                 return
-            conn.execute(
-                "UPDATE invocation_quota_allocations SET spent = held, held = 0, measured = 1 "
-                "WHERE invocation_id = ?",
-                (hold_id,),
-            )
+            if amount is None:
+                conn.execute(
+                    "UPDATE invocation_quota_allocations SET spent = held, held = 0, measured = 1 "
+                    "WHERE invocation_id = ?",
+                    (hold_id,),
+                )
+            else:
+                conn.execute(
+                    "UPDATE invocation_quota_allocations "
+                    "SET spent = ?, held = 0, measured = 1 WHERE invocation_id = ?",
+                    (amount, hold_id),
+                )
             conn.execute(
                 "UPDATE invocation_quota_reservations SET state = 'settled', revision = 1 "
                 "WHERE invocation_id = ?",
                 (hold_id,),
+            )
+
+        await self._run(apply)
+
+    async def release(self, hold_id: str) -> None:
+        """Drop one held agent reservation that will not dispatch."""
+
+        def apply(conn: sqlite3.Connection) -> None:
+            row = conn.execute(
+                "SELECT state FROM invocation_quota_reservations WHERE invocation_id = ?",
+                (hold_id,),
+            ).fetchone()
+            if row is None or row["state"] != "held":
+                return
+            conn.execute(
+                "UPDATE invocation_quota_allocations SET held = 0 WHERE invocation_id = ?",
+                (hold_id,),
+            )
+            conn.execute(
+                "UPDATE invocation_quota_reservations SET state = 'released', revision = 1 "
+                "WHERE invocation_id = ?",
+                (hold_id,),
+            )
+
+        await self._run(apply)
+
+    async def charge(self, *, budget: QuotaBudget, charge_id: str, amount: int) -> None:
+        """Record completed spend that admission did not hold."""
+        require_amount(amount, "amount")
+        await self.register_budget(budget)
+
+        def apply(conn: sqlite3.Connection) -> None:
+            existing = conn.execute(
+                "SELECT state FROM invocation_quota_reservations WHERE invocation_id = ?",
+                (charge_id,),
+            ).fetchone()
+            if existing is not None:
+                return
+            conn.execute(
+                "INSERT INTO invocation_quota_reservations "
+                "(invocation_id, identity_json, state, reason, revision) "
+                "VALUES (?, ?, 'settled', '', 1)",
+                (charge_id, _json({"budget_id": budget.budget_id, "amount": amount})),
+            )
+            conn.execute(
+                "INSERT INTO invocation_quota_allocations "
+                "(invocation_id, budget_id, maximum, held, spent, measured) "
+                "VALUES (?, ?, ?, 0, ?, 1)",
+                (charge_id, budget.budget_id, amount, amount),
             )
 
         await self._run(apply)

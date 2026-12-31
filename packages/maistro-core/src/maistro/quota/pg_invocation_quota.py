@@ -19,6 +19,7 @@ from maistro.quota.invocation_quota import (
     QuotaBudget,
     QuotaEvidenceConflict,
     QuotaObservation,
+    is_agent_ledger_budget,
     require_amount,
 )
 
@@ -141,7 +142,11 @@ class PgInvocationQuota:
         if not math.isfinite(now):
             raise ValueError("invalid admission clock")
         rows = await conn.fetch("SELECT budget_id, definition FROM invocation_quota_budgets")
-        budgets = [QuotaBudget(**_json_value(row["definition"])) for row in rows]
+        budgets = [
+            budget
+            for row in rows
+            if not is_agent_ledger_budget(budget := QuotaBudget(**_json_value(row["definition"])))
+        ]
         return budgets, [
             budget
             for budget in budgets
@@ -244,9 +249,27 @@ class PgInvocationQuota:
             sum(int(item["held"]) for item in rows),
         )
 
-    async def hold(self, *, budget: QuotaBudget, hold_id: str, amount: int) -> None:
+    async def reservation_state(self, hold_id: str) -> str | None:
+        """Return the durable state of one agent hold, if it exists."""
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT state FROM invocation_quota_reservations WHERE invocation_id=$1",
+                hold_id,
+            )
+        return None if row is None else str(row["state"])
+
+    async def hold(
+        self,
+        *,
+        budget: QuotaBudget,
+        hold_id: str,
+        amount: int,
+        ceiling: int | None = None,
+    ) -> None:
         """Reserve ``amount`` against one agent budget before the effect runs."""
         require_amount(amount, "amount")
+        if ceiling is not None:
+            require_amount(ceiling, "ceiling")
         await self.register_budget(budget)
         async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", _LOCK_KEY)
@@ -254,7 +277,7 @@ class PgInvocationQuota:
                 "SELECT state FROM invocation_quota_reservations WHERE invocation_id=$1",
                 hold_id,
             )
-            if existing is not None:
+            if existing is not None and existing["state"] in {"held", "settled"}:
                 return
             rows = await conn.fetch(
                 "SELECT spent, held FROM invocation_quota_allocations WHERE budget_id=$1",
@@ -262,26 +285,45 @@ class PgInvocationQuota:
             )
             spent = budget.opening_spend + sum(int(item["spent"]) for item in rows)
             held = sum(int(item["held"]) for item in rows)
-            if spent + held + amount > budget.limit - budget.reserve:
+            limit = budget.limit - budget.reserve if ceiling is None else ceiling
+            if spent + held + amount > limit:
                 raise InvocationQuotaDenied(f"budget {budget.budget_id!r} cannot hold {amount}")
+            identity = json.dumps({"budget_id": budget.budget_id, "amount": amount}, sort_keys=True)
+            if existing is None:
+                await conn.execute(
+                    """INSERT INTO invocation_quota_reservations
+                       (invocation_id, identity, state, reason, revision)
+                       VALUES ($1, $2::text::jsonb, 'held', '', 0)""",
+                    hold_id,
+                    identity,
+                )
+                await conn.execute(
+                    """INSERT INTO invocation_quota_allocations
+                       (invocation_id, budget_id, maximum, held, spent, measured)
+                       VALUES ($1, $2, $3, $3, 0, FALSE)""",
+                    hold_id,
+                    budget.budget_id,
+                    amount,
+                )
+                return
             await conn.execute(
-                """INSERT INTO invocation_quota_reservations
-                   (invocation_id, identity, state, reason, revision)
-                   VALUES ($1, $2::text::jsonb, 'held', '', 0)""",
+                "UPDATE invocation_quota_reservations "
+                "SET state='held', identity=$2::text::jsonb, reason='', revision=0 "
+                "WHERE invocation_id=$1",
                 hold_id,
-                json.dumps({"budget_id": budget.budget_id, "amount": amount}, sort_keys=True),
+                identity,
             )
             await conn.execute(
-                """INSERT INTO invocation_quota_allocations
-                   (invocation_id, budget_id, maximum, held, spent, measured)
-                   VALUES ($1, $2, $3, $3, 0, FALSE)""",
+                "UPDATE invocation_quota_allocations "
+                "SET maximum=$2, held=$2, spent=0, measured=FALSE WHERE invocation_id=$1",
                 hold_id,
-                budget.budget_id,
                 amount,
             )
 
-    async def settle(self, hold_id: str) -> None:
+    async def settle(self, hold_id: str, amount: int | None = None) -> None:
         """Turn one held agent reservation into recorded spend."""
+        if amount is not None:
+            require_amount(amount, "amount")
         async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", _LOCK_KEY)
             row = await conn.fetchrow(
@@ -290,15 +332,71 @@ class PgInvocationQuota:
             )
             if row is None or row["state"] == "settled":
                 return
-            await conn.execute(
-                "UPDATE invocation_quota_allocations "
-                "SET spent=held, held=0, measured=TRUE WHERE invocation_id=$1",
-                hold_id,
-            )
+            if amount is None:
+                await conn.execute(
+                    "UPDATE invocation_quota_allocations "
+                    "SET spent=held, held=0, measured=TRUE WHERE invocation_id=$1",
+                    hold_id,
+                )
+            else:
+                await conn.execute(
+                    "UPDATE invocation_quota_allocations "
+                    "SET spent=$2, held=0, measured=TRUE WHERE invocation_id=$1",
+                    hold_id,
+                    amount,
+                )
             await conn.execute(
                 "UPDATE invocation_quota_reservations SET state='settled', revision=1 "
                 "WHERE invocation_id=$1",
                 hold_id,
+            )
+
+    async def release(self, hold_id: str) -> None:
+        """Drop one held agent reservation that will not dispatch."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", _LOCK_KEY)
+            row = await conn.fetchrow(
+                "SELECT state FROM invocation_quota_reservations WHERE invocation_id=$1",
+                hold_id,
+            )
+            if row is None or row["state"] != "held":
+                return
+            await conn.execute(
+                "UPDATE invocation_quota_allocations SET held=0 WHERE invocation_id=$1",
+                hold_id,
+            )
+            await conn.execute(
+                "UPDATE invocation_quota_reservations SET state='released', revision=1 "
+                "WHERE invocation_id=$1",
+                hold_id,
+            )
+
+    async def charge(self, *, budget: QuotaBudget, charge_id: str, amount: int) -> None:
+        """Record completed spend that admission did not hold."""
+        require_amount(amount, "amount")
+        await self.register_budget(budget)
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", _LOCK_KEY)
+            existing = await conn.fetchrow(
+                "SELECT state FROM invocation_quota_reservations WHERE invocation_id=$1",
+                charge_id,
+            )
+            if existing is not None:
+                return
+            await conn.execute(
+                """INSERT INTO invocation_quota_reservations
+                   (invocation_id, identity, state, reason, revision)
+                   VALUES ($1, $2::text::jsonb, 'settled', '', 1)""",
+                charge_id,
+                json.dumps({"budget_id": budget.budget_id, "amount": amount}, sort_keys=True),
+            )
+            await conn.execute(
+                """INSERT INTO invocation_quota_allocations
+                   (invocation_id, budget_id, maximum, held, spent, measured)
+                   VALUES ($1, $2, $3, 0, $3, TRUE)""",
+                charge_id,
+                budget.budget_id,
+                amount,
             )
 
 

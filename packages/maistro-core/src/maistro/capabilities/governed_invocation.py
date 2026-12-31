@@ -388,6 +388,7 @@ class GovernedInvocationExecutionService:
         request: Any,
         capability: str,
         scope: str,
+        hold_key: str = "",
     ) -> Any:
         if self._agent_gate is None or not actor_id:
             return None
@@ -401,7 +402,15 @@ class GovernedInvocationExecutionService:
             request=request,
             capability=capability,
             scope=scope,
+            hold_key=hold_key,
         )
+
+    async def _release_agent_hold(self, decision: Any) -> None:
+        if decision is None or self._agent_gate is None:
+            return
+        release = getattr(self._agent_gate, "release", None)
+        if release is not None:
+            await release(decision)
 
     async def _evaluate_policy(
         self,
@@ -608,7 +617,51 @@ class GovernedInvocationExecutionService:
             request=request,
             capability=binding.capability,
             scope=run_id,
+            hold_key=f"{effect_scope or node_run_id or run_id}:{effect_key}",
         )
+        try:
+            return await self._invoke_after_agent_gate(
+                agent_decision=agent_decision,
+                binding=binding,
+                run_id=run_id,
+                node_run_id=node_run_id,
+                attempt_id=attempt_id,
+                effect_key=effect_key,
+                effect_scope=effect_scope,
+                scope_kind=scope_kind,
+                request=request,
+                context=context,
+                resolver=resolver,
+                executor=executor,
+                usage_from=usage_from,
+                expected_effect=expected_effect,
+                actor_id=actor_id,
+            )
+        except InvocationApprovalPending:
+            raise
+        except BaseException:
+            await self._release_agent_hold(agent_decision)
+            raise
+
+    async def _invoke_after_agent_gate(
+        self,
+        *,
+        agent_decision: Any,
+        binding: Binding,
+        run_id: str,
+        node_run_id: str | None,
+        attempt_id: str | None,
+        effect_key: str,
+        effect_scope: str | None,
+        scope_kind: Literal["node", "run"],
+        request: Any,
+        context: InvocationPolicyContext,
+        resolver: ProviderResolver,
+        executor: ProviderExecutor,
+        usage_from: UsageExtractor | None,
+        expected_effect: ExpectedEffectEvidence | None,
+        actor_id: str,
+    ) -> Invocation:
         verdict, policy_event = await self._evaluate_policy(
             binding=binding,
             request=request,
@@ -628,7 +681,6 @@ class GovernedInvocationExecutionService:
             policy_event=policy_event,
             actor_id=actor_id,
         )
-
         try:
             invocation = await self._invocations.invoke(
                 binding=binding,
@@ -655,12 +707,14 @@ class GovernedInvocationExecutionService:
                 causation_id=policy_event.event_id,
             )
             raise
-
         await self._append_terminal_event(
             invocation,
             causation_id=policy_event.event_id,
         )
-        await self._record_agent_spend(agent_decision, invocation, actor_id, run_id)
+        if invocation.status is InvocationStatus.COMPLETED:
+            await self._record_agent_spend(agent_decision, invocation, actor_id, run_id)
+        elif invocation.status is InvocationStatus.FAILED:
+            await self._release_agent_hold(agent_decision)
         return invocation
 
     async def _append_policy_event(
