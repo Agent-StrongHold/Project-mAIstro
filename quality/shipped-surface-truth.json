@@ -3672,6 +3672,16 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/install.py",
+      "method": "POST",
+      "route": "/session",
+      "handler": "merge_install_session",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-54: merges partial install answers through maistro-bootstrap and refuses an unknown key; answers carry names and flags only",
+      "effect_owner": "maistro-bootstrap install session merge"
     }
   ],
   "frontend_surfaces": [

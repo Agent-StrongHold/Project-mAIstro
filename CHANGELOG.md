@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Install-session defaults and partial answers are served on `maistro-server` (no linked issue: Hive capability checklist H-54).** An authenticated caller can read the wizard template. A deployment administrator can merge partial answers. An unknown key answers 422 and names the key. When `maistro-bootstrap` is not installed, both routes answer 503.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

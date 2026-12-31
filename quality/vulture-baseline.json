@@ -1402,9 +1402,7 @@
       "owner": "@BlakeMatthews-dev",
       "message_regex": "unused function '(_?tool_|cmd_|run_|execute_|handle_|stream_|list_|get_|create_|update_|delete_|cancel_)",
       "rationale": "Tool, CLI, route, and handler entrypoints are frequently invoked by dispatch tables, CLIs, frameworks, or external clients.",
-      "findings": [
-        "packages/maistro-bootstrap/src/maistro_bootstrap/session.py::unused function 'get_session_defaults'"
-      ]
+      "findings": []
     }
   ]
 }
