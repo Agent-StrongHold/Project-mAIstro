@@ -166,13 +166,19 @@ async def get_root_project(
     project_store: Annotated[ProjectScopeStore, Depends(get_project_scope_store)],
 ) -> Project:
     requester = user_id(auth)
-    await require_workspace_membership(workspace_store, workspace_id, requester)
-    try:
-        return await _authorized_read(
-            project_store.root_for_workspace(workspace_id, principal_id=requester)
-        )
-    except ProjectNotFound as exc:
-        raise _project_hidden() from exc
+    result = await execute_operation(
+        OperationCall(
+            name="projects.root",
+            version="1",
+            principal_id=requester,
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=workspace_store,
+        project_store=project_store,
+    )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return Project.model_validate(result.body)
 
 
 @router.get("/{project_id}", response_model=Project)

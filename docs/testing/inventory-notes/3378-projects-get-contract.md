@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +6
-  packages/maistro-server/tests: +14
+  packages/maistro-server/tests: +16
 ---
 # 3378-projects-get-contract
 
@@ -17,3 +17,4 @@ socket call that exceeds the principal rate budget. The core cases
 also recheck membership on an idempotent replay and keep the
 idempotency record bounded. `projects.children` is checked on the
 same three transports, including a caller outside the Workspace.
+`projects.root` is checked the same way.

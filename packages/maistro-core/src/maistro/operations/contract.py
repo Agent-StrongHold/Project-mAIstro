@@ -7,14 +7,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from maistro.projects.scope import ProjectScopeDenied
+from maistro.projects.scope import ProjectNotFound, ProjectScopeDenied
 from maistro.projects.scope_store import ProjectScopeStore
 from maistro.workspaces import WorkspaceAction, WorkspaceAuthorizationDenied, WorkspaceAuthorizer
 from maistro.workspaces.store import WorkspaceStore
 
 _PROJECTS_GET = ("projects.get", "1")
 _PROJECTS_CHILDREN = ("projects.children", "1")
-_OPERATIONS = {_PROJECTS_GET, _PROJECTS_CHILDREN}
+_PROJECTS_ROOT = ("projects.root", "1")
+_OPERATIONS = {_PROJECTS_GET, _PROJECTS_CHILDREN, _PROJECTS_ROOT}
 IDEMPOTENCY_LIMIT = 1024
 _idempotency: dict[tuple[str, str, str], tuple[str, OperationResult]] = {}
 
@@ -110,6 +111,48 @@ async def _projects_children(
     return OperationResult(200, {"children": [child.model_dump(mode="json") for child in children]})
 
 
+async def _require_workspace_view(
+    call: OperationCall, workspace_store: WorkspaceStore
+) -> tuple[str, str] | OperationResult:
+    workspace_id = _text(call.payload, "workspace_id")
+    if workspace_id is None:
+        return OperationResult(422, {"detail": "workspace_id is required"})
+    principal_id = call.principal_id
+    if principal_id is None or not principal_id.strip():
+        return OperationResult(401, {"detail": "Not authenticated"})
+    try:
+        await WorkspaceAuthorizer(workspace_store).require(
+            principal_id, workspace_id, WorkspaceAction.VIEW
+        )
+    except WorkspaceAuthorizationDenied:
+        return OperationResult(404, {"detail": "Workspace not found"})
+    return workspace_id, principal_id
+
+
+async def _projects_root(
+    call: OperationCall,
+    *,
+    workspace_store: WorkspaceStore,
+    project_store: ProjectScopeStore,
+) -> OperationResult:
+    admitted = await _require_workspace_view(call, workspace_store)
+    if isinstance(admitted, OperationResult):
+        return admitted
+    workspace_id, principal_id = admitted
+    try:
+        project = await project_store.root_for_workspace(workspace_id, principal_id=principal_id)
+    except (ProjectNotFound, ProjectScopeDenied):
+        return OperationResult(404, {"detail": "Project not found"})
+    return OperationResult(200, project.model_dump(mode="json"))
+
+
+_HANDLERS = {
+    "projects.get": _projects_get,
+    "projects.children": _projects_children,
+    "projects.root": _projects_root,
+}
+
+
 async def execute_operation(
     call: OperationCall,
     *,
@@ -129,7 +172,7 @@ async def execute_operation(
             return OperationResult(
                 409, {"detail": "Idempotency key reused with a different request"}
             )
-    handler = _projects_children if call.name == "projects.children" else _projects_get
+    handler = _HANDLERS[call.name]
     result = await handler(call, workspace_store=workspace_store, project_store=project_store)
     if recorded is not None:
         prior = _idempotency.get(recorded)
