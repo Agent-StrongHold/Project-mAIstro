@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +7
-  tests/: +6
+  tests/: +14
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -16,3 +16,8 @@ unconfigured gateway, fail-closed required generation, parsing discovered
 models and completion JSON into generated cases, rejecting an unknown class,
 failing when the gateway returns no attacks, and driving the real HTTP
 transport against a local gateway.
+
+Added eight root-suite tests for live product proof. They cover path-parameter
+filling, Starlette versus application 404 classification, 422 and 500
+outcomes, CLI coverage of every shipped command, safe real subcommands, and
+failure when a live surface is missing.

@@ -20,6 +20,7 @@ contracts: []
 tests:
   - tests/test_attack_portfolio.py
   - tests/test_product_surface_proof.py
+  - tests/test_live_product_proof.py
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -67,11 +68,18 @@ by HTTP method and path. Evidence is a test file that invokes the surface
 (client call, CLI `invoke`, or the Typer command function). Incidental text is
 not a pass. An unshipped surface is listed and is not a pass.
 
-`.github/workflows/product-proof.yml` runs both scripts on pull requests and
-merge-queue candidates. It is not a required check. When a LiteLLM gateway
-base URL and key are present, the portfolio job passes `--require-generation`
-and fails closed if the gateway produces no attacks. Without a gateway the
-seed and mutation catalog still runs.
+`scripts/run-live-product-proof.py` starts the shipped API, invokes each CLI
+command, and records whether the live process answered. A Starlette
+`Not Found` is a missing surface. An application 404 such as "Task not
+found" is a driven route. A 5xx is degraded and stays visible. Workshop UI
+stays unshipped. The websocket stream is recorded as skipped in this slice.
+
+`.github/workflows/product-proof.yml` runs the catalog, the surface ledger,
+and the live proof on pull requests and merge-queue candidates. It is not a
+required check. When a LiteLLM gateway base URL and key are present, the
+portfolio job passes `--require-generation` and fails closed if the gateway
+produces no attacks. Without a gateway the seed and mutation catalog still
+runs.
 
 ## Acceptance criteria
 
