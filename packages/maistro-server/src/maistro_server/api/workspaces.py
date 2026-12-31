@@ -216,8 +216,18 @@ async def list_members(
     Members can see who else belongs; changing membership is owner-only.
     """
     requester = authenticated_user_id(auth)
-    await require_workspace_membership(store, workspace_id, requester)
-    return await authorized(store.list_memberships(workspace_id, principal_id=requester))
+    result = await execute_operation(
+        OperationCall(
+            name="workspaces.members",
+            version="1",
+            principal_id=requester,
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=store,
+    )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return [WorkspaceMembership.model_validate(item) for item in result.body["members"]]
 
 
 @router.put("/{workspace_id}/members/{user_id}", response_model=WorkspaceMembership)

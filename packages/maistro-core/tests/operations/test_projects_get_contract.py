@@ -557,3 +557,58 @@ async def test_workspace_list_returns_only_the_callers_workspaces(stores) -> Non
     assert listed.status == 200
     assert [item["workspace_id"] for item in listed.body["workspaces"]] == [owned.workspace_id]
     assert anonymous.status == 401
+
+
+async def test_workspace_members_lists_for_a_member_and_hides_an_outsider(stores) -> None:
+    workspaces, _projects = stores
+    workspace = await workspaces.create(creator_user_id="alice", name="Alpha")
+    listed = await execute_operation(
+        OperationCall(
+            name="workspaces.members",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace.workspace_id},
+        ),
+        workspace_store=workspaces,
+    )
+    hidden = await execute_operation(
+        OperationCall(
+            name="workspaces.members",
+            version="1",
+            principal_id="mallory",
+            payload={"workspace_id": workspace.workspace_id},
+        ),
+        workspace_store=workspaces,
+    )
+    blank = await execute_operation(
+        OperationCall(name="workspaces.members", version="1", principal_id="alice", payload={}),
+        workspace_store=workspaces,
+    )
+    assert listed.status == 200
+    assert [item["user_id"] for item in listed.body["members"]] == ["alice"]
+    assert hidden.status == 404
+    assert hidden.body == {"detail": "Workspace not found"}
+    assert blank.status == 422
+
+
+async def test_workspace_members_hides_a_store_refusal(
+    stores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspaces, _projects = stores
+    workspace = await workspaces.create(creator_user_id="alice", name="Alpha")
+
+    async def _refuse(*_args: object, **_kwargs: object) -> object:
+        raise WorkspaceAuthorizationDenied()
+
+    monkeypatch.setattr(workspaces, "list_memberships", _refuse)
+    refused = await execute_operation(
+        OperationCall(
+            name="workspaces.members",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace.workspace_id},
+        ),
+        workspace_store=workspaces,
+    )
+    assert refused.status == 404
+    assert refused.body == {"detail": "Workspace not found"}

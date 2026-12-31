@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +15
-  packages/maistro-server/tests: +23
+  packages/maistro-core/tests: +17
+  packages/maistro-server/tests: +25
 ---
 # 3378-projects-get-contract
 
@@ -26,4 +26,6 @@ Workspace to a member, hides it from an outsider, and hides a
 store refusal. A Project operation with no Project store returns
 503. `workspaces.list` returns only the caller's Workspaces
 and refuses a missing principal. The REST list returns the
-operation's refusal.
+operation's refusal. `workspaces.members` lists memberships for
+a member and hides the Workspace from an outsider and a store
+refusal.
