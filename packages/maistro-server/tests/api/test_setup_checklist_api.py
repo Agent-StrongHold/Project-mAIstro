@@ -317,6 +317,38 @@ async def test_lifespan_releases_the_checklist_door(
     assert setup_checklist._STATE_PATH is None
 
 
+def test_checklist_module_does_not_import_fcntl_at_load() -> None:
+    assert "fcntl" not in setup_checklist.__dict__
+    assert "msvcrt" not in setup_checklist.__dict__
+
+
+def test_windows_lock_helpers_use_msvcrt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    calls: list[int] = []
+
+    class FakeMsvcrt:
+        LK_LOCK = 1
+        LK_UNLCK = 2
+
+        @staticmethod
+        def locking(_fd: int, mode: int, _nbytes: int) -> None:
+            calls.append(mode)
+
+    monkeypatch.setattr(setup_checklist.os, "name", "nt")
+    monkeypatch.setitem(sys.modules, "msvcrt", FakeMsvcrt)
+    empty = tmp_path / "empty.lock"
+    filled = tmp_path / "filled.lock"
+    filled.write_text("0", encoding="utf-8")
+    with empty.open("a+", encoding="utf-8") as handle:
+        setup_checklist._lock_exclusive(handle)
+        setup_checklist._unlock_exclusive(handle)
+    with filled.open("a+", encoding="utf-8") as handle:
+        setup_checklist._lock_exclusive(handle)
+        setup_checklist._unlock_exclusive(handle)
+    assert calls == [1, 2, 1, 2]
+
+
 async def test_production_app_mounts_the_checklist() -> None:
     from maistro_server.api.route_table import iter_effective_routes
     from maistro_server.main import app

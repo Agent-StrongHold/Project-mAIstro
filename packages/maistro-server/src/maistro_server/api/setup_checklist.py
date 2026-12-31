@@ -11,9 +11,10 @@ It is not a first-run gate.
 
 from __future__ import annotations
 
-import fcntl
+import importlib
 import json
 import logging
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -167,6 +168,37 @@ def _current() -> dict[str, Any]:
     return dict(_RECORD) if _RECORD is not None else _empty_record()
 
 
+def _windows_lock_module() -> Any:
+    return importlib.import_module("msvcrt")
+
+
+def _lock_exclusive(handle: Any) -> None:
+    """Take an exclusive lock on POSIX and on Windows."""
+    if os.name == "nt":
+        locker = _windows_lock_module()
+        handle.seek(0)
+        if handle.read(1) == "":
+            handle.write("0")
+            handle.flush()
+        handle.seek(0)
+        locker.locking(handle.fileno(), locker.LK_LOCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+
+def _unlock_exclusive(handle: Any) -> None:
+    if os.name == "nt":
+        locker = _windows_lock_module()
+        handle.seek(0)
+        locker.locking(handle.fileno(), locker.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 @contextmanager
 def _locked_store() -> Iterator[Path]:
     path = _configured_path()
@@ -175,7 +207,7 @@ def _locked_store() -> Iterator[Path]:
             path.parent.mkdir(parents=True, exist_ok=True)
             lock_path = path.with_name(path.name + ".lock")
             with lock_path.open("a+", encoding="utf-8") as handle:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                _lock_exclusive(handle)
                 try:
                     _reload(path)
                     if _LOAD_ERROR is not None:
@@ -185,7 +217,7 @@ def _locked_store() -> Iterator[Path]:
                         )
                     yield path
                 finally:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                    _unlock_exclusive(handle)
     except OSError as exc:
         raise _storage_failure(exc) from exc
 

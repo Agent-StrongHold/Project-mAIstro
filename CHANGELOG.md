@@ -60,6 +60,10 @@ or placeholder-only section.
   edit still re-runs the closure guard. It no longer cancels `docker-build` and
   the other specialized jobs that Integration Scope requires on that commit.
 
+### Fixed
+
+- **Setup checklist locking loads on Windows (no linked issue: Hive H-05).** The dismissal store no longer imports POSIX `fcntl` when `maistro-server` starts.
+
 ### Added
 
 - **Setup checklist shows remaining model-setup steps (no linked issue: Hive H-05).** `GET /v1/setup-checklist` lists whether the caller still needs a Workspace, a connected provider, or a model-access grant. Completions come from live state. A dismissal lasts seven days. Hive PAT, interview, and fleet items are not part of this catalog.
