@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import aiosqlite
 import pytest
@@ -84,7 +84,17 @@ async def test_renewal_stops_after_the_run_is_cancelled(kind: str) -> None:
 async def test_renewal_still_extends_a_live_run(kind: str) -> None:
     async with _open_store(kind) as (store, graph):
         _run_id, attempt_id, token = await _leased_attempt(store, graph)
+        before = await store.get_attempt(attempt_id)
+        assert before is not None and before.execution_lease is not None
+
+        renewal_at = before.execution_lease.expires_at or datetime.now(UTC)
         renewed = await store.renew_lease(
-            attempt_id, fencing_token=token, ttl=timedelta(seconds=30)
+            attempt_id, fencing_token=token, ttl=timedelta(seconds=30), at=renewal_at
         )
+        expected = renewal_at + timedelta(seconds=30)
         assert renewed.execution_lease is not None
+        assert renewed.execution_lease.expires_at == expected
+
+        persisted = await store.get_attempt(attempt_id)
+        assert persisted is not None and persisted.execution_lease is not None
+        assert persisted.execution_lease.expires_at == expected
