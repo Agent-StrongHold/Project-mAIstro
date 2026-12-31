@@ -2331,10 +2331,23 @@ async def test_wiring_declines_to_build_an_admitter_with_no_template_store() -> 
 
     container = await _container()
 
-    assert _wire_schedule_admission(container.run_store, None, container.schedule_store) is None
     assert (
         _wire_schedule_admission(
-            container.run_store, container.template_store, container.schedule_store
+            container.run_store,
+            None,
+            container.schedule_store,
+            container.workspace_store,
+            container.project_scope_store,
+        )
+        is None
+    )
+    assert (
+        _wire_schedule_admission(
+            container.run_store,
+            container.template_store,
+            container.schedule_store,
+            container.workspace_store,
+            container.project_scope_store,
         )
         is not None
     )

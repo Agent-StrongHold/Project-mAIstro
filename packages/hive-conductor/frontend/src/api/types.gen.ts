@@ -10371,6 +10371,8 @@ export interface components {
             name: string;
             /** Next Run */
             next_run?: string | null;
+            /** Pause Reason */
+            pause_reason?: string | null;
             /**
              * Project Id
              * @default

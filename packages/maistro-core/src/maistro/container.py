@@ -3141,6 +3141,8 @@ def _wire_schedule_admission(
     run_store: RunStore,
     template_store: GraphTemplateStore | None,
     schedule_store: ScheduleStore,
+    workspace_store: WorkspaceStore,
+    project_store: Any,
 ) -> ScheduleRunAdmitter | None:
     """The third admitter, from the three stores the spine already wired.
 
@@ -3155,7 +3157,36 @@ def _wire_schedule_admission(
     """
     if template_store is None:
         return None
-    return ScheduleRunAdmitter(run_store, template_store, schedule_store)
+    return ScheduleRunAdmitter(
+        run_store,
+        template_store,
+        schedule_store,
+        workspace_store=workspace_store,
+        project_store=project_store,
+    )
+
+
+def _bind_schedule_budget(schedule_admitter: ScheduleRunAdmitter | None, gate: Any) -> None:
+    """Attach the live agent-budget recheck once the effect gate exists."""
+    if schedule_admitter is not None:
+        schedule_admitter.bind_budget_check(_schedule_agent_budget_check(gate))
+
+
+def _schedule_agent_budget_check(gate: Any) -> Any:
+    """Pause an agent-owned schedule when that agent's live budget is spent."""
+
+    async def check(schedule: Any) -> str | None:
+        from maistro.workspaces.agent_delegation.identity import is_agent_id
+
+        actor = schedule.actor_principal_id
+        if not isinstance(actor, str) or not is_agent_id(actor):
+            return None
+        remaining = await gate.remaining_model_cents(actor)
+        if remaining == 0:
+            return "budget exhausted"
+        return None
+
+    return check
 
 
 def _identity_lifecycle_stores() -> tuple[
@@ -3577,7 +3608,11 @@ async def create_container(
         task_acceptance_policy = InMemoryTaskAcceptancePolicy()
         apply_configured_denials(task_acceptance_policy, get_settings().task_policy_denied_pairs)
         schedule_admitter = _wire_schedule_admission(
-            run_store, graph_template_store, schedule_store
+            run_store,
+            graph_template_store,
+            schedule_store,
+            workspace_store,
+            project_scope_store,
         )
         # The backend the spine just chose (#1176 pattern): the Goal control
         # plane lives beside the Runs it reconciles, so a restart answers from
@@ -3875,12 +3910,12 @@ async def create_container(
         )
         from maistro.workspaces.agent_delegation.enforcement import AgentEffectGate
 
-        capability_effects.invocations.install_agent_gate(
-            AgentEffectGate(
-                workshop_agent_grant_store.agents,
-                capability_effects.event_store,
-            )
+        agent_gate = AgentEffectGate(
+            workshop_agent_grant_store.agents,
+            capability_effects.event_store,
         )
+        capability_effects.invocations.install_agent_gate(agent_gate)
+        _bind_schedule_budget(schedule_admitter, agent_gate)
 
         # --- Governed communication adapters (#2707) -----------------------------
         # An operator-declared ``communication.email`` Binding becomes a real

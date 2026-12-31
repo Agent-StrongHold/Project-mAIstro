@@ -12,10 +12,12 @@ from typing import TYPE_CHECKING
 
 from maistro.graph.definitions import GraphTemplate, NodeTemplate, TemplateLifecycle
 from maistro.graph.templates import (
+    SHARED_TEMPLATE_READ_ONLY,
     GraphTemplateConflict,
     GraphTemplateNotFound,
     NodeTemplateConflict,
     NodeTemplateNotFound,
+    refuse_shared_template_write,
     revalidated,
 )
 from maistro.sqlite_schema import execute_schema_script, serialized_schema_upgrade
@@ -83,6 +85,9 @@ class SqliteGraphTemplateStore:
         there: `changes()` cannot distinguish "the predicate rejected it" from
         "nothing needed changing".
         """
+        existing = await self.get(template.template_id, version=template.version)
+        family_shared = await self._family_shared(template.template_id)
+        refuse_shared_template_write(template, existing=existing, family_shared=family_shared)
         content = revalidated(template).model_dump_json()
         await self._conn.execute(
             """INSERT INTO graph_templates
@@ -133,6 +138,9 @@ class SqliteGraphTemplateStore:
         rewriting the whole document to change one key would let an in-flight
         model change ride along with a promotion.
         """
+        found = await self.get(template_id, version=version)
+        if found is not None and found.shared:
+            raise GraphTemplateConflict(SHARED_TEMPLATE_READ_ONLY)
         cursor = await self._conn.execute(
             """UPDATE graph_templates
                    SET payload = json_set(payload, '$.lifecycle', ?)
@@ -199,6 +207,7 @@ class SqliteGraphTemplateStore:
         cursor = await self._conn.execute(
             """SELECT payload FROM graph_templates
                WHERE workspace_id = ?
+                  OR COALESCE(json_extract(payload, '$.shared'), 0) IN (1, 'true')
                ORDER BY name, template_id, version""",
             (workspace_id,),
         )
@@ -210,6 +219,16 @@ class SqliteGraphTemplateStore:
             (template_id,),
         )
         return [int(row[0]) for row in await cursor.fetchall()]
+
+    async def _family_shared(self, template_id: str) -> bool:
+        cursor = await self._conn.execute(
+            """SELECT 1 FROM graph_templates
+               WHERE template_id = ?
+                 AND COALESCE(json_extract(payload, '$.shared'), 0) IN (1, 'true')
+               LIMIT 1""",
+            (template_id,),
+        )
+        return await cursor.fetchone() is not None
 
 
 class SqliteNodeTemplateStore:

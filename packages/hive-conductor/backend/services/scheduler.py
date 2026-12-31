@@ -523,6 +523,7 @@ def _hive_updates_from_canonical(definition: Schedule) -> dict[str, Any]:
         "cron_expression": definition.cron,
         "mission_template_id": definition.graph_template_id,
         "enabled": definition.enabled,
+        "pause_reason": definition.pause_reason,
         "timezone": definition.timezone,
         "max_runs": definition.max_runs,
         "catchup_window_seconds": definition.catchup_window_seconds,
@@ -1035,6 +1036,7 @@ class _ScheduleRunner:
                 "last_run_id": recorded.last_run_id,
                 "next_run": recorded.next_due_at,
                 "enabled": recorded.enabled,
+                "pause_reason": recorded.pause_reason,
                 "updated_at": datetime.now(UTC),
             }
         )

@@ -86,7 +86,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
@@ -127,11 +127,15 @@ from maistro.scheduling.store import ScheduleExhausted
 if TYPE_CHECKING:
     from maistro.graph.definitions import GraphTemplate
     from maistro.graph.templates import GraphTemplateStore
+    from maistro.projects.scope_store import ProjectScopeStore
     from maistro.runs.model import Run
     from maistro.runs.store import RunStore
     from maistro.scheduling.engine import ScheduleEvaluation
     from maistro.scheduling.model import Schedule
     from maistro.scheduling.store import ScheduleStore
+    from maistro.workspaces.store import WorkspaceStore
+
+ScheduleBudgetCheck = Callable[["Schedule"], Awaitable[str | None]]
 
 logger = logging.getLogger("maistro.scheduling.admission")
 
@@ -466,6 +470,9 @@ class ScheduleRunAdmitter:
         template_store: GraphTemplateStore,
         schedule_store: ScheduleStore,
         enumeration_limits: EnumerationLimits | None = None,
+        workspace_store: WorkspaceStore | None = None,
+        project_store: ProjectScopeStore | None = None,
+        budget_check: ScheduleBudgetCheck | None = None,
     ) -> None:
         self._runs = run_store
         self._templates = template_store
@@ -474,6 +481,85 @@ class ScheduleRunAdmitter:
         # different latency/backlog trade-off passes its own bounds, and every
         # evaluate() this admitter drives uses exactly these.
         self._limits = enumeration_limits or DEFAULT_ENUMERATION_LIMITS
+        self._workspaces = workspace_store
+        self._projects = project_store
+        self._budget_check = budget_check
+
+    def bind_budget_check(self, budget_check: ScheduleBudgetCheck | None) -> None:
+        """Attach the live budget recheck after the Container finishes wiring."""
+        self._budget_check = budget_check
+
+    async def _pause_for_access(self, schedule: Schedule, reason: str) -> Schedule:
+        paused = schedule.model_copy(
+            update={
+                "enabled": False,
+                "pause_reason": reason,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        return await self._schedules.put(paused)
+
+    async def _authorized_template(
+        self, schedule: Schedule, decision: ScheduleEvaluation
+    ) -> GraphTemplate | ScheduleAdmission:
+        """Resolve the firing template and refuse a firing that lost authority."""
+        try:
+            template = await require_template(
+                self._templates,
+                schedule.graph_template_id,
+                version=schedule.template_version,
+            )
+        except Exception as exc:
+            logger.warning(
+                "schedule %s cannot resolve template %s: %s",
+                schedule.schedule_id,
+                schedule.graph_template_id,
+                exc,
+            )
+            # Cursor untouched: the occurrences are still owed, and become
+            # admissible the moment the template is registered.
+            return ScheduleAdmission(
+                skipped=decision.skipped,
+                next_due_at=decision.next_due_at,
+                cancel_active_run=decision.cancel_active_run,
+                failures=(exc,),
+                enumeration_incomplete=decision.enumeration_incomplete,
+                enumeration_stopped_at=decision.enumeration_stopped_at,
+                window_clamped=decision.window_clamped,
+            )
+
+        from maistro.scheduling.authority import ScheduleAccessPaused
+
+        try:
+            await self._require_firing_authority(schedule, template)
+        except ScheduleAccessPaused as exc:
+            logger.warning(
+                "schedule %s paused: %s",
+                schedule.schedule_id,
+                exc.reason,
+            )
+            await self._pause_for_access(schedule, exc.reason)
+            return ScheduleAdmission(
+                skipped=decision.skipped,
+                next_due_at=decision.next_due_at,
+                cancel_active_run=decision.cancel_active_run,
+                failures=(exc,),
+                enumeration_incomplete=decision.enumeration_incomplete,
+                enumeration_stopped_at=decision.enumeration_stopped_at,
+                window_clamped=decision.window_clamped,
+            )
+        return template
+
+    async def _require_firing_authority(self, schedule: Schedule, template: GraphTemplate) -> None:
+        from maistro.scheduling.authority import require_schedule_firing
+
+        await require_schedule_firing(
+            schedule,
+            template,
+            workspace_store=self._workspaces,
+            project_store=self._projects,
+            budget_check=self._budget_check,
+        )
 
     async def _record_fire(
         self,
@@ -587,30 +673,10 @@ class ScheduleRunAdmitter:
         # occurrences after an outage, and resolving per occurrence turned one
         # configuration error into hundreds of store round trips and log lines
         # on every tick — while the cursor stayed put, so the burst repeated.
-        try:
-            template = await require_template(
-                self._templates,
-                schedule.graph_template_id,
-                version=schedule.template_version,
-            )
-        except Exception as exc:
-            logger.warning(
-                "schedule %s cannot resolve template %s: %s",
-                schedule.schedule_id,
-                schedule.graph_template_id,
-                exc,
-            )
-            # Cursor untouched: the occurrences are still owed, and become
-            # admissible the moment the template is registered.
-            return ScheduleAdmission(
-                skipped=decision.skipped,
-                next_due_at=decision.next_due_at,
-                cancel_active_run=decision.cancel_active_run,
-                failures=(exc,),
-                enumeration_incomplete=decision.enumeration_incomplete,
-                enumeration_stopped_at=decision.enumeration_stopped_at,
-                window_clamped=decision.window_clamped,
-            )
+        resolved = await self._authorized_template(schedule, decision)
+        if isinstance(resolved, ScheduleAdmission):
+            return resolved
+        template = resolved
 
         # The cursor's last_run_id follows the newest consumed occurrence, not
         # merely the newest Run created by this admitter. A duplicate claim may
@@ -1123,6 +1189,13 @@ class ScheduleRunAdmitter:
                 f"schedule {schedule.schedule_id} has used all {schedule.max_runs} of its runs"
             )
         template = await self._resolve_manual_template(schedule)
+        from maistro.scheduling.authority import ScheduleAccessPaused
+
+        try:
+            await self._require_firing_authority(schedule, template)
+        except ScheduleAccessPaused as exc:
+            await self._pause_for_access(schedule, exc.reason)
+            raise ManualFireRefused(exc.reason) from exc
         try:
             reserved = await self._schedules.reserve_fire(schedule.schedule_id, fire_id=token)
         except ScheduleExhausted as exc:
@@ -1428,6 +1501,13 @@ class ScheduleRunAdmitter:
         fire_id: str | None = None,
         requested_by: str | None = None,
     ) -> str:
+        from maistro.scheduling.authority import ScheduleAccessPaused
+
+        try:
+            await self._require_firing_authority(schedule, template)
+        except ScheduleAccessPaused as exc:
+            await self._pause_for_access(schedule, exc.reason)
+            raise
         graph = template.instantiate(
             project_id=schedule.project_id,
             name=schedule.name or None,
@@ -1491,4 +1571,9 @@ class ScheduleRunAdmitter:
         return run.run_id
 
 
-__all__ = ["ManualFireRefused", "ScheduleAdmission", "ScheduleRunAdmitter"]
+__all__ = [
+    "ManualFireRefused",
+    "ScheduleAdmission",
+    "ScheduleBudgetCheck",
+    "ScheduleRunAdmitter",
+]
