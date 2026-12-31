@@ -3224,7 +3224,6 @@ name = "maistro-canvas"
 version = "0.9.0"
 source = { editable = "packages/maistro-canvas" }
 dependencies = [
-    { name = "asyncpg" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "maistro-core" },
@@ -3248,7 +3247,6 @@ export = [
 
 [package.metadata]
 requires-dist = [
-    { name = "asyncpg", specifier = ">=0.30,<1" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "maistro-core", editable = "packages/maistro-core" },

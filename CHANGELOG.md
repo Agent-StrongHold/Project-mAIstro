@@ -37,6 +37,8 @@ or placeholder-only section.
 
 - **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
 
+- **`maistro-canvas` no longer declares `asyncpg` directly (#2311).** The retired worker was the last production import. Canvas stores still open PostgreSQL through SQLAlchemy, and the driver stays installed because `maistro-core` depends on it.
+
 ### Fixed
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
