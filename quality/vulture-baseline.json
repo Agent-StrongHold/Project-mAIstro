@@ -243,7 +243,6 @@
         "packages/maistro-core/src/maistro/graph/types.py::unused variable 'file_paths'",
         "packages/maistro-core/src/maistro/graph/types.py::unused variable 'hyperagent'",
         "packages/maistro-core/src/maistro/graph/types.py::unused variable 'next_node'",
-        "packages/maistro-core/src/maistro/graph/types.py::unused variable 'next_nodes'",
         "packages/maistro-core/src/maistro/graph/types.py::unused variable 'parallel_group'",
         "packages/maistro-core/src/maistro/graph/types.py::unused variable 'selected_candidate'",
         "packages/maistro-core/src/maistro/graph/types.py::unused variable 'staleness_decay_s'",
