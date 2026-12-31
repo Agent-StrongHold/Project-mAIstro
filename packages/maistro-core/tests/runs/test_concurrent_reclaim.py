@@ -73,10 +73,13 @@ async def _second_postgres_store() -> tuple[Any, PgRunStore]:
 async def test_two_replicas_reclaim_each_expired_attempt_once(spine: Any) -> None:
     store, workspace, project_id = spine
     attempt_ids = await _expired_attempts(store, workspace, project_id)
-    first = await store.get_attempt(attempt_ids[0])
-    assert first is not None and first.execution_lease is not None
-    assert first.execution_lease.expires_at is not None
-    moment = first.execution_lease.expires_at + timedelta(seconds=1)
+    expiries = []
+    for attempt_id in attempt_ids:
+        attempt = await store.get_attempt(attempt_id)
+        assert attempt is not None and attempt.execution_lease is not None
+        assert attempt.execution_lease.expires_at is not None
+        expiries.append(attempt.execution_lease.expires_at)
+    moment = max(expiries) + timedelta(seconds=1)
 
     other_pool = None
     other: RunStore = store
