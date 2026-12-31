@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +18
   packages/maistro-server/tests: +4
-  tests/: +92
+  tests/: +96
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -125,3 +125,8 @@ Added four live generation tests. Without a gateway the live drive stays
 on catalog seeds and mutations. With a gateway it includes generated
 attacks, fails closed when generation produces none, and the live job
 receives the gateway secrets.
+
+Added four live-proof repair tests. The webhook signature matches the
+secret the API process uses, an operator webhook secret stays in place,
+the canvas browser launch disables `/dev/shm` usage, and the canvas drive
+waits through the loading frame before judging hydration.

@@ -409,6 +409,48 @@ root.querySelector('button').onclick = () => {
     assert result.get("advanced") is True
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_canvas_ui_drive_waits_through_the_loading_frame(live) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    page = b"""<!doctype html><title>Canvas Studio</title><div id="root"></div>
+<script>
+const root = document.getElementById('root');
+root.innerHTML = '<div class="logo">CANVAS STUDIO</div><p>Loading...</p>';
+setTimeout(() => {
+  root.innerHTML = '<div class="logo">CANVAS STUDIO</div><h2>Who is in the story?</h2><button>Next</button>';
+  root.querySelector('button').onclick = () => {
+    root.innerHTML = '<div class="logo">CANVAS STUDIO</div><h2>Illustration style</h2>';
+  };
+}, 800);
+</script>"""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(page)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.server_bind = lambda: ThreadingHTTPServer.server_bind(server)  # type: ignore[method-assign]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        result = live.drive_canvas_ui(f"http://{host}:{port}")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["outcome"] == "driven", result
+    assert result.get("hydrated") is True
+    assert result.get("advanced") is True
+
+
 @pytest.mark.ac("SPEC-123026-2ed6/AC-13")
 def test_missing_tui_surface_fails_the_run(live) -> None:
     report = {
@@ -878,17 +920,22 @@ def test_live_api_configures_fail_closed_secrets(live, monkeypatch: pytest.Monke
 
     Fernet(env["MAISTRO_DELEGATION_KEY"].encode("ascii"))
     assert live.live_api_env()["MAISTRO_DELEGATION_KEY"] == env["MAISTRO_DELEGATION_KEY"]
+    live._DELEGATION_KEY = None
+    assert live.live_api_env()["MAISTRO_DELEGATION_KEY"] == env["MAISTRO_DELEGATION_KEY"]
 
 
 @pytest.mark.ac("SPEC-123026-2ed6/AC-17")
 def test_live_api_keeps_operator_fail_closed_secrets(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cryptography.fernet import Fernet
+
+    operator_key = Fernet.generate_key().decode("ascii")
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "operator-webhook")
     monkeypatch.setenv("ADOPTION_RECEIPT_TOKEN_SECRET", "operator-adoption")
-    monkeypatch.setenv("MAISTRO_DELEGATION_KEY", "YK2e0ASd31HXDEz9D4fJk4cMXvALWe54bLWgxTX75hI=")
+    monkeypatch.setenv("MAISTRO_DELEGATION_KEY", operator_key)
     env = live.live_api_env()
     assert env["GITHUB_WEBHOOK_SECRET"] == "operator-webhook"
     assert env["ADOPTION_RECEIPT_TOKEN_SECRET"] == "operator-adoption"
-    assert env["MAISTRO_DELEGATION_KEY"] == "YK2e0ASd31HXDEz9D4fJk4cMXvALWe54bLWgxTX75hI="
+    assert env["MAISTRO_DELEGATION_KEY"] == operator_key
 
 
 @pytest.mark.ac("SPEC-123026-2ed6/AC-17")
@@ -1069,3 +1116,39 @@ def test_live_attack_drive_covers_catalog_seeds_and_mutations(live) -> None:
         "fuzz",
         "chaos",
     }
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_webhook_signature_matches_the_live_api_secret(
+    live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import hmac
+
+    monkeypatch.delenv("GITHUB_WEBHOOK_SECRET", raising=False)
+    env = live.live_api_env()
+    body = b"{}"
+    headers = live.live_request_headers("POST", "/webhooks/github", body=body)
+    digest = hmac.new(env["GITHUB_WEBHOOK_SECRET"].encode(), body, hashlib.sha256).hexdigest()
+    assert headers["X-Hub-Signature-256"] == f"sha256={digest}"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-20")
+def test_webhook_signature_keeps_an_operator_secret(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+    import hmac
+
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "operator-webhook")
+    body = b'{"action":"opened"}'
+    headers = live.live_request_headers("POST", "/webhooks/github", body=body)
+    digest = hmac.new(b"operator-webhook", body, hashlib.sha256).hexdigest()
+    assert headers["X-Hub-Signature-256"] == f"sha256={digest}"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_canvas_browser_launch_disables_dev_shm(live) -> None:
+    args = live._chrome_launch_args("/usr/bin/google-chrome", 9222, "/tmp/canvas-ui")
+    assert "--disable-dev-shm-usage" in args
+    assert "--no-sandbox" in args
+    assert "--headless=new" in args
+    assert "--remote-debugging-port=9222" in args

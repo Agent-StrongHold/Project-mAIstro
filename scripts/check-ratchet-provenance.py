@@ -56,6 +56,11 @@ CANDIDATE_AUTHORED: dict[tuple[str, str], str] = {
         "mutation class, or recorded_bypass is the reviewable change rather than a "
         "tolerated prior-state oracle"
     ),
+    ("run-live-product-proof.py", "quality/attack-portfolio.json"): (
+        "live product proof posts the same reviewed catalog seeds and mutations at the "
+        "shipped chat boundary; the catalog is the current-tree specification, not a "
+        "tolerated prior-state oracle"
+    ),
     ("mutation_critical.py", "quality/mutation-critical-files.json"): (
         "the mutation-critical file list is the reviewed current-tree scope specification: the "
         "loader validates its schema, uniqueness and source existence and intersects it with the "

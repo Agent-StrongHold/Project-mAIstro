@@ -49,6 +49,8 @@ or placeholder-only section.
 
 - **Live product proof records a remote disconnect instead of crashing (no linked issue: intent-proof on #3424).** Linux urllib can raise `RemoteDisconnected` when a fuzzed server closes without a response. The live request helper now records that as a transport miss, so a surviving `/health` still holds the fuzz proof.
 
+- **Live product proof signs the GitHub webhook with the secret the API process uses (no linked issue: live-product-proof on #3424).** The request signer read an unset parent secret while the API child used the live-proof default, so the shipped webhook answered 403. The canvas browser launch now disables `/dev/shm` usage, which CI runners cap, and reports the browser exit when the debugging port never opens. Live proof reads the reviewed attack catalog under the same provenance exception as the portfolio runner.
+
 - **Canvas asset listing uses the wired AssetInstance store (no linked issue: live API proof on #3424).** `GET /v2/canvas/assets` answered 501 because `maistro-server` never set `canvas_asset_registry`. Startup now adapts the AssetInstance store onto that seam, so the route lists registered definitions.
 
 - **Operator YAML can arm strike tracking (no linked issue: admin recovery routes exist).** `maistro-server` now copies `security.strike_tracking_enabled` from `maistro.yaml`. The shipped default stays off. Admin unlock, enable, and remove routes recover a lockout once an operator arms the ladder.
