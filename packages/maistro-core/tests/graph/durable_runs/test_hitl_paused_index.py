@@ -250,6 +250,34 @@ async def test_projection_pages_forward_on_the_created_cursor(continuations) -> 
     assert rest == ["human-2", "human-3"]
 
 
+async def test_projection_pages_past_an_undated_pause(continuations) -> None:
+    """An undated pause sorts ahead of every dated pause. The empty cursor
+    names that prefix, and the next page starts at the dated rows."""
+    undated = GraphContinuation.of(_record("undated-human")).model_copy(update={"created_at": None})
+    await continuations.create(undated)
+    await _plant(continuations, _record("dated-human", created_at=BASE + timedelta(minutes=1)))
+
+    first = await continuations.list_hitl_paused_run_ids(limit=1)
+    assert first == ["undated-human"]
+    rest = await continuations.list_hitl_paused_run_ids(limit=2, after=("", "undated-human"))
+    assert rest == ["dated-human"]
+
+
+async def test_status_listing_keeps_an_undated_continuation(continuations) -> None:
+    """A continuation with no timestamp still lists. The in-memory index
+    orders that row with an aware floor, so a dated sibling does not raise."""
+    undated = GraphContinuation.of(_record("undated-status")).model_copy(
+        update={"created_at": None}
+    )
+    await continuations.create(undated)
+    await _plant(continuations, _record("dated-status"))
+
+    run_ids = await continuations.list_run_ids_by_status(RunStatus.PAUSED)
+
+    assert "undated-status" in run_ids
+    assert "dated-status" in run_ids
+
+
 async def _canonical_fixture() -> tuple[CanonicalDurableRunStore, InMemoryRunStore, str]:
     projects = InMemoryProjectScopeStore()
     root = await projects.create_root(WORKSPACE)
