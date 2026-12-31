@@ -14,7 +14,7 @@ from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs import AttemptStatus, InMemoryRunStore, RunStatus
 from maistro.runs.lifecycle import InvalidLifecycleTransition
 from maistro.runs.sqlite_store import SqliteRunStore
-from maistro.runs.store import RunStore
+from maistro.runs.store import AttemptNotFound, RunStore
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
 
@@ -98,3 +98,12 @@ async def test_renewal_still_extends_a_live_run(kind: str) -> None:
         persisted = await store.get_attempt(attempt_id)
         assert persisted is not None and persisted.execution_lease is not None
         assert persisted.execution_lease.expires_at == expected
+
+
+@pytest.mark.asyncio
+async def test_renewal_refuses_an_attempt_that_does_not_exist(
+    spine: tuple[RunStore, str, str],
+) -> None:
+    store, _workspace, _project_id = spine
+    with pytest.raises(AttemptNotFound):
+        await store.renew_lease("missing-attempt", fencing_token="token", ttl=timedelta(seconds=30))
