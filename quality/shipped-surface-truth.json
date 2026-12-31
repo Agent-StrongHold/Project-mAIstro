@@ -3672,6 +3672,16 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/rum.py",
+      "method": "POST",
+      "route": "/events",
+      "handler": "ingest_rum_events",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-61: accepts a bounded telemetry batch; ingest stays off unless RUM_INGEST_ENABLED=true, and a valid batch is acknowledged with 202 and discarded while ingest is off",
+      "effect_owner": "in-memory bounded rum ring"
     }
   ],
   "frontend_surfaces": [

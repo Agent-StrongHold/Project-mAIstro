@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Bounded real-user telemetry is accepted on `maistro-server` (no linked issue: Hive capability checklist H-61).** Ingest stays off unless `RUM_INGEST_ENABLED=true`. A valid batch answers 202 and stores nothing while ingest is off. An invalid batch answers 422. An administrator can read the retained ring and its summary.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

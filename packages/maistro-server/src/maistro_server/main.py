@@ -66,6 +66,7 @@ from maistro_server.api import (
     metrics,
     model_access,
     models,
+    rum,
     runs,
     self_improvement,
     strikes,
@@ -1237,7 +1238,11 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    rum.ingest_rum_events,
+    rum.list_rum_events,
+    rum.summarize_rum_events,
 )
+app.include_router(rum.router, prefix=API_V1_PREFIX)
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
 app.include_router(agent_custody.router, prefix=API_V1_PREFIX)
