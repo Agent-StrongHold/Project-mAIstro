@@ -323,7 +323,7 @@ def generate_attacks(
         if required:
             raise PortfolioError("generation required but no model gateway is configured")
         return []
-    base, key = config if config is not None else ("http://gateway.test/v1", "test-key")
+    base, key = config if config is not None else ("https://gateway.test/v1", "test-key")
     transport: Fetch = fetch or (
         lambda method, url, **kwargs: _http_json(
             method, url, key=str(kwargs.get("key") or key), body=kwargs.get("body")

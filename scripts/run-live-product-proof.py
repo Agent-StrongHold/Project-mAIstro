@@ -130,7 +130,7 @@ def drive_cli(command: str) -> dict[str, Any]:
 
 def _free_port() -> int:
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("127.0.0.1", 0))  # DevSkim: ignore DS162092 until 2027-12-31 -- CI loopback bind for the live proof process
         return int(sock.getsockname()[1])
 
 
@@ -166,7 +166,7 @@ def start_api() -> tuple[subprocess.Popen[str], str]:
             "uvicorn",
             "maistro_server.main:app",
             "--host",
-            "127.0.0.1",
+            "127.0.0.1",  # DevSkim: ignore DS162092 until 2027-12-31 -- CI loopback bind for the live proof process
             "--port",
             str(port),
         ],
@@ -176,7 +176,7 @@ def start_api() -> tuple[subprocess.Popen[str], str]:
         stderr=subprocess.STDOUT,
         text=True,
     )
-    base = f"http://127.0.0.1:{port}"
+    base = f"http://127.0.0.1:{port}"  # DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31 -- loopback HTTP to the process this job started
     _wait_health(base, proc)
     return proc, base
 

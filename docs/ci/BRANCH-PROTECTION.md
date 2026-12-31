@@ -107,6 +107,7 @@ an assumption — the read-back region below and `known_live_drift` record it.
 | `SAST / Semgrep` | adv | adv |
 | `Supply chain (pip-audit)` | ● | ● |
 | `Validate ADR/spec front-matter` | ● | ● |
+| `attack-portfolio` | adv | adv |
 | `block` | ● | ● |
 | `coverage (Hive backend)` | adv | adv |
 | `coverage (MinIO)` | ● | ● |
@@ -126,10 +127,12 @@ an assumption — the read-back region below and `known_live_drift` record it.
 | `hive-conductor-e2e-ui` | adv | ● |
 | `integration-scope` | ● | adv |
 | `lint-and-type-check` | ● | ● |
+| `live-product-proof` | adv | adv |
 | `object storage (MinIO)` | adv | ● |
 | `postgres (pg17)` | adv | ● |
 | `postgres (pg18)` | adv | ● |
 | `pr-base` | adv | adv |
+| `product-surface` | adv | adv |
 | `sandbox-conformance` | ● | ● |
 | `security` | ● | ● |
 | `strike-ladder` | adv | ● |
@@ -302,6 +305,7 @@ The divergences recorded today are not cosmetic: six checks the policy declares 
 | `SAST / Semgrep` | - | - |
 | `Supply chain (pip-audit)` | ● | ● |
 | `Validate ADR/spec front-matter` | ● | ● |
+| `attack-portfolio` | - | - |
 | `block` | ● | ● |
 | `coverage (Hive backend)` | - | - |
 | `coverage (MinIO)` | ● | ● |
@@ -321,10 +325,12 @@ The divergences recorded today are not cosmetic: six checks the policy declares 
 | `hive-conductor-e2e-ui` | ● | ● |
 | `integration-scope` | - | - |
 | `lint-and-type-check` | ● | ● |
+| `live-product-proof` | - | - |
 | `object storage (MinIO)` | ● | ● |
 | `postgres (pg17)` | ● | ● |
 | `postgres (pg18)` | ● | ● |
 | `pr-base` | - | - |
+| `product-surface` | - | - |
 | `sandbox-conformance` | - | - |
 | `security` | ● | ● |
 | `strike-ladder` | ● | ● |

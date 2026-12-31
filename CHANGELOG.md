@@ -41,6 +41,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Product-proof jobs are listed as advisory merge-boundary checks (no linked issue: workflow-lint on #3424).** `attack-portfolio`, `product-surface`, and `live-product-proof` now appear in `.github/branch-protection.json` with a reason, so the required workflow-lint gate can classify them. They stay off the develop-required set.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
@@ -64,7 +66,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Product-surface and attack-portfolio proving gates (SPEC-123026-2ed6).** Pull requests and merge-queue candidates run a mutated red-team catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) judged by shipped Warden, and fail a shipped API method+path, CLI, or TUI surface with no invocation-shaped driving test. A live proof job starts the API and invokes each CLI command. Catalogued Warden misses stay visible as recorded bypasses. An allowed case that Warden rejects fails. When a LiteLLM gateway is configured, the portfolio requires novel LLM-generated attacks and fails closed if generation produces none. Workshop UI is listed as unshipped. These jobs are not develop-required yet.
+- **Product-surface and attack-portfolio proving gates (no linked issue: SPEC-123026-2ed6 factory proof).** Pull requests and merge-queue candidates run a mutated red-team catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) judged by shipped Warden, and fail a shipped API method+path, CLI, or TUI surface with no invocation-shaped driving test. A live proof job starts the API and invokes each CLI command. Catalogued Warden misses stay visible as recorded bypasses. An allowed case that Warden rejects fails. When a LiteLLM gateway is configured, the portfolio requires novel LLM-generated attacks and fails closed if generation produces none. Workshop UI is listed as unshipped. These jobs are not develop-required yet.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
