@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +2
-  packages/maistro-server/tests: +28
+  packages/maistro-server/tests: +31
 ---
 
 # maistro-server HITL answer door (#2926)
@@ -12,6 +12,11 @@ the spine Run, and an orphaned continuation does not hide the Workspace pause
 behind it.
 
 `packages/maistro-server/tests/api/test_hitl_answer_door.py` adds 28 tests.
+`packages/maistro-server/tests/api/test_hitl_effect_consumption.py` adds 3 tests:
+an approved self-repair pause survives a SQLite restart and a PostgreSQL
+restart, the HITL door queues the answer, and canonical recovery consumes the
+effect once through the reconstructible node. A denied answer fails the Run
+and makes no host call.
 They pin the unconfigured 503, Workspace-scoped pending discovery, the shared
 404 for missing and foreign Runs, an ordinary answer that queues the paused
 node, refusal of a reserved `_pause` key and of an injection answer, a second
