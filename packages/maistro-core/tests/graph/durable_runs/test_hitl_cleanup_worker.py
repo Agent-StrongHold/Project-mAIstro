@@ -10,11 +10,16 @@ from maistro.container import create_container
 from maistro.events.envelope import EventEnvelope, InMemoryEventStore
 from maistro.events.publisher import CanonicalEventPublisher
 from maistro.graph.durable_runs.hitl import (
+    CLEANUP_HITL_ACTION,
     CLEANUP_HITL_REASON,
     CLEANUP_WORKER_ID,
+    HITL_EXPIRY_ANNOUNCEMENT_KEY,
     HITL_EXPIRY_EVENT_TYPE,
+    HitlAuthorization,
     HitlDeadlinePending,
+    HitlDelegationEvidence,
     HitlSettlementError,
+    announce_pending_hitl_expiries,
     cleanup_hitl_authorization,
     expire_cleanup_hitl_pauses,
     expire_hitl_pauses,
@@ -252,3 +257,180 @@ async def test_container_cleanup_tick_settles_the_graph_store_pause() -> None:
     event = await events.get(hitl_expiry_event_id("container-cleanup", "ask"))
     assert event is not None
     assert event.payload["reason"] == CLEANUP_HITL_REASON
+
+
+async def _allow_membership(_principal: str, _workspace_id: str) -> bool:
+    return True
+
+
+def test_cleanup_authorization_rejects_foreign_system_scope() -> None:
+    with pytest.raises(ValueError, match="reserved for the Cleanup worker"):
+        HitlAuthorization(
+            effective_principal="alice",
+            workspace_ids=frozenset(),
+            membership_check=_allow_membership,
+            action=CLEANUP_HITL_ACTION,
+            system_scope=True,
+        )
+    with pytest.raises(ValueError, match="may only expire HITL pauses"):
+        HitlAuthorization(
+            effective_principal=CLEANUP_WORKER_ID,
+            workspace_ids=frozenset(),
+            membership_check=_allow_membership,
+            action="hitl.settle",
+            system_scope=True,
+        )
+    with pytest.raises(ValueError, match="cannot carry delegation evidence"):
+        HitlAuthorization(
+            effective_principal=CLEANUP_WORKER_ID,
+            workspace_ids=frozenset({"ws"}),
+            membership_check=_allow_membership,
+            action=CLEANUP_HITL_ACTION,
+            system_scope=True,
+            delegation_evidence=HitlDelegationEvidence(
+                issuer="did:key:issuer",
+                subject=CLEANUP_WORKER_ID,
+                workspace_ids=frozenset({"ws"}),
+                actions=frozenset({CLEANUP_HITL_ACTION}),
+                expires_at=_AFTER,
+                token_id="token-1",
+            ),
+        )
+
+
+async def test_cleanup_membership_fallback_denies_every_workspace() -> None:
+    authorization = cleanup_hitl_authorization()
+    assert await authorization.membership_check(CLEANUP_WORKER_ID, "any-workspace") is False
+
+
+async def test_container_cleanup_tick_is_a_noop_without_a_graph_store() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    container.graph_run_store = None
+    assert await container.expire_due_hitl_pauses() == 0
+
+
+async def test_cleanup_expiry_ignores_a_non_positive_limit() -> None:
+    store = await _store_with_pause("cleanup-limit")
+    assert await expire_cleanup_hitl_pauses(store, now=_AFTER, limit=0) == []
+    current = await store.get("cleanup-limit")
+    assert current is not None
+    assert current.run.status is RunStatus.PAUSED
+
+
+async def test_cleanup_skips_a_due_candidate_whose_deadline_has_not_elapsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = await _store_with_pause("cleanup-not-due")
+    record = await store.get("cleanup-not-due")
+    assert record is not None
+
+    async def _due(*_args: object, **_kwargs: object) -> list[DurableRunRecord]:
+        return [record]
+
+    monkeypatch.setattr("maistro.graph.durable_runs.hitl._due_candidates", _due)
+    settled = await expire_cleanup_hitl_pauses(store, now=_BEFORE)
+    assert settled == []
+    current = await store.get("cleanup-not-due")
+    assert current is not None
+    assert current.run.status is RunStatus.PAUSED
+
+
+async def test_cleanup_continues_when_timeout_loses_the_pause() -> None:
+    store = await _store_with_pause("cleanup-lost")
+
+    async def _gone(*_args: object, **_kwargs: object) -> DurableRunRecord:
+        raise ValueError("pause already settled")
+
+    store.timeout_hitl = _gone  # type: ignore[method-assign]
+    settled = await expire_cleanup_hitl_pauses(store, now=_AFTER)
+    assert settled == []
+    current = await store.get("cleanup-lost")
+    assert current is not None
+    assert current.run.status is RunStatus.PAUSED
+
+
+async def test_pending_expiry_announcements_stop_at_the_limit() -> None:
+    store = InMemoryDurableRunStore()
+    await store.create(_paused_record("cleanup-page-a"))
+    await store.create(_paused_record("cleanup-page-b"))
+    events, publisher = _publisher()
+
+    class _FailingPublisher:
+        async def emit(self, event: EventEnvelope) -> EventEnvelope:
+            raise RuntimeError("event store unavailable")
+
+    with pytest.raises(RuntimeError, match="event store unavailable"):
+        await expire_cleanup_hitl_pauses(store, events=_FailingPublisher(), now=_AFTER)
+
+    announced = await announce_pending_hitl_expiries(store, events=publisher, limit=1)
+    assert announced == 1
+    remaining = 0
+    for run_id in ("cleanup-page-a", "cleanup-page-b"):
+        current = await store.get(run_id)
+        assert current is not None
+        status = current.graph_state.metadata[HITL_EXPIRY_ANNOUNCEMENT_KEY]["status"]
+        remaining += status == "pending"
+    assert remaining == 1
+    assert await announce_pending_hitl_expiries(store, events=None, limit=1) == 0
+    assert await announce_pending_hitl_expiries(store, events=publisher, limit=0) == 0
+    assert await events.get(hitl_expiry_event_id("cleanup-page-a", "ask")) or await events.get(
+        hitl_expiry_event_id("cleanup-page-b", "ask")
+    )
+
+
+async def test_announce_skips_a_record_that_disappears_after_emit() -> None:
+    store = await _store_with_pause("cleanup-vanish")
+    events, publisher = _publisher()
+
+    class _FailingPublisher:
+        async def emit(self, event: EventEnvelope) -> EventEnvelope:
+            raise RuntimeError("event store unavailable")
+
+    with pytest.raises(RuntimeError, match="event store unavailable"):
+        await expire_cleanup_hitl_pauses(store, events=_FailingPublisher(), now=_AFTER)
+
+    original_get = store.get
+
+    async def _missing(run_id: str) -> DurableRunRecord | None:
+        del run_id
+        return None
+
+    class _VanishAfterEmit:
+        async def emit(self, event: EventEnvelope) -> EventEnvelope:
+            stored = await publisher.emit(event)
+            store.get = _missing  # type: ignore[method-assign]
+            return stored
+
+    assert await announce_pending_hitl_expiries(store, events=_VanishAfterEmit(), limit=1) == 0
+    store.get = original_get  # type: ignore[method-assign]
+    current = await store.get("cleanup-vanish")
+    assert current is not None
+    assert current.graph_state.metadata[HITL_EXPIRY_ANNOUNCEMENT_KEY]["status"] == "pending"
+    assert await events.get(hitl_expiry_event_id("cleanup-vanish", "ask")) is not None
+
+
+async def test_announce_skips_a_pending_record_that_lost_its_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = await _store_with_pause("cleanup-marker")
+    events, publisher = _publisher()
+
+    class _FailingPublisher:
+        async def emit(self, event: EventEnvelope) -> EventEnvelope:
+            raise RuntimeError("event store unavailable")
+
+    with pytest.raises(RuntimeError, match="event store unavailable"):
+        await expire_cleanup_hitl_pauses(store, events=_FailingPublisher(), now=_AFTER)
+
+    pending = await store.get("cleanup-marker")
+    assert pending is not None
+
+    async def _records(*_args: object, **_kwargs: object) -> list[DurableRunRecord]:
+        return [pending]
+
+    monkeypatch.setattr("maistro.graph.durable_runs.hitl._pending_expiry_records", _records)
+    monkeypatch.setattr(
+        "maistro.graph.durable_runs.hitl._pending_expiry_announcement", lambda _record: None
+    )
+    assert await announce_pending_hitl_expiries(store, events=publisher, limit=1) == 0
+    assert await events.get(hitl_expiry_event_id("cleanup-marker", "ask")) is None
