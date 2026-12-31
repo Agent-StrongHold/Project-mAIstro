@@ -1602,12 +1602,90 @@ class Container:
 
         reclaimed = await self._reclaim_abandoned_attempts(now=now, limit=limit)
         reconciled = await self._reconcile_unreconciled_terminal_attempts(now=now, limit=limit)
+        await self.recover_forked_graph_runs(limit=limit)
         open_runs, oldest_created_at = await self.run_store.non_terminal_run_stats()
         non_terminal_runs.set(open_runs)
         moment = now if now is not None else datetime.now(UTC)
         age = (moment - oldest_created_at).total_seconds() if oldest_created_at else 0.0
         oldest_non_terminal_run_age_seconds.set(max(age, 0.0))
         return reclaimed + reconciled
+
+    async def recover_forked_graph_runs(self, *, limit: int = 100) -> int:
+        """Resume QUEUED Graph Runs forked from an earlier state (#3338).
+
+        A fork admits a child and writes its continuation, then returns. The
+        schedule consumer does not own that child, and a child left QUEUED
+        blocks its parent from completing. This tick repairs a child whose
+        continuation never landed, then resumes the rest through the durable
+        Graph executor.
+        """
+        from maistro.graph.durable_runs.recovery import recover_queued_graph_runs
+        from maistro.runs.sources import ADMISSION_SOURCE, DURABLE_GRAPH_FORK_SOURCE
+
+        if self.graph_run_store is None or limit <= 0:
+            return 0
+        await self._repair_partial_fork_admissions(limit=limit)
+        return await recover_queued_graph_runs(
+            store=self.graph_run_store,
+            run_store=self.run_store,
+            node_resolver_factory=lambda _run: self.node_resolver(),
+            eligible=lambda run: run.provenance.get(ADMISSION_SOURCE) == DURABLE_GRAPH_FORK_SOURCE,
+            admission_source=DURABLE_GRAPH_FORK_SOURCE,
+            events=self._recovery_events(),
+            limit=limit,
+        )
+
+    async def _repair_partial_fork_admissions(self, *, limit: int) -> None:
+        """Finish or cancel a forked child whose continuation write never landed."""
+        from maistro.graph.durable_runs.time_travel import (
+            DURABLE_GRAPH_FORK_PROVENANCE,
+            forked_child_state,
+        )
+        from maistro.graph.durable_runs.types import DurableRunRecord
+        from maistro.runs.model import RunStatus
+        from maistro.runs.sources import DURABLE_GRAPH_FORK_SOURCE
+
+        store = self.graph_run_store
+        if store is None:
+            return
+        page = await self.run_store.list_by_status(
+            RunStatus.QUEUED,
+            limit=limit,
+            admission_source=DURABLE_GRAPH_FORK_SOURCE,
+        )
+        for run in page:
+            if await store.get(run.run_id) is not None:
+                continue
+            fact = run.provenance.get(DURABLE_GRAPH_FORK_PROVENANCE)
+            try:
+                if not isinstance(fact, dict):
+                    raise ValueError("fork provenance is missing")
+                parent_id = str(fact["parent_run_id"])
+                sequence = int(fact["source_event_sequence"])
+                load_state = getattr(store, "load_state", None)
+                if load_state is None:
+                    raise RuntimeError("durable Graph store cannot load a fork source")
+                snapshot = await load_state(parent_id, sequence)
+                await store.create(
+                    DurableRunRecord(
+                        run=run,
+                        graph_state=forked_child_state(
+                            snapshot.graph_state, child_run_id=run.run_id
+                        ),
+                        version=1,
+                    )
+                )
+            except Exception:
+                logger.warning(
+                    "partial fork %s could not be repaired",
+                    run.run_id,
+                    exc_info=True,
+                )
+                await self.run_store.transition_run(
+                    run.run_id,
+                    RunStatus.CANCELLED,
+                    error="fork admission did not finish",
+                )
 
     async def sweep_goal_leases(self, *, now: datetime | None = None, limit: int = 16) -> int:
         """Tick Goal claim/lease recovery (M3 #806). Returns how many reclaimed.
