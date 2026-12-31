@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import re
+from collections.abc import Iterator
 
 from maistro.security.normalize import normalize_for_detection
 from maistro.security.warden._regex import compile_pattern
@@ -70,6 +71,24 @@ def _max_window_density(words: list[str]) -> float:
         matches = _INSTRUCTION_TOKENS.findall(" ".join(window))
         peak = max(peak, len(matches) / len(window))
     return peak
+
+
+def iter_decoded_base64(text: str) -> Iterator[str]:
+    """Yield UTF-8 payloads recovered from base64 runs in ``text``."""
+    for match in _BASE64_PATTERN.finditer(text):
+        candidate = match.group()
+        for _round in range(3):
+            try:
+                decoded = base64.b64decode(candidate).decode("utf-8", errors="ignore")
+            except Exception:
+                break
+            if decoded:
+                yield decoded
+            stripped = decoded.strip()
+            if _BASE64_PATTERN.fullmatch(stripped):
+                candidate = stripped
+            else:
+                break
 
 
 def detect_encoded_instructions(text: str) -> list[str]:

@@ -19,7 +19,11 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from maistro.security._types import WardenVerdict
 from maistro.security.normalize import normalize_for_detection
-from maistro.security.warden.heuristics import detect_encoded_instructions, heuristic_scan
+from maistro.security.warden.heuristics import (
+    detect_encoded_instructions,
+    heuristic_scan,
+    iter_decoded_base64,
+)
 from maistro.security.warden.patterns import REJECT_PATTERNS
 from maistro.security.warden.semantic import semantic_tool_poisoning_scan
 
@@ -55,7 +59,7 @@ _SCAN_OVERLAP_CHARS = 2 * 1024
 
 # The detector mechanism is the canonical policy version consumed by boundary
 # audit records. Turing must not create a second policy identifier.
-WARDEN_POLICY_VERSION = "warden-code-v2"
+WARDEN_POLICY_VERSION = "warden-code-v3"
 
 # Context is an analysis aid, not a second session store. Only recent
 # untrusted entries are retained for one scan, and the byte budget is shared by
@@ -379,6 +383,19 @@ def _scan_encoded_windowed(content: str) -> list[str]:
         encoded = detect_encoded_instructions(window)
         if encoded:
             return encoded
+        decoded_flags = _scan_decoded_reject_patterns(window)
+        if decoded_flags:
+            return decoded_flags
+    return []
+
+
+def _scan_decoded_reject_patterns(content: str) -> list[str]:
+    """Run reject patterns on base64 payloads the instruction-token scan missed."""
+    for decoded in iter_decoded_base64(content):
+        views = _detection_views(normalize_for_detection(decoded))
+        flags = _scan_reject_views((*views.structural, *views.literal))
+        if flags:
+            return [f"encoded_instructions ({flags[0]})"]
     return []
 
 

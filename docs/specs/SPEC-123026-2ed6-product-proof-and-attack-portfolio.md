@@ -45,7 +45,7 @@ where those surfaces exist.
 - Fail a shipped API, CLI, or TUI surface that no test drives.
 - Record Workshop UI as unshipped until `packages/maistro-workshop` exists.
 - Run the proof on pull requests and merge-queue candidates without making
-  it a develop-required check until the recorded misses close.
+  it a develop-required check until the owner promotes it.
 
 ## Non-goals
 
@@ -102,9 +102,8 @@ CI runs them on every pull request.
 
 ## Open questions
 
-- Which shipped control, other than Warden, owns path-traversal prompts and
-  tool-failure invention.
 - When LLM generation is required on every run versus a scheduled harvest.
+- When the advisory product-proof jobs become develop-required.
 
 ## References
 
