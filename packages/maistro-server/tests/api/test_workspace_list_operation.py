@@ -79,3 +79,18 @@ async def test_workspaces_list_refuses_a_missing_principal(api) -> None:
     )
     assert result.status == 401
     assert result.body == {"detail": "Not authenticated"}
+
+
+async def test_workspaces_list_returns_the_operation_refusal(api, monkeypatch) -> None:
+    app, client, _workspaces, _projects = api
+    _as_user(app, "alice")
+
+    async def _refuse(*_args: object, **_kwargs: object) -> object:
+        from maistro.operations import OperationResult
+
+        return OperationResult(401, {"detail": "Not authenticated"})
+
+    monkeypatch.setattr(workspace_api, "execute_operation", _refuse)
+    response = client.get("/workspaces")
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Not authenticated"
