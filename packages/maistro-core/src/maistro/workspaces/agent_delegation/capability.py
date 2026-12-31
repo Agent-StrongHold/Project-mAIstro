@@ -59,6 +59,7 @@ import secrets
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 try:
@@ -74,6 +75,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from pydantic_core import to_jsonable_python
 
 from maistro.runs.evidence_json import encode_evidence
+from maistro.workspaces.agent_delegation.model import (
+    ACTION_INSPECT_HOOK,
+    ACTION_PREPARE_HOOK,
+    ACTION_PROPOSE_HOOK,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from datetime import datetime
@@ -89,7 +95,11 @@ _CAPABILITY_DOMAIN = "maistro.capability.v2"
 #: for at the Run admission seam. Everything else exceeds the parent and is
 #: refused at verification (attenuation, ADR-121426 section 1/2).
 CAP_RUN = "run"
-ROOT_CAPABILITIES: frozenset[str] = frozenset({CAP_RUN})
+#: Reading a graph hook's versions and proposing a candidate graph are
+#: delegated separately from running work (ADR-122826-8b40).
+CAP_HOOK_INSPECT = "hook.inspect"
+CAP_HOOK_PROPOSE = "hook.propose"
+ROOT_CAPABILITIES: frozenset[str] = frozenset({CAP_RUN, CAP_HOOK_INSPECT, CAP_HOOK_PROPOSE})
 
 #: How long a possession signature stays fresh. A proof older than this
 #: window no longer authenticates the caller.
@@ -99,6 +109,16 @@ POSSESSION_MAX_AGE_SECONDS = 300
 #: replayed as a resumption proof (and vice versa).
 ACTION_ADMIT_RUN = "admit-run"
 ACTION_RESUME_RUN = "resume-run"
+
+
+#: Graph hook operations that create no Run, and the capability each needs.
+HOOK_ACTION_CAPABILITIES: Mapping[str, str] = MappingProxyType(
+    {
+        ACTION_PREPARE_HOOK: CAP_RUN,
+        ACTION_INSPECT_HOOK: CAP_HOOK_INSPECT,
+        ACTION_PROPOSE_HOOK: CAP_HOOK_PROPOSE,
+    }
+)
 
 
 class CapabilityChainRefused(ValueError):
@@ -256,6 +276,23 @@ def admission_digest(
     }
     normalized = to_jsonable_python(request, inf_nan_mode="constants")
     return hashlib.sha256(_canonical("admission", encode_evidence(normalized))).hexdigest()
+
+
+def hook_request_digest(action: str, request: Mapping[str, Any]) -> str:
+    """Digest of one graph hook operation that creates no Run.
+
+    Its own encoding kind keeps it apart from :func:`admission_digest`.
+    """
+    normalized = to_jsonable_python(
+        {"action": action, "request": dict(request)}, inf_nan_mode="constants"
+    )
+    return hashlib.sha256(_canonical("hook-request", encode_evidence(normalized))).hexdigest()
+
+
+def require_capability(cap: Collection[str], required: str) -> None:
+    """Refuse unless the terminal link's capabilities include ``required``."""
+    if required not in cap:
+        raise CapabilityChainRefused(f"terminal link does not grant {required!r}")
 
 
 def possession_message(
@@ -593,6 +630,7 @@ def verify_recorded_chain(
     workspace_id: str,
     agent_principal_id: str,
     now: int,
+    required: str = CAP_RUN,
 ) -> None:
     """Re-check the chain an admitted Run recorded before continuing that Run.
 
@@ -603,8 +641,9 @@ def verify_recorded_chain(
     """
     if not isinstance(record, list):
         raise CapabilityChainRefused("recorded capability chain is malformed")
+    links = [_recorded_link(entry) for entry in record]
     _walk_chain(
-        [_recorded_link(entry) for entry in record],
+        links,
         trusted_root_keys=trusted_root_keys,
         grant_id=grant_id,
         workspace_id=workspace_id,
@@ -613,12 +652,19 @@ def verify_recorded_chain(
         now=now,
         signed=False,
     )
+    require_capability(links[-1].cap, required)
 
 
 __all__ = [
     "ACTION_ADMIT_RUN",
+    "ACTION_INSPECT_HOOK",
+    "ACTION_PREPARE_HOOK",
+    "ACTION_PROPOSE_HOOK",
     "ACTION_RESUME_RUN",
+    "CAP_HOOK_INSPECT",
+    "CAP_HOOK_PROPOSE",
     "CAP_RUN",
+    "HOOK_ACTION_CAPABILITIES",
     "POSSESSION_MAX_AGE_SECONDS",
     "ROOT_CAPABILITIES",
     "CapabilityChainRefused",
@@ -629,8 +675,10 @@ __all__ = [
     "admission_digest",
     "build_capability_proof",
     "chain_provenance",
+    "hook_request_digest",
     "issue_capability_link",
     "possession_message",
+    "require_capability",
     "verify_capability_chain",
     "verify_capability_possession",
     "verify_recorded_chain",

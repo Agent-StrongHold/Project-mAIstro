@@ -28,9 +28,13 @@ on:
 # Supersede in-flight runs for the same PR or merge-group candidate instead of
 # letting them pile up. Protected-branch pushes still run to completion because
 # their pass/fail record is durable evidence about that exact branch SHA.
+# A pull-request body edit re-runs the closure guard on the same SHA. Cancelling
+# the in-flight run for that edit marks docker-build and the other specialized
+# jobs cancelled, and Integration Scope treats a cancelled required check as a
+# failure before the replacement jobs exist.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'edited') || github.event_name == 'merge_group' }}
 
 permissions:
   contents: read
