@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Workspace graph authoring on `maistro-server` (no linked issue: Hive capability H-26).** A contributor can create a graph, add and remove nodes and edges, and write a new candidate version. A Workspace owner activates a candidate through audited promotion. A registered version stays immutable, so delete refuses rather than erasing a version a Run may already cite.
+
 ### Security
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.

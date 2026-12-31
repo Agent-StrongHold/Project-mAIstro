@@ -25,6 +25,7 @@ from maistro_server.api import (
     backlog_history,
     campaigns,
     graph_hooks,
+    graphs,
     model_access,
     projects,
     self_improvement,
@@ -59,6 +60,8 @@ router.include_router(campaigns.router)
 router.include_router(workshop_agent_grants.router)
 # Graph hooks (#94) under /{workspace_id}/hooks.
 router.include_router(graph_hooks.router)
+# Workspace graph authoring. Versions stay immutable; activation is promotion.
+router.include_router(graphs.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
 

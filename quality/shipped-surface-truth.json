@@ -2804,6 +2804,86 @@
       "effect_owner": "maistro.graph.templates.promote_audited + canonical EventStore"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/graphs.py",
+      "method": "POST",
+      "route": "",
+      "handler": "create_graph",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores a candidate GraphTemplate version for Workspace graph authoring (H-26)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graphs.py",
+      "method": "PUT",
+      "route": "/{template_id}",
+      "handler": "update_graph",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "writes the next candidate GraphTemplate version; prior versions stay immutable (H-26)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graphs.py",
+      "method": "DELETE",
+      "route": "/{template_id}",
+      "handler": "delete_graph",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "refuses to erase a registered GraphTemplate version a Run may already cite (H-26)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graphs.py",
+      "method": "POST",
+      "route": "/{template_id}/nodes",
+      "handler": "add_node",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds a node by writing the next candidate GraphTemplate version (H-26)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graphs.py",
+      "method": "DELETE",
+      "route": "/{template_id}/nodes/{node_id}",
+      "handler": "remove_node",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes a node by writing the next candidate GraphTemplate version (H-26)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graphs.py",
+      "method": "POST",
+      "route": "/{template_id}/edges",
+      "handler": "add_edge",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds an edge by writing the next candidate GraphTemplate version (H-26)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graphs.py",
+      "method": "DELETE",
+      "route": "/{template_id}/edges/{edge_id}",
+      "handler": "remove_edge",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes an edge by writing the next candidate GraphTemplate version (H-26)",
+      "effect_owner": "GraphTemplateStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/graphs.py",
+      "method": "POST",
+      "route": "/{template_id}/versions/{version}/activate",
+      "handler": "activate_graph",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "activates a candidate GraphTemplate through the audited promotion gate (H-26)",
+      "effect_owner": "maistro.graph.templates.promote_audited + canonical EventStore"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/graph_hooks.py",
       "method": "POST",
       "route": "/{hook_name}/trigger",
