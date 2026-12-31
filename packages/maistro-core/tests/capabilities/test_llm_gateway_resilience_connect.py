@@ -15,6 +15,7 @@ from maistro.capabilities.providers.llm_gateway import (
     _chat_payload,
     _note_context_outcome,
     _raise_if_gateway_rate_limited,
+    _rate_limit_scope,
     _record_gateway_rate_limit,
     _resolved_max_tokens,
     reset_gateway_resilience_state,
@@ -78,6 +79,31 @@ def test_record_gateway_rate_limit_parses_retry_after_and_falls_back() -> None:
     reset_gateway_resilience_state()
     _record_gateway_rate_limit(SimpleNamespace())  # no headers attr → 60s default
     assert gw._GATEWAY_RATE_LIMITS.is_rate_limited(gw._GATEWAY_RATE_LIMIT_SCOPE)
+
+
+def test_rate_limit_on_one_model_does_not_block_another_model() -> None:
+    from maistro.capabilities.providers import llm_gateway as gw
+
+    assert _rate_limit_scope("https://provider.example") == "https://provider.example"
+    scope_a = _rate_limit_scope("https://provider.example", "model-a")
+    scope_b = _rate_limit_scope("https://provider.example", "model-b")
+    assert scope_a != scope_b
+    _record_gateway_rate_limit(SimpleNamespace(headers={"Retry-After": "30"}), scope=scope_a)
+    assert gw._GATEWAY_RATE_LIMITS.is_rate_limited(scope_a)
+    _raise_if_gateway_rate_limited(scope_b)
+    with pytest.raises(LlmHttpError, match="llm_rate_limited"):
+        _raise_if_gateway_rate_limited(scope_a)
+
+
+def test_unrelated_400_does_not_change_the_output_cap() -> None:
+    from maistro.capabilities.providers import llm_gateway as gw
+
+    unrelated = SimpleNamespace(
+        status_code=400,
+        text="invalid token: maximum length exceeded for field name",
+    )
+    _note_context_outcome("m-unrelated", unrelated, requested_tokens=2048)
+    assert gw._CONTEXT_PROBE.get_context_length("m-unrelated") is None
 
 
 def test_rate_limit_on_one_provider_does_not_block_another() -> None:

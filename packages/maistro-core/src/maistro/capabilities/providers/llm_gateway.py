@@ -321,17 +321,26 @@ def _chat_payload(provider: LlmGatewayProvider, request: ModelChatRequest) -> di
 def _resolved_max_tokens(provider: LlmGatewayProvider, request: ModelChatRequest) -> int | None:
     """Cap explicit output limits at known context, without inventing one."""
     if request.max_tokens is None:
-        _CONTEXT_PROBE.get_context_length(provider.name)
+        # Keep the probe ladder reachable. The next tier is not a known window,
+        # so an omitted max_tokens stays omitted.
         _CONTEXT_PROBE.probe_next_size(provider.name)
         return None
     known = _CONTEXT_PROBE.get_context_length(provider.name)
     return min(request.max_tokens, known) if known is not None else request.max_tokens
 
 
-def _rate_limit_scope(base_url: str) -> str:
-    """One 429 bucket per provider origin. An empty URL keeps the gateway bucket."""
+def _rate_limit_scope(base_url: str, model: str = "") -> str:
+    """One 429 bucket per model on a provider origin.
+
+    An empty URL keeps the gateway bucket. An empty model keeps the origin bucket
+    so older callers that name only the provider stay isolated from each other.
+    """
     cleaned = base_url.strip().rstrip("/")
-    return cleaned or _GATEWAY_RATE_LIMIT_SCOPE
+    origin = cleaned or _GATEWAY_RATE_LIMIT_SCOPE
+    cleaned_model = model.strip()
+    if not cleaned_model:
+        return origin
+    return f"{origin}\n{cleaned_model}"
 
 
 def _record_gateway_rate_limit(response: Any, *, scope: str = _GATEWAY_RATE_LIMIT_SCOPE) -> None:
@@ -354,6 +363,19 @@ def _raise_if_gateway_rate_limited(scope: str = _GATEWAY_RATE_LIMIT_SCOPE) -> No
         )
 
 
+def _is_context_overflow(body_text: str) -> bool:
+    """True only when a 400 body names a context-window overflow."""
+    return any(
+        marker in body_text
+        for marker in (
+            "context length",
+            "context_length",
+            "context window",
+            "maximum context",
+        )
+    )
+
+
 def _note_context_outcome(
     model: str,
     response: Any,
@@ -367,7 +389,7 @@ def _note_context_outcome(
             body_text = str(response.text).lower()
         except Exception:
             body_text = ""
-        if any(term in body_text for term in ("context", "maximum", "token")):
+        if _is_context_overflow(body_text):
             _CONTEXT_PROBE.record_overflow(model, requested_tokens)
             return
     if response.status_code < 400 and requested_tokens is not None:
@@ -596,7 +618,11 @@ def _adapter_response_body(adapter_provider: Any, response: Any) -> dict[str, ob
     if response.status_code == 429:
         spec = getattr(adapter_provider, "spec", None)
         _record_gateway_rate_limit(
-            response, scope=_rate_limit_scope(str(getattr(spec, "base_url", "")))
+            response,
+            scope=_rate_limit_scope(
+                str(getattr(spec, "base_url", "")),
+                str(getattr(adapter_provider, "model", "")),
+            ),
         )
     if response.status_code >= 400:
         raise _adapter_error(adapter_provider.spec, adapter_provider.adapter, response.status_code)
@@ -615,7 +641,10 @@ async def _dispatch_adapter_model_chat(
     """Transport one adapter-provider call over its declared preflight shape."""
 
     _raise_if_gateway_rate_limited(
-        _rate_limit_scope(adapter_provider.spec.base_url or endpoint.base_url)
+        _rate_limit_scope(
+            adapter_provider.spec.base_url or endpoint.base_url,
+            adapter_provider.model,
+        )
     )
     preflight = _adapter_preflight(adapter_provider, request, endpoint)
     try:
@@ -681,7 +710,7 @@ async def _post_model_chat(
                     streamed,
                     model=provider.name,
                     requested_tokens=requested_tokens,
-                    scope=_rate_limit_scope(endpoint.base_url),
+                    scope=_rate_limit_scope(endpoint.base_url, provider.name),
                 )
             body = await _stream_body(streamed, responses=responses, on_chunk=on_chunk)
             body["_provider_response_headers"] = dict(streamed.headers)
@@ -697,7 +726,7 @@ async def _post_model_chat(
         response,
         model=provider.name,
         requested_tokens=requested_tokens,
-        scope=_rate_limit_scope(endpoint.base_url),
+        scope=_rate_limit_scope(endpoint.base_url, provider.name),
     )
     body["_provider_response_headers"] = dict(getattr(response, "headers", {}))
     return body
@@ -717,7 +746,7 @@ async def _dispatch_gateway_model_chat(
         raise ValueError(f"unsupported model gateway protocol: {protocol!r}")
 
     _seed_context_probe(provider)
-    _raise_if_gateway_rate_limited(_rate_limit_scope(endpoint.base_url))
+    _raise_if_gateway_rate_limited(_rate_limit_scope(endpoint.base_url, provider.name))
     try:
         async with shared_client(timeout=endpoint.timeout_s) as client:
             if protocol == "auto" and not request.tools:
