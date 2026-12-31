@@ -15,7 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from PIL import Image
 
 from maistro.container import create_container
-from maistro.graph.hooks import HookUnavailable
+from maistro.graph.hooks import HookError, HookInputInvalid, HookScopeDenied, HookUnavailable
 from maistro.graph.nodes.base import NodeCompositionError
 from maistro.graph.templates import GraphTemplateConflict
 from maistro.policy.types import Decision, PolicyVerdict
@@ -465,6 +465,45 @@ async def test_canvas_chat_and_image_routes_admit_hook_runs(api: Api) -> None:
     assert revoked.status_code == 404
     api.as_user("alice")
     assert (await api.client.post("/v2/canvas/chat", json={"messages": []})).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (WorkspaceAuthorizationDenied(), 404),
+        (HookScopeDenied("scope"), 404),
+        (HookInputInvalid("bad"), 422),
+        (RunConcurrencyExceeded.__new__(RunConcurrencyExceeded), 429),
+        (HookError("hook"), 409),
+    ],
+)
+async def test_canvas_image_maps_admission_errors(
+    api: Api, monkeypatch: pytest.MonkeyPatch, error: Exception, expected: int
+) -> None:
+    async def refuse(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr("maistro_canvas.canvas.generation_hook.admit_generation", refuse)
+    response = await api.client.post("/v2/canvas/image", json={"prompt": "a fox"})
+    assert response.status_code == expected
+
+
+async def test_canvas_image_logs_a_failed_background_run(api: Api) -> None:
+    import asyncio
+
+    runtime = api.app.state.canvas_generation
+    runtime.assets = None
+    api.app.state.canvas_asset_store = None
+    response = await api.client.post("/v2/canvas/image", json={"prompt": "a fox"})
+    assert response.status_code == 202, response.text
+    tasks = list(getattr(api.app.state, "canvas_generation_tasks", ()))
+    if tasks:
+        await asyncio.wait(tasks, timeout=5)
+    missing = await api.client.get(
+        f"/v2/canvas/generated-assets/{response.json()['asset_id']}",
+        params={"workspace_id": api.ws},
+    )
+    assert missing.status_code == 503
 
 
 async def test_canvas_image_returns_before_the_provider_finishes(api: Api) -> None:

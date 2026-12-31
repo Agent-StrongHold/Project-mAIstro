@@ -740,6 +740,19 @@ async def canvas_chat(request: Request, body: CanvasChatRequest, auth: RequireAu
     )
 
 
+def _image_admission_refusal(exc: Exception) -> HTTPException:
+    """Map a refused image admission onto the route's HTTP answer."""
+    if isinstance(exc, WorkspaceAuthorizationDenied):
+        return workspace_denial(exc)
+    if isinstance(exc, HookScopeDenied):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, HookInputInvalid):
+        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, RunConcurrencyExceeded):
+        return HTTPException(status_code=429, detail=str(exc))
+    return HTTPException(status_code=409, detail=str(exc))
+
+
 def _schedule_generation(app: Any, hooks: Any, admission: Any) -> None:
     """Execute an admitted image Run after the request has returned."""
     from maistro_canvas.canvas.generation_hook import execute_generation
@@ -786,16 +799,14 @@ async def canvas_image(
             project_id=body.project_id,
             actor_principal_id=caller,
         )
-    except WorkspaceAuthorizationDenied as exc:
-        raise workspace_denial(exc) from exc
-    except HookScopeDenied as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except HookInputInvalid as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RunConcurrencyExceeded as exc:
-        raise HTTPException(status_code=429, detail=str(exc)) from exc
-    except HookError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (
+        WorkspaceAuthorizationDenied,
+        HookScopeDenied,
+        HookInputInvalid,
+        RunConcurrencyExceeded,
+        HookError,
+    ) as exc:
+        raise _image_admission_refusal(exc) from exc
     _schedule_generation(request.app, hooks, admission)
     asset_id = generated_asset_id(admission.run_id)
     return JSONResponse(
