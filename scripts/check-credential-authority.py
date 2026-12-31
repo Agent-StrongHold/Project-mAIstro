@@ -5,6 +5,9 @@ The credential ledger is joined to the production import graph. Classification
 is not authorization: a candidate cannot approve a second implementation by
 adding scope claims to its own ledger. Only the trusted-base census (or the
 fixed initial census when the base predates this gate) can approve surfaces.
+A later product CRUD route may be added only when
+``quality/ratchet-authorizations.json`` already names that path on the trusted
+base. The grant does not take effect in the change that introduces it.
 Ownership behavior is exercised by the canonical store/API isolation tests,
 not inferred from the presence of owner-shaped identifiers.
 """
@@ -102,6 +105,10 @@ _SECRET_VALUE_TERMS = frozenset(
 _CATALOG_LISTS = {
     ("packages/hive-conductor/backend/routes/credentials.py", "list_providers"),
     ("packages/hive-conductor/backend/services/user_credentials.py", "list_provider_catalog"),
+    (
+        "packages/maistro-server/src/maistro_server/api/credentials.py",
+        "list_credential_providers",
+    ),
 }
 _STORE_OPERATIONS = frozenset(
     {"list_providers_for_user", "set_secret", "delete_secret", "has_secret", "use_secret"}
@@ -138,15 +145,53 @@ def _trusted_ledger() -> dict[str, object] | None:
     return trusted
 
 
-def _policy_failures(ledger: dict[str, object], trusted: dict[str, object] | None) -> list[str]:
+def _authorized_surfaces() -> set[str]:
+    """Paths a prior landed grant allows the candidate ledger to add."""
+    provenance = _load(ROOT / "scripts" / "ratchet_provenance.py", "_credential_grant_provenance")
+    try:
+        granted = provenance.load_authorizations("credential-authority", root=ROOT)
+    except provenance.RatchetProvenanceError as exc:
+        raise RuntimeError(str(exc)) from exc
+    return set(granted)
+
+
+def _reachable_policy_failures(
+    ledger: dict[str, object],
+    trusted: dict[str, object],
+    authorized: set[str],
+) -> list[str]:
+    """Allow only authorized additions; existing surfaces stay frozen."""
+    trusted_reachable = trusted.get("reachable")
+    candidate_reachable = ledger.get("reachable")
+    if not isinstance(trusted_reachable, list) or not isinstance(candidate_reachable, list):
+        return ["reachable: candidate credential policy differs from trusted base"]
+    if candidate_reachable[: len(trusted_reachable)] != trusted_reachable:
+        return ["reachable: candidate credential policy differs from trusted base"]
+    added = candidate_reachable[len(trusted_reachable) :]
+    for entry in added:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if not isinstance(path, str) or path not in authorized:
+            return ["reachable: candidate credential policy differs from trusted base"]
+    return []
+
+
+def _policy_failures(
+    ledger: dict[str, object],
+    trusted: dict[str, object] | None,
+    *,
+    authorized: set[str] | None = None,
+) -> list[str]:
     if trusted is not None:
         # No candidate-authored grants or silent reclassification. Descriptive
-        # contracts are security policy too; compare every policy section.
-        return [
+        # contracts are security policy too. An addition is allowed only when a
+        # grant already landed on the trusted base names that exact path.
+        failures = [
             f"{section}: candidate credential policy differs from trusted base"
-            for section in ("canonical", "reachable", "retired")
+            for section in ("canonical", "retired")
             if ledger.get(section) != trusted.get(section)
         ]
+        failures.extend(_reachable_policy_failures(ledger, trusted, authorized or set()))
+        return failures
 
     entries = _surface_entries(ledger)
     census = {str(entry.get("path")): entry.get("kind") for entry in entries}
@@ -225,11 +270,13 @@ def _scope_sources(
             continue
         call = child.value
         name = _call_name(call.func)
-        if name == "_user_id" and len(call.args) == 1 and ast.unparse(call.args[0]) == "request":
+        if (
+            name == "_user_id" and len(call.args) == 1 and ast.unparse(call.args[0]) == "request"
+        ) or (name == "user_id" and len(call.args) == 1):
             owners.add(target.id)
         elif name == "self._load":
             data_names.add(target.id)
-        elif name == "cred_svc.require_store":
+        elif name in {"cred_svc.require_store", "_require_store"}:
             store_names.add(target.id)
 
     return owners, data_names, store_names
@@ -421,13 +468,17 @@ def audit(  # noqa: C901 -- this is the closed-world ledger gate
     Injected ledgers default to the fixed bootstrap policy, never to trusting
     themselves. Tests may supply an independent trusted policy explicitly.
     """
+    production = ledger is None
     if ledger is None:
         ledger = _ledger()
         trusted = _trusted_ledger()
     if modules is None or reachable is None:
         modules, reachable = _reachable_production_modules()
 
-    failures = _policy_failures(ledger, trusted)
+    # Fixture audits inject a trusted policy and a temporary ROOT. Grants are
+    # read only for the real repository audit, and only from the trusted base.
+    authorized = _authorized_surfaces() if production and trusted is not None else set()
+    failures = _policy_failures(ledger, trusted, authorized=authorized)
     entries = _surface_entries(ledger)
     by_path = {str(entry.get("path")): entry for entry in entries}
     if len(by_path) != len(entries):

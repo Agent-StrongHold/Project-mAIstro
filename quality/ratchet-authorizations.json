@@ -1,4 +1,11 @@
 {
+  "credential-authority": {
+    "packages/maistro-server/src/maistro_server/api/credentials.py": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3469",
+      "reason": "Hive capability checklist H-39 replaces the Hive credential door with a maistro-server product CRUD route. The route delegates every secret read and write to the canonical UserCredentialStore and scopes each operation to the authenticated principal. This grant authorizes only that one reachable surface; it does not authorize another store, a reclassification of an existing surface, or retirement erasure. The grant takes effect only after it is on the trusted base, so #3469 can classify the route in a later merge."
+    }
+  },
   "wiring-reads": {
     "maistro.container.Container.schedule_admitter": {
       "owner": "@BlakeMatthews-dev",

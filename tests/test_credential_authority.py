@@ -647,3 +647,96 @@ def test_script_entrypoint_exits_zero(real_repository_ratchet_base: None) -> Non
     with pytest.raises(SystemExit) as completed:
         runpy.run_path(str(CHECKER), run_name="__main__")
     assert completed.value.code == 0
+
+
+def test_authorized_reachable_addition_is_accepted_only_from_the_grant() -> None:
+    trusted = _ledger()
+    candidate = copy.deepcopy(trusted)
+    candidate["reachable"].append(
+        {
+            "path": "packages/maistro-server/src/maistro_server/api/credentials.py",
+            "kind": "product_crud",
+            "authority": "canonical UserCredentialStore",
+            "scope": "authenticated request principal user id",
+            "storage": "Fernet-encrypted UserCredentialStore",
+        }
+    )
+    path = "packages/maistro-server/src/maistro_server/api/credentials.py"
+    assert _checker._policy_failures(candidate, trusted) != []
+    assert _checker._policy_failures(candidate, trusted, authorized={path}) == []
+    candidate["reachable"][0]["kind"] = "deployment_secret_vault"
+    assert _checker._policy_failures(candidate, trusted, authorized={path})
+
+
+def test_server_credential_route_owner_scope_requires_the_principal(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "credentials.py"
+    path.write_text(
+        "async def save_credential(provider_id, auth):\n"
+        "    principal = _require_principal(auth)\n"
+        "    store = _require_store()\n"
+        "    owner = user_id(principal)\n"
+        "    store.set_secret(owner, provider_id, 'secret')\n",
+        encoding="utf-8",
+    )
+    relative = "packages/maistro-server/src/maistro_server/api/credentials.py"
+    assert _checker._owner_scope_failures(relative, path) == []
+    path.write_text(
+        "async def save_credential(provider_id, auth):\n"
+        "    store = _require_store()\n"
+        "    store.set_secret('global', provider_id, 'secret')\n",
+        encoding="utf-8",
+    )
+    failures = _checker._owner_scope_failures(relative, path)
+    assert len(failures) == 1
+    assert "scope at a canonical storage sink" in failures[0]
+
+
+def test_candidate_grant_does_not_authorize_its_own_surface(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A grant committed by the candidate is not yet on the trusted base."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "ratchet_provenance.py").write_text(
+        (ROOT / "scripts" / "ratchet_provenance.py").read_text(), encoding="utf-8"
+    )
+    quality = tmp_path / "quality"
+    quality.mkdir()
+    (quality / "ratchet-authorizations.json").write_text("{}", encoding="utf-8")
+    _git(tmp_path, "init")
+    _git(tmp_path, "config", "user.email", "test@example.invalid")
+    _git(tmp_path, "config", "user.name", "Credential authority test")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "base has no credential grant")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    (quality / "ratchet-authorizations.json").write_text(
+        json.dumps(
+            {
+                "credential-authority": {
+                    "packages/demo/credentials.py": {
+                        "owner": "@example",
+                        "issue": "#1",
+                        "reason": "candidate tries to authorize itself",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "candidate writes its own grant")
+    monkeypatch.setenv("RATCHET_BASE_REV", base)
+    monkeypatch.setattr(_checker, "ROOT", tmp_path)
+    assert _checker._authorized_surfaces() == set()
+
+
+def test_server_credential_catalog_list_is_exempt(tmp_path: Path) -> None:
+    path = tmp_path / "credentials.py"
+    path.write_text(
+        "async def list_credential_providers(auth):\n    return {'providers': []}\n",
+        encoding="utf-8",
+    )
+    relative = "packages/maistro-server/src/maistro_server/api/credentials.py"
+    assert _checker._owner_scope_failures(relative, path) == []

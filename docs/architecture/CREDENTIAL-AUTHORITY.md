@@ -15,12 +15,15 @@ imports from currently unreachable production modules.
 
 The gate resolves policy through `ratchet_provenance.resolve_baseline`. A
 candidate cannot add an implementation, reclassify a surface, or erase retirement
-by editing its own ledger: `canonical`, `reachable`, and `retired` must match the
-trusted base. An unreadable named base fails closed. If the base predates this
-ledger (or only a local worktree baseline is available), a fixed six-surface
-initial census and the v2 retirement are required. This bootstrap is not an
-exception allowing new stores. Policy expansion needs independent governance
-review, not an ordinary implementation PR or a candidate-authored scope claim.
+by editing its own ledger: `canonical` and `retired` must match the trusted base,
+and `reachable` may add a path only when `quality/ratchet-authorizations.json`
+already names that path under `credential-authority` on the trusted base. A grant
+introduced in the same change does not authorize that change. An unreadable named
+base fails closed. If the base predates this ledger (or only a local worktree
+baseline is available), a fixed six-surface initial census and the v2 retirement
+are required. This bootstrap is not an exception allowing new stores. Policy
+expansion needs a landed grant, not an ordinary implementation PR or a
+candidate-authored scope claim.
 
 The earlier identifier-based scope heuristic is removed: an unused `user_id`
 parameter, decorative local `user`, or owner-shaped string proves nothing about
