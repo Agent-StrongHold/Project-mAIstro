@@ -234,17 +234,27 @@ def _validate_startup(settings: Settings) -> None:
         )
 
 
-def _wire_canvas_assetinstance(app: FastAPI) -> bool:
+def _wire_canvas_assetinstance(app: FastAPI, engine: Any | None = None) -> bool:
     """Mount the ADR-044 AssetInstance surface on the process (#2311 CONNECT).
 
     LayerRecord ``canvas_store`` stays the design/persistence path (#851). This
     binds ``AssetTool`` plus the asset ``/v2/canvas`` router (definitions,
     instances, sheets, plan) so ``asset_*`` modules are process-reachable from
-    ``maistro_server.main``. Idempotent: an already-mounted surface is kept.
+    ``maistro_server.main``. The store is ``DurableAssetStore`` on the shared
+    engine. Without a database the surface stays unmounted: an in-memory asset
+    API would forget every row on restart. Idempotent: an already-mounted
+    surface is kept.
     """
     if getattr(app.state, "canvas_asset_tool", None) is not None:
         return True
+    if engine is None:
+        logger.info(
+            "canvas_assetinstance_unavailable",
+            detail="no PostgreSQL database; the asset API is not mounted",
+        )
+        return False
     try:
+        from maistro_canvas.canvas.asset_store import DurableAssetStore
         from maistro_canvas.canvas.composition import build_asset_instance_surface
     except ImportError as exc:  # pragma: no cover - shipped envs always have it
         logger.error(
@@ -252,14 +262,16 @@ def _wire_canvas_assetinstance(app: FastAPI) -> bool:
             detail=f"maistro-canvas AssetInstance surface missing ({exc})",
         )
         return False
-    surface = build_asset_instance_surface()
+    store = DurableAssetStore(engine)
+    surface = build_asset_instance_surface(get_store=lambda: store)
+    app.state.canvas_asset_store = store
     app.state.canvas_asset_tool = surface.tool
     if not getattr(app.state, "canvas_asset_router_mounted", False):
         app.include_router(surface.router)
         app.state.canvas_asset_router_mounted = True
     logger.info(
         "canvas_assetinstance_wired",
-        backend="in_memory",
+        backend="postgresql",
         postgres_store=surface.postgres_store_cls.__name__,
     )
     return True
@@ -291,7 +303,7 @@ def _wire_canvas_ability(app: FastAPI, engine: Any) -> bool:
     Returns whether a store is (now) present.
     """
     if getattr(app.state, "canvas_store", None) is not None:
-        _wire_canvas_assetinstance(app)
+        _wire_canvas_assetinstance(app, engine)
         return True
     if engine is None:
         logger.info(
@@ -309,7 +321,7 @@ def _wire_canvas_ability(app: FastAPI, engine: Any) -> bool:
         return False
     app.state.canvas_store = PgCanvasStore(engine)
     logger.info("canvas_store_wired", backend="postgresql")
-    _wire_canvas_assetinstance(app)
+    _wire_canvas_assetinstance(app, engine)
     return True
 
 

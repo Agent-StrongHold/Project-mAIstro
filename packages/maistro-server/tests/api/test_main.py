@@ -728,6 +728,10 @@ class TestCanvasAbilityWiring:
         store = test_app.state.canvas_store
         assert isinstance(store, PgCanvasStore)
         assert store._engine is engine
+        from maistro_canvas.canvas.asset_store import DurableAssetStore
+
+        assert isinstance(test_app.state.canvas_asset_store, DurableAssetStore)
+        assert test_app.state.canvas_asset_store.engine is engine
         assert isinstance(test_app.state.canvas_asset_tool, AssetTool)
         assert test_app.state.canvas_asset_router_mounted is True
 
@@ -752,10 +756,11 @@ class TestCanvasAbilityWiring:
         from maistro_canvas.canvas.asset_tool import AssetTool
 
         test_app = FastAPI()
-        assert main_module._wire_canvas_assetinstance(test_app) is True
+        engine = MagicMock()
+        assert main_module._wire_canvas_assetinstance(test_app, engine) is True
         tool = test_app.state.canvas_asset_tool
         assert isinstance(tool, AssetTool)
-        assert main_module._wire_canvas_assetinstance(test_app) is True
+        assert main_module._wire_canvas_assetinstance(test_app, engine) is True
         assert test_app.state.canvas_asset_tool is tool
 
     def test_assetinstance_skips_remount_when_router_flag_already_set(self) -> None:
@@ -764,7 +769,7 @@ class TestCanvasAbilityWiring:
 
         test_app = FastAPI()
         test_app.state.canvas_asset_router_mounted = True
-        assert main_module._wire_canvas_assetinstance(test_app) is True
+        assert main_module._wire_canvas_assetinstance(test_app, MagicMock()) is True
         assert isinstance(test_app.state.canvas_asset_tool, AssetTool)
         assert test_app.state.canvas_asset_router_mounted is True
 
