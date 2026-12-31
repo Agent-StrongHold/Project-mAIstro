@@ -729,6 +729,58 @@ class TestFailClosed:
         )
         assert code == 0, capsys.readouterr().out
 
+    def test_unaudited_surface_is_skipped_by_the_gate(
+        self,
+        gate: Any,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        root = self._surface_tree(tmp_path)
+        retired = root / "packages" / "retired" / "frontend"
+        retired.mkdir(parents=True)
+        (retired / "package.json").write_text(
+            json.dumps({"name": "retired", "dependencies": {"react": "^19.0.0"}}),
+            encoding="utf-8",
+        )
+        (retired / "package-lock.json").write_text(
+            (root / "packages" / "demo" / "frontend" / "package-lock.json").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(
+            gate,
+            "SURFACES",
+            {
+                "packages/demo/frontend": gate.Surface(
+                    "packages/demo/frontend", True, "test surface"
+                ),
+                "packages/retired/frontend": gate.Surface(
+                    "packages/retired/frontend",
+                    True,
+                    "retained, not a merge gate",
+                    audited=False,
+                ),
+            },
+        )
+        audit = root / "audit.json"
+        audit.write_text(json.dumps({"vulnerabilities": {}}), encoding="utf-8")
+        guarddog = root / "guarddog.json"
+        guarddog.write_text(json.dumps({"react": {"results": {}}}), encoding="utf-8")
+        code = gate.main(
+            [
+                "--root",
+                str(root),
+                "--audit-report",
+                f"packages/demo/frontend={audit}",
+                "--guarddog-report",
+                f"packages/demo/frontend={guarddog}",
+            ]
+        )
+        assert code == 0, capsys.readouterr().out
+        assert set(gate.direct_dependencies(root)) == {"packages/demo/frontend"}
+
 
 class TestTheRealRepo:
     def test_inventory_is_complete(self, gate: Any) -> None:
