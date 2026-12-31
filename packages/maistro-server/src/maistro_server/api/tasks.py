@@ -65,6 +65,27 @@ async def _authorize_workspace_membership(
         raise workspace_denial(WorkspaceAuthorizationDenied())
 
 
+async def _admit_named_workspace(
+    queue: TaskQueue, workspace_id: str | None, principal_id: str
+) -> None:
+    """Check membership on the Workspace this submission will admit into.
+
+    A named Workspace is checked before the admitter tries to mint a Root for
+    an id nothing owns. An unnamed submission still resolves the queue's
+    configured Workspace, which is the one a default install admits into.
+    """
+    effective_workspace = workspace_id
+    if workspace_id is None:
+        resolve_workspace = getattr(queue, "effective_admission_workspace", None)
+        if resolve_workspace is not None:
+            effective_workspace = await resolve_workspace(None)
+    await _authorize_workspace_membership(
+        (effective_workspace or get_settings().workspace_id),
+        principal_id,
+        required=workspace_id is not None,
+    )
+
+
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def create_task(
     request: TaskCreate,
@@ -82,20 +103,7 @@ async def create_task(
             detail="Workspace id must be a non-empty string",
         )
     uid, service_principal, delegation_id, actor_kind = resolve_delegated_identity(auth, delegation)
-    # Membership is checked on the Workspace the caller named, before the
-    # admitter tries to mint a Root for an id nothing owns. An unnamed
-    # submission still resolves the queue's configured Workspace, which is
-    # the one a default install admits into.
-    effective_workspace = workspace_id
-    if workspace_id is None:
-        resolve_workspace = getattr(queue, "effective_admission_workspace", None)
-        if resolve_workspace is not None:
-            effective_workspace = await resolve_workspace(None)
-    await _authorize_workspace_membership(
-        (effective_workspace or get_settings().workspace_id),
-        uid,
-        required=workspace_id is not None,
-    )
+    await _admit_named_workspace(queue, workspace_id, uid)
     try:
         # The queue owns key validation and reconciliation (#1176); this layer
         # only translates the refusal shapes into their status codes — 422 for

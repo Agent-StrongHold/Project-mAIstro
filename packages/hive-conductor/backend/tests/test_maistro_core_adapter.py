@@ -566,6 +566,9 @@ async def test_configured_hive_agents_use_admitted_execution_and_usage(
     try:
         await bridge.start(settings)
         container = bridge.container
+        from maistro.testing import grant_workspace_membership
+
+        await grant_workspace_membership(container.workspace_store, workspace_id, actor_id)
         agent = container.agents["boot-agent"]
         if agent_origin == "materialized":
             definition = AgentDefinition(

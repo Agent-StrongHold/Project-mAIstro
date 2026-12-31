@@ -28,6 +28,7 @@ from maistro.runs.model import RunStatus
 from maistro.security.outbound import current_outbound_policy, reset_outbound_policy
 from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL, TaskAttemptExecutor
 from maistro.tasks.models import TaskCreate
+from maistro.testing import grant_configured_workspace_membership
 from maistro.types.config import AgentConfig
 
 pytestmark = pytest.mark.contract("behavioral")
@@ -184,6 +185,7 @@ async def test_connection_guards_and_forget(
 @pytest.fixture
 async def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]:
     container = await create_container(_config())
+    await grant_configured_workspace_membership(container, "ann")
     store = UserCredentialStore(tmp_path, master_key=Fernet.generate_key())
     connections = WorkspaceProviderConnections(store, tmp_path / "provider-connections.json")
     container.model_access.attach_connections(connections)

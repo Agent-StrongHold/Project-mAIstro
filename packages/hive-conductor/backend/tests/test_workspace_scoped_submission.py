@@ -236,21 +236,51 @@ def test_a_draft_cannot_be_suggested_without_a_workspace(admin_client) -> None:
 # --- the backend that cannot honour a Workspace ---------------------------
 
 
-async def test_the_http_backend_refuses_a_named_workspace() -> None:
-    """maistro-server binds one Workspace per instance (ADR-019/ADR-068).
+async def test_the_http_backend_names_the_workspace_without_a_scope_key(monkeypatch) -> None:
+    """Membership on maistro-server is the proof; Hive no longer signs the id."""
+    import adapters.task_backend as backend_mod
 
-    Refusing is the point: admitting anyway would file the work in that
-    server's default Project while the caller was told it went to theirs,
-    which is precisely the silent scope loss this issue removes.
-    """
-    from adapters.task_backend import MaistroServerTaskBackend, WorkspaceNotRoutable
-
+    from maistro.tasks.http_contract import WORKSPACE_ID_HEADER
     from maistro.tasks.models import TaskCreate
 
-    backend = MaistroServerTaskBackend(base_url="http://tasks.invalid", api_key=None)
+    seen: dict[str, str] = {}
 
-    with pytest.raises(WorkspaceNotRoutable):
-        await backend.submit(TaskCreate(description="d"), user_id="u", workspace_id="w-alpha")
+    class _Response:
+        status_code = 202
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "task": {
+                    "task_id": "t-1",
+                    "status": "queued",
+                    "description": "d",
+                    "workspace": "/tmp/maistro-workspace",  # nosec B108
+                    "tier": 2,
+                    "created_at": "2026-01-01T00:00:00Z",
+                }
+            }
+
+    class _Client:
+        async def __aenter__(self) -> _Client:
+            return self
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+        async def post(self, url: str, **kwargs: Any) -> _Response:
+            seen.update(kwargs["headers"])
+            return _Response()
+
+    monkeypatch.setattr(backend_mod, "shared_client", lambda **kw: _Client())
+    backend = backend_mod.MaistroServerTaskBackend(base_url="http://tasks.invalid", api_key=None)
+    record = await backend.submit(
+        TaskCreate(description="d"), user_id="u", workspace_id="w-alpha"
+    )
+    assert record.id == "t-1"
+    assert seen[WORKSPACE_ID_HEADER] == "w-alpha"
 
 
 async def test_the_http_backend_still_accepts_an_unscoped_submission(monkeypatch) -> None:
@@ -417,26 +447,20 @@ def test_confirm_refuses_a_non_member_before_the_pm_gate(
     assert r.status_code == 403
 
 
-async def test_the_http_backend_refuses_user_scoped_calls_without_a_delegation_key(
-    monkeypatch,
-) -> None:
-    """Originating-principal propagation is not optional (#1057).
-
-    A backend that cannot sign the delegation envelope must refuse loudly
-    rather than quietly sending the request as the bare service credential —
-    that is the collapse-of-users failure this issue removes.
-    """
+async def test_the_http_backend_does_not_send_a_delegation_envelope(monkeypatch) -> None:
+    """Users authenticate to maistro-server; Hive no longer signs an envelope."""
     import adapters.task_backend as backend_mod
+
+    from maistro.tasks.http_contract import DELEGATION_HEADER
 
     monkeypatch.delenv("MAISTRO_DELEGATION_KEY", raising=False)
     backend = backend_mod.MaistroServerTaskBackend(
         base_url="http://tasks.invalid", api_key="k", delegation_key=None
     )
 
-    with pytest.raises(backend_mod.DelegationNotConfigured):
-        backend._headers(user_id="alice")
-    with pytest.raises(backend_mod.DelegationNotConfigured):
-        backend._headers(user_id=backend_mod.SYSTEM_PRINCIPAL)
+    headers = backend._headers(user_id="alice")
+    assert DELEGATION_HEADER not in headers
+    assert headers["Authorization"] == "Bearer k"
 
 
 def test_the_http_backend_refuses_an_empty_service_principal(monkeypatch) -> None:

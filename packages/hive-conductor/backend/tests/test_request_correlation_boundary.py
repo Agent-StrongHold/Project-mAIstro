@@ -46,13 +46,13 @@ from maistro.tasks.idempotency import SqliteTaskIdempotencyStore
 from maistro.tasks.models import TaskCreate
 from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 from maistro_server.api.runs import configure_run_boundary, configure_run_store
+from maistro_server.api.workspace_access import configure_workspace_store
 from maistro_server.main import app as server_app
 
 _BACKEND = pathlib.Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-DELEGATION_KEY = "test-only-task-delegation-key"
 CORRELATION_ID = "caller-supplied-req-1063"
 #: The shape `RequestIDMiddleware` mints when no valid client id arrives.
 _SERVER_MINTED = re.compile(r"[0-9a-f]{12}")
@@ -78,7 +78,6 @@ async def server_spine(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterat
     previous_queue = queue_module._queue
     queue_module._queue = None
     monkeypatch.setenv("API_KEYS", '["conductor:service-secret"]')
-    monkeypatch.setenv("TASK_DELEGATION_KEY", DELEGATION_KEY)
     get_settings.cache_clear()
     conn = await aiosqlite.connect(tmp_path / "spine.db")
     (
@@ -93,16 +92,20 @@ async def server_spine(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterat
     await claims.ensure_schema()
     workspaces = InMemoryWorkspaceStore(project_store=scope_store)
     await workspaces.create(creator_user_id="dev", name="default", workspace_id="default")
-    for member in ("user", "admin"):
-        await workspaces.set_membership("default", user_id=member, role=WorkspaceRole.MEMBER)
+    await workspaces.set_membership(
+        "default", user_id="conductor", role=WorkspaceRole.CONTRIBUTOR
+    )
+    run_store.bind_workspace_store(workspaces)
     queue_module.configure_task_queue(admitter=admitter, idempotency_store=claims)
     configure_run_store(run_store)
+    configure_workspace_store(workspaces)
     configure_run_boundary(RunStoreBoundary(run_store, workspaces, scope_store))
     try:
         yield scope_store, run_store
     finally:
         configure_run_store(None)
         configure_run_boundary(None)
+        configure_workspace_store(None)
         queue_module._queue = previous_queue
         await conn.close()
         get_settings.cache_clear()
@@ -133,7 +136,6 @@ def hive_engine(monkeypatch: pytest.MonkeyPatch, server_spine: Any) -> Iterator[
     backend = backend_module.MaistroServerTaskBackend(
         base_url="http://maistro-server",
         api_key="service-secret",
-        delegation_key=DELEGATION_KEY,
         service_principal="conductor",
     )
     engine = engine_module.EngineService()

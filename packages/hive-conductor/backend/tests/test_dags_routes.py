@@ -543,15 +543,22 @@ def _seed_active_root(store: Any, scope: Any, *, actor: str, name: str) -> str:
         workspace_id=scope.workspace_id,
         project_id=scope.project_id,
     )
-    run = asyncio.run(
-        store.create_run(
+    from maistro.testing import grant_workspace_membership
+
+    async def _admit() -> str:
+        from services.engine import get_engine
+
+        container = get_engine()._agent_port.container
+        await grant_workspace_membership(container.workspace_store, scope.workspace_id, actor)
+        run = await store.create_run(
             graph,
             initial_status=RunStatus.QUEUED,
             actor_principal_id=actor,
             provenance={"admission_source": "test_capacity_seed", "legacy_dag_id": name},
         )
-    )
-    return run.run_id
+        return run.run_id
+
+    return asyncio.run(_admit())
 
 
 def _saturate(container: Any, scope: Any, *, ceiling: str) -> list[str]:

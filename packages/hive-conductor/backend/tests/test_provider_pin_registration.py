@@ -21,6 +21,7 @@ from maistro.capabilities.providers import llm_gateway
 from maistro.container import Container, create_container
 from maistro.identity import Principal
 from maistro.runs.model import RunStatus
+from maistro.testing import grant_configured_workspace_membership
 from maistro.types.config import AgentConfig
 
 _MODEL = "groq/llama-3.3-70b-versatile"
@@ -92,6 +93,7 @@ async def _configured_container(
         )
     )
     try:
+        await grant_configured_workspace_membership(container, "test-operator")
         await container.project_scope_store.create_root("default")
         monkeypatch.setattr(
             engine,

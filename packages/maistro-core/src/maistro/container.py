@@ -3257,6 +3257,13 @@ async def _provision_configured_workspace(
         )
 
 
+def _bind_run_store_workspace(run_store: Any, workspace_store: Any) -> None:
+    """Give the Run store the Workspace membership fence when it supports one."""
+    bind_workspace = getattr(run_store, "bind_workspace_store", None)
+    if bind_workspace is not None:
+        bind_workspace(workspace_store)
+
+
 @dataclass
 class _BackendStores:
     """What one database-URL decision wires, before the Container composes it.
@@ -3531,9 +3538,7 @@ async def create_container(
         # gives the admission fence a Workspace row to verify against, so the
         # eager Root below proves the authority rather than bypassing it.
         await _provision_configured_workspace(workspace_store, config.workspace_id)
-        bind_workspace = getattr(run_store, "bind_workspace_store", None)
-        if bind_workspace is not None:
-            bind_workspace(workspace_store)
+        _bind_run_store_workspace(run_store, workspace_store)
         # The eager-Root guarantee, kept: the default Workspace's Root exists
         # before the first request, so a misconfigured scope store fails at
         # startup rather than on somebody's first task. Resolving it through

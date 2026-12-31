@@ -1,4 +1,4 @@
-"""Production Hive task submission preserves canonical Workspace scope (#234)."""
+"""Production Hive task submission names a Workspace without a shared proof key (#3343)."""
 
 from __future__ import annotations
 
@@ -11,21 +11,12 @@ from typing import Any
 import httpx
 import pytest
 
-from maistro.tasks.http_contract import (
-    DELEGATION_HEADER,
-    WORKSPACE_ID_HEADER,
-    WORKSPACE_SCOPE_SIGNATURE_HEADER,
-    sign_workspace_scope,
-    verify_delegation_context,
-)
+from maistro.tasks.http_contract import DELEGATION_HEADER, WORKSPACE_ID_HEADER
 from maistro.tasks.models import TaskCreate
 
 _BACKEND = pathlib.Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
-
-SCOPE_KEY = "test-only-workspace-scope-key"
-DELEGATION_KEY = "test-only-task-delegation-key"
 
 
 def _backend_module() -> Any:
@@ -80,8 +71,6 @@ async def test_named_workspace_crosses_the_production_http_boundary(
     backend = backend_type(
         base_url="http://maistro-server",
         api_key="secret",
-        workspace_scope_key=SCOPE_KEY,
-        delegation_key=DELEGATION_KEY,
     )
 
     record = await backend.submit(
@@ -92,38 +81,57 @@ async def test_named_workspace_crosses_the_production_http_boundary(
 
     assert record.id == "srv-1"
     assert seen_headers[WORKSPACE_ID_HEADER] == "workspace-a"
-    assert seen_headers[WORKSPACE_SCOPE_SIGNATURE_HEADER] == sign_workspace_scope(
-        "workspace-a", SCOPE_KEY
-    )
+    assert "X-Maistro-Workspace-Signature" not in seen_headers
     assert seen_headers["Authorization"] == "Bearer secret"
-    assert DELEGATION_HEADER in seen_headers
-    context = verify_delegation_context(seen_headers[DELEGATION_HEADER], DELEGATION_KEY)
-    assert context.service_principal == "conductor"
-    assert context.originating_principal == "user-1"
+    assert DELEGATION_HEADER not in seen_headers
 
 
-async def test_shared_bridge_keeps_two_authenticated_user_tasks_isolated(
+async def test_shared_bridge_admits_the_authenticated_principal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Exercise the real adapter against the real server ASGI boundary."""
+    """Hive submits with its service credential; membership is the server's check."""
     task_backend_module = _backend_module()
+    import tempfile
+    from pathlib import Path
     from unittest.mock import patch
 
+    import aiosqlite
     from fastapi.testclient import TestClient
     from main import app as hive_app
     from services.engine import EngineService
 
     from maistro.config.settings import get_settings
-    from maistro.tasks.queue import TaskQueue
+    from maistro.runs.store_boundary import RunStoreBoundary
+    from maistro.runs.wiring import wire_execution_spine
+    from maistro.tasks import queue as queue_module
+    from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
+    from maistro_server.api.runs import configure_run_boundary, configure_run_store
+    from maistro_server.api.workspace_access import configure_workspace_store
     from maistro_server.main import app as server_app
 
     monkeypatch.setenv("API_KEYS", '["conductor:service-secret"]')
-    monkeypatch.setenv("TASK_DELEGATION_KEY", DELEGATION_KEY)
     get_settings.cache_clear()
 
-    queue_module = importlib.import_module("maistro.tasks.queue")
     previous_queue = queue_module._queue
-    queue_module._queue = TaskQueue()
+    queue_module._queue = None
+    tmp = tempfile.TemporaryDirectory()
+    conn = await aiosqlite.connect(Path(tmp.name) / "spine.db")
+    (
+        scope_store,
+        run_store,
+        admitter,
+        _templates,
+        _schedules,
+        _continuations,
+    ) = await wire_execution_spine(conn, workspace_id="default")
+    workspaces = InMemoryWorkspaceStore(project_store=scope_store)
+    await workspaces.create(creator_user_id="dev", name="default", workspace_id="default")
+    await workspaces.set_membership("default", user_id="conductor", role=WorkspaceRole.CONTRIBUTOR)
+    run_store.bind_workspace_store(workspaces)
+    queue_module.configure_task_queue(admitter=admitter)
+    configure_run_store(run_store)
+    configure_workspace_store(workspaces)
+    configure_run_boundary(RunStoreBoundary(run_store, workspaces, scope_store))
 
     @asynccontextmanager
     async def _server_client(*, timeout: float):
@@ -138,25 +146,16 @@ async def test_shared_bridge_keeps_two_authenticated_user_tasks_isolated(
     backend = task_backend_module.MaistroServerTaskBackend(
         base_url="http://maistro-server",
         api_key="service-secret",
-        delegation_key=DELEGATION_KEY,
         service_principal="conductor",
     )
 
     try:
-        # Go through the real Hive session-bound route, rather than calling the
-        # adapter with a caller-supplied identity. The body attempts to name a
-        # different user and must not affect the bridge assertion.
         alice_client = TestClient(hive_app)
-        bob_client = TestClient(hive_app)
-        for client, username, password in (
-            (alice_client, "testuser", "testpass"),
-            (bob_client, "testadmin", "adminpass"),
-        ):
-            logged_in = client.post(
-                "/v1/auth/login",
-                json={"username": username, "password": password},
-            )
-            assert logged_in.status_code == 200
+        logged_in = alice_client.post(
+            "/v1/auth/login",
+            json={"username": "testuser", "password": "testpass"},
+        )
+        assert logged_in.status_code == 200
 
         engine = EngineService()
         engine._backend = backend
@@ -165,52 +164,75 @@ async def test_shared_bridge_keeps_two_authenticated_user_tasks_isolated(
                 "/v1/tasks",
                 json={"name": "Alice work", "user_id": "bob"},
             )
-            bob_response = bob_client.post(
-                "/v1/tasks",
-                json={"name": "Bob work", "user_id": "alice"},
-            )
         assert alice_response.status_code == 200
-        assert bob_response.status_code == 200
         alice_id = alice_response.json()["id"]
-        bob_id = bob_response.json()["id"]
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=server_app),
             base_url="http://maistro-server",
         ) as client:
-            alice_headers = backend._headers(user_id="user")
-            bob_headers = backend._headers(user_id="admin")
-            own = await client.get(f"/tasks/{alice_id}", headers=alice_headers)
-            cross = await client.get(f"/tasks/{alice_id}", headers=bob_headers)
-            mutate = await client.delete(f"/tasks/{alice_id}", headers=bob_headers)
-            bob_own = await client.get(f"/tasks/{bob_id}", headers=bob_headers)
+            headers = backend._headers(user_id="user")
+            own = await client.get(f"/tasks/{alice_id}", headers=headers)
+            refused = await client.post(
+                "/tasks",
+                headers={
+                    "Authorization": "Bearer service-secret",
+                    DELEGATION_HEADER: "any-envelope-at-all",
+                },
+                json={"description": "delegated", "workspace": "/tmp/maistro-workspace"},
+            )
 
         assert own.status_code == 200
-        assert bob_own.status_code == 200
-        assert own.json()["user_id"] == "user"
-        assert bob_own.json()["user_id"] == "admin"
-        assert own.json()["service_principal_id"] == "conductor"
-        assert cross.status_code == 404
-        assert mutate.status_code == 404
+        assert own.json()["user_id"] == "conductor"
+        assert refused.status_code == 403
     finally:
+        configure_run_store(None)
+        configure_run_boundary(None)
+        configure_workspace_store(None)
         queue_module._queue = previous_queue
+        await conn.close()
+        tmp.cleanup()
         get_settings.cache_clear()
 
 
-async def test_named_workspace_fails_closed_without_scope_proof_key() -> None:
+async def test_named_workspace_does_not_need_a_scope_proof_key(monkeypatch) -> None:
     task_backend_module = _backend_module()
+    seen_headers: dict[str, str] = {}
+
+    class _Client:
+        async def post(
+            self,
+            url: str,
+            *,
+            headers: dict[str, str],
+            json: object,
+        ) -> httpx.Response:
+            del json
+            seen_headers.update(headers)
+            return httpx.Response(
+                202,
+                request=httpx.Request("POST", url),
+                json={"task_id": "srv-1", "status": "queued", "task": _task_body()},
+            )
+
+    @asynccontextmanager
+    async def _client(*, timeout: float):
+        yield _Client()
+
+    monkeypatch.setattr(task_backend_module, "shared_client", _client)
     backend = task_backend_module.MaistroServerTaskBackend(
         base_url="http://maistro-server",
         api_key="secret",
         workspace_scope_key="",
     )
 
-    with pytest.raises(task_backend_module.WorkspaceNotRoutable):
-        await backend.submit(
-            TaskCreate(description="ship it"),
-            user_id="user-1",
-            workspace_id="workspace-a",
-        )
+    record = await backend.submit(
+        TaskCreate(description="ship it"),
+        user_id="user-1",
+        workspace_id="workspace-a",
+    )
+    assert record.id == "srv-1"
+    assert seen_headers[WORKSPACE_ID_HEADER] == "workspace-a"
 
     with pytest.raises(ValueError, match="workspace_id must be a non-empty string"):
         await backend.submit(
@@ -253,10 +275,8 @@ async def test_unscoped_submission_does_not_fabricate_workspace_scope(
         base_url="http://maistro-server",
         api_key=None,
         workspace_scope_key="",
-        delegation_key=DELEGATION_KEY,
     )
 
     await backend.submit(TaskCreate(description="ship it"), user_id="user-1")
 
     assert WORKSPACE_ID_HEADER not in seen_headers
-    assert WORKSPACE_SCOPE_SIGNATURE_HEADER not in seen_headers

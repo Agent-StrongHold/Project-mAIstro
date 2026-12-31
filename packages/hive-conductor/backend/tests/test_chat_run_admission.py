@@ -31,6 +31,7 @@ from maistro.runs.execution import ExecutionLeaseLapsed
 from maistro.runs.lifecycle import transition_path
 from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.runs.store import RunIntegrityError
+from maistro.testing import grant_workspace_membership
 from maistro.types import AgentConfig
 
 USER = "user"
@@ -669,6 +670,10 @@ def _seed_active_roots(container: Container, workspace_id: str, principals: list
 
     async def _seed() -> list[str]:
         root = await container.project_scope_store.create_root(workspace_id)
+        for principal in principals:
+            await grant_workspace_membership(
+                container.workspace_store, workspace_id, principal
+            )
         graph = Graph(
             workspace_id=workspace_id,
             project_id=root.project_id,

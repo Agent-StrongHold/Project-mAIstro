@@ -42,7 +42,7 @@ from maistro.graph import Graph, Node
 from maistro.graph.durable_runs import run_durable_graph
 from maistro.graph.nodes import get_node
 from maistro.runs.model import RunStatus
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.types.config import AgentConfig
 from maistro.types.security import AuditEntry
 
@@ -165,6 +165,9 @@ async def _paused_hitl_run(container: Container, *, creator: str) -> str:
         checklist=[],
         theme_id="default",
         voice_tone_override=None,
+    )
+    await grant_workspace_membership(
+        canonical_store_for_tests(), workspace.id, DEFAULT_TEST_ACTOR_PRINCIPAL_ID
     )
     root = await canonical_store_for_tests().project_store.root_for_workspace(workspace.id)
     graph = Graph(
