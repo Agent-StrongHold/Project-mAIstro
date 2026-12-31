@@ -51,6 +51,11 @@ CANDIDATE_AUTHORED: dict[tuple[str, str], str] = {
         "each workflow's disposition, declared triggers and reference liveness rather than "
         "comparing against a tolerated prior-state oracle"
     ),
+    ("run-attack-portfolio.py", "quality/attack-portfolio.json"): (
+        "the attack portfolio is the reviewed current-tree specification: a new seed, "
+        "mutation class, or recorded_bypass is the reviewable change rather than a "
+        "tolerated prior-state oracle"
+    ),
     ("mutation_critical.py", "quality/mutation-critical-files.json"): (
         "the mutation-critical file list is the reviewed current-tree scope specification: the "
         "loader validates its schema, uniqueness and source existence and intersects it with the "

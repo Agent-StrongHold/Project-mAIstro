@@ -16,9 +16,7 @@ related:
 supersedes: []
 blocks: []
 blocked-by: []
-contracts:
-  - boundary
-  - behavioral
+contracts: []
 tests:
   - tests/test_attack_portfolio.py
   - tests/test_product_surface_proof.py
