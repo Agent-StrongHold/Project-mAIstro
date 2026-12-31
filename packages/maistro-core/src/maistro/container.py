@@ -991,6 +991,50 @@ class Container:
         result["run_id"] = run.run_id
         return result
 
+    def _chat_tool_block(self, error: str) -> str:
+        return json.dumps({"blocked": True, "error": error}, sort_keys=True)
+
+    async def _dispatch_one_chat_tool(
+        self,
+        call: dict[str, Any],
+        *,
+        auth_context: Any,
+        principal: str,
+    ) -> str:
+        """Run one requested chat tool after Sentinel, or return the refusal."""
+        name, args = chat_tool_request(call)
+        spec = self.chat_tools.resolve(name)
+        if spec is not None:
+            verdict = await self.sentinel.pre_call(
+                spec.name,
+                dict(args),
+                auth_context,
+                {"type": "object"},
+            )
+            if not verdict.allowed:
+                return self._chat_tool_block(f"tool '{spec.name}' was not run: permission denied")
+            if verdict.repaired_data is not None:
+                args = verdict.repaired_data
+        outcome = await self.chat_tools.dispatch(
+            name,
+            args,
+            principal=principal,
+            approved=False,
+        )
+        text = json.dumps(outcome, sort_keys=True)
+        screened_name = name if spec is None else spec.name
+        return await self.sentinel.post_call(screened_name, text, auth_context)
+
+    def _append_chat_tool_results(
+        self, result: dict[str, Any], rendered: list[str]
+    ) -> dict[str, Any]:
+        message = result["choices"][0]["message"]
+        prior = message.get("content")
+        prefix = prior if isinstance(prior, str) and prior else ""
+        message["content"] = "\n".join(part for part in (prefix, *rendered) if part)
+        result["choices"][0]["finish_reason"] = "stop"
+        return result
+
     async def _dispatch_chat_tools(self, result: dict[str, Any], auth: Any) -> dict[str, Any]:
         """Select each model-requested chat tool after policy (#3126).
 
@@ -1004,60 +1048,15 @@ class Container:
         if not calls:
             return result
         auth_context = auth if isinstance(auth, AuthContext) else None
-        principal = str(getattr(auth, "user_id", "") or "")
-        rendered: list[str] = []
         if auth_context is None:
-            rendered.append(
-                json.dumps(
-                    {
-                        "blocked": True,
-                        "error": "tool dispatch requires an authenticated caller",
-                    },
-                    sort_keys=True,
-                )
-            )
-        else:
-            for call in calls:
-                name, args = chat_tool_request(call)
-                spec = self.chat_tools.resolve(name)
-                if spec is not None and auth_context is not None:
-                    verdict = await self.sentinel.pre_call(
-                        spec.name,
-                        dict(args),
-                        auth_context,
-                        {"type": "object"},
-                    )
-                    if not verdict.allowed:
-                        rendered.append(
-                            json.dumps(
-                                {
-                                    "blocked": True,
-                                    "error": (f"tool '{spec.name}' was not run: permission denied"),
-                                },
-                                sort_keys=True,
-                            )
-                        )
-                        continue
-                    if verdict.repaired_data is not None:
-                        args = verdict.repaired_data
-                outcome = await self.chat_tools.dispatch(
-                    name,
-                    args,
-                    principal=principal,
-                    approved=False,
-                )
-                text = json.dumps(outcome, sort_keys=True)
-                if auth_context is not None:
-                    text = await self.sentinel.post_call(
-                        spec.name if spec else name, text, auth_context
-                    )
-                rendered.append(text)
-        message = result["choices"][0]["message"]
-        prior = message.get("content")
-        prefix = prior if isinstance(prior, str) and prior else ""
-        message["content"] = "\n".join(part for part in (prefix, *rendered) if part)
-        result["choices"][0]["finish_reason"] = "stop"
-        return result
+            rendered = [self._chat_tool_block("tool dispatch requires an authenticated caller")]
+            return self._append_chat_tool_results(result, rendered)
+        principal = str(getattr(auth, "user_id", "") or "")
+        rendered = [
+            await self._dispatch_one_chat_tool(call, auth_context=auth_context, principal=principal)
+            for call in calls
+        ]
+        return self._append_chat_tool_results(result, rendered)
 
     async def _prepare_chat_dispatch(
         self,
