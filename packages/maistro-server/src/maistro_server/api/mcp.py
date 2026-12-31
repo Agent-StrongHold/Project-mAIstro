@@ -206,8 +206,17 @@ async def _health_check(server: dict[str, Any]) -> dict[str, Any]:
     try:
         async with shared_client(timeout=HEALTH_TIMEOUT_SECONDS) as client:
             response = await client.get(str(server["url"]))
-        if response.status_code < 500:
+        if 200 <= response.status_code < 300:
             server.update({"status": "connected", "last_error": None, "last_ping": now})
+            return server
+        if response.status_code < 500:
+            server.update(
+                {
+                    "status": "error",
+                    "last_ping": now,
+                    "last_error": f"MCP server answered HTTP {response.status_code}",
+                }
+            )
             return server
     except OutboundBlockedError as exc:
         if exc.reason not in OPERATIONAL_BLOCKS:
@@ -241,34 +250,73 @@ async def _health_check(server: dict[str, Any]) -> dict[str, Any]:
     return server
 
 
-async def _mcp_rpc(url: str, method: str, params: dict[str, Any], rpc_id: int) -> dict[str, Any]:
-    try:
-        async with shared_client(timeout=DISCOVER_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                url,
-                json={"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params},
-                headers={"Accept": "application/json"},
-            )
-    except OutboundBlockedError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=f"refused by outbound policy ({exc.reason or 'unspecified'})",
-        ) from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"MCP server could not be reached ({type(exc).__name__})",
-        ) from exc
-    if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail="MCP server rejected the request")
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=502, detail="MCP server returned a non-JSON body") from exc
-    result = payload.get("result") if isinstance(payload, dict) else None
-    if not isinstance(result, dict):
-        raise HTTPException(status_code=502, detail="MCP server returned no result")
-    return result
+_MCP_ACCEPT = "application/json, text/event-stream"
+DISCOVER_PAGE_LIMIT = 20
+
+
+def _rpc_payload(response: httpx.Response) -> object:
+    content_type = response.headers.get("content-type", "")
+    if "text/event-stream" in content_type:
+        for line in response.text.splitlines():
+            if line.startswith("data:"):
+                return json.loads(line[5:].strip())
+        raise ValueError("MCP server returned an empty event stream")
+    return response.json()
+
+
+class _McpSession:
+    """One discovery session: initialized notification and any assigned session id."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.session_id: str | None = None
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Accept": _MCP_ACCEPT}
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        return headers
+
+    async def _post(self, payload: dict[str, Any]) -> httpx.Response:
+        try:
+            async with shared_client(timeout=DISCOVER_TIMEOUT_SECONDS) as client:
+                response = await client.post(self.url, json=payload, headers=self._headers())
+        except OutboundBlockedError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"refused by outbound policy ({exc.reason or 'unspecified'})",
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"MCP server could not be reached ({type(exc).__name__})",
+            ) from exc
+        assigned = response.headers.get("mcp-session-id")
+        if assigned:
+            self.session_id = assigned
+        return response
+
+    async def rpc(self, method: str, params: dict[str, Any], rpc_id: int) -> dict[str, Any]:
+        response = await self._post(
+            {"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params}
+        )
+        if response.status_code >= 400:
+            raise HTTPException(status_code=502, detail="MCP server rejected the request")
+        try:
+            payload = _rpc_payload(response)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=502, detail="MCP server returned a non-JSON body"
+            ) from exc
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(result, dict):
+            raise HTTPException(status_code=502, detail="MCP server returned no result")
+        return result
+
+    async def notify_initialized(self) -> None:
+        response = await self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        if response.status_code >= 400:
+            raise HTTPException(status_code=502, detail="MCP server rejected initialization")
 
 
 def _tool_rows(server_id: str, tools: object) -> list[dict[str, Any]]:
@@ -304,7 +352,7 @@ async def list_mcp_servers(auth: RequireAuth) -> dict[str, Any]:
         async with limit:
             return await _health_check(server)
 
-    checked = await asyncio.gather(*[bounded(server) for server in _SERVERS.values()])
+    checked = await asyncio.gather(*[bounded(server) for server in list(_SERVERS.values())])
     return {"servers": [_public_server(server) for server in checked]}
 
 
@@ -363,15 +411,9 @@ async def scan_mcp_server(server_id: str, auth: RequireAuth) -> dict[str, Any]:
     return {"server_id": server_id, **scan}
 
 
-@router.post("/servers/{server_id}/discover")
-async def discover_mcp_tools(server_id: str, auth: RequireAuth) -> dict[str, Any]:
-    """Discover tools from the remote MCP server and store them unapproved."""
-    principal = _require_principal(auth)
-    _require_admin(principal)
-    _require_store()
-    server = _server_or_404(server_id)
-    await _mcp_rpc(
-        str(server["url"]),
+async def _list_remote_tools(url: str) -> list[object]:
+    session = _McpSession(url)
+    await session.rpc(
         "initialize",
         {
             "protocolVersion": "2024-11-05",
@@ -380,10 +422,36 @@ async def discover_mcp_tools(server_id: str, auth: RequireAuth) -> dict[str, Any
         },
         1,
     )
-    result = await _mcp_rpc(str(server["url"]), "tools/list", {}, 2)
-    rows = _tool_rows(server_id, result.get("tools"))
+    await session.notify_initialized()
+    tools: list[object] = []
+    cursor: str | None = None
+    for page in range(DISCOVER_PAGE_LIMIT):
+        params: dict[str, Any] = {"cursor": cursor} if cursor else {}
+        result = await session.rpc("tools/list", params, page + 2)
+        page_tools = result.get("tools")
+        if not isinstance(page_tools, list):
+            raise HTTPException(status_code=502, detail="MCP server returned no tools")
+        tools.extend(page_tools)
+        next_cursor = result.get("nextCursor")
+        if not isinstance(next_cursor, str) or not next_cursor:
+            return tools
+        cursor = next_cursor
+    raise HTTPException(status_code=502, detail="MCP server tool list did not finish")
+
+
+async def _store_discovered_tools(server: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+    server_id = str(server["id"])
     async with _UPDATE_LOCK:
-        for tool_id in [key for key, tool in _TOOLS.items() if tool.get("server_id") == server_id]:
+        previous_tools = {
+            key: dict(tool) for key, tool in _TOOLS.items() if tool.get("server_id") == server_id
+        }
+        previous_server = {
+            "tools_count": server.get("tools_count", 0),
+            "approved": server.get("approved"),
+            "approved_by": server.get("approved_by"),
+            "allowed_tools": list(server.get("allowed_tools", [])),
+        }
+        for tool_id in previous_tools:
             _TOOLS.pop(tool_id, None)
         for row in rows:
             _TOOLS[row["id"]] = row
@@ -391,7 +459,27 @@ async def discover_mcp_tools(server_id: str, auth: RequireAuth) -> dict[str, Any
         server["approved"] = False
         server["approved_by"] = ""
         server["allowed_tools"] = []
-        _persist()
+        try:
+            _persist()
+        except Exception:
+            for tool_id in [
+                key for key, tool in _TOOLS.items() if tool.get("server_id") == server_id
+            ]:
+                _TOOLS.pop(tool_id, None)
+            _TOOLS.update(previous_tools)
+            server.update(previous_server)
+            raise
+
+
+@router.post("/servers/{server_id}/discover")
+async def discover_mcp_tools(server_id: str, auth: RequireAuth) -> dict[str, Any]:
+    """Discover tools from the remote MCP server and store them unapproved."""
+    principal = _require_principal(auth)
+    _require_admin(principal)
+    _require_store()
+    server = _server_or_404(server_id)
+    rows = _tool_rows(server_id, await _list_remote_tools(str(server["url"])))
+    await _store_discovered_tools(server, rows)
     return {"server_id": server_id, "tools": rows}
 
 
@@ -414,10 +502,19 @@ async def approve_mcp_server(
             detail="approval requires a non-empty allowlist of discovered tool names",
         )
     async with _UPDATE_LOCK:
+        previous = {
+            "approved": server.get("approved"),
+            "approved_by": server.get("approved_by"),
+            "allowed_tools": list(server.get("allowed_tools", [])),
+        }
         server["approved"] = True
         server["approved_by"] = principal.user_id
         server["allowed_tools"] = requested
-        _persist()
+        try:
+            _persist()
+        except Exception:
+            server.update(previous)
+            raise
     return _public_server(server)
 
 
@@ -434,7 +531,7 @@ async def test_mcp_connection(body: TestServerBody, auth: RequireAuth) -> dict[s
         checked = await _health_check(server)
         return {"ok": checked.get("status") == "connected", "server": _public_server(checked)}
     results = []
-    for server in _SERVERS.values():
+    for server in list(_SERVERS.values()):
         if not server.get("approved"):
             continue
         checked = await _health_check(server)

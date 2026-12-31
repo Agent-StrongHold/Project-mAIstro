@@ -41,6 +41,8 @@ def _mcp_transport() -> httpx.MockTransport:
                     "result": {"protocolVersion": "2024-11-05"},
                 },
             )
+        if method == "notifications/initialized":
+            return httpx.Response(202)
         if method == "tools/list":
             return httpx.Response(
                 200,
@@ -403,6 +405,197 @@ async def test_unexpected_health_failure_is_error(
     monkeypatch.setattr(mcp, "shared_client", explode)
     listed = await api.get("/v1/mcp/servers")
     assert listed.json()["servers"][0]["status"] == "error"
+
+
+async def test_discovery_accepts_sse_session_and_pagination(api: httpx.AsyncClient) -> None:
+    created = await _register(api)
+    server_id = str(created["id"])
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"ok": True})
+        body = json.loads(request.content.decode() or "{}")
+        method = str(body.get("method"))
+        seen.append(method)
+        if method != "initialize":
+            assert request.headers.get("mcp-session-id") == "sess-1"
+        if method == "initialize":
+            payload = {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2024-11-05"}}
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream", "mcp-session-id": "sess-1"},
+                content=f": keepalive\ndata: {json.dumps(payload)}\n\n",
+            )
+        if method == "notifications/initialized":
+            return httpx.Response(202)
+        cursor = (body.get("params") or {}).get("cursor")
+        if cursor == "page-2":
+            result = {"tools": [{"name": "write", "description": "Write"}]}
+        else:
+            result = {
+                "tools": [{"name": "search", "description": "Search"}],
+                "nextCursor": "page-2",
+            }
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body.get("id"), "result": result})
+
+    with override_transport(httpx.MockTransport(handle)):
+        discovered = await api.post(f"/v1/mcp/servers/{server_id}/discover")
+    assert discovered.status_code == 200
+    assert [tool["name"] for tool in discovered.json()["tools"]] == ["search", "write"]
+    assert "notifications/initialized" in seen
+
+
+async def test_failed_http_check_is_not_connected(api: httpx.AsyncClient) -> None:
+    created = await _register(api)
+    server_id = str(created["id"])
+    with override_transport(_mcp_transport()):
+        await api.post(f"/v1/mcp/servers/{server_id}/discover")
+        await api.post(f"/v1/mcp/servers/{server_id}/approve", json={"allowed_tools": ["search"]})
+
+    def unauthorized(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(401)
+
+    with override_transport(httpx.MockTransport(unauthorized)):
+        tested = await api.post("/v1/mcp/test", json={"server_id": server_id})
+    assert tested.json()["ok"] is False
+    assert tested.json()["server"]["status"] == "error"
+
+
+async def test_approval_persist_failure_rolls_back(
+    api: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created = await _register(api)
+    server_id = str(created["id"])
+    with override_transport(_mcp_transport()):
+        await api.post(f"/v1/mcp/servers/{server_id}/discover")
+
+    def boom() -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mcp, "_persist", boom)
+    app = api._transport.app  # type: ignore[attr-defined]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://t",
+    ) as raw:
+        failed = await raw.post(
+            f"/v1/mcp/servers/{server_id}/approve",
+            json={"allowed_tools": ["search"]},
+        )
+    assert failed.status_code == 500
+    listed = await api.get(f"/v1/mcp/servers/{server_id}")
+    assert listed.json()["approved"] is False
+    tools = await api.get("/v1/mcp/tools")
+    assert tools.json()["tools"] == []
+
+
+async def test_bulk_test_snapshots_the_registry(api: httpx.AsyncClient) -> None:
+    created = await _register(api)
+    server_id = str(created["id"])
+    with override_transport(_mcp_transport()):
+        await api.post(f"/v1/mcp/servers/{server_id}/discover")
+        await api.post(f"/v1/mcp/servers/{server_id}/approve", json={"allowed_tools": ["search"]})
+
+    def mutate(request: httpx.Request) -> httpx.Response:
+        del request
+        mcp._SERVERS["extra"] = {
+            "id": "extra",
+            "name": "Extra",
+            "description": "",
+            "url": BASE,
+            "approved": False,
+            "allowed_tools": [],
+        }
+        return httpx.Response(200, json={"ok": True})
+
+    with override_transport(httpx.MockTransport(mutate)):
+        bulk = await api.post("/v1/mcp/test", json={})
+    assert bulk.status_code == 200
+    assert bulk.json()["results"][0]["ok"] is True
+
+
+async def test_discovery_refuses_incomplete_protocol_replies(api: httpx.AsyncClient) -> None:
+    created = await _register(api)
+    server_id = str(created["id"])
+
+    def empty_sse(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=": ping\n"
+        )
+
+    with override_transport(httpx.MockTransport(empty_sse)):
+        failed = await api.post(f"/v1/mcp/servers/{server_id}/discover")
+    assert failed.status_code == 502
+
+    def reject_init(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode() or "{}")
+        if body.get("method") == "initialize":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {}})
+        return httpx.Response(400)
+
+    with override_transport(httpx.MockTransport(reject_init)):
+        failed = await api.post(f"/v1/mcp/servers/{server_id}/discover")
+    assert failed.status_code == 502
+
+    def missing_tools(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode() or "{}")
+        if body.get("method") == "initialize":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {}})
+        if body.get("method") == "notifications/initialized":
+            return httpx.Response(202)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 2, "result": {}})
+
+    with override_transport(httpx.MockTransport(missing_tools)):
+        failed = await api.post(f"/v1/mcp/servers/{server_id}/discover")
+    assert failed.status_code == 502
+
+    def endless(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode() or "{}")
+        if body.get("method") == "initialize":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {}})
+        if body.get("method") == "notifications/initialized":
+            return httpx.Response(202)
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": body.get("id"),
+                "result": {"tools": [{"name": "search"}], "nextCursor": "again"},
+            },
+        )
+
+    with override_transport(httpx.MockTransport(endless)):
+        failed = await api.post(f"/v1/mcp/servers/{server_id}/discover")
+    assert failed.status_code == 502
+
+
+async def test_discover_persist_failure_rolls_back(
+    api: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created = await _register(api)
+    server_id = str(created["id"])
+    with override_transport(_mcp_transport()):
+        await api.post(f"/v1/mcp/servers/{server_id}/discover")
+
+    def boom() -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mcp, "_persist", boom)
+    app = api._transport.app  # type: ignore[attr-defined]
+    with override_transport(_mcp_transport()):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://t",
+        ) as raw:
+            failed = await raw.post(f"/v1/mcp/servers/{server_id}/discover")
+    assert failed.status_code == 500
+    listed = await api.get(f"/v1/mcp/servers/{server_id}")
+    assert listed.json()["tools_count"] == 1
 
 
 async def test_production_server_mounts_the_mcp_door(

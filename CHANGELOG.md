@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **MCP servers can be registered, scanned, discovered, approved, tested, and removed on maistro-server (no linked issue: Hive capability checklist H-37).** Registration is not approval. Tools are listed only after an admin binds a finite allowlist of discovered names. Scan uses Warden. User-supplied URLs stay subject to the shared outbound guard.
+- **MCP servers can be registered, scanned, discovered, approved, tested, and removed on maistro-server (no linked issue: Hive capability checklist H-37).** Registration is not approval. Tools are listed only after an admin binds a finite allowlist of discovered names. Scan uses Warden. User-supplied URLs stay subject to the shared outbound guard. Discovery advertises JSON and SSE, keeps the MCP session, sends the initialized notification, and follows `nextCursor`. A health check that is not a 2xx answer is not connected.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
