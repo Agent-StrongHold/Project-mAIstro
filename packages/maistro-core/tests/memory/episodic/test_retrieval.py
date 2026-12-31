@@ -10,7 +10,10 @@ from maistro.memory.episodic.ranking import keyword_overlap
 from maistro.memory.episodic.retrieval import ScoredEpisodicRetrieval
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
+from maistro.memory.scopes import MemoryAccess
 from maistro.types.memory import EpisodicMemory, MemoryScope, MemoryTier
+
+ACCESS = MemoryAccess(agent_id="agent-1", principal_id="agent-1")
 
 
 def make_memory(**kwargs: object) -> EpisodicMemory:
@@ -20,6 +23,7 @@ def make_memory(**kwargs: object) -> EpisodicMemory:
         "content": "the cat sat on the mat",
         "weight": 0.3,
         "scope": MemoryScope.GLOBAL,
+        "agent_id": "agent-1",
     }
     defaults.update(kwargs)
     return EpisodicMemory(**defaults)  # type: ignore[arg-type]
@@ -63,15 +67,15 @@ class TestScopeFilteringAndEmptyResults:
     async def test_returns_empty_list_when_no_memories_match_scope(
         self, store: InMemoryEpisodicStore
     ) -> None:
-        store._memories.append(make_memory(scope=MemoryScope.USER, user_id="u1"))
+        store._memories.append(make_memory(agent_id="agent-2", user_id="u1"))
         retrieval = ScoredEpisodicRetrieval(store)
-        result = await retrieval.retrieve("cat", user_id="u2")
+        result = await retrieval.retrieve("cat", access=ACCESS)
         assert result == []
 
     async def test_excludes_deleted_memories(self, store: InMemoryEpisodicStore) -> None:
         store._memories.append(make_memory(deleted=True))
         retrieval = ScoredEpisodicRetrieval(store)
-        result = await retrieval.retrieve("cat")
+        result = await retrieval.retrieve("cat", access=ACCESS)
         assert result == []
 
     async def test_returns_empty_when_zero_lexical_and_vector_score(
@@ -79,7 +83,7 @@ class TestScopeFilteringAndEmptyResults:
     ) -> None:
         store._memories.append(make_memory(content="completely unrelated text"))
         retrieval = ScoredEpisodicRetrieval(store)
-        result = await retrieval.retrieve("xyz")
+        result = await retrieval.retrieve("xyz", access=ACCESS)
         assert result == []
 
 
@@ -90,7 +94,7 @@ class TestLexicalScoring:
         store._memories.append(make_memory(memory_id="low", content="cat"))
         store._memories.append(make_memory(memory_id="high", content="cat sat mat"))
         retrieval = ScoredEpisodicRetrieval(store)
-        result = await retrieval.retrieve("cat sat mat")
+        result = await retrieval.retrieve("cat sat mat", access=ACCESS)
         assert [m.memory_id for m in result] == ["high", "low"]
 
     async def test_weight_scales_score_higher_weight_wins_tie_lexical_score(
@@ -99,14 +103,14 @@ class TestLexicalScoring:
         store._memories.append(make_memory(memory_id="light", content="cat", weight=0.1))
         store._memories.append(make_memory(memory_id="heavy", content="cat", weight=0.9))
         retrieval = ScoredEpisodicRetrieval(store)
-        result = await retrieval.retrieve("cat")
+        result = await retrieval.retrieve("cat", access=ACCESS)
         assert [m.memory_id for m in result] == ["heavy", "light"]
 
     async def test_limit_truncates_results(self, store: InMemoryEpisodicStore) -> None:
         for i in range(5):
             store._memories.append(make_memory(memory_id=f"m{i}", content="cat"))
         retrieval = ScoredEpisodicRetrieval(store)
-        result = await retrieval.retrieve("cat", limit=2)
+        result = await retrieval.retrieve("cat", limit=2, access=ACCESS)
         assert len(result) == 2
 
     async def test_pool_factor_defaults_and_keyword_only_contract(self) -> None:
@@ -115,15 +119,15 @@ class TestLexicalScoring:
         retrieval = ScoredEpisodicRetrieval(cast(Any, spy))
 
         # Default limit=5, min_weight=0.0, pool factor=10 -> recall limit=50, output capped at 5
-        result = await retrieval.retrieve("cat")
+        result = await retrieval.retrieve("cat", access=ACCESS)
         assert len(result) == 5
         assert spy.list_calls[-1]["min_weight"] == 0.0
         assert spy.list_calls[-1]["limit"] == 50
 
         # limit=0 and limit=1 both clamp to max(limit, 1) * 10 == 10
-        await retrieval.retrieve("cat", limit=0)
+        await retrieval.retrieve("cat", limit=0, access=ACCESS)
         assert spy.list_calls[-1]["limit"] == 10
-        await retrieval.retrieve("cat", limit=1)
+        await retrieval.retrieve("cat", limit=1, access=ACCESS)
         assert spy.list_calls[-1]["limit"] == 10
 
         # Keyword-only scope/limit arguments kill *, -> /,
@@ -140,7 +144,7 @@ class TestVectorScoring:
             {"alpha query": [1.0, 0.0, 0.0], "alpha": [1.0, 0.0, 0.0]}
         )
         retrieval = ScoredEpisodicRetrieval(store, embedding_client=embeddings)
-        result = await retrieval.retrieve("alpha query")
+        result = await retrieval.retrieve("alpha query", access=ACCESS)
         assert len(result) == 1
         assert "alpha query" in embeddings.calls
         assert "alpha" in embeddings.calls
@@ -153,7 +157,7 @@ class TestVectorScoring:
         store._memories.append(make_memory(memory_id="m1", content="unrelated"))
         embeddings = _StubEmbeddingClient({"xyz": [-1.0, 0.0, 0.0], "unrelated": [-1.0, 0.0, 0.0]})
         retrieval = ScoredEpisodicRetrieval(store, embedding_client=embeddings)
-        result = await retrieval.retrieve("xyz")
+        result = await retrieval.retrieve("xyz", access=ACCESS)
         assert [m.memory_id for m in result] == ["m1"]
 
     async def test_falls_back_to_keyword_only_when_query_embedding_is_all_zero(
@@ -162,7 +166,7 @@ class TestVectorScoring:
         store._memories.append(make_memory(memory_id="m1", content="cat sat"))
         embeddings = _StubEmbeddingClient({"cat sat": [0.0, 0.0, 0.0]})
         retrieval = ScoredEpisodicRetrieval(store, embedding_client=embeddings)
-        result = await retrieval.retrieve("cat sat")
+        result = await retrieval.retrieve("cat sat", access=ACCESS)
         assert len(result) == 1
         assert embeddings.calls == ["cat sat"]
 
@@ -173,7 +177,7 @@ class TestVectorScoring:
         embeddings = _StubEmbeddingClient({})
         embeddings.fail_on.add("cat sat")
         retrieval = ScoredEpisodicRetrieval(store, embedding_client=embeddings)
-        result = await retrieval.retrieve("cat sat")
+        result = await retrieval.retrieve("cat sat", access=ACCESS)
         assert len(result) == 1
 
     async def test_per_memory_vector_defaults_to_zero_when_embed_raises(
@@ -183,7 +187,7 @@ class TestVectorScoring:
         embeddings = _StubEmbeddingClient({"cat sat query": [1.0, 0.0, 0.0]})
         embeddings.fail_on.add("cat sat")
         retrieval = ScoredEpisodicRetrieval(store, embedding_client=embeddings)
-        result = await retrieval.retrieve("cat sat query")
+        result = await retrieval.retrieve("cat sat query", access=ACCESS)
         assert len(result) == 1
 
 

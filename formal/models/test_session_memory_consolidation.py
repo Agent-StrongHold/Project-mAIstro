@@ -57,6 +57,7 @@ from maistro.memory.episodic.decay_driver import EpisodicDecayDriver
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.episodic.tiers import clamp_weight
 from maistro.memory.exposure import Actor, MemoryExposureMode, MemoryWriteDenied
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.types import (
     EpisodicMemory,
     MemoryScope,
@@ -260,8 +261,10 @@ class _SessionConsolidationMachine(RuleBasedStateMachine):
         for sid in _SESSIONS:
             rows = self._run(
                 self._durable.list_by_scope(
-                    org_id=_SESSION_ORG[sid],
-                    user_id=f"user-{sid}",
+                    access=MemoryAccess(
+                        agent_id=f"agent-{sid}",
+                        principal_id=f"user-{sid}",
+                    ),
                     min_weight=0.0,
                     limit=500,
                 )
@@ -298,12 +301,22 @@ class _SessionConsolidationMachine(RuleBasedStateMachine):
         for sid in _SESSIONS:
             org = _SESSION_ORG[sid]
             uid = f"user-{sid}"
-            rows = self._run(self._durable.list_by_scope(org_id=org, user_id=uid, min_weight=0.0, limit=500))
+            rows = self._run(
+                self._durable.list_by_scope(
+                    access=MemoryAccess(
+                        agent_id=f"agent-{sid}",
+                        principal_id=uid,
+                    ),
+                    min_weight=0.0,
+                    limit=500,
+                )
+            )
             ids = [r.memory_id for r in rows]
             assert len(ids) == len(set(ids)), "duplicate memory_id in durable store"
             for r in rows:
                 assert r.org_id == org
                 assert r.user_id == uid
+                assert r.agent_id == f"agent-{sid}"
                 assert not r.deleted
                 assert r.memory_id not in self._durable_expected_deleted
                 # A contradiction penalty floors at zero, not at the tier floor
@@ -316,7 +329,11 @@ class _SessionConsolidationMachine(RuleBasedStateMachine):
 
         # 3) Unrelated user inside org-a sees ZERO private USER-scoped consolidated rows.
         stranger_rows = self._run(
-            self._durable.list_by_scope(org_id="org-a", user_id="user-stranger", min_weight=0.0, limit=500)
+            self._durable.list_by_scope(
+                access=MemoryAccess(agent_id="agent-stranger", principal_id="user-stranger"),
+                min_weight=0.0,
+                limit=500,
+            )
         )
         assert stranger_rows == []
 
@@ -367,7 +384,7 @@ async def test_concurrent_16_session_live_writes_and_close_consolidation_storm(
                 weight=clamp_weight(tier, 0.4 + 0.05 * step),
                 org_id=org,
                 user_id=f"user-{sid}",
-                agent_id="agent-shared",
+                agent_id=f"agent-{sid}",
                 scope=MemoryScope.USER,
                 context={"topic": topic, "polarity": polarity},
                 created_at=now,
@@ -397,16 +414,25 @@ async def test_concurrent_16_session_live_writes_and_close_consolidation_storm(
         for sid, org, live_c, del_c in outcomes:
             total_live += live_c
             total_deleted += del_c
-            rows = await durable.list_by_scope(org_id=org, user_id=f"user-{sid}", min_weight=0.0, limit=500)
+            rows = await durable.list_by_scope(
+                access=MemoryAccess(agent_id=f"agent-{sid}", principal_id=f"user-{sid}"),
+                min_weight=0.0,
+                limit=500,
+            )
             assert len(rows) == live_c
-            assert all(r.org_id == org and r.user_id == f"user-{sid}" and not r.deleted for r in rows)
+            assert all(
+                r.org_id == org and r.user_id == f"user-{sid}" and r.agent_id == f"agent-{sid}" and not r.deleted
+                for r in rows
+            )
             observed_total += len(rows)
         assert observed_total == total_live
 
         # Cross-user privacy inside same org: unrelated user sees zero rows.
         for idx in range(4):
             stranger = await durable.list_by_scope(
-                org_id=f"org-{idx}", user_id="user-outsider", min_weight=0.0, limit=500
+                access=MemoryAccess(agent_id="agent-outsider", principal_id="user-outsider"),
+                min_weight=0.0,
+                limit=500,
             )
             assert stranger == []
 

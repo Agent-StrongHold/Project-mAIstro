@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.working_graph.types import (
     CanonicalRef,
     EdgeRelation,
@@ -194,12 +195,13 @@ class DurableMemorySource:
         self, workspace_id: str, snapshot: WorkingMemorySnapshot, limit: int
     ) -> None:
         assert self._episodic is not None
+        agent_id = self._scope.agent_id or ""
         memories = await self._episodic.list_by_scope(
-            agent_id=self._scope.agent_id,
-            user_id=self._scope.user_id,
-            team_id=self._scope.team_id,
-            org_id=self._scope.org_id,
-            project_id=self._scope.project_id,
+            access=MemoryAccess(
+                agent_id=agent_id,
+                principal_id=self._scope.user_id or agent_id,
+                project_id=self._scope.project_id,
+            ),
             limit=limit,
         )
         for memory in memories:

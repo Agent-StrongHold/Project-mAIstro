@@ -154,6 +154,7 @@ class TuringActor:
             logger.warning("self-write metadata blocked by warden: %s", metadata_scan.get("flags"))
             return ""
 
+        kwargs.setdefault("agent_id", self._self_id)
         return await self._memory.store_episode(
             content=content,
             tier=tier,
@@ -288,6 +289,7 @@ class TuringChatSession:
                 intent="chat-capture",
                 user_id=self._user_id or None,
                 project_id=self._project_id or None,
+                agent_id=self._self_id,
             )
         except Exception:
             logger.debug("chat capture failed", exc_info=True)

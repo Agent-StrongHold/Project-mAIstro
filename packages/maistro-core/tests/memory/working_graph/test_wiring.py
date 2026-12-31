@@ -19,6 +19,7 @@ import pytest
 from maistro.graph import Graph, Node
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.working_graph.hydration import RunProvenanceHydrationSource
 from maistro.memory.working_graph.manager import WorkspaceWorkingMemoryManager
 from maistro.memory.working_graph.types import (
@@ -59,6 +60,7 @@ class World:
             episodic=self.episodic,
             projects=self.projects,
             runs=self.runs,
+            agent_id="agent-1",
         )
 
     async def child_project(self, workspace_id: str, name: str) -> str:
@@ -136,6 +138,30 @@ async def test_block_carries_workspace_memory_with_canonical_refs() -> None:
     assert "goal_id=goal-7" in block["content"]
 
 
+async def test_blank_owner_hydrates_no_episodic_memory() -> None:
+    world = World()
+    world.manager = build_workspace_working_memory(
+        episodic=world.episodic,
+        projects=world.projects,
+        runs=world.runs,
+    )
+    project = await world.child_project(WORKSPACE_A, "food blog")
+    await world.remember(project, "The user shoots on a Fuji X100VI", memory_id="m-1")
+
+    blank = await working_memory_context_message(
+        world.manager, WORKSPACE_A, _turn("what camera does the user shoot on?")
+    )
+    owned = await working_memory_context_message(
+        world.manager,
+        WORKSPACE_A,
+        _turn("what camera does the user shoot on?"),
+        agent_id="agent-1",
+    )
+
+    assert blank is not None and "Fuji X100VI" not in blank["content"]
+    assert owned is not None and "Fuji X100VI" in owned["content"]
+
+
 async def test_project_scoping_never_hydrates_another_workspace() -> None:
     world = World()
     project_a = await world.child_project(WORKSPACE_A, "food blog")
@@ -203,7 +229,7 @@ async def test_degraded_projection_is_named_in_the_block() -> None:
     await workspaces.create(creator_user_id="owner-a", name=WORKSPACE_A, workspace_id=WORKSPACE_A)
     manager = WorkspaceWorkingMemoryManager(
         sources=[
-            WorkspaceProjectMemorySource(episodic=episodic, projects=projects),
+            WorkspaceProjectMemorySource(episodic=episodic, projects=projects, agent_id="agent-1"),
             RunProvenanceHydrationSource(BrokenRunStore()),
         ]
     )
@@ -213,6 +239,7 @@ async def test_degraded_projection_is_named_in_the_block() -> None:
     )
 
     block = await working_memory_context_message(manager, WORKSPACE_A, _turn("durable memory"))
+
     assert block is not None
     assert 'health="degraded"' in block["content"]
     assert "Working memory is degraded" in block["content"]
@@ -221,7 +248,9 @@ async def test_degraded_projection_is_named_in_the_block() -> None:
     # The memory source still served: degradation is partial and named, and
     # the durable system of record is untouched.
     assert "Durable memory the store still serves" in block["content"]
-    memories = await episodic.list_by_scope(project_id=root.project_id)
+    memories = await episodic.list_by_scope(
+        access=MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id=root.project_id)
+    )
     assert [memory.memory_id for memory in memories] == ["m-1"]
 
 
@@ -255,7 +284,9 @@ async def test_discard_and_rebuild_leaves_durable_truth_intact() -> None:
 
     status = await world.manager.discard(WORKSPACE_A)
     assert status.health is WorkingMemoryHealth.COLD
-    memories = await world.episodic.list_by_scope(project_id=project)
+    memories = await world.episodic.list_by_scope(
+        access=MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id=project)
+    )
     assert [memory.memory_id for memory in memories] == ["m-1"]
 
     after = await working_memory_context_message(world.manager, WORKSPACE_A, _turn("vector tiles"))
@@ -351,18 +382,21 @@ async def _assert_working_graph_provenance_renderer_and_hydrate(
 
     # L283, L285, L297, L301: latest user message selected (non-interned, ignoring role > "user"),
     # hydrate failure caught and logged with exc_info, context called with exact limit=8, hops=1
-    calls: list[tuple[str, str, int, int]] = []
+    calls: list[tuple[str, str, int, int, str]] = []
 
     class _FailingGraph:
         async def hydrate(self) -> None:
             raise RuntimeError("hydrate boom")
 
     class _FakeManager:
-        async def graph(self, _ws: str) -> _FailingGraph:
+        async def graph(self, _ws: str, *, agent_id: str = "") -> _FailingGraph:
+            assert agent_id == ""
             return _FailingGraph()
 
-        async def context(self, ws: str, query: str, *, limit: int, hops: int) -> GraphContext:
-            calls.append((ws, query, limit, hops))
+        async def context(
+            self, ws: str, query: str, *, limit: int, hops: int, agent_id: str = ""
+        ) -> GraphContext:
+            calls.append((ws, query, limit, hops, agent_id))
             return GraphContext(workspace_id=ws, query=query, nodes=[])
 
     user_role = "".join(["us", "er"])
@@ -377,7 +411,7 @@ async def _assert_working_graph_provenance_renderer_and_hydrate(
             ],
         )
     assert msg is not None
-    assert calls == [("ws-1", "latest", 8, 1)]
+    assert calls == [("ws-1", "latest", 8, 1, "")]
     assert any(r.exc_info is not None and r.exc_info[0] is RuntimeError for r in caplog.records)
 
 
@@ -464,7 +498,8 @@ async def test_working_graph_wiring_mutation_contracts(caplog: pytest.LogCapture
             self.queried_projects: list[str] = []
 
         async def list_by_scope(self, *args: Any, **kwargs: Any) -> list[Any]:
-            pid = str(kwargs.get("project_id", ""))
+            access = kwargs.get("access")
+            pid = "" if access is None else str(access.project_id or "")
             self.queried_projects.append(pid)
             return await super().list_by_scope(*args, **kwargs)
 
@@ -477,6 +512,7 @@ async def test_working_graph_wiring_mutation_contracts(caplog: pytest.LogCapture
         src = WorkspaceProjectMemorySource(
             episodic=ep,
             projects=pstore,  # type: ignore[arg-type]
+            agent_id="agent-1",
         )
         snap = await src.collect("ws", limit=limit_val)
         assert len(snap.nodes) == limit_val

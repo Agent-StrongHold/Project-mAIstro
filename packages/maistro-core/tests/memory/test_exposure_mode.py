@@ -236,7 +236,9 @@ class TestTwoActorInMemoryStores:
 
     def test_episodic_agent_write_allowed_under_agent_managed(self) -> None:
         store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
-        memory_id = asyncio_run(store.store(EpisodicMemory(content="x"), actor=Actor.AGENT))
+        memory_id = asyncio_run(
+            store.store(EpisodicMemory(content="x", agent_id="agent-1"), actor=Actor.AGENT)
+        )
         assert memory_id
 
     def test_outcome_agent_record_denied_under_system_managed(self) -> None:

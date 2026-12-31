@@ -844,6 +844,19 @@ class Container:
             principal = str(principal).strip() or None
         return principal
 
+    async def _chat_memory_agent_id(self, auth: Any) -> str:
+        """The personal Agent that owns this caller's memories, or blank.
+
+        A lookup does not mint an Agent. A turn with no personal Agent
+        hydrates no episodic memories.
+        """
+        principal = self._chat_actor_principal(auth)
+        store = self.persistent_agent_store
+        if principal is None or store is None:
+            return ""
+        agent = await store.get_personal_agent(principal)
+        return "" if agent is None else agent.agent_id
+
     async def _chat_run_authorization(self, auth: Any) -> RunAuthorization | None:
         """Build the Run admission identity from the authenticated caller.
 
@@ -1007,7 +1020,10 @@ class Container:
         # sees the state of its working memory instead of a confident blank;
         # durable truth is untouched either way.
         working_block = await working_memory_context_message(
-            self.working_memory, run.workspace_id, messages
+            self.working_memory,
+            run.workspace_id,
+            messages,
+            agent_id=await self._chat_memory_agent_id(auth),
         )
         context_messages = (working_block,) if working_block is not None else ()
 

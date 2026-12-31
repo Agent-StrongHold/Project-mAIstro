@@ -22,6 +22,7 @@ from maistro.memory.exposure import (
     MemoryWriteDenied,
 )
 from maistro.memory.outcomes import InMemoryOutcomeStore
+from maistro.memory.scopes import MemoryAccess
 from maistro.types.memory import EpisodicMemory, Learning, MemoryScope, Outcome
 
 pytest.importorskip("aiosqlite")
@@ -272,7 +273,9 @@ async def test_agent_episodic_write_under_agent_managed_persists(
     store, mode = episodic_store
     _only_mode(mode, MemoryExposureMode.AGENT_MANAGED)
     stored = await store.store(_memory(), actor=Actor.AGENT)
-    listed = await store.list_by_scope(org_id="org-authority")
+    listed = await store.list_by_scope(
+        access=MemoryAccess(agent_id="artificer", principal_id="artificer")
+    )
     assert [m.memory_id for m in listed] == [stored]
 
 
@@ -282,7 +285,14 @@ async def test_system_episodic_write_under_system_managed_succeeds(
     store, mode = episodic_store
     _only_mode(mode, MemoryExposureMode.SYSTEM_MANAGED)
     await store.store(_memory(), actor=Actor.SYSTEM)
-    assert len(await store.list_by_scope(org_id="org-authority")) == 1
+    assert (
+        len(
+            await store.list_by_scope(
+                access=MemoryAccess(agent_id="artificer", principal_id="artificer")
+            )
+        )
+        == 1
+    )
 
 
 # ── outcomes: two actors on one record path ──────────────────────

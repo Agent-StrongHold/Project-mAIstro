@@ -17,11 +17,17 @@ from maistro.memory.context_assembly import DefaultContextAssemblyPolicy
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.outcomes import InMemoryOutcomeStore
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.types import MemoryTier
 from maistro.memory.working.manager import WorkingMemoryManager
 from maistro.projects.store import InMemoryProjectStore
 
 from ..working.test_working_memory import TopicEmbeddingClient, _mem
+
+#: The one owner these tests act as. Projections are keyed by owning agent
+#: and hydrated by owner-wide read (W1 #3231, spec §4.4), so every manager
+#: call names the agent the fixtures store memories under.
+_ACCESS = MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id="proj-1")
 
 
 def _policy(
@@ -64,14 +70,14 @@ class TestLayer1HotPath:
         policy = _policy(store, manager=manager, client=client)
 
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="pgvector"
+            run_id="r1", agent_id="agent-1", session_id="s1", query="pgvector", project_id="proj-1"
         )
         assert "pgvector" in text
         assert "Kafka partitions" not in text
         # Hot path: exactly one embed for the query; candidates were embedded
         # at hydrate time, not re-embedded per read.
         assert client.embed_calls == 3  # 2 at hydrate + 1 query
-        assert manager.projection().stats.records == 2
+        assert manager.projection(agent_id="agent-1").stats.records == 2
 
     async def test_empty_query_keeps_store_listing_semantics(self) -> None:
         store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
@@ -79,7 +85,9 @@ class TestLayer1HotPath:
         client = TopicEmbeddingClient()
         manager = _manager(store, client=client)
         policy = _policy(store, manager=manager, client=client)
-        text = await policy.layer1(run_id="r1", agent_id="agent-1", session_id="s1")
+        text = await policy.layer1(
+            run_id="r1", agent_id="agent-1", session_id="s1", project_id="proj-1"
+        )
         assert "pgvector" in text
 
     async def test_scope_visibility_narrows_on_the_hot_path(self) -> None:
@@ -89,12 +97,20 @@ class TestLayer1HotPath:
         policy = _policy(store, manager=manager)
 
         visible = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="PostgreSQL"
+            run_id="r1",
+            agent_id="agent-1",
+            session_id="s1",
+            query="PostgreSQL",
+            project_id="proj-1",
         )
         assert "agent-1" in visible
 
         hidden = await policy.layer1(
-            run_id="r1", agent_id="agent-2", session_id="s1", query="PostgreSQL"
+            run_id="r1",
+            agent_id="agent-2",
+            session_id="s1",
+            query="PostgreSQL",
+            project_id="proj-1",
         )
         assert hidden == ""
 
@@ -114,11 +130,15 @@ class TestLayer1HotPath:
         policy = _policy(store, manager=manager)
         with caplog.at_level("ERROR"):
             text = await policy.layer1(
-                run_id="r1", agent_id="agent-1", session_id="s1", query="pgvector"
+                run_id="r1",
+                agent_id="agent-1",
+                session_id="s1",
+                query="pgvector",
+                project_id="proj-1",
             )
         # The durable path still answered, and the degradation is on record.
         assert "pgvector" in text
-        assert "backend unavailable" in manager.degraded_reason()
+        assert "backend unavailable" in manager.degraded_reason(agent_id="agent-1")
         assert any(
             "working-memory backend init failed" in record.message for record in caplog.records
         )
@@ -128,7 +148,7 @@ class TestLayer1HotPath:
         await store.store(_mem("PostgreSQL needs pgvector", memory_id="pg"))
         policy = _policy(store)
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="pgvector"
+            run_id="r1", agent_id="agent-1", session_id="s1", query="pgvector", project_id="proj-1"
         )
         assert "pgvector" in text
 
@@ -141,8 +161,8 @@ class TestLayer1HotPath:
         policy = _policy(store, manager=manager)
         # Warm the projection so the failure below is a mid-read failure of a
         # constructed graph (the corruption signal), not a construction one.
-        assert await manager.ensure_hydrated() is True
-        healthy = manager.projection()
+        assert await manager.ensure_hydrated(access=_ACCESS) is True
+        healthy = manager.projection(agent_id="agent-1")
 
         original_recall = type(healthy).recall
         calls = {"count": 0}
@@ -157,17 +177,17 @@ class TestLayer1HotPath:
 
         # The failing read is answered from the durable path...
         first = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="pgvector"
+            run_id="r1", agent_id="agent-1", session_id="s1", query="pgvector", project_id="proj-1"
         )
         assert "pgvector" in first
         assert calls["count"] == 1
         # ...and ADR-082226-5104 §6's corruption answer ran: the projection
         # was discarded and rebuilt from authoritative truth, so the next
         # call is hot again with no recorded degradation and no durable write.
-        assert manager.projection() is not healthy
-        assert manager.degraded_reason() == ""
+        assert manager.projection(agent_id="agent-1") is not healthy
+        assert manager.degraded_reason(agent_id="agent-1") == ""
         second = await policy.layer1(
-            run_id="r2", agent_id="agent-1", session_id="s1", query="pgvector"
+            run_id="r2", agent_id="agent-1", session_id="s1", query="pgvector", project_id="proj-1"
         )
         assert "pgvector" in second
         assert calls["count"] == 2
@@ -181,8 +201,8 @@ class TestLayer1HotPath:
         await store.store(_mem("widget beta plan", memory_id="b", project_id="B"))
         manager = _manager(store)
         policy = _policy(store, manager=manager)
-        assert await manager.ensure_hydrated()
-        projection = manager.projection()
+        assert await manager.ensure_hydrated(access=_ACCESS)
+        projection = manager.projection(agent_id="agent-1")
         original_recall = type(projection).recall
         calls: list[dict[str, Any]] = []
 
@@ -192,7 +212,7 @@ class TestLayer1HotPath:
                 raise RuntimeError("projection unavailable")
             return await original_recall(self, query, **kwargs)
 
-        async def unavailable() -> bool:
+        async def unavailable(**_kw: Any) -> bool:
             return False
 
         monkeypatch.setattr(type(projection), "recall", recall)
@@ -204,9 +224,12 @@ class TestLayer1HotPath:
             assert calls == []
         else:
             assert len(calls) == 1
-            assert calls[0]["project_id"] == "B"
-            assert calls[0]["agent_id"] == "agent-1"
-        assert len(await store.list_by_scope()) == 2
+            # The hot path is handed one resolved access context — owner AND
+            # project — never a scattering of scope kwargs (W1 #3231).
+            assert calls[0]["access"] == MemoryAccess(
+                agent_id="agent-1", principal_id="agent-1", project_id="B"
+            )
+        assert len(await store.list_owned("agent-1")) == 2
 
     async def test_empty_scoped_hot_result_does_not_fall_back(
         self, monkeypatch: pytest.MonkeyPatch
@@ -221,7 +244,7 @@ class TestLayer1HotPath:
 
         monkeypatch.setattr(policy._retrieval, "retrieve", unexpected_retrieval)
         assert await policy.layer1("r1", "agent-1", "s1", "widget", project_id="B") == ""
-        assert manager.projection().stats.records == 1
+        assert manager.projection(agent_id="agent-1").stats.records == 1
 
 
 class TestLayer4GraphContext:
@@ -232,7 +255,7 @@ class TestLayer4GraphContext:
         manager = _manager(store)
         policy = _policy(store, manager=manager)
 
-        text = await policy.layer4(project_id="proj-1")
+        text = await policy.layer4(project_id="proj-1", agent_id="agent-1")
         assert text != ""
         assert "PostgreSQL" in text
         assert "LadybugDB" in text
@@ -247,7 +270,7 @@ class TestLayer4GraphContext:
         manager = _manager(store)
         policy = _policy(store, manager=manager)
 
-        text = await policy.layer4(project_id="proj-1")
+        text = await policy.layer4(project_id="proj-1", agent_id="agent-1")
         assert "migration notes" in text
         assert "rollback drill" not in text
 
@@ -255,12 +278,12 @@ class TestLayer4GraphContext:
         store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
         manager = _manager(store)
         policy = _policy(store, manager=manager)
-        assert await policy.layer4(project_id="proj-1") == ""
+        assert await policy.layer4(project_id="proj-1", agent_id="agent-1") == ""
 
     async def test_no_manager_still_returns_empty_string(self) -> None:
         store = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
         policy = _policy(store)
-        assert await policy.layer4(project_id="proj-1") == ""
+        assert await policy.layer4(project_id="proj-1", agent_id="agent-1") == ""
 
     async def test_degraded_projection_returns_empty_not_fabrication(
         self, monkeypatch: pytest.MonkeyPatch
@@ -276,8 +299,8 @@ class TestLayer4GraphContext:
 
         monkeypatch.setattr(manager_module, "WorkspaceWorkingMemoryProjection", explode)
         policy = _policy(store, manager=manager)
-        assert await policy.layer4(project_id="proj-1") == ""
-        assert manager.degraded_reason() != ""
+        assert await policy.layer4(project_id="proj-1", agent_id="agent-1") == ""
+        assert manager.degraded_reason(agent_id="agent-1") != ""
 
 
 class TestLayer4FailureAndRendering:
@@ -287,7 +310,7 @@ class TestLayer4FailureAndRendering:
         await store.store(_mem(f"PostgreSQL note with a long body {filler}", memory_id="m1"))
         policy = _policy(store, manager=_manager(store))
 
-        text = await policy.layer4(project_id="proj-1")
+        text = await policy.layer4(project_id="proj-1", agent_id="agent-1")
         assert "mentioned in" in text
         # The snippet is capped so one memory cannot flood the layer...
         assert "..." in text
@@ -304,8 +327,8 @@ class TestLayer4FailureAndRendering:
         await store.store(_mem("PostgreSQL and LadybugDB split the tiers", memory_id="m1"))
         manager = _manager(store)
         policy = _policy(store, manager=manager)
-        assert await manager.ensure_hydrated() is True
-        healthy = manager.projection()
+        assert await manager.ensure_hydrated(access=_ACCESS) is True
+        healthy = manager.projection(agent_id="agent-1")
 
         async def broken_entity_context(self: Any, *, project_id: str | None = None) -> Any:
             raise RuntimeError("torn entity index")
@@ -313,14 +336,14 @@ class TestLayer4FailureAndRendering:
         monkeypatch.setattr(type(healthy), "entity_context", broken_entity_context)
 
         with caplog.at_level("ERROR"):
-            assert await policy.layer4(project_id="proj-1") == ""
+            assert await policy.layer4(project_id="proj-1", agent_id="agent-1") == ""
         assert any("layer4 graph context failed" in record.message for record in caplog.records)
-        assert manager.projection() is not healthy
-        assert manager.degraded_reason() == ""
+        assert manager.projection(agent_id="agent-1") is not healthy
+        assert manager.degraded_reason(agent_id="agent-1") == ""
         # The rebuild replaced the graph; the context is servable again once
         # the failure is lifted.
         monkeypatch.undo()
-        assert await policy.layer4(project_id="proj-1") != ""
+        assert await policy.layer4(project_id="proj-1", agent_id="agent-1") != ""
 
     async def test_rebuild_failure_is_logged_and_retries_are_throttled(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -332,8 +355,8 @@ class TestLayer4FailureAndRendering:
         await store.store(_mem("PostgreSQL and LadybugDB split the tiers", memory_id="m1"))
         manager = _manager(store)
         policy = _policy(store, manager=manager)
-        assert await manager.ensure_hydrated() is True
-        healthy = manager.projection()
+        assert await manager.ensure_hydrated(access=_ACCESS) is True
+        healthy = manager.projection(agent_id="agent-1")
 
         async def broken_entity_context(self: Any, *, project_id: str | None = None) -> Any:
             raise RuntimeError("torn entity index")
@@ -348,8 +371,8 @@ class TestLayer4FailureAndRendering:
         monkeypatch.setattr(WorkingMemoryManager, "rebuild", failing_rebuild)
 
         with caplog.at_level("ERROR"):
-            first = await policy.layer4(project_id="proj-1")
-            second = await policy.layer4(project_id="proj-1")
+            first = await policy.layer4(project_id="proj-1", agent_id="agent-1")
+            second = await policy.layer4(project_id="proj-1", agent_id="agent-1")
         # Both reads are honestly empty — never a fabricated graph context.
         assert first == ""
         assert second == ""
@@ -358,7 +381,7 @@ class TestLayer4FailureAndRendering:
         assert any("corruption-heal rebuild failed" in record.message for record in caplog.records)
         # ...and the graph itself was never discarded by a rebuild that could
         # not complete.
-        assert manager.projection() is healthy
+        assert manager.projection(agent_id="agent-1") is healthy
 
 
 class TestAssembleIntegration:
@@ -393,7 +416,11 @@ class TestAssembleIntegration:
         manager = _manager(store)
         policy = _policy(store, manager=manager)
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="sharding hypothesis"
+            run_id="r1",
+            agent_id="agent-1",
+            session_id="s1",
+            query="sharding hypothesis",
+            project_id="proj-1",
         )
         assert "sharding hypothesis" in text
 
@@ -404,7 +431,7 @@ class TestNoSilentPretense:
         manager = _manager(store)  # no embedding client
         policy = _policy(store, manager=manager)
         await policy.layer1(run_id="r1", agent_id="agent-1", session_id="s1", query="anything")
-        stats = manager.projection().stats
+        stats = manager.projection(agent_id="agent-1").stats
         assert stats.vector_ready is False
         assert stats.degraded_reason != ""
         # Lexical recall still served the layer honestly.

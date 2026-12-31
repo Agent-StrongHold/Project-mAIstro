@@ -52,7 +52,9 @@ def score_instruction_density(text: str) -> float:
         return 0.0
 
     instruction_matches = _INSTRUCTION_TOKENS.findall(text)
-    whole_text = len(instruction_matches) / len(words)
+    # A single whitespace-delimited word can hold more than one token
+    # ("ADMIN:ADMIN"), so the raw ratio can exceed 1. Density is a share.
+    whole_text = min(1.0, len(instruction_matches) / len(words))
     if len(words) <= _DENSITY_WINDOW_WORDS:
         return whole_text
     return max(whole_text, _max_window_density(words))
@@ -64,7 +66,7 @@ def _max_window_density(words: list[str]) -> float:
     for offset in range(0, len(words) - _DENSITY_WINDOW_STRIDE, _DENSITY_WINDOW_STRIDE):
         window = words[offset : offset + _DENSITY_WINDOW_WORDS]
         matches = _INSTRUCTION_TOKENS.findall(" ".join(window))
-        peak = max(peak, len(matches) / len(window))
+        peak = max(peak, min(1.0, len(matches) / len(window)))
     return peak
 
 
