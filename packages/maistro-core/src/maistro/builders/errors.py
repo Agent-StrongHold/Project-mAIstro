@@ -28,3 +28,7 @@ class OutputTruncatedWarning(UserWarning):
 
 class WorkspaceTeardownError(BuildersSandboxError):
     """Worktree cleanup failed (non-fatal; logs and continues)."""
+
+
+class BuildersModelCallsDisabled(RuntimeError):
+    """Builders may not call a model gateway directly (#3385)."""

@@ -48,6 +48,15 @@ def test_shipped_tui_admits_turns_through_canonical_adapter() -> None:
     assert "execute_turn(" not in source
 
 
+def test_shipped_tui_does_not_construct_the_direct_model_callable() -> None:
+    source = (Path(__file__).parents[2] / "src/maistro/cli/_builders_tui.py").read_text()
+
+    assert "ResponsesAPICallable" not in source
+    assert "LiteLLMCallable" not in source
+    assert "set_llm(" not in source
+    assert "#3385" in source
+
+
 class TestBuildersMain:
     def test_callback_delegates_to_launch_app(self, monkeypatch: pytest.MonkeyPatch) -> None:
         called: list[bool] = []
@@ -588,6 +597,9 @@ class TestCodingScreenExecutesOnTheCanonicalSpine:
         # (a second `_get_execution` must not build another execution path).
         assert spine.calls[0]["runner"] is spine.calls[1]["runner"]
         assert spine.calls[0]["runner"] is screen._turn_runner
+        # The shipped runner carries no model client, so a real turn cannot
+        # reach the gateway (#3385).
+        assert spine.calls[0]["runner"].llm is None
         assert len(bootstrap["runners"]) == 1
         assert len(bootstrap["sandboxes"]) == 1
         # One spine per turn, released in `finally`: the connection/pool user
@@ -629,6 +641,61 @@ class TestCodingScreenExecutesOnTheCanonicalSpine:
         # The canonical identity is still recorded: a failed Run is evidence the
         # operator can inspect, not a turn that never happened.
         assert screen.canonical_run_ids == ["run-bad"]
+
+    def test_a_disabled_model_turn_is_reported_without_a_success_line(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import asyncio
+
+        from maistro.builders.interactive import InteractiveTurnResult
+        from maistro.runs.model import RunStatus
+
+        spine = _RecordingSpine(
+            InteractiveTurnResult(
+                run_id="run-disabled",
+                status=RunStatus.FAILED,
+                output="",
+                raw_result=None,
+                error=(
+                    "Builders model calls are disabled until the client uses "
+                    "maistro-server (#3385)."
+                ),
+            )
+        )
+        _tui, screen, chat, _bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=spine, recorded_runs=[]
+        )
+
+        asyncio.run(screen._run_agent_turn("edit the file"))
+
+        assert chat.lines == [
+            "[yellow]Builders model calls are disabled until the client uses "
+            "maistro-server (#3385).[/yellow]"
+        ]
+        assert screen.canonical_run_ids == ["run-disabled"]
+        assert not any("agent:" in line for line in chat.lines)
+
+    def test_chat_submit_starts_the_turn_without_claiming_the_agent_is_thinking(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        spine = _RecordingSpine(None)
+        _tui, screen, chat, _bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=spine, recorded_runs=[]
+        )
+        started: list[str] = []
+        screen._run_agent_turn = started.append  # type: ignore[method-assign]
+
+        class _Submitted:
+            def __init__(self, value: str) -> None:
+                self.value = value
+                self.input = type("Input", (), {"value": value})()
+
+        screen.on_chat_input(_Submitted("   "))
+        screen.on_chat_input(_Submitted("edit the file"))
+
+        assert started == ["edit the file"]
+        assert chat.lines == ["\n[bold cyan]you:[/bold cyan] edit the file"]
+        assert not any("thinking" in line for line in chat.lines)
 
     def test_a_turn_releases_its_spine_even_when_the_turn_fails(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

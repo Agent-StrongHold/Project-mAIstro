@@ -45,6 +45,8 @@ or placeholder-only section.
 
 ### Changed
 
+- **Builders no longer attaches a direct model client (#56).** The shipped `maistro builders` turn still admits a canonical Run, and the runner starts with no gateway callable. A turn without an injected client fails before any model HTTP. RSI still injects its own deferred callable. #3385 reconnects the Builders client to maistro-server. #56 stays open.
+
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory
   is refused before it runs. The bound capability decides the action, and a
