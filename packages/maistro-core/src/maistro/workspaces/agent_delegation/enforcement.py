@@ -58,26 +58,58 @@ class AgentEffectDecision:
 
 
 def classify_effect(effect_key: str, request: Any, capability: str = "") -> dict[str, Any]:
-    """Read the action a caller declared, or mark it unclassified."""
-    payload = request if isinstance(request, Mapping) else {}
-    action = str(payload.get("action") or "").strip() or _inferred_action(effect_key, capability)
+    """Classify one effect from host metadata, then the caller's declaration."""
+    payload = _request_fields(request)
+    host_action, host_tool = _host_effect(effect_key, capability)
+    declared = str(payload.get("action") or "").strip()
+    declared_tool = str(payload.get("tool") or "").strip()
+    conflict = _declared_conflict(declared, host_action, declared_tool, host_tool)
+    action = "" if conflict else (host_action or declared)
     return {
         "action": action,
-        "tool": str(payload.get("tool") or "").strip(),
+        "tool": host_tool or declared_tool,
         "resource": str(payload.get("resource") or "").strip(),
         "memory": str(payload.get("memory") or "").strip(),
         "amount_minor": _nonneg(payload.get("amount_minor")),
         "currency": str(payload.get("currency") or "").strip().upper(),
         "model_cost_cents": _nonneg(payload.get("model_cost_cents")),
         "classified": action in KNOWN_ACTIONS,
+        "conflict": conflict,
     }
 
 
-def _inferred_action(effect_key: str, capability: str) -> str:
-    if "model" in capability.strip().lower() or effect_key.strip().lower().startswith("model"):
-        return "spend.model"
+def _declared_conflict(declared: str, host_action: str, declared_tool: str, host_tool: str) -> bool:
+    if declared and host_action and declared != host_action:
+        return True
+    return bool(declared_tool and host_tool and declared_tool != host_tool)
+
+
+def _request_fields(request: Any) -> Mapping[str, Any]:
+    if isinstance(request, Mapping):
+        return request
+    dump = getattr(request, "model_dump", None)
+    if callable(dump):
+        dumped = dump()
+        if isinstance(dumped, Mapping):
+            return dumped
+    return {}
+
+
+def _host_effect(effect_key: str, capability: str) -> tuple[str, str]:
+    cap = capability.strip()
+    low = cap.lower()
+    if low.startswith("extension.tool:"):
+        return "tool.invoke", cap.split(":", 2)[-1]
+    if low == "tool.invoke":
+        return "tool.invoke", ""
+    if "model" in low or effect_key.strip().lower().startswith("model"):
+        return "spend.model", ""
     key = effect_key.strip().lower()
-    return key if key in KNOWN_ACTIONS else ""
+    if key in KNOWN_ACTIONS:
+        return key, ""
+    if low in KNOWN_ACTIONS:
+        return low, ""
+    return "", ""
 
 
 def _nonneg(value: Any) -> int:
@@ -129,18 +161,32 @@ class AgentEffectGate:
     ) -> AgentEffectDecision:
         facts = classify_effect(effect_key, request, capability)
         action = str(facts["action"])
+        if facts["conflict"]:
+            return AgentEffectDecision(
+                "refuse", "declared action conflicts with the bound capability", action
+            )
         if not facts["classified"]:
             return AgentEffectDecision("ask", "unclassified action requires approval", action)
         refused = _outside_limits(agent, facts)
         if refused:
             return AgentEffectDecision("refuse", refused, action)
         owner = parent if isinstance(parent, DelegatedAgent) else agent
+        decision = await self._permitted(agent, owner, action, facts)
+        if decision.outcome == "allow" and _needs_approval(agent, parent, action):
+            return _approval_ask(decision, action, facts)
+        return decision
+
+    async def _permitted(
+        self,
+        agent: DelegatedAgent,
+        owner: DelegatedAgent,
+        action: str,
+        facts: Mapping[str, Any],
+    ) -> AgentEffectDecision:
         if action == "spend.money":
-            return await self._money(agent, owner, facts, scope)
+            return await self._money(agent, owner, facts)
         if action == "spend.model":
-            return await self._model(agent, owner, facts, scope)
-        if _needs_approval(agent, parent, action):
-            return AgentEffectDecision("ask", f"{action} requires the user's approval", action)
+            return await self._model(agent, owner, facts)
         return AgentEffectDecision("allow", f"{action} is within the live authority", action)
 
     async def record(
@@ -151,7 +197,7 @@ class AgentEffectGate:
         invocation_id: str,
         scope: str,
     ) -> None:
-        if decision.outcome != "allow" or (
+        if decision.outcome == "refuse" or (
             decision.amount_minor <= 0 and decision.model_cost_cents <= 0
         ):
             return
@@ -203,12 +249,11 @@ class AgentEffectGate:
         agent: DelegatedAgent,
         owner: DelegatedAgent,
         facts: Mapping[str, Any],
-        scope: str,
     ) -> AgentEffectDecision:
         amount = int(facts["amount_minor"])
         currency = str(facts["currency"])
         budget = _tighter(agent.limits.budget, owner.limits.budget)
-        spent = await self._spent(owner, scope, currency=currency, model=False)
+        spent = await self._spent(owner, currency=currency, model=False)
         decision = AgentEffectDecision(
             "ask",
             "real-money spend needs approval",
@@ -235,16 +280,13 @@ class AgentEffectGate:
         agent: DelegatedAgent,
         owner: DelegatedAgent,
         facts: Mapping[str, Any],
-        scope: str,
     ) -> AgentEffectDecision:
         cost = int(facts["model_cost_cents"])
         limit = _tighter_model(agent.limits.model_budget_cents, owner.limits.model_budget_cents)
         if limit is None:
             return AgentEffectDecision("allow", "model spend has no budget", "spend.model")
-        if cost <= 0:
-            return AgentEffectDecision("refuse", "model cost is unmeasured", "spend.model")
-        spent = await self._spent(owner, scope, currency="", model=True)
-        if spent + cost > limit:
+        spent = await self._spent(owner, currency="", model=True)
+        if spent >= limit or (cost > 0 and spent + cost > limit):
             return AgentEffectDecision("refuse", "model budget is exhausted", "spend.model")
         return AgentEffectDecision(
             "allow",
@@ -254,7 +296,20 @@ class AgentEffectGate:
             model_cost_cents=cost,
         )
 
-    async def _spent(self, owner: DelegatedAgent, scope: str, *, currency: str, model: bool) -> int:
+    async def remaining_model_cents(self, agent_id: str) -> int | None:
+        """Cents still available on the binding model budget, or None if unset."""
+        agent = await self._live_agent(agent_id)
+        if agent is None:
+            return 0
+        parent = await self._limiting_parent(agent)
+        owner = parent if isinstance(parent, DelegatedAgent) else agent
+        limit = _tighter_model(agent.limits.model_budget_cents, owner.limits.model_budget_cents)
+        if limit is None:
+            return None
+        spent = await self._spent(owner, currency="", model=True)
+        return max(0, limit - spent)
+
+    async def _spent(self, owner: DelegatedAgent, *, currency: str, model: bool) -> int:
         total = 0
         after = 0
         stream = f"scope:delegated-agents:{owner.user_id}"
@@ -264,9 +319,23 @@ class AgentEffectGate:
                 return total
             for event in page:
                 after = max(after, int(getattr(event, "sequence", 0) or 0))
-                total += _charge(event, owner.agent_id, scope, currency=currency, model=model)
+                total += _charge(event, owner.agent_id, currency=currency, model=model)
             if len(page) < 100:
                 return total
+
+
+def _approval_ask(
+    decision: AgentEffectDecision, action: str, facts: Mapping[str, Any]
+) -> AgentEffectDecision:
+    return AgentEffectDecision(
+        "ask",
+        f"{action} requires the user's approval",
+        action,
+        budget_owner=decision.budget_owner,
+        amount_minor=decision.amount_minor or int(facts["amount_minor"]),
+        currency=decision.currency or str(facts["currency"]),
+        model_cost_cents=decision.model_cost_cents or int(facts["model_cost_cents"]),
+    )
 
 
 def _needs_approval(
@@ -277,13 +346,11 @@ def _needs_approval(
     return isinstance(parent, DelegatedAgent) and action in parent.limits.approvals
 
 
-def _charge(event: Any, owner_id: str, scope: str, *, currency: str, model: bool) -> int:
+def _charge(event: Any, owner_id: str, *, currency: str, model: bool) -> int:
     if event.type != SPEND_EVENT:
         return 0
     payload = event.payload
     if payload.get("budget_owner") != owner_id:
-        return 0
-    if scope and payload.get("scope") not in ("", scope):
         return 0
     if model:
         return int(payload.get("model_cost_cents") or 0)
@@ -296,6 +363,10 @@ def _outside_limits(agent: DelegatedAgent, facts: Mapping[str, Any]) -> str:
     action = str(facts["action"])
     checks = (
         (action not in agent.limits.permissions, f"{action} is outside the agent's permissions"),
+        (
+            action == "tool.invoke" and not str(facts["tool"]),
+            "tool is outside the agent's tools",
+        ),
         (_named_outside(facts, "tool", agent.limits.tools), "tool is outside the agent's tools"),
         (
             _named_outside(facts, "resource", agent.limits.resources),

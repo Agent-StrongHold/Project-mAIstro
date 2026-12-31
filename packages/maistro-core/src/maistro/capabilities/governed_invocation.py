@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
@@ -115,6 +116,8 @@ def _agent_verdict(decision: Any, verdict: PolicyVerdict) -> PolicyVerdict:
     if decision.outcome == "refuse":
         raise InvocationDenied(decision.reason)
     if decision.outcome == "ask":
+        if verdict.decision is Decision.REQUIRE_APPROVAL:
+            return verdict
         return PolicyVerdict(
             Decision.REQUIRE_APPROVAL,
             reason=decision.reason,
@@ -345,12 +348,37 @@ class GovernedInvocationExecutionService:
             return
         if invocation.status.value != "completed":
             return
+        charged = await self._charged_model_spend(decision, invocation, actor_id)
         await self._agent_gate.record(
-            decision,
+            charged,
             agent_id=actor_id,
             invocation_id=invocation.invocation_id,
             scope=run_id,
         )
+
+    async def _charged_model_spend(
+        self, decision: Any, invocation: Invocation, actor_id: str
+    ) -> Any:
+        if getattr(decision, "action", "") != "spend.model" or self._agent_gate is None:
+            return decision
+        cost = await self._model_charge_cents(decision, invocation, actor_id)
+        return replace(
+            decision,
+            budget_owner=decision.budget_owner or actor_id,
+            model_cost_cents=cost,
+        )
+
+    async def _model_charge_cents(
+        self, decision: Any, invocation: Invocation, actor_id: str
+    ) -> int:
+        cost = int(getattr(decision, "model_cost_cents", 0) or 0)
+        usage = invocation.usage
+        if usage is not None and usage.cost_cents is not None:
+            return max(cost, math.ceil(usage.cost_cents))
+        if cost > 0 or self._agent_gate is None:
+            return cost
+        remaining = await self._agent_gate.remaining_model_cents(actor_id)
+        return remaining if remaining else cost
 
     async def _agent_effect(
         self,
