@@ -19,14 +19,28 @@ from maistro.capabilities.providers.llm_gateway import (
     MODEL_GATEWAY_CREDENTIAL_PROVIDER,
 )
 from maistro.credentials.types import CredentialRecord
+from maistro.events.envelope import InMemoryEventStore
 from maistro.graph.nodes import NodeContext
-from maistro.graph.nodes.agent_subagent import AgentSubagentNode
+from maistro.graph.nodes.agent_subagent import (
+    AgentSubagentIn,
+    AgentSubagentNode,
+    SubagentFailed,
+    _arguments,
+    _check_array,
+    _check_object,
+    _finish,
+    _message,
+    _tool_call,
+    _tool_executor,
+    _validate,
+)
 from maistro.graph.subagents import InMemorySubagentDefinitions, SubagentDefinition
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.providers.registry import InMemoryProviderRegistry
 from maistro.providers.router import CostAwareRouter
 from maistro.providers.types import ModelMetadata
 from maistro.workspaces.agent_delegation import InMemoryWorkshopAgentGrantStore
+from maistro.workspaces.agent_delegation.enforcement import AgentEffectGate
 from maistro.workspaces.agent_delegation.identity import DelegationLimits
 from maistro.workspaces.store import InMemoryWorkspaceStore
 
@@ -36,7 +50,7 @@ MODEL = "gemini-3.1-flash-lite"
 
 def _limits(**changes: Any) -> DelegationLimits:
     base: dict[str, Any] = {
-        "permissions": frozenset({"run"}),
+        "permissions": frozenset({"run", "spend.model", "tool.invoke"}),
         "tools": frozenset({"lookup"}),
         "may_delegate": True,
         "model_budget_cents": 50,
@@ -130,7 +144,7 @@ class _Scene:
                 binding_id=self.tool_binding,
                 workspace_id=self.workspace_id,
                 project_id="p1",
-                capability="tool.lookup",
+                capability="extension.tool:lookup",
             )
         )
         self.effects.credentials.add(
@@ -169,8 +183,11 @@ class _Scene:
         return {"found": arguments.get("query", "")}
 
 
+_GATEWAY_REPLIES: list[dict[str, Any]] = []
+
+
 def _gateway(monkeypatch: pytest.MonkeyPatch, replies: list[dict[str, Any]]) -> None:
-    remaining = list(replies)
+    _GATEWAY_REPLIES[:] = list(replies)
 
     class _Resp:
         status_code = 200
@@ -195,8 +212,8 @@ def _gateway(monkeypatch: pytest.MonkeyPatch, replies: list[dict[str, Any]]) -> 
 
         async def post(self, url: str, *, json: Any = None, headers: Any = None) -> _Resp:
             del url, headers
-            assert remaining, "the model was called more times than the test prepared"
-            body = remaining.pop(0)
+            assert _GATEWAY_REPLIES, "the model was called more times than the test prepared"
+            body = _GATEWAY_REPLIES.pop(0)
             body.setdefault("model", MODEL)
             body.setdefault("usage", {"prompt_tokens": 10, "completion_tokens": 5})
             return _Resp(body)
@@ -427,3 +444,388 @@ async def test_a_definition_outlives_the_store_that_wrote_it(tmp_path: Any) -> N
     assert loaded is not None
     assert loaded.instructions == "Look the topic up, then answer."
     assert loaded.allowed_tools == ("lookup",)
+
+
+def _run_inputs(scene: _Scene) -> dict[str, Any]:
+    return {
+        "definition_id": "researcher",
+        "agent_id": scene.agent_id,
+        "binding_id": scene.model_binding,
+        "tool_bindings": {"lookup": scene.tool_binding},
+        "payload": {"topic": "canvas"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_contract_refusals_cover_the_schema_subset() -> None:
+    with pytest.raises(SubagentFailed, match="allowed set"):
+        _validate({"enum": ["a"]}, "b", label="input")
+    with pytest.raises(SubagentFailed, match="unsupported"):
+        _validate({"type": "string", "pattern": "x"}, "a", label="input")
+    with pytest.raises(ValueError, match="items"):
+        _check_array({"items": "nope"}, "array", ["a"])
+    with pytest.raises(SubagentFailed, match="properties"):
+        _validate({"type": "object", "properties": ["topic"]}, {}, label="input")
+    with pytest.raises(SubagentFailed, match="missing"):
+        _validate({"type": "object", "required": ["topic"]}, {}, label="input")
+    with pytest.raises(SubagentFailed, match="unexpected"):
+        _validate(
+            {"type": "object", "properties": {}, "additionalProperties": False},
+            {"extra": 1},
+            label="input",
+        )
+    _validate(
+        {"type": "array", "items": {"type": "string"}},
+        ["ok"],
+        label="input",
+    )
+    _validate(
+        {"type": "object", "additionalProperties": {"type": "string"}},
+        {"answer": "ok"},
+        label="output",
+    )
+    with pytest.raises(SubagentFailed, match="expected string"):
+        _validate(
+            {"type": "object", "additionalProperties": {"type": "string"}},
+            {"answer": 123},
+            label="output",
+        )
+    with pytest.raises(SubagentFailed, match="additionalProperties"):
+        _validate({"type": "object", "additionalProperties": 1}, {"answer": "x"}, label="output")
+    _check_object({"required": ["topic"]}, {"topic": "canvas"})
+    message, calls = _message({"choices": [{"message": "nope"}]})
+    assert message == {}
+    assert calls == []
+    assert _arguments({"query": "canvas"}) == {"query": "canvas"}
+    assert _arguments("  ") == {}
+    with pytest.raises(SubagentFailed, match="object"):
+        _arguments("[1]")
+    assert _tool_call("nope") == ("", {})
+    with pytest.raises(SubagentFailed, match="output"):
+        _finish(_definition(), {"content": "not-json"}, 1, 0)
+    with pytest.raises(SubagentFailed, match="output"):
+        _finish(
+            _definition(output_schema={"type": "array", "items": {"type": "string"}}),
+            {"content": '["x"]'},
+            1,
+            0,
+        )
+    execute = _tool_executor(lambda arguments: _echo(arguments))
+    assert await execute(None, "nope") == {"seen": {}}
+
+
+async def _echo(arguments: dict[str, Any]) -> dict[str, Any]:
+    return {"seen": arguments}
+
+
+@pytest.mark.asyncio
+async def test_missing_authority_and_definition_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = _Scene()
+    await scene.start()
+    _gateway(monkeypatch, [])
+    bare = AgentSubagentNode()
+    missing_store = await bare.run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert missing_store.success is False
+    assert "store" in (missing_store.error_message or "")
+
+    unknown = await scene.node().run(
+        {**_run_inputs(scene), "definition_id": "missing"},
+        _ctx(scene.workspace_id),
+    )
+    assert unknown.success is False
+    assert "Workspace" in (unknown.error_message or "")
+
+    absent = await scene.node().run(
+        {**_run_inputs(scene), "agent_id": "maistro-agent:alice:ws:task:missing"},
+        _ctx(scene.workspace_id),
+    )
+    assert absent.success is False
+    assert "authority" in (absent.error_message or "")
+
+    class _NotAnAgent:
+        async def get(self, user_id: str, agent_id: str) -> object:
+            del user_id, agent_id
+            return object()
+
+    impostor = scene.node()
+    impostor._agents = _NotAnAgent()
+    refused = await impostor.run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert refused.success is False
+    assert "authority" in (refused.error_message or "")
+
+
+@pytest.mark.asyncio
+async def test_retired_persistent_and_foreign_agents_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = _Scene()
+    await scene.start()
+    _gateway(monkeypatch, [])
+    parent = next(agent for agent in await scene.agents.list(USER) if agent.kind == "persistent")
+    persistent = await scene.node().run(
+        {**_run_inputs(scene), "agent_id": parent.agent_id},
+        _ctx(scene.workspace_id),
+    )
+    assert persistent.success is False
+    assert "task agent" in (persistent.error_message or "")
+
+    child = await scene.agents.get(USER, scene.agent_id)
+    await scene.agents.retire(USER, child.agent_id, expected_revision=child.revision)
+    retired = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert retired.success is False
+    assert "authority" in (retired.error_message or "")
+
+    other = _Scene()
+    await other.start()
+    await other.definitions.put(_definition(workspace_id=other.workspace_id))
+    foreign = await other.node().run(
+        {**_run_inputs(other), "agent_id": scene.agent_id},
+        _ctx(other.workspace_id),
+    )
+    assert foreign.success is False
+
+
+@pytest.mark.asyncio
+async def test_tool_binding_spend_and_call_limit_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = _Scene()
+    await scene.start()
+    node = scene.node()
+    key = node.logical_effect_key(AgentSubagentIn(**_run_inputs(scene)), _ctx(scene.workspace_id))
+    other_node = _ctx(scene.workspace_id).model_copy(update={"node_id": "sub-2"})
+    other_payload = AgentSubagentIn(**{**_run_inputs(scene), "payload": {"topic": "other"}})
+    assert key is not None
+    assert key.startswith("agent.subagent:run-1:sub-1:")
+    assert key != node.logical_effect_key(AgentSubagentIn(**_run_inputs(scene)), other_node)
+    assert key != node.logical_effect_key(other_payload, _ctx(scene.workspace_id))
+    assert key == node.logical_effect_key(
+        AgentSubagentIn(**_run_inputs(scene)), _ctx(scene.workspace_id)
+    )
+
+    _gateway(
+        monkeypatch,
+        [
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "tool_calls": [
+                                {
+                                    "id": "call-1",
+                                    "function": {"name": "lookup", "arguments": {"query": "x"}},
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        ],
+    )
+    unbound = await node.run(
+        {**_run_inputs(scene), "tool_bindings": {}},
+        _ctx(scene.workspace_id),
+    )
+    assert unbound.success is False
+    assert "binding" in (unbound.error_message or "")
+
+    scene = _Scene()
+    await scene.start()
+    await scene.definitions.put(
+        _definition(workspace_id=scene.workspace_id, max_model_calls=1, model_budget_cents=20)
+    )
+    _gateway(
+        monkeypatch,
+        [
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "tool_calls": [
+                                {"function": {"name": "lookup", "arguments": ""}},
+                            ]
+                        }
+                    }
+                ]
+            }
+        ],
+    )
+    limited = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert limited.success is False
+    assert "model-call" in (limited.error_message or "")
+
+    scene = _Scene()
+    await scene.start()
+    await scene.definitions.put(_definition(workspace_id=scene.workspace_id, model_budget_cents=1))
+    _gateway(
+        monkeypatch,
+        [
+            {
+                "usage": {"prompt_tokens": 2000, "completion_tokens": 0},
+                "choices": [{"message": {"content": '{"answer": "no"}'}}],
+            }
+        ],
+    )
+    over = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert over.success is False
+    assert "budget" in (over.error_message or "")
+
+    _gateway(
+        monkeypatch,
+        [{"usage": None, "choices": [{"message": {"content": '{"answer": "no"}'}}]}],
+    )
+    unpriced = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert unpriced.success is False
+    assert "budget" in (unpriced.error_message or "")
+
+    scene = _Scene()
+    await scene.start()
+    await scene.definitions.put(
+        _definition(workspace_id=scene.workspace_id, model_budget_cents=1, max_model_calls=2)
+    )
+    _gateway(
+        monkeypatch,
+        [
+            {
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 0},
+                "choices": [
+                    {
+                        "message": {
+                            "tool_calls": [
+                                {"function": {"name": "lookup", "arguments": "{}"}},
+                            ]
+                        }
+                    }
+                ],
+            }
+        ],
+    )
+    exhausted = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert exhausted.success is False
+    assert "budget" in (exhausted.error_message or "")
+
+
+@pytest.mark.asyncio
+async def test_unlimited_spend_and_missing_gateway_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = _Scene()
+    await scene.start()
+    child = await scene.agents.get(USER, scene.agent_id)
+    parent = await scene.agents.get(USER, str(child.parent_id))
+    await scene.agents.update(
+        USER,
+        parent.agent_id,
+        _limits(model_budget_cents=None),
+        expected_revision=parent.revision,
+    )
+    child = await scene.agents.get(USER, scene.agent_id)
+    await scene.agents.update(
+        USER,
+        child.agent_id,
+        _limits(model_budget_cents=None, may_delegate=False),
+        expected_revision=child.revision,
+    )
+    await scene.definitions.put(
+        _definition(workspace_id=scene.workspace_id, model_budget_cents=None)
+    )
+    _gateway(monkeypatch, [{"choices": [{"message": {"content": '{"answer": "ok"}'}}]}])
+    unlimited = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert unlimited.success is True
+
+    for name in (
+        "MAISTRO_LLM_BASE_URL",
+        "LITELLM_URL",
+        "LITELLM_API_BASE",
+        "MAISTRO_LLM_API_KEY",
+        "LITELLM_API_KEY",
+        "LITELLM_MASTER_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    missing = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert missing.success is False
+    assert "base URL" in (missing.error_message or "")
+
+
+def _tool_loop_replies() -> list[dict[str, Any]]:
+    return [
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "call-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "lookup",
+                                    "arguments": '{"query": "canvas"}',
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        },
+        {"choices": [{"message": {"content": '{"answer": "durable"}'}}]},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_production_gate_allows_an_approved_tool_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = _Scene()
+    await scene.start()
+    scene.effects.invocations.install_agent_gate(
+        AgentEffectGate(scene.agents, InMemoryEventStore())
+    )
+    _gateway(monkeypatch, _tool_loop_replies())
+
+    result = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+
+    assert result.success is True
+    assert result.output is not None
+    assert result.output.result == {"answer": "durable"}
+    assert scene.tool_calls == [{"query": "canvas"}]
+
+
+@pytest.mark.asyncio
+async def test_the_production_gate_refuses_ungranted_model_and_tool_effects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = _Scene()
+    await scene.start()
+    child = await scene.agents.get(USER, scene.agent_id)
+    await scene.agents.update(
+        USER,
+        child.agent_id,
+        _limits(permissions=frozenset({"run"}), may_delegate=False),
+        expected_revision=child.revision,
+    )
+    scene.effects.invocations.install_agent_gate(
+        AgentEffectGate(scene.agents, InMemoryEventStore())
+    )
+    _gateway(monkeypatch, [{"choices": [{"message": {"content": '{"answer": "no"}'}}]}])
+    refused_model = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert refused_model.success is False
+
+    scene = _Scene()
+    await scene.start()
+    child = await scene.agents.get(USER, scene.agent_id)
+    await scene.agents.update(
+        USER,
+        child.agent_id,
+        _limits(permissions=frozenset({"run", "spend.model"}), may_delegate=False),
+        expected_revision=child.revision,
+    )
+    scene.effects.invocations.install_agent_gate(
+        AgentEffectGate(scene.agents, InMemoryEventStore())
+    )
+    _gateway(monkeypatch, _tool_loop_replies())
+    refused_tool = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert refused_tool.success is False
+    assert scene.tool_calls == []

@@ -17,6 +17,7 @@ from maistro.workspaces.store import InMemoryWorkspaceStore
 from maistro_server.api import subagents
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.workspace_access import configure_workspace_store
+from maistro_server.main import lifespan
 
 OWNER = "alice"
 STRANGER = "bob"
@@ -114,3 +115,28 @@ async def test_path_identity_must_match_the_definition(api: Api) -> None:
         json=body,
         status=400,
     )
+
+
+@pytest.mark.asyncio
+async def test_missing_store_and_missing_delete_are_refused(api: Api) -> None:
+    path = f"/workspaces/{api.ws}/subagent-definitions/researcher"
+    await api.call("DELETE", path, status=404)
+    subagents.configure_subagent_definitions(None)
+    await api.call("GET", f"/workspaces/{api.ws}/subagent-definitions", status=503)
+
+
+@pytest.mark.asyncio
+async def test_lifespan_installs_and_clears_the_definition_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    for name in ("DATABASE_URL", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
+    test_app = MagicMock()
+    test_app.state = MagicMock()
+    async with lifespan(test_app):
+        assert subagents.get_subagent_definitions() is not None
+    with pytest.raises(Exception, match="No Subagent definition store"):
+        subagents.get_subagent_definitions()

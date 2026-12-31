@@ -54,6 +54,10 @@ _CONTAINER_ATTRIBUTE = {
     # fusion.fan_out node resolves the pack-driven lane graph template from.
     "graph_template_store": "template_store",
     "hook_services": "hook_services",
+    # Subagent definitions and the delegated-agent records (#3382).
+    "subagent_definitions": "subagent_definitions",
+    "delegated_agents": "delegated_agents",
+    "subagent_tools": "subagent_tools",
 }
 
 

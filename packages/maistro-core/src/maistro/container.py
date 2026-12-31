@@ -352,6 +352,13 @@ class Container:
     subagent_definitions: SubagentDefinitionStore = None  # type: ignore[assignment]
     #: Tool handlers `agent.subagent` may invoke (#3382). Empty fails tool calls closed.
     subagent_tools: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def delegated_agents(self) -> Any:
+        """Delegated agent records the Subagent node reads for task authority."""
+        store = self.workshop_agent_grant_store
+        return None if store is None else store.agents
+
     #: Server-held delegation keys (#3373). None when deployment key material
     #: is absent, which keeps delegated admission refused.
     delegation_custody: Any = None
@@ -1568,11 +1575,7 @@ class Container:
             graph_template_store=self.template_store,
             hook_services=self.hook_services,
             subagent_definitions=self.subagent_definitions,
-            delegated_agents=(
-                None
-                if self.workshop_agent_grant_store is None
-                else self.workshop_agent_grant_store.agents
-            ),
+            delegated_agents=self.delegated_agents,
             subagent_tools=self.subagent_tools,
         )
 

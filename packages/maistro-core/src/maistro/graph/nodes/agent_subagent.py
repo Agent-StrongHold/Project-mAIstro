@@ -19,7 +19,7 @@ from maistro.providers.router import CostAwareRouter
 from maistro.workspaces.agent_delegation.identity import AgentNotFound, DelegatedAgent
 
 from . import register_node
-from .base import BaseNode, NodeContext, ReplaySemantics
+from .base import BaseNode, NodeContext, ReplaySemantics, replay_effect_key
 
 ToolHandler = Callable[[dict[str, Any]], Awaitable[Any]]
 
@@ -133,13 +133,11 @@ def _matches_type(expected: Any, value: Any) -> bool:
 
 
 def _check_object(schema: Mapping[str, Any], value: Any) -> None:
-    if not isinstance(value, dict):
-        raise ValueError("expected object")
     _require_fields(schema, value)
     properties = schema.get("properties") or {}
     if not isinstance(properties, Mapping):
         raise ValueError("properties must be an object")
-    _reject_extra(schema, value, properties)
+    _check_extra(schema, value, properties)
     for name, item in value.items():
         nested = properties.get(name)
         if isinstance(nested, Mapping):
@@ -152,12 +150,19 @@ def _require_fields(schema: Mapping[str, Any], value: Mapping[str, Any]) -> None
         raise ValueError("missing " + ", ".join(missing))
 
 
-def _reject_extra(
+def _check_extra(
     schema: Mapping[str, Any], value: Mapping[str, Any], properties: Mapping[str, Any]
 ) -> None:
     extra = set(value) - set(properties)
-    if schema.get("additionalProperties") is False and extra:
+    additional = schema.get("additionalProperties", True)
+    if additional is False and extra:
         raise ValueError("unexpected " + ", ".join(sorted(extra)))
+    if additional is True or additional is False:
+        return
+    if not isinstance(additional, Mapping):
+        raise ValueError("additionalProperties must be a boolean or a schema")
+    for name in extra:
+        _check_schema(additional, value[name])
 
 
 def _tool_specs(names: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -245,8 +250,7 @@ class AgentSubagentNode(BaseNode[AgentSubagentIn, AgentSubagentOut]):
         self._tools = {} if tools is None else tools
 
     def logical_effect_key(self, inputs: AgentSubagentIn, ctx: NodeContext) -> str | None:
-        del ctx
-        return f"agent.subagent:{inputs.definition_id}"
+        return replay_effect_key(ctx, "agent.subagent", inputs.model_dump(mode="json"))
 
     async def _execute(self, inputs: AgentSubagentIn, ctx: NodeContext) -> AgentSubagentOut:
         definition, agent = await self._admit(inputs, ctx)
@@ -353,7 +357,7 @@ class AgentSubagentNode(BaseNode[AgentSubagentIn, AgentSubagentOut]):
             workspace_id=str(ctx.workspace_id or ""),
             project_id=str(ctx.project_id or ""),
             node_id=ctx.node_id,
-            capability=f"tool.{name}",
+            capability=f"extension.tool:{name}",
         )
         invocation = await self._effects.invocations.invoke(
             binding=binding,
