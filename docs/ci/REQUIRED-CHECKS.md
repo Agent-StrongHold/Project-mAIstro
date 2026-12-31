@@ -147,6 +147,8 @@ wait forever for an `Expected` result.
 | Formal Conformance | `formal-conformance` | every PR |
 | Gate C | `Gate C — canonical clean install` | every PR |
 | Integration Scope | `integration-scope` | every PR |
+| Product proof | `attack-portfolio` | every PR |
+| Product proof | `product-surface` | every PR |
 | Registry CI | `Validate ADR/spec front-matter` | every PR |
 | Vulture Ratchet | `exact-debt-ledger` | every PR |
 | mutation | `Mutation gate (changed critical lines)` | paths |
