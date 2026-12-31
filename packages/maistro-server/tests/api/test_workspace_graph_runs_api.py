@@ -146,6 +146,68 @@ async def test_a_graph_from_another_workspace_is_not_found(api: SimpleNamespace)
     assert refused.json()["detail"] == "Graph not found"
 
 
+async def test_a_foreign_graph_does_not_reveal_versions_or_lifecycle(
+    api: SimpleNamespace,
+) -> None:
+    foreign = await _template(api, api.other_id, name="Other")
+    candidate = await _template(api, api.other_id, name="Draft", lifecycle="candidate")
+    _as_user(api.app, "member")
+
+    missing_version = await api.client.post(
+        f"/workspaces/{api.workspace_id}/graph-runs",
+        json={"template_id": foreign.template_id, "version": 99},
+    )
+    foreign_candidate = await api.client.post(
+        f"/workspaces/{api.workspace_id}/graph-runs",
+        json={"template_id": candidate.template_id, "version": candidate.version},
+    )
+    assert missing_version.status_code == 404
+    assert foreign_candidate.status_code == 404
+    assert missing_version.json()["detail"] == "Graph not found"
+    assert foreign_candidate.json()["detail"] == "Graph not found"
+    assert "registered versions" not in missing_version.text
+    assert "candidate" not in foreign_candidate.text
+
+
+async def test_a_valid_entry_node_starts_the_graph(api: SimpleNamespace) -> None:
+    stored = GraphTemplate(
+        workspace_id=api.workspace_id,
+        name="Named entry",
+        nodes=[Node(node_id="rename", node_type="transform.alias_keys")],
+        metadata={"entry_node": "rename"},
+    )
+    template = await api.container.template_store.put(stored)
+    _as_user(api.app, "member")
+
+    started = await api.client.post(
+        f"/workspaces/{api.workspace_id}/graph-runs",
+        json={"template_id": template.template_id, "inputs": {"title": "Launch"}},
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["status"] == "completed"
+
+
+async def test_an_invalid_entry_node_is_refused_before_admission(api: SimpleNamespace) -> None:
+    stored = GraphTemplate(
+        workspace_id=api.workspace_id,
+        name="Broken entry",
+        nodes=[Node(node_id="rename", node_type="transform.alias_keys")],
+        metadata={"entry_node": "missing"},
+    )
+    template = await api.container.template_store.put(stored)
+    _as_user(api.app, "member")
+    before = await api.container.run_store.list_recent_runs(workspace_id=api.workspace_id)
+
+    refused = await api.client.post(
+        f"/workspaces/{api.workspace_id}/graph-runs",
+        json={"template_id": template.template_id},
+    )
+    after = await api.container.run_store.list_recent_runs(workspace_id=api.workspace_id)
+    assert refused.status_code == 422
+    assert "does not exist" in refused.json()["detail"]
+    assert [run.run_id for run in after] == [run.run_id for run in before]
+
+
 async def test_an_unknown_graph_is_not_found(api: SimpleNamespace) -> None:
     _as_user(api.app, "member")
     refused = await api.client.post(
@@ -153,7 +215,7 @@ async def test_an_unknown_graph_is_not_found(api: SimpleNamespace) -> None:
         json={"template_id": "missing-graph"},
     )
     assert refused.status_code == 404
-    assert "missing-graph" in refused.json()["detail"]
+    assert refused.json()["detail"] == "Graph not found"
 
 
 async def test_the_champion_start_runs_the_marked_active_graph(api: SimpleNamespace) -> None:
@@ -523,3 +585,28 @@ def test_an_empty_node_lookup_error_still_names_the_refusal() -> None:
         raise KeyError()
     assert caught.value.status_code == 422
     assert caught.value.detail == "unknown graph node"
+
+
+async def test_owned_lookup_hides_a_template_filed_in_another_workspace() -> None:
+    foreign = GraphTemplate(
+        workspace_id="other",
+        name="Other",
+        nodes=[Node(node_id="rename", node_type="transform.alias_keys")],
+    )
+
+    class Store:
+        async def list_for_workspace(self, workspace_id: str) -> list[GraphTemplate]:
+            return [foreign.model_copy(update={"workspace_id": workspace_id})]
+
+        async def get(self, template_id: str, *, version: int | None = None) -> GraphTemplate:
+            return foreign
+
+        async def versions(self, template_id: str) -> list[int]:
+            return [1]
+
+    with pytest.raises(HTTPException) as refused:
+        await workspace_graph_runs._owned_template(
+            Store(), "alpha", foreign.template_id, version=None
+        )
+    assert refused.value.status_code == 404
+    assert refused.value.detail == "Graph not found"

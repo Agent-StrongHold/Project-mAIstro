@@ -176,10 +176,28 @@ async def _owned_template(
     *,
     version: int | None,
 ) -> GraphTemplate:
+    owned = any(
+        item.template_id == template_id for item in await store.list_for_workspace(workspace_id)
+    )
+    if not owned:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Graph not found")
     template = await require_template(store, template_id, version=version)
     if template.workspace_id != workspace_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Graph not found")
     return template
+
+
+def _require_entry_node(graph: Any) -> None:
+    explicit = graph.metadata.get("entry_node") or graph.metadata.get("entry")
+    if not explicit:
+        return
+    node_id = str(explicit)
+    if any(node.node_id == node_id for node in graph.nodes):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail=f"Graph entry node {node_id!r} does not exist",
+    )
 
 
 async def _champion_template(store: GraphTemplateStore, workspace_id: str) -> GraphTemplate:
@@ -245,6 +263,7 @@ async def _start(
         )
     resolved_project = await _project_id(container, workspace_id, project_id)
     graph = template.instantiate(project_id=resolved_project, workspace_id=workspace_id)
+    _require_entry_node(graph)
     resolver = _resolver(container)
     with _refusals():
         for node in graph.nodes:
