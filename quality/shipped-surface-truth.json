@@ -3672,6 +3672,36 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/design.py",
+      "method": "POST",
+      "route": "/projects",
+      "handler": "create_design_project",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-47: prepares and persists a Workspace-scoped design project through the canonical Run spine",
+      "effect_owner": "maistro_design.DesignEngine.generate -> DesignProjectStore; canonical RunStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/design.py",
+      "method": "POST",
+      "route": "/projects/{project_id}/render",
+      "handler": "start_design_project_render",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-47: refuses design render until the canonical Canvas rendering seam exists",
+      "effect_owner": "maistro-server design door; no render job is created"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/design.py",
+      "method": "POST",
+      "route": "/projects/{project_id}/consistency",
+      "handler": "evaluate_design_consistency",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-47: evaluates a frozen creative snapshot without rewriting the project",
+      "effect_owner": "maistro_design.consistency.evaluate_project_snapshot"
     }
   ],
   "frontend_surfaces": [
