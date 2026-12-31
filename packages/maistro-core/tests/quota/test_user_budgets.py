@@ -22,7 +22,11 @@ from maistro.quota.budgets import (
     InMemoryBudgetStore,
     SqliteBudgetStore,
 )
-from maistro.quota.invocation_quota import InvocationQuotaDenied, QuotaEstimate
+from maistro.quota.invocation_quota import (
+    InvocationQuotaDenied,
+    QuotaEstimate,
+    applicable_budgets,
+)
 from maistro.quota.sqlite_invocation_quota import SqliteInvocationQuota
 from maistro.security.sentinel.audit import InMemoryAuditLog
 from maistro.workspaces.agent_delegation.enforcement import AgentEffectGate
@@ -397,8 +401,15 @@ async def test_a_user_price_bounds_money_spend(tmp_path: Path) -> None:
     enriched = await service.enrich_estimate(
         invocation, _binding(), await bare(invocation, _binding())
     )
-    assert enriched.tokens == 10
-    assert enriched.micro_usd == 70
+    assert enriched.tokens is None
+    assert enriched.micro_usd is None
+    bounded = await service.enrich_estimate(
+        invocation,
+        _binding(),
+        QuotaEstimate(principal_id="user-a", tokens=10),
+    )
+    assert bounded.tokens == 10
+    assert bounded.micro_usd == 70
     await service.create(
         workspace_id="ws-a",
         actor_id="user-a",
@@ -406,7 +417,7 @@ async def test_a_user_price_bounds_money_spend(tmp_path: Path) -> None:
         limit=100,
     )
     quota._estimate = lambda inv, bound: service.enrich_estimate(
-        inv, bound, QuotaEstimate(principal_id="user-a")
+        inv, bound, QuotaEstimate(principal_id="user-a", tokens=10)
     )
     await quota.reserve(invocation, _binding())
 
@@ -544,6 +555,8 @@ async def test_enrichment_reads_graph_and_goal_from_the_run(tmp_path: Path) -> N
 
     class Run:
         def __init__(self) -> None:
+            self.run_id = "run-a"
+            self.parent_run_id = None
             self.graph = type("G", (), {"graph_id": "graph-z"})()
             self.provenance = {"goal_id": "goal-z", "goal_revision": "1"}
 
@@ -558,7 +571,7 @@ async def test_enrichment_reads_graph_and_goal_from_the_run(tmp_path: Path) -> N
     )
     assert bare.graph_id == "graph-z"
     assert bare.goal_id == "goal-z"
-    assert bare.tokens == 10
+    assert bare.tokens is None
 
 
 @pytest.mark.asyncio
@@ -601,3 +614,152 @@ async def test_binding_without_quota_is_a_noop() -> None:
     context = new_effect_context()
     service = BudgetService(InMemoryBudgetStore(), None)
     assert bind_budget_enforcement(context, service) is context
+
+
+@pytest.mark.asyncio
+async def test_changing_the_period_retires_the_previous_quota_row(tmp_path: Path) -> None:
+    service, _quota, _audit = await _service(tmp_path)
+    service._clock = lambda: datetime(2024, 1, 2, tzinfo=UTC)
+    created = await service.create(
+        workspace_id="ws-a",
+        actor_id="user-a",
+        unit=BudgetUnit.REQUESTS,
+        limit=2,
+        period="day",
+    )
+    previous = service._quota_id(created)
+    updated = await service.update(created.budget_id, actor_id="user-a", period="month")
+    assert service._quota_id(updated) != previous
+    import json
+    import sqlite3
+
+    conn = sqlite3.connect(tmp_path / "quota.sqlite")
+    retired = json.loads(
+        conn.execute(
+            "SELECT definition FROM invocation_quota_budgets WHERE budget_id = ?",
+            (previous,),
+        ).fetchone()[0]
+    )
+    live = json.loads(
+        conn.execute(
+            "SELECT definition FROM invocation_quota_budgets WHERE budget_id = ?",
+            (service._quota_id(updated),),
+        ).fetchone()[0]
+    )
+    conn.close()
+    assert retired["active"] is False
+    assert live["active"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_typed_model_request_uses_the_user_price(tmp_path: Path) -> None:
+    from pydantic import BaseModel
+
+    class ModelChatRequest(BaseModel):
+        model: str
+        max_tokens: int
+
+    service, _quota, _audit = await _service(tmp_path)
+    await service.set_price("ws-a", "frontier", 7, actor_id="user-a")
+    invocation = _invocation("typed")
+    invocation = invocation.model_copy(
+        update={"request": ModelChatRequest(model="frontier", max_tokens=10)}
+    )
+    enriched = await service.enrich_estimate(
+        invocation,
+        _binding(),
+        QuotaEstimate(principal_id="user-a", tokens=10),
+    )
+    assert enriched.micro_usd == 70
+
+
+@pytest.mark.asyncio
+async def test_a_child_run_draws_from_the_parent_run_budget(tmp_path: Path) -> None:
+    service, _quota, _audit = await _service(tmp_path)
+    created = await service.create(
+        workspace_id="ws-a",
+        actor_id="user-a",
+        unit=BudgetUnit.REQUESTS,
+        limit=1,
+        scope="run",
+        scope_id="run-parent",
+    )
+
+    class Child:
+        run_id = "run-child"
+        parent_run_id = "run-parent"
+        goal_id = None
+        graph = type("G", (), {"graph_id": "graph-child"})()
+        provenance: dict[str, str] = {}  # noqa: RUF012
+
+    class Parent:
+        run_id = "run-parent"
+        parent_run_id = None
+        goal_id = "goal-bound"
+        graph = type("G", (), {"graph_id": "graph-parent"})()
+        provenance: dict[str, str] = {}  # noqa: RUF012
+
+    class Runs:
+        async def get_run(self, run_id: str) -> Child | Parent | None:
+            if run_id == "run-child":
+                return Child()
+            if run_id == "run-parent":
+                return Parent()
+            return None
+
+    service._runs = Runs()
+    invocation = _invocation("child-spend").model_copy(update={"run_id": "run-child"})
+    enriched = await service.enrich_estimate(
+        invocation, _binding(), QuotaEstimate(principal_id="user-a")
+    )
+    assert enriched.run_lineage == ("run-parent",)
+    assert enriched.goal_id is None
+    import json
+    import sqlite3
+
+    conn = sqlite3.connect(tmp_path / "quota.sqlite")
+    definition = json.loads(
+        conn.execute(
+            "SELECT definition FROM invocation_quota_budgets WHERE budget_id = ?",
+            (service._quota_id(created),),
+        ).fetchone()[0]
+    )
+    conn.close()
+    from maistro.quota.invocation_quota import budget_from_mapping
+
+    held = applicable_budgets(
+        [budget_from_mapping(definition)],
+        now=datetime.now(UTC).timestamp(),
+        provider_name="provider-a",
+        workspace_id="ws-a",
+        principal_id="user-a",
+        capability="model.chat",
+        run_id="run-child",
+        node_run_id=None,
+        graph_id=None,
+        goal_id=None,
+        run_lineage=enriched.run_lineage,
+    )
+    assert [budget.budget_id for budget in held] == [service._quota_id(created)]
+
+
+@pytest.mark.asyncio
+async def test_goal_scope_prefers_the_run_goal_id(tmp_path: Path) -> None:
+    service, _quota, _audit = await _service(tmp_path)
+
+    class Run:
+        run_id = "run-goal"
+        parent_run_id = None
+        goal_id = "goal-bound"
+        graph = type("G", (), {"graph_id": "graph-goal"})()
+        provenance = {"goal_id": "goal-stale", "goal_revision": "1"}  # noqa: RUF012
+
+    class Runs:
+        async def get_run(self, run_id: str) -> Run:
+            return Run()
+
+    service._runs = Runs()
+    enriched = await service.enrich_estimate(
+        _invocation("goal"), _binding(), QuotaEstimate(principal_id="user-a")
+    )
+    assert enriched.goal_id == "goal-bound"

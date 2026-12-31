@@ -8,6 +8,7 @@ leaves the quota table empty, so model spend stays unlimited.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 import uuid
@@ -379,6 +380,7 @@ class BudgetService:
         self._audit = audit_log
         self._clock = clock or (lambda: datetime.now(UTC))
         self._runs = run_store
+        self._publish_lock = asyncio.Lock()
 
     async def create(
         self,
@@ -409,8 +411,9 @@ class BudgetService:
             parent_budget_id=parent_budget_id,
             created_by=actor_id,
         )
-        await self._store.put(budget)
-        await self._publish(budget)
+        async with self._publish_lock:
+            await self._store.put(budget)
+            await self._publish(budget)
         await self._audit_change("budget.create", actor_id, budget)
         return budget
 
@@ -442,16 +445,21 @@ class BudgetService:
             period=current.period if period is None else period,
             timezone=current.timezone if timezone is None else timezone,
         )
-        await self._store.put(updated)
-        await self._publish(updated)
+        previous_id = self._quota_id(current)
+        async with self._publish_lock:
+            await self._store.put(updated)
+            await self._publish(updated)
+            if previous_id != self._quota_id(updated):
+                await self._retire(current, previous_id)
         await self._audit_change("budget.update", actor_id, updated)
         return updated
 
     async def delete(self, budget_id: str, *, actor_id: str) -> None:
         current = await self.get(budget_id)
         deleted = replace(current, deleted=True)
-        await self._store.put(deleted)
-        await self._publish(deleted)
+        async with self._publish_lock:
+            await self._store.put(deleted)
+            await self._publish(deleted)
         await self._audit_change("budget.delete", actor_id, deleted)
 
     async def usage(self, budget_id: str) -> BudgetUsage:
@@ -481,16 +489,22 @@ class BudgetService:
             )
 
     async def sync_periods(self) -> None:
-        for budget in await self._store.list_all():
-            await self._publish(budget)
+        async with self._publish_lock:
+            for budget in await self._store.list_all():
+                fresh = await self._store.get(budget.budget_id)
+                if fresh is None or fresh.deleted:
+                    continue
+                await self._publish(fresh)
 
     async def enrich_estimate(
         self, invocation: Invocation, binding: Binding, estimate: QuotaEstimate
     ) -> QuotaEstimate:
-        request = invocation.request if isinstance(invocation.request, dict) else {}
-        tokens = estimate.tokens if estimate.tokens is not None else _request_tokens(request)
+        request = _request_mapping(invocation.request)
+        # max_tokens bounds output only. An unknown full-request ceiling stays
+        # unknown unless the estimator already supplied one.
+        tokens = estimate.tokens
         micro_usd = await self._money_bound(binding, request, estimate.micro_usd, tokens)
-        graph_id, goal_id = await self._run_scopes(invocation, estimate)
+        graph_id, goal_id, lineage = await self._run_scopes(invocation, estimate)
         return replace(
             estimate,
             tokens=tokens,
@@ -499,6 +513,7 @@ class BudgetService:
             node_run_id=estimate.node_run_id or invocation.node_run_id,
             graph_id=graph_id,
             goal_id=goal_id,
+            run_lineage=lineage or estimate.run_lineage,
         )
 
     async def _money_bound(
@@ -522,20 +537,41 @@ class BudgetService:
 
     async def _run_scopes(
         self, invocation: Invocation, estimate: QuotaEstimate
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, str | None, tuple[str, ...]]:
         graph_id = estimate.graph_id
         goal_id = estimate.goal_id
-        if self._runs is None or (graph_id is not None and goal_id is not None):
-            return graph_id, goal_id
+        lineage = estimate.run_lineage
+        if self._runs is None:
+            return graph_id, goal_id, lineage
         run = await self._runs.get_run(invocation.run_id)
         if run is None:
-            return graph_id, goal_id
+            return graph_id, goal_id, lineage
         graph_id = graph_id or getattr(getattr(run, "graph", None), "graph_id", None)
-        if goal_id is None:
+        bound_goal = getattr(run, "goal_id", None)
+        if isinstance(bound_goal, str) and bound_goal.strip():
+            goal_id = bound_goal
+        elif goal_id is None:
             context = goal_context_of(getattr(run, "provenance", None))
             if context is not None:
                 goal_id = context.goal_id
-        return graph_id, goal_id
+        if not lineage:
+            lineage = await self._ancestor_run_ids(run)
+        return graph_id, goal_id, lineage
+
+    async def _ancestor_run_ids(self, run: Any) -> tuple[str, ...]:
+        found: list[str] = []
+        seen = {run.run_id}
+        parent_id = getattr(run, "parent_run_id", None)
+        while (
+            isinstance(parent_id, str) and parent_id and parent_id not in seen and len(found) < 32
+        ):
+            found.append(parent_id)
+            seen.add(parent_id)
+            parent = await self._runs.get_run(parent_id)
+            if parent is None:
+                break
+            parent_id = getattr(parent, "parent_run_id", None)
+        return tuple(found)
 
     async def _publish(self, budget: UserBudget) -> None:
         if self._quota is None:
@@ -544,6 +580,15 @@ class BudgetService:
         upsert = getattr(self._quota, "upsert_budget", None)
         if upsert is None:
             await self._quota.register_budget(compiled)
+            return
+        await upsert(compiled)
+
+    async def _retire(self, budget: UserBudget, quota_id: str) -> None:
+        if self._quota is None:
+            return
+        compiled = replace(await self._compile(budget), budget_id=quota_id, active=False)
+        upsert = getattr(self._quota, "upsert_budget", None)
+        if upsert is None:
             return
         await upsert(compiled)
 
@@ -703,11 +748,15 @@ def _scope_fields(budget: UserBudget) -> dict[str, str]:
     return {}
 
 
-def _request_tokens(request: dict[str, Any]) -> int | None:
-    value = request.get("max_tokens")
-    if type(value) is int and value > 0:
-        return value
-    return None
+def _request_mapping(request: Any) -> dict[str, Any]:
+    if isinstance(request, dict):
+        return request
+    dump = getattr(request, "model_dump", None)
+    if callable(dump):
+        payload = dump()
+        if isinstance(payload, dict):
+            return payload
+    return {}
 
 
 def _budget_payload(budget: UserBudget) -> dict[str, Any]:

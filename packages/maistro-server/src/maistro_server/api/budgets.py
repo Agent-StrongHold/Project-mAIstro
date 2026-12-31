@@ -165,6 +165,20 @@ async def create_budget(
     return _view(created)
 
 
+@router.put("/prices/{model:path}")
+async def set_model_price(
+    workspace_id: str,
+    model: str,
+    body: ModelPriceBody,
+    auth: RequireAuth,
+    store: Workspaces,
+    service: Budgets,
+) -> dict[str, Any]:
+    actor = await _writer(store, workspace_id, auth)
+    await service.set_price(workspace_id, model, body.micro_usd_per_token, actor_id=actor)
+    return {"model": model, "micro_usd_per_token": body.micro_usd_per_token}
+
+
 @router.get("/{budget_id}")
 async def get_budget(
     workspace_id: str,
@@ -234,17 +248,3 @@ async def delete_budget(
     actor = await _writer(store, workspace_id, auth)
     await _owned(service, workspace_id, budget_id)
     await service.delete(budget_id, actor_id=actor)
-
-
-@router.put("/prices/{model}")
-async def set_model_price(
-    workspace_id: str,
-    model: str,
-    body: ModelPriceBody,
-    auth: RequireAuth,
-    store: Workspaces,
-    service: Budgets,
-) -> dict[str, Any]:
-    actor = await _writer(store, workspace_id, auth)
-    await service.set_price(workspace_id, model, body.micro_usd_per_token, actor_id=actor)
-    return {"model": model, "micro_usd_per_token": body.micro_usd_per_token}

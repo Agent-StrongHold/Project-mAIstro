@@ -289,6 +289,7 @@ class SqliteInvocationQuota:
                 node_run_id=estimate.node_run_id or invocation.node_run_id,
                 graph_id=estimate.graph_id,
                 goal_id=estimate.goal_id,
+                run_lineage=estimate.run_lineage,
             )
             reason = admission_reason(budgets, applicable)
             allocations: list[tuple[str, str, int, int]] = []

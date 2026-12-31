@@ -258,6 +258,21 @@ async def test_wire_budget_store_uses_postgres_when_a_pool_is_present() -> None:
     assert store.ready is True
 
 
+def test_a_user_budget_does_not_cover_an_operator_policy_gap() -> None:
+    from maistro.quota.invocation_quota import admission_reason
+
+    operator = _quota_budget(
+        budget_id="operator",
+        parent_budget_id=None,
+        run_id=None,
+        user_managed=False,
+        workspace_id="ws-other",
+    )
+    user = _quota_budget(budget_id="user", parent_budget_id=None, run_id=None)
+    assert admission_reason([operator, user], [user]) == "missing applicable quota policy"
+    assert admission_reason([user], [user]) == ""
+
+
 def test_binding_without_invocations_keeps_the_context() -> None:
     class Context:
         quota = None

@@ -82,6 +82,9 @@ async def test_budget_refusals(api: Any) -> None:
     assert bad.status_code == 422
     price = await http.put(f"{url}/prices/frontier", json={"micro_usd_per_token": 3})
     assert price.status_code == 200
+    qualified = await http.put(f"{url}/prices/anthropic/granted", json={"micro_usd_per_token": 4})
+    assert qualified.status_code == 200
+    assert qualified.json()["model"] == "anthropic/granted"
     budgets.configure_budgets(None)
     assert (await http.get(url)).status_code == 503
 

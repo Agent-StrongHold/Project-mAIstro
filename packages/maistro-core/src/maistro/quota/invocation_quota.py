@@ -104,6 +104,7 @@ class QuotaEstimate:
     node_run_id: str | None = None
     graph_id: str | None = None
     goal_id: str | None = None
+    run_lineage: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_identifier(self.principal_id, "principal_id")
@@ -115,6 +116,8 @@ class QuotaEstimate:
             value = getattr(self, name)
             if value is not None:
                 require_identifier(value, name)
+        for ancestor in self.run_lineage:
+            require_identifier(ancestor, "run_lineage")
 
     def maximum(self, unit: str) -> int | None:
         if unit == "requests":
@@ -209,6 +212,7 @@ def budget_governs(
     node_run_id: str | None,
     graph_id: str | None,
     goal_id: str | None,
+    run_lineage: tuple[str, ...] = (),
 ) -> bool:
     """Whether one budget covers this Invocation. ``None`` on a selector means any."""
 
@@ -219,12 +223,15 @@ def budget_governs(
         (budget.workspace_id, workspace_id),
         (budget.principal_id, principal_id),
         (budget.capability, capability),
-        (budget.run_id, run_id),
         (budget.node_run_id, node_run_id),
         (budget.graph_id, graph_id),
         (budget.goal_id, goal_id),
     )
-    return all(expected is None or expected == actual for expected, actual in selectors)
+    if not all(expected is None or expected == actual for expected, actual in selectors):
+        return False
+    if budget.run_id is None:
+        return True
+    return budget.run_id == run_id or budget.run_id in run_lineage
 
 
 def applicable_budgets(
@@ -239,6 +246,7 @@ def applicable_budgets(
     node_run_id: str | None,
     graph_id: str | None,
     goal_id: str | None,
+    run_lineage: tuple[str, ...] = (),
 ) -> list[QuotaBudget]:
     """Budgets that cover this call, plus every parent a matching child draws from."""
 
@@ -256,6 +264,7 @@ def applicable_budgets(
             node_run_id=node_run_id,
             graph_id=graph_id,
             goal_id=goal_id,
+            run_lineage=run_lineage,
         )
     ]
     return _with_parent_budgets(budgets, matched, now=now)
@@ -301,12 +310,18 @@ def admission_reason(budgets: list[QuotaBudget], applicable: list[QuotaBudget]) 
     cover, so a call outside every user budget still admits.
     """
 
-    if applicable:
-        return ""
     live = [budget for budget in budgets if budget.active]
-    if not live or all(budget.user_managed for budget in live):
+    if _operator_gap(live, applicable):
+        return "missing applicable quota policy"
+    if applicable or not live or all(budget.user_managed for budget in live):
         return ""
     return "missing applicable quota policy"
+
+
+def _operator_gap(live: list[QuotaBudget], applicable: list[QuotaBudget]) -> bool:
+    operator_live = any(not budget.user_managed for budget in live)
+    operator_applicable = any(not budget.user_managed for budget in applicable)
+    return operator_live and not operator_applicable
 
 
 def missing_bound_reason(budget: QuotaBudget) -> str:

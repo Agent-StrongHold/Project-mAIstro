@@ -184,6 +184,7 @@ class PgInvocationQuota:
             node_run_id=estimate.node_run_id or invocation.node_run_id,
             graph_id=estimate.graph_id,
             goal_id=estimate.goal_id,
+            run_lineage=estimate.run_lineage,
         )
 
     async def observe(self, invocation: Invocation) -> None:
