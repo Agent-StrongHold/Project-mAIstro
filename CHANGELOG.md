@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Profiles can be read and updated on maistro-server (no linked issue: Hive capability checklist H-42).** Each authenticated principal owns one profile. A read does not create a record. A write is acknowledged only after the store reads the same document back. A storage failure is 503.
+- **Profiles can be read and updated on maistro-server (no linked issue: Hive capability checklist H-42).** Each authenticated principal owns one profile. A read does not create a record. A write is acknowledged only after the store reads the same document back. A storage failure is 503. Reads and writes reload the shared file under a cross-process lock, and a write that cannot be confirmed does not keep serving the previous snapshot as durable.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability

@@ -215,6 +215,110 @@ async def test_blank_principal_is_refused(api: httpx.AsyncClient) -> None:
     assert refused.status_code == 401
 
 
+async def test_write_keeps_a_record_saved_by_another_process(api: httpx.AsyncClient) -> None:
+    await api.put("/v1/profile", json={"preferences": {"name": "Alice"}})
+    store = api.store  # type: ignore[attr-defined]
+    payload = json.loads(store.read_text(encoding="utf-8"))
+    payload["bob"] = {
+        "schema_version": 1,
+        "user_id": "bob",
+        "revision": 1,
+        "updated_at": "2026-12-31T00:00:00+00:00",
+        "preferences": {"name": "Bob"},
+    }
+    store.write_text(json.dumps(payload), encoding="utf-8")
+    api.login("bob", "user")  # type: ignore[attr-defined]
+    seen = await api.get("/v1/profile")
+    assert seen.status_code == 200
+    assert seen.json()["preferences"] == {"name": "Bob"}
+    api.login("alice", "user")  # type: ignore[attr-defined]
+    updated = await api.put("/v1/profile", json={"preferences": {"name": "Alice", "focus": "runs"}})
+    assert updated.status_code == 200
+    saved = json.loads(store.read_text(encoding="utf-8"))
+    assert saved["bob"]["preferences"] == {"name": "Bob"}
+    assert saved["alice"]["preferences"]["focus"] == "runs"
+
+
+async def test_read_back_failure_after_replace_does_not_serve_the_old_record(
+    api: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await api.put("/v1/profile", json={"preferences": {"name": "Old"}})
+    store = api.store  # type: ignore[attr-defined]
+    real_read = Path.read_text
+    failed_once = {"done": False}
+
+    def flaky(self: Path, *args: object, **kwargs: object) -> str:
+        text = real_read(self, *args, **kwargs)
+        if self == store and '"New"' in text and not failed_once["done"]:
+            failed_once["done"] = True
+            raise OSError("read-back failed")
+        return text
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    app = api._transport.app  # type: ignore[attr-defined]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://t",
+    ) as raw:
+        failed = await raw.put("/v1/profile", json={"preferences": {"name": "New"}})
+    assert failed.status_code == 503
+    monkeypatch.undo()
+    disk = json.loads(store.read_text(encoding="utf-8"))
+    assert disk["alice"]["preferences"]["name"] == "New"
+    loaded = await api.get("/v1/profile")
+    if loaded.status_code == 200:
+        assert loaded.json()["preferences"]["name"] == "New"
+    else:
+        assert loaded.status_code == 503
+
+
+async def test_reload_refuses_a_store_corrupted_after_startup(api: httpx.AsyncClient) -> None:
+    await api.put("/v1/profile", json={"preferences": {"name": "Alice"}})
+    store = api.store  # type: ignore[attr-defined]
+    store.write_text("{", encoding="utf-8")
+    refused = await api.get("/v1/profile")
+    assert refused.status_code == 503
+
+
+async def test_unconfirmed_write_marks_the_store_unavailable_when_reread_fails(
+    api: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await api.put("/v1/profile", json={"preferences": {"name": "Old"}})
+    store = api.store  # type: ignore[attr-defined]
+    real_read = Path.read_text
+
+    def flaky(self: Path, *args: object, **kwargs: object) -> str:
+        text = real_read(self, *args, **kwargs)
+        if self == store and '"New"' in text:
+            raise OSError("store unreadable")
+        return text
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    app = api._transport.app  # type: ignore[attr-defined]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://t",
+    ) as raw:
+        failed = await raw.put("/v1/profile", json={"preferences": {"name": "New"}})
+        refused = await raw.get("/v1/profile")
+    assert failed.status_code == 503
+    assert refused.status_code == 503
+
+
+def test_profile_handlers_run_off_the_event_loop() -> None:
+    import inspect
+
+    for handler in (
+        profile.get_profile,
+        profile.put_profile,
+        profile.patch_profile,
+        profile.delete_profile,
+    ):
+        assert not inspect.iscoroutinefunction(handler)
+
+
 async def test_production_server_mounts_the_profile_door(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

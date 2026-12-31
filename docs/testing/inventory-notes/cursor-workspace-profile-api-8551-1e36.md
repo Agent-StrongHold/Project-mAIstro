@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +12
+  packages/maistro-server/tests: +17
 ---
 # cursor-workspace-profile-api-8551-1e36
 
