@@ -164,6 +164,29 @@ async def test_require_run_mutation_refuses_an_ordinary_member_without_disclosur
     assert persisted is not None and persisted.run_id == owner_run.run_id
 
 
+async def test_require_invocation_payload_admits_a_workspace_owner() -> None:
+    """Payloads need Workspace administration, not ordinary Run visibility."""
+    runs, workspaces, projects, owner_run, _ = await _mutation_world()
+    boundary = RunStoreBoundary(runs, workspaces, projects)
+    found = await boundary.require_invocation_payload(owner_run.run_id, principal_id="owner")
+    assert found.run_id == owner_run.run_id
+
+
+async def test_require_invocation_payload_refuses_the_initiating_member() -> None:
+    """Starting the Run is not the separate payload permission."""
+    runs, workspaces, projects, _, peer_run = await _mutation_world()
+    boundary = RunStoreBoundary(runs, workspaces, projects)
+    with pytest.raises(RunNotVisible, match="Run not found"):
+        await boundary.require_invocation_payload(peer_run.run_id, principal_id="peer")
+
+
+async def test_require_invocation_payload_refuses_a_stranger() -> None:
+    runs, workspaces, projects, owner_run, _ = await _mutation_world()
+    boundary = RunStoreBoundary(runs, workspaces, projects)
+    with pytest.raises(RunNotVisible, match="Run not found"):
+        await boundary.require_invocation_payload(owner_run.run_id, principal_id="stranger")
+
+
 async def test_require_run_mutation_refuses_a_stranger_as_the_read_seam_does() -> None:
     """A principal with no membership fails on the read admission itself — the
     mutation seam never answers a stranger differently from the read seam."""

@@ -93,6 +93,14 @@ class InvocationSummary(BaseModel):
     cost_cents: float | None = None
 
 
+class InvocationPayload(BaseModel):
+    """Request and result for one Invocation, behind Workspace administration."""
+
+    invocation_id: str
+    request: Any | None = None
+    result: Any | None = None
+
+
 class NodeRunSummary(BaseModel):
     """Per-node execution state under a Run."""
 

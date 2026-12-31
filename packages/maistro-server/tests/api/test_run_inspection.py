@@ -18,14 +18,16 @@ from maistro.capabilities.invocation import (
     InvocationUsage,
 )
 from maistro.graph.definitions import Graph, Node
+from maistro.identity import Principal
 from maistro.runs.model import RunStatus
 from maistro.runs.scoped_reads import RunNotVisible
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.runs.wiring import wire_execution_spine
 from maistro.tasks import queue as queue_module
 from maistro.tasks.queue import configure_task_queue
-from maistro.workspaces import InMemoryWorkspaceStore
+from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 from maistro_server.api import runs as runs_api
+from maistro_server.api.auth import verify_api_key
 from maistro_server.main import app
 
 WORKSPACE = "/tmp/maistro-workspace/test"  # nosec B108 — API contract, gated by the route
@@ -260,6 +262,60 @@ async def test_subscribe_stops_when_the_client_leaves_an_unchanged_run(
     settled = boundary.calls
     await asyncio.sleep(0.08)
     assert boundary.calls == settled
+
+
+async def test_owner_reads_invocation_payloads(wired, client: TestClient) -> None:
+    created = _submit(client)
+    run = await wired["runs"].get_run(created["run_id"])
+    assert run is not None
+    await wired["invocations"].create(await _invocation_for(run.run_id, run.project_id))
+
+    response = client.get(f"/runs/{run.run_id}/invocations/inv-inspect")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["invocation_id"] == "inv-inspect"
+    assert body["request"] == {"prompt": "secret prompt"}
+    assert body["result"] == {"text": "secret result"}
+
+
+async def test_member_cannot_read_invocation_payloads(wired, client: TestClient) -> None:
+    created = _submit(client)
+    run = await wired["runs"].get_run(created["run_id"])
+    assert run is not None
+    await wired["invocations"].create(await _invocation_for(run.run_id, run.project_id))
+    await wired["workspaces"].set_membership(
+        "test-workspace", user_id="member", role=WorkspaceRole.MEMBER
+    )
+    app.dependency_overrides[verify_api_key] = lambda: Principal(
+        user_id="member", roles=frozenset({"user"})
+    )
+    try:
+        summary = client.get(f"/runs/{run.run_id}/invocations")
+        assert summary.status_code == 200
+        assert "secret prompt" not in summary.text
+        denied = client.get(f"/runs/{run.run_id}/invocations/inv-inspect")
+        assert denied.status_code == 404
+        assert "secret prompt" not in denied.text
+        assert "secret result" not in denied.text
+    finally:
+        app.dependency_overrides.pop(verify_api_key, None)
+
+
+async def test_invocation_payload_for_a_missing_or_foreign_record_is_404(
+    wired, client: TestClient
+) -> None:
+    created = _submit(client)
+    run = await wired["runs"].get_run(created["run_id"])
+    assert run is not None
+    assert client.get(f"/runs/{run.run_id}/invocations/no-such").status_code == 404
+
+    other = _submit(client)
+    other_run = await wired["runs"].get_run(other["run_id"])
+    assert other_run is not None
+    foreign = await _invocation_for(other_run.run_id, other_run.project_id)
+    foreign = foreign.model_copy(update={"invocation_id": "inv-other"})
+    await wired["invocations"].create(foreign)
+    assert client.get(f"/runs/{run.run_id}/invocations/inv-other").status_code == 404
 
 
 async def test_subscribe_to_a_missing_run_closes(wired, client: TestClient) -> None:

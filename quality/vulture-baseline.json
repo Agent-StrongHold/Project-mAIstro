@@ -27,6 +27,7 @@
         "packages/maistro-server/src/maistro_server/api/projects.py::unused function 'list_project_children'",
         "packages/maistro-server/src/maistro_server/api/projects.py::unused function 'list_project_memberships'",
         "packages/maistro-server/src/maistro_server/api/projects.py::unused function 'update_project_defaults'",
+        "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'get_run_invocation_payload'",
         "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'list_run_invocations'",
         "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'list_runs'",
         "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'retry_run'",

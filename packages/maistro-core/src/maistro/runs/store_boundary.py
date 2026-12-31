@@ -97,6 +97,30 @@ class RunStoreBoundary:
             raise RunNotVisible from None
         return run
 
+    async def require_invocation_payload(self, run_id: str, *, principal_id: str) -> Run:
+        """Admit a payload read on one visible Run.
+
+        Summaries are a Workspace membership read. Request and result payloads
+        need Workspace administration (#1036). The Run's initiator does not
+        receive that permission by having started the Run. A refusal is the
+        read seam's `RunNotVisible`, so the route keeps answering 404.
+        """
+        run = await self.require_run(run_id, principal_id=principal_id)
+        from maistro.runs.scoped_reads import RunNotVisible
+        from maistro.workspaces.authorization import (
+            WorkspaceAction,
+            WorkspaceAuthorizationDenied,
+            WorkspaceAuthorizer,
+        )
+
+        try:
+            await WorkspaceAuthorizer(self._workspace_store).require(
+                principal_id, run.workspace_id, WorkspaceAction.ADMINISTER
+            )
+        except WorkspaceAuthorizationDenied:
+            raise RunNotVisible from None
+        return run
+
     async def require_node_run(self, node_run_id: str, *, principal_id: str) -> NodeRun:
         from maistro.runs.scoped_reads import RunNotVisible
 

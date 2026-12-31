@@ -37,6 +37,7 @@ from maistro_server.api.delegation import resolve_delegated_identity
 from maistro_server.api.schemas import (
     AttemptCancellationSummary,
     AttemptSummary,
+    InvocationPayload,
     InvocationSummary,
     NodeRunSummary,
     RunCancellationResponse,
@@ -353,6 +354,30 @@ async def list_run_invocations(
     run = await _require_visible_run(run_id, owner)
     store = get_invocation_store()
     return [_invocation_summary(item, run) for item in await store.list_for_run(run.run_id)]
+
+
+@router.get("/{run_id}/invocations/{invocation_id}")
+async def get_run_invocation_payload(
+    run_id: str,
+    invocation_id: str,
+    auth: RequireAuth,
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> InvocationPayload:
+    """Request and result for one Invocation. Workspace administration is required."""
+    get_run_store()
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    try:
+        run = await get_run_boundary().require_invocation_payload(run_id, principal_id=owner)
+    except RunNotVisible:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
+    invocation = await get_invocation_store().get(invocation_id)
+    if invocation is None or invocation.run_id != run.run_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    return InvocationPayload(
+        invocation_id=invocation.invocation_id,
+        request=invocation.request,
+        result=invocation.result,
+    )
 
 
 @router.websocket("/{run_id}/subscribe")
