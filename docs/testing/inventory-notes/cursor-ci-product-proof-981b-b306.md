@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +18
-  tests/: +53
+  tests/: +61
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -76,3 +76,9 @@ upgrade drive from writing a backup.
 Added two maistro-core CLI tests. `maistro install` forwards
 `--answers-file` and `--json` to bootstrap, and `maistro upgrade --dry-run`
 resolves the install without a backup or an external command.
+
+Added eight live Postgres tests. They require live proof to refuse a
+missing database and a SQLite URL, fill readiness `DB_*` settings from the
+PostgreSQL URL, fail the run when `/health/ready` or `/user-model` stays
+5xx, keep an unimplemented canvas assets 501 visible without failing, and
+require the live product-proof job to start pgvector and apply migrations.

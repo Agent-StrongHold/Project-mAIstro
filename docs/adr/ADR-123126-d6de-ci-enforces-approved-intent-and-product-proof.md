@@ -69,6 +69,8 @@ factory era that cites no tests leaves the approved decision unenforced.
    on the live process. Each shipped TUI is opened on the live process.
    Each shipped UI is opened in a browser, hydrated, and advanced.
    Each shipped CLI command is invoked with a real safe subcommand.
+   Live API proof starts against PostgreSQL, and a durable route that
+   stays 5xx fails the live proof.
 4. **Intent.** An Accepted ADR created on or after 2026-12-28 must cite tests.
    Those paths must exist. Factory-era citations must pass. Older Accepted
    ADRs with no cited tests stay recorded gaps.

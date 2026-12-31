@@ -629,3 +629,88 @@ def test_fuzz_driver_treats_413_as_held_when_health_survives(live) -> None:
     assert result["id"] == "stress.fuzz"
     assert result["outcome"] == "held"
     assert result["oversize_status"] == 413
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-16")
+def test_live_proof_requires_postgres(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    for name in ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(live.LiveProofError, match="PostgreSQL"):
+        live.require_postgres()
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-16")
+def test_sqlite_does_not_satisfy_live_postgres_proof(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///tmp/live-proof.sqlite3")
+    with pytest.raises(live.LiveProofError, match="PostgreSQL"):
+        live.require_postgres()
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-16")
+def test_postgres_url_fills_readiness_database_settings(live) -> None:
+    env = live.postgres_env("postgresql://maistro:secret@127.0.0.1:55432/maistro_test")
+    assert env["DATABASE_URL"] == "postgresql://maistro:secret@127.0.0.1:55432/maistro_test"
+    assert env["DB_HOST"] == "127.0.0.1"
+    assert env["DB_PORT"] == "55432"
+    assert env["DB_NAME"] == "maistro_test"
+    assert env["DB_USER"] == "maistro"
+    assert env["DB_PASSWORD"] == "secret"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-16")
+def test_degraded_durable_api_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [
+            {
+                "id": "api.server:GET /health/ready",
+                "outcome": "degraded",
+                "status": 503,
+            }
+        ],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["api.server:GET /health/ready"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-16")
+def test_degraded_user_model_route_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [
+            {
+                "id": "api.server:GET /user-model",
+                "outcome": "degraded",
+                "status": 503,
+            }
+        ],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["api.server:GET /user-model"]
+
+
+def test_unimplemented_canvas_assets_stay_visible_without_failing(live) -> None:
+    report = {
+        "cli": [],
+        "api": [
+            {
+                "id": "api.server:GET /v2/canvas/assets",
+                "outcome": "degraded",
+                "status": 501,
+            }
+        ],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == []
+
+
+def test_live_product_proof_job_starts_postgres() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "product-proof.yml").read_text(encoding="utf-8")
+    live_job = workflow.split("live-product-proof:", 1)[1].split("intent-proof:", 1)[0]
+    assert "pgvector/pgvector:pg17" in live_job
+    assert "alembic upgrade head" in live_job
+    assert "DATABASE_URL:" in live_job

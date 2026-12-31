@@ -2,10 +2,11 @@
 """Drive shipped CLI and API surfaces against a live process.
 
 The product-surface ledger proves a test invokes each surface. This script
-starts the shipped API, invokes each CLI command with a real safe
-subcommand, and records whether the live process answered. A `--help`
-invocation is not a drive. A 404 is a missing surface. A 4xx other than 404 is
-still a driven route. A 5xx is degraded, not hidden. A shipped websocket
+starts the shipped API against PostgreSQL, invokes each CLI command with a
+real safe subcommand, and records whether the live process answered. A
+`--help` invocation is not a drive. A 404 is a missing surface. A 4xx other
+than 404 is still a driven route. A 5xx is degraded, not hidden. A durable
+API route that stays 5xx fails the run. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
 process. A shipped UI is opened in a browser, hydrated, and advanced.
 A skipped API surface, a missing TUI, an unproven shipped UI, or a
@@ -41,6 +42,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SURFACE_SCRIPT = REPO_ROOT / "scripts" / "check-product-surface-proof.py"
@@ -177,12 +179,86 @@ def cli_argv(command: str) -> list[str]:
     return list(SAFE_CLI[command])
 
 
+_PG_SCHEMES = frozenset({"postgresql", "postgres"})
+_DURABLE_API_PREFIXES = ("/health/ready", "/user-model", "/decisions", "/v2/canvas")
+
+
+def _api_path(surface_id: str) -> str:
+    parts = surface_id.split(" ", 1)
+    return parts[1] if len(parts) == 2 else ""
+
+
+def _durable_api_path(path: str) -> bool:
+    trimmed = path[3:] if path.startswith("/v1/") else path
+    return trimmed == "/health/ready" or trimmed.startswith(_DURABLE_API_PREFIXES[1:])
+
+
+def postgres_url(env: dict[str, str] | None = None) -> str:
+    source = os.environ if env is None else env
+    explicit = source.get("DATABASE_URL", "").strip()
+    if explicit:
+        return explicit
+    if any(f"DB_{field}" in source for field in ("HOST", "PORT", "NAME", "USER", "PASSWORD")):
+        user = source.get("DB_USER", "maistro")
+        password = source.get("DB_PASSWORD", "")
+        host = source.get(
+            "DB_HOST", "127.0.0.1"
+        )  # DevSkim: ignore DS162092 until 2027-12-31 -- CI loopback Postgres for live proof
+        port = source.get("DB_PORT", "5432")
+        name = source.get("DB_NAME", "maistro")
+        auth = user if password == "" else f"{user}:{password}"
+        return f"postgresql://{auth}@{host}:{port}/{name}"
+    return ""
+
+
+def postgres_env(url: str) -> dict[str, str]:
+    parsed = urlparse(url)
+    scheme = parsed.scheme.split("+", 1)[0]
+    if scheme not in _PG_SCHEMES:
+        raise LiveProofError("live API proof requires PostgreSQL")
+    host = (
+        parsed.hostname or "127.0.0.1"
+    )  # DevSkim: ignore DS162092 until 2027-12-31 -- CI loopback Postgres for live proof
+    return {
+        "DATABASE_URL": url,
+        "DB_HOST": host,
+        "DB_PORT": str(parsed.port or 5432),
+        "DB_NAME": (parsed.path or "/").lstrip("/") or "maistro",
+        "DB_USER": unquote(parsed.username or "maistro"),
+        "DB_PASSWORD": unquote(parsed.password or ""),
+    }
+
+
+def require_postgres() -> dict[str, str]:
+    url = postgres_url()
+    if not url:
+        raise LiveProofError("live API proof requires PostgreSQL")
+    settings = postgres_env(url)
+    try:
+        with socket.create_connection((settings["DB_HOST"], int(settings["DB_PORT"])), timeout=3):
+            pass
+    except OSError as exc:
+        raise LiveProofError("live API proof requires PostgreSQL") from exc
+    return settings
+
+
+def _durable_degraded(report: dict[str, Any]) -> list[str]:
+    failed: list[str] = []
+    for item in report.get("api", []):
+        if item.get("outcome") != "degraded" or item.get("status") == 501:
+            continue
+        if _durable_api_path(_api_path(str(item["id"]))):
+            failed.append(str(item["id"]))
+    return failed
+
+
 def live_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = []
     for group in ("cli", "api", "tui"):
         for item in report.get(group, []):
             if item.get("outcome") in {"missing", "skipped"}:
                 failures.append(str(item["id"]))
+    failures.extend(_durable_degraded(report))
     for item in report.get("ui", []):
         if item.get("outcome") in {"missing", "skipped", "unproven"}:
             failures.append(str(item["id"]))
@@ -459,6 +535,7 @@ def _wait_health(base: str, proc: subprocess.Popen[str], timeout_s: float = 30.0
 def start_api(*, relax_limits: bool = True) -> tuple[subprocess.Popen[str], str]:
     port = _free_port()
     env = os.environ.copy()
+    env.update(require_postgres())
     env["PYTHONPATH"] = _pythonpath()
     env.setdefault("REQUIRE_AUTH", "false")
     env.setdefault("ROUTER_API_KEY", "live-proof-not-a-real-key")
@@ -949,6 +1026,7 @@ def start_canvas_ui() -> tuple[subprocess.Popen[str], str]:
 
 
 def run_live() -> dict[str, Any]:
+    require_postgres()
     surface = _load_surface_module()
     cli = [drive_cli(command) for command in surface._cli_commands()]
     tui = [drive_tui(surface_id) for surface_id in tui_surfaces()]
