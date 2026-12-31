@@ -39,6 +39,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Forked Graph Runs are executed and a failed fork leaves no partial child (#3338).** A time-travel fork admits a QUEUED child with its own admission source. The queued-graph consumer executes that child. On PostgreSQL the child Run and its continuation commit together. Other stores discard the child when the continuation write fails, and recovery rebuilds a child left without a continuation from the parent timeline.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.

@@ -28,6 +28,7 @@ from maistro.graph.policies import resolve_max_cycles, resolve_node_timeout_s
 from maistro.graph.types import DEFAULT_SYSTEM_PROMPTS, JSON_OUTPUT_SCHEMAS, AgentRole
 from maistro.runs.model import TERMINAL_RUN_STATUSES, Run
 from maistro.runs.recovery_events import CanonicalRecoveryEventSink
+from maistro.runs.sources import DURABLE_GRAPH_FORK_SOURCE
 from services.dag_agents import _container, require_graph_execution_spine
 from services.dag_execution_scope import DagExecutionScope, DagWorkspaceSelectionError
 from services.governed_model import dag_node_runtime
@@ -540,11 +541,11 @@ def _recovery_resolver(run: Run):
 
 
 async def recover_stranded_dag_runs(*, limit: int = 100) -> int:
-    """Recover only canonical Runs admitted by the shipped legacy DAG adapter."""
+    """Recover legacy DAG Runs, including time-travel forks of those DAGs."""
     container = _container()
     if container is None or container.graph_run_store is None:
         return 0
-    return await recover_queued_graph_runs(
+    recovered = await recover_queued_graph_runs(
         store=container.graph_run_store,
         run_store=container.run_store,
         node_resolver_factory=_recovery_resolver,
@@ -557,6 +558,28 @@ async def recover_stranded_dag_runs(*, limit: int = 100) -> int:
         # prefix longer than that bound (#1127).
         scan=scan_continuation("recover_queued_graph_runs", container.run_store),
     )
+    # A time-travel fork of a legacy DAG is QUEUED with its own source (#3338).
+    # The legacy resolver is the one that can execute those nodes.
+    remaining = max(limit - recovered, 0)
+    if remaining == 0:
+        return recovered
+    recovered += await recover_queued_graph_runs(
+        store=container.graph_run_store,
+        run_store=container.run_store,
+        node_resolver_factory=_recovery_resolver,
+        eligible=lambda run: (
+            run.provenance.get("admission_source") == DURABLE_GRAPH_FORK_SOURCE
+            and any(
+                isinstance(node.metadata.get("legacy_node"), dict)
+                for node in run.graph.materialize().nodes
+            )
+        ),
+        admission_source=DURABLE_GRAPH_FORK_SOURCE,
+        events=_canonical_recovery_events(container),
+        limit=remaining,
+        scan=scan_continuation("recover_queued_fork_runs", container.run_store),
+    )
+    return recovered
 
 
 async def wake_due_dag_runs(*, limit: int = 100) -> int:

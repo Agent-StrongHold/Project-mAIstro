@@ -260,13 +260,20 @@ class TestLifespan:
                 "maistro_server.main.stop_durable_event_tick",
                 new_callable=AsyncMock,
             ) as stop_tick,
+            patch("maistro_server.main.start_forked_run_tick", return_value=True) as start_forks,
+            patch(
+                "maistro_server.main.stop_forked_run_tick",
+                new_callable=AsyncMock,
+            ) as stop_forks,
             patch("asyncio.get_running_loop") as mock_loop,
         ):
             mock_loop.return_value = _FakeLoop()
             async with lifespan(test_app):
                 start_tick.assert_called_once_with(test_app.state.container)
+                start_forks.assert_called_once_with(test_app.state.container)
 
         stop_tick.assert_awaited_once()
+        stop_forks.assert_awaited_once()
 
     @pytest.mark.contract("behavioral")
     async def test_lifespan_fails_startup_when_durable_event_tick_cannot_start(self) -> None:
@@ -287,8 +294,40 @@ class TestLifespan:
                 "maistro_server.main.stop_durable_event_tick",
                 new_callable=AsyncMock,
             ),
+            patch("maistro_server.main.start_forked_run_tick", return_value=True),
+            patch(
+                "maistro_server.main.stop_forked_run_tick",
+                new_callable=AsyncMock,
+            ),
             patch("asyncio.get_running_loop") as mock_loop,
             pytest.raises(RuntimeError, match="durable-event tick failed to start"),
+        ):
+            mock_loop.return_value = _FakeLoop()
+            async with lifespan(test_app):
+                pass
+
+    @pytest.mark.contract("behavioral")
+    async def test_lifespan_fails_startup_when_forked_run_tick_cannot_start(self) -> None:
+        """A server that cannot start the forked-Run tick must not come up."""
+        test_app = MagicMock()
+        test_app.state = MagicMock()
+        mock_runner = MagicMock(start=AsyncMock(), stop=AsyncMock())
+
+        with (
+            patch("maistro.agents.conductor.run_task"),
+            patch("maistro.memory.store.get_engine", return_value=None),
+            patch("maistro.memory.store.reset_engine_cache"),
+            patch("maistro.tools.sandbox.server.cleanup_all_containers", AsyncMock()),
+            patch("maistro_server.main.logger", MagicMock(ainfo=AsyncMock(), awarning=AsyncMock())),
+            patch("maistro_server.main.TaskRunner", return_value=mock_runner),
+            patch("maistro_server.main.start_abandoned_attempt_recovery", return_value=True),
+            patch("maistro_server.main.start_durable_event_tick", return_value=True),
+            patch("maistro_server.main.start_forked_run_tick", return_value=False),
+            patch("maistro_server.main.stop_abandoned_attempt_recovery", new_callable=AsyncMock),
+            patch("maistro_server.main.stop_durable_event_tick", new_callable=AsyncMock),
+            patch("maistro_server.main.stop_forked_run_tick", new_callable=AsyncMock),
+            patch("asyncio.get_running_loop") as mock_loop,
+            pytest.raises(RuntimeError, match="forked-Run tick failed to start"),
         ):
             mock_loop.return_value = _FakeLoop()
             async with lifespan(test_app):

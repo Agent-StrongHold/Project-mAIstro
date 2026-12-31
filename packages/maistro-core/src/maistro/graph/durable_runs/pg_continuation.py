@@ -106,15 +106,24 @@ class PgGraphContinuationStore:
 
     async def create(self, continuation: GraphContinuation) -> GraphContinuation:
         async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """INSERT INTO graph_continuations
-                       (run_id, status, project_id, created_at, resume_at,
-                        hitl_deadline_at, has_hitl_pause, version, continuation)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb)
-                   ON CONFLICT (run_id) DO NOTHING
-                   RETURNING run_id""",
-                *_values(continuation),
-            )
+            return await self.create_on(conn, continuation)
+
+    async def create_on(self, conn: Any, continuation: GraphContinuation) -> GraphContinuation:
+        """Insert one continuation on the caller's open transaction.
+
+        Fork admission writes the child Run and this row together (#3338).
+        The caller owns the connection and the commit, so a crash between
+        those two writes cannot leave a QUEUED child with no continuation.
+        """
+        row = await conn.fetchrow(
+            """INSERT INTO graph_continuations
+                   (run_id, status, project_id, created_at, resume_at,
+                    hitl_deadline_at, has_hitl_pause, version, continuation)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb)
+               ON CONFLICT (run_id) DO NOTHING
+               RETURNING run_id""",
+            *_values(continuation),
+        )
         if row is None:
             raise ValueError(f"run_id collision: {continuation.run_id!r}")
         return continuation
