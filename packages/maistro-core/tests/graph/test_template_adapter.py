@@ -78,8 +78,12 @@ def test_descriptor_version_becomes_template_version() -> None:
     descriptor = registry.get("sample")
     assert descriptor is not None and descriptor.version == 2
     template = descriptor_to_template(descriptor, workspace_id="w1")
+    shared = descriptor_to_template(descriptor, workspace_id="w1", shared=True)
     assert template.template_id == "sample"
     assert template.version == 2
+    assert template.shared is False
+    assert shared.shared is True
+    assert shared.content_hash == template.content_hash
     graph = template.instantiate(project_id="p1")
     assert graph.source_template.template_version == 2
 

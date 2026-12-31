@@ -194,6 +194,23 @@ async def test_a_shared_template_is_listed_in_every_workspace(store: Any, reques
     assert any(item.template_id == template_id and item.shared for item in listed)
 
 
+async def test_mark_shared_promotes_a_persisted_seed(store: Any, request: Any) -> None:
+    template_id = _ids(request, "-promote-shared")
+    await store.put(_template(template_id=template_id, workspace_id="seed-workspace"))
+
+    promoted = await store.mark_shared(template_id, 1)
+    again = await store.mark_shared(template_id, 1)
+
+    assert promoted.shared is True
+    assert again.shared is True
+    listed = await store.list_for_workspace(f"{WORKSPACE}-{request.node.name}")
+    assert any(item.template_id == template_id and item.shared for item in listed)
+    with pytest.raises(GraphTemplateConflict, match="read-only"):
+        await store.put(_template(template_id=template_id, node_name="edited"))
+    with pytest.raises(GraphTemplateNotFound):
+        await store.mark_shared(f"{template_id}-missing", 1)
+
+
 async def test_a_shared_template_refuses_a_new_version(store: Any, request: Any) -> None:
     template_id = _ids(request, "-readonly")
     shared = _template(template_id=template_id).model_copy(update={"shared": True})

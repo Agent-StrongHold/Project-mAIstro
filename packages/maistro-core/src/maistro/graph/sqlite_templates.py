@@ -128,6 +128,29 @@ class SqliteGraphTemplateStore:
         await self._conn.commit()
         return template
 
+    async def mark_shared(self, template_id: str, version: int) -> GraphTemplate:
+        """Promote a previously persisted built-in seed to a shared template."""
+        found = await self.get(template_id, version=version)
+        if found is None:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        if found.shared:
+            return found
+        await self._conn.execute(
+            """UPDATE graph_templates
+                   SET payload = json_set(payload, '$.shared', json('true'))
+               WHERE template_id = ? AND version = ?""",
+            (template_id, version),
+        )
+        await self._conn.commit()
+        promoted = await self.get(template_id, version=version)
+        if promoted is None or not promoted.shared:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        return promoted
+
     async def set_lifecycle(
         self, template_id: str, version: int, lifecycle: TemplateLifecycle
     ) -> None:

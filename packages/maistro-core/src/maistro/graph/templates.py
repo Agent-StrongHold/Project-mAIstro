@@ -188,6 +188,8 @@ def template_usable_in(template: GraphTemplate, workspace_id: str) -> bool:
 class GraphTemplateStore(Protocol):
     async def put(self, template: GraphTemplate) -> GraphTemplate: ...
 
+    async def mark_shared(self, template_id: str, version: int) -> GraphTemplate: ...
+
     async def set_lifecycle(
         self, template_id: str, version: int, lifecycle: TemplateLifecycle
     ) -> None: ...
@@ -252,6 +254,24 @@ class InMemoryGraphTemplateStore:
 
     def __init__(self) -> None:
         self._templates: dict[tuple[str, int], GraphTemplate] = {}
+
+    async def mark_shared(self, template_id: str, version: int) -> GraphTemplate:
+        """Promote a previously persisted built-in seed to a shared template.
+
+        Ordinary ``put`` refuses to flip ``shared``, because that flag is
+        ownership. A seed written before templates carried the flag still has
+        to become usable from every Workspace.
+        """
+        found = self._templates.get((template_id, version))
+        if found is None:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        if found.shared:
+            return found.model_copy(deep=True)
+        stored = found.model_copy(update={"shared": True})
+        self._templates[(template_id, version)] = stored
+        return stored.model_copy(deep=True)
 
     async def put(self, template: GraphTemplate) -> GraphTemplate:
         """Register one version. Re-registering identical content is a no-op.

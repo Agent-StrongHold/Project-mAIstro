@@ -410,6 +410,8 @@ async def test_tick_stops_firing_when_the_actor_loses_membership(
     recorded = await configured.schedule_store.get("tick-schedule")
     assert recorded is not None
     assert recorded.runs_so_far == 1
+    assert recorded.enabled is False
+    assert recorded.pause_reason == "membership lost"
     assert recorded.next_due_at == NOON + timedelta(hours=1)
 
 

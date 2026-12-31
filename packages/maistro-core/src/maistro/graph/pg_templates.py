@@ -75,6 +75,35 @@ class PgGraphTemplateStore:
             )
         return template
 
+    async def mark_shared(self, template_id: str, version: int) -> GraphTemplate:
+        """Promote a previously persisted built-in seed to a shared template."""
+        found = await self.get(template_id, version=version)
+        if found is None:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        if found.shared:
+            return found
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """UPDATE graph_templates
+                       SET payload = jsonb_set(payload, '{shared}', 'true'::jsonb, true)
+                   WHERE template_id = $1 AND version = $2
+                   RETURNING template_id""",
+                template_id,
+                version,
+            )
+        if row is None:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        promoted = await self.get(template_id, version=version)
+        if promoted is None or not promoted.shared:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        return promoted
+
     async def set_lifecycle(
         self, template_id: str, version: int, lifecycle: TemplateLifecycle
     ) -> None:
