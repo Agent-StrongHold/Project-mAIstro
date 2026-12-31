@@ -35,6 +35,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Task idempotency no longer adopts a successor's admission (#3349).** A reread refuses any row whose claim token is not this caller's, a takeover updates only the row it classified, a pending idempotency timeout returns 409, and shared cancel refuses when the admitter cannot cancel the Run.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.

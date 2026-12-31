@@ -676,7 +676,14 @@ class _AlwaysContested(InMemoryTaskIdempotencyStore):
         super().__init__()
         self.takeover_attempts = 0
 
-    async def _take_over(self, scope_key: str, record: AdmissionRecord, now_us: int) -> bool:
+    async def _take_over(
+        self,
+        scope_key: str,
+        record: AdmissionRecord,
+        now_us: int,
+        *,
+        expected: AdmissionRecord,
+    ) -> bool:
         self.takeover_attempts += 1
         return False
 
@@ -1803,13 +1810,12 @@ async def test_a_claim_superseded_before_begin_replays_the_winner(scoped, monkey
     monkeypatch.setattr(store, "begin", begin_refused)
     monkeypatch.setattr(store, "get", get)
 
-    loser = await queue.submit(
-        TaskCreate(description="the loser", idempotency_key="loser"), user_id="alice"
-    )
+    with pytest.raises(IdempotencyPendingTimeout, match="bounded"):
+        await queue.submit(
+            TaskCreate(description="the loser", idempotency_key="loser"), user_id="alice"
+        )
 
-    assert loser.task_id == winner.task_id
-    assert loser.run_id == winner.run_id
-    # The loser minted nothing: one receipt, one Run, both the winner's.
+    # The loser minted nothing and did not adopt the winner's receipt.
     receipts, _cursor = queue.list_tasks(user_id="alice")
     assert [receipt.task_id for receipt in receipts] == [winner.task_id]
     assert len(runs._runs) == 1

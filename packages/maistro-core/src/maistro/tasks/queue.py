@@ -546,10 +546,11 @@ def _reread_refused(
     and its ``begin`` refuses a foreign token anyway, so it keeps the
     designed wait-out path.
     """
-    foreign = not row.admitted and row.claim_token != own_token
-    if atomic is not None:
-        return foreign
-    return foreign and not row.begun
+    # A successor's row is refused whether or not that successor has already
+    # admitted. An admitted row under another token is that successor's
+    # outcome, and replaying it would hand this caller a receipt it never won.
+    del atomic
+    return row.claim_token != own_token
 
 
 async def _has_attempt_evidence(run_store: Any, node_runs: list[Any]) -> bool:
@@ -2173,7 +2174,12 @@ class TaskQueue:
             # canonical authority to cancel through; the queue does not
             # fabricate one.
             return False
-        return await self._admitter.cancel_run(receipt.run_id)
+        cancel_run = getattr(self._admitter, "cancel_run", None)
+        if cancel_run is None:
+            # Same refusal as the local path (#1338): a legacy admitter cannot
+            # signal the Run, and reporting the receipt cancelled would lie.
+            return False
+        return await cancel_run(receipt.run_id)
 
     async def cancel_receipt(
         self, task_id: str, *, user_id: str | None = None

@@ -607,7 +607,11 @@ async def test_an_expired_row_is_taken_over_through_the_guard() -> None:
     _, update = [c for c in pool.calls if c.method == "execute"]
     assert "expires_at <= $8" in update.sql
     assert "completed_at = 0 AND lease_expires_at <= $8" in update.sql
-    assert update.args[-1] == int(_EXPIRED.timestamp() * 1_000_000)
+    assert "claim_token = $9" in update.sql
+    assert "fingerprint = $10" in update.sql
+    assert update.args[7] == int(_EXPIRED.timestamp() * 1_000_000)
+    assert update.args[-2] == "claim-token-1"
+    assert update.args[-1] == "fp"
 
 
 async def test_the_takeover_statement_rotates_the_owner_inside_the_window() -> None:
