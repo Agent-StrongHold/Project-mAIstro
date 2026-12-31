@@ -144,6 +144,7 @@ async def test_money_within_budget_proceeds_and_missing_budget_asks(scene: Scene
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
         scope="run-1",
+        user_requested=True,
     )
     assert split.outcome == "ask"
     bare = await scene.agent(budget=None)
@@ -233,6 +234,7 @@ async def test_child_spend_draws_from_the_parent_budget(scene: Scene) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 250, "currency": "USD"},
         scope="run-3",
+        user_requested=True,
     )
     assert first.outcome == "allow"
     assert child_spend.outcome == "ask"
@@ -314,6 +316,7 @@ async def test_budget_counts_spend_from_earlier_runs(scene: Scene) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 200, "currency": "USD"},
         scope="run-b",
+        user_requested=True,
     )
     assert first.outcome == "allow"
     assert second.outcome == "ask"
@@ -334,6 +337,7 @@ async def test_approved_over_budget_spend_is_recorded(scene: Scene) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 1, "currency": "USD"},
         scope="run-d",
+        user_requested=True,
     )
     assert later.outcome == "ask"
 
