@@ -305,7 +305,18 @@ class PgProjectScopeStore:
             defaults=dict(defaults or {}),
             metadata=dict(metadata or {}),
         )
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            locked = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                parent_project_id,
+                conn=conn,
+            )
+            if locked is None:
+                raise ProjectNotFound(parent_project_id)
+            parent = model_of(Project, locked)
+            await self._require_project_administer_on(conn, parent, principal_id)
+            if parent.workspace_id != workspace_id:
+                raise ProjectIntegrityError("Project parent must belong to the same Workspace")
             await conn.execute(
                 """INSERT INTO canonical_projects
                    (project_id, workspace_id, parent_project_id, is_root, payload)
@@ -409,7 +420,10 @@ class PgProjectScopeStore:
                 "SELECT project_id FROM canonical_projects WHERE workspace_id = $1 FOR UPDATE",
                 project.workspace_id,
             )
+            project = await self._require(project_id, conn=conn)
             await self._require_project_administer_on(conn, project, principal_id)
+            if project.is_root:
+                raise ProjectIntegrityError("Root Project cannot be moved")
             ancestor_ids = {
                 item.project_id for item in await self._lineage(parent_project_id, conn=conn)
             }
@@ -452,7 +466,9 @@ class PgProjectScopeStore:
             )
             if current is None:
                 raise ProjectNotFound(project_id)
-            updated = model_of(Project, current).model_copy(
+            project = model_of(Project, current)
+            await self._require_project_administer_on(conn, project, principal_id)
+            updated = project.model_copy(
                 deep=True,
                 update={"name": name, "updated_at": datetime.now(UTC)},
             )
@@ -466,12 +482,22 @@ class PgProjectScopeStore:
         defaults: dict[str, Any],
         principal_id: str | None = None,
     ) -> Project:
-        project = await self._authorize_administer(project_id, principal_id)
-        updated = project.model_copy(
-            deep=True,
-            update={"defaults": dict(defaults), "updated_at": datetime.now(UTC)},
-        )
-        await self._update_project(updated)
+        await self._authorize_administer(project_id, principal_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(project_id)
+            project = model_of(Project, current)
+            await self._require_project_administer_on(conn, project, principal_id)
+            updated = project.model_copy(
+                deep=True,
+                update={"defaults": dict(defaults), "updated_at": datetime.now(UTC)},
+            )
+            await self._update_project(updated, conn=conn)
         return updated
 
     async def delete(self, project_id: str, *, principal_id: str | None = None) -> None:
@@ -501,6 +527,17 @@ class PgProjectScopeStore:
             ),
         )
         async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(project_id)
+            project = model_of(Project, current)
+            await self._require_project_administer_on(conn, project, principal_id)
+            if project.is_root:
+                raise ProjectIntegrityError("Root Project cannot be deleted")
             for sql, message in checks:
                 if await conn.fetchval(sql, project_id) is not None:
                     raise ProjectNotEmpty(message)
@@ -540,6 +577,14 @@ class PgProjectScopeStore:
         if project.workspace_id != membership.workspace_id:
             raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
         async with self._pool.acquire() as conn, conn.transaction():
+            project = await self._require(membership.project_id, conn=conn)
+            await conn.execute(
+                "SELECT project_id FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                membership.project_id,
+            )
+            await self._authorize_membership_write(membership, principal_id, replacement=True)
+            if project.workspace_id != membership.workspace_id:
+                raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
             existing = await self._membership_or_none(
                 membership.project_id, membership.principal_id, conn=conn
             )
@@ -602,6 +647,14 @@ class PgProjectScopeStore:
         if project.workspace_id != membership.workspace_id:
             raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
         async with self._pool.acquire() as conn, conn.transaction():
+            project = await self._require(membership.project_id, conn=conn)
+            await conn.execute(
+                "SELECT project_id FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                membership.project_id,
+            )
+            await self._authorize_membership_write(membership, principal_id, replacement=False)
+            if project.workspace_id != membership.workspace_id:
+                raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
             existing = await self._membership_or_none(
                 membership.project_id, membership.principal_id, conn=conn
             )
@@ -648,7 +701,17 @@ class PgProjectScopeStore:
         """Revoke a principal's membership at one Project, if any exists."""
 
         await self._authorize_administer(project_id, acting_principal_id)
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(project_id)
+            await self._require_project_administer_on(
+                conn, model_of(Project, current), acting_principal_id
+            )
             await conn.execute(
                 """DELETE FROM canonical_project_memberships
                    WHERE project_id = $1 AND principal_id = $2""",
@@ -689,7 +752,18 @@ class PgProjectScopeStore:
         # `RETURNING` distinguishes "written" from "refused": the predicate
         # makes the update a no-op for a foreign Workspace, and no row comes
         # back.
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                resource.project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(resource.project_id)
+            project = model_of(Project, current)
+            await self._require_project_administer_on(conn, project, principal_id)
+            if project.workspace_id != resource.workspace_id:
+                raise ProjectIntegrityError("resource Workspace does not match Project")
             written = await conn.fetchval(
                 """INSERT INTO canonical_project_resources
                    (resource_id, workspace_id, project_id, resource_type, payload)
