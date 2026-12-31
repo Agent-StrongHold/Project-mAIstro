@@ -1786,8 +1786,8 @@ async def test_the_routing_admitter_resolves_receipts_workspace_independently(sc
 
 async def test_a_claim_superseded_before_begin_replays_the_winner(scoped, monkeypatch) -> None:
     """``begin`` refused our token: the claim was taken over between the claim
-    and the announcement, so nothing of ours was minted and the winner's
-    recorded outcome is what this submission returns."""
+    and the announcement, so nothing of ours was minted and the successor's
+    receipt is not handed back to a caller that never won the claim."""
     _projects, runs, _root, project = scoped
     store = InMemoryTaskIdempotencyStore()
     admitter = TaskRunAdmitter(runs, workspace_id="w1", project_id=project.project_id)
@@ -1809,6 +1809,10 @@ async def test_a_claim_superseded_before_begin_replays_the_winner(scoped, monkey
 
     monkeypatch.setattr(store, "begin", begin_refused)
     monkeypatch.setattr(store, "get", get)
+    # The refused reread waits out the pending claim. The default poll bound
+    # is just past the 30s test timeout, so shorten the poll the same way the
+    # other bounded-wait tests do.
+    monkeypatch.setattr(queue_module, "PENDING_POLL", 0.001)
 
     with pytest.raises(IdempotencyPendingTimeout, match="bounded"):
         await queue.submit(
