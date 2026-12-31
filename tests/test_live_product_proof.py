@@ -903,3 +903,19 @@ def test_live_request_sends_the_matching_credential(live) -> None:
     assert webhook["X-Hub-Signature-256"].startswith("sha256=")
     anonymous = live.live_request_headers("GET", "/v1/tasks", authenticated=False)
     assert "Authorization" not in anonymous
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-21")
+def test_cli_nonzero_exit_is_not_a_driven_surface(live) -> None:
+    assert live.classify_cli(1, "sandbox status failed", ["sandbox", "status"]) == "missing"
+    assert live.classify_cli(2, "usage error", ["sandbox", "status"]) == "missing"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-21")
+def test_cli_zero_exit_is_a_driven_surface(live) -> None:
+    assert live.classify_cli(0, "ok", ["sandbox", "status"]) == "driven"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-21")
+def test_cli_connection_refused_stays_degraded(live) -> None:
+    assert live.classify_cli(1, "connection refused", ["approvals", "list"]) == "degraded"

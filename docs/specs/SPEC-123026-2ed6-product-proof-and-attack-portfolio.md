@@ -46,6 +46,7 @@ ac-modules:
   AC-18: '@tool/run-live-product-proof'
   AC-19: '@tool/run-live-product-proof'
   AC-20: '@tool/run-live-product-proof'
+  AC-21: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -100,7 +101,8 @@ Incidental text is not a pass. An unshipped surface is listed and is not a pass.
 `scripts/run-live-product-proof.py` starts the shipped API against
 PostgreSQL, invokes each CLI command with a real safe subcommand, and
 records whether the live process answered. A `--help` invocation is not a
-drive. A Starlette `Not Found` is a missing surface. An application 404
+drive. A CLI command that exits non-zero is not a driven surface. A
+Starlette `Not Found` is a missing surface. An application 404
 such as "Task not found" is a driven route. A 5xx is degraded and stays
 visible. A 401 or 403 is denied. A degraded or denied CLI command or API
 route fails the live proof. Live API proof starts with the shipped auth
@@ -174,6 +176,7 @@ seed and mutation catalog still runs.
 - [x] **AC-19** A degraded CLI command or API route fails the live proof.
 - [x] **AC-20** Live API proof starts with the shipped auth default, and a
   401 or 403 surface answer fails the live proof.
+- [x] **AC-21** A CLI command that exits non-zero is not a driven surface.
 
 ## Testing
 

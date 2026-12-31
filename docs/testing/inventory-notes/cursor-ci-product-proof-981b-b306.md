@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +18
   packages/maistro-server/tests: +4
-  tests/: +76
+  tests/: +79
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -105,3 +105,6 @@ Added seven live auth-boundary tests. A 401 or 403 is no longer a driven
 surface, a denied API route fails the run, live proof starts with the
 shipped auth default, operator keys stay in place, operator YAML grants
 strike recovery, and each live request sends the matching credential.
+
+Added three live CLI exit-code tests. A non-zero CLI exit is not a driven
+surface, a zero exit is driven, and a connection refusal stays degraded.

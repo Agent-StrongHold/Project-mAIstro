@@ -75,7 +75,8 @@ factory era that cites no tests leaves the approved decision unenforced.
    Canvas asset listing and admin strike recovery fail the live proof
    if they stay 5xx. A degraded CLI command or API route fails the live
    proof. Live API proof starts with the shipped auth default, and a 401
-   or 403 surface answer fails the live proof.
+   or 403 surface answer fails the live proof. A CLI command that exits
+   non-zero is not a driven surface.
 4. **Intent.** An Accepted ADR created on or after 2026-12-28 must cite tests.
    Those paths must exist. Factory-era citations must pass. Older Accepted
    ADRs with no cited tests stay recorded gaps.

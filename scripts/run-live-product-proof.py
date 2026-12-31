@@ -432,8 +432,6 @@ def classify_cli(returncode: int, output: str, argv: list[str]) -> str:
     lowered = output.lower()
     if any(marker in lowered for marker in _CLI_DEGRADED_MARKERS):
         return "degraded"
-    if returncode in {1, 2} and output.strip():
-        return "driven"
     return "missing"
 
 
