@@ -371,11 +371,7 @@ def _cli_executable() -> list[str]:
 
 def tui_surfaces() -> list[str]:
     ledger = _load_surface_module().build_ledger(REPO_ROOT)
-    return [
-        str(item["id"])
-        for item in ledger.get("surfaces", [])
-        if item.get("kind") == "tui" and item.get("shipped")
-    ]
+    return [str(item["id"]) for item in ledger.get("surfaces", []) if item.get("kind") == "tui"]
 
 
 def drive_tui(surface_id: str) -> dict[str, Any]:
@@ -403,7 +399,14 @@ def _drive_launch_tui() -> dict[str, Any]:
         check=False,
     )
     text = (proc.stdout or "") + (proc.stderr or "")
-    driven = proc.returncode == 0 and "coming soon" in text.lower()
+    if proc.returncode == 0 and "coming soon" in text.lower():
+        return {
+            "id": "tui.launch",
+            "outcome": "unshipped",
+            "returncode": proc.returncode,
+            "detail": "dashboard TUI is a placeholder",
+        }
+    driven = proc.returncode == 0
     return {
         "id": "tui.launch",
         "outcome": "driven" if driven else "missing",

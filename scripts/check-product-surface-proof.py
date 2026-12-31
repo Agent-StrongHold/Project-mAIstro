@@ -420,6 +420,13 @@ def _server_routes() -> list[tuple[str, str]]:
     return sorted(routes)
 
 
+def _launch_tui_shipped(root: Path) -> bool:
+    path = root / "packages/maistro-core/src/maistro/cli/_launch.py"
+    if not path.is_file():
+        return False
+    return "coming soon" not in path.read_text(encoding="utf-8").lower()
+
+
 def build_ledger(root: Path) -> dict[str, Any]:
     key = root.resolve()
     cached = _LEDGERS.get(key)
@@ -448,7 +455,7 @@ def build_ledger(root: Path) -> dict[str, Any]:
         {
             "id": "tui.launch",
             "kind": "tui",
-            "shipped": (root / "packages/maistro-core/src/maistro/cli/_launch.py").is_file(),
+            "shipped": _launch_tui_shipped(root),
             "evidence": _evidence_for("launch tui", [CORE_TESTS], kind="tui"),
         }
     )

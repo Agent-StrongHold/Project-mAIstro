@@ -421,11 +421,27 @@ def test_missing_tui_surface_fails_the_run(live) -> None:
     assert live.live_failures(report) == ["tui.builders"]
 
 
-@pytest.mark.ac("SPEC-123026-2ed6/AC-13")
-def test_launch_tui_drive_counts_the_shipped_placeholder_as_driven(live) -> None:
+@pytest.mark.ac("SPEC-123026-2ed6/AC-24")
+def test_launch_tui_placeholder_is_unshipped_not_driven(live) -> None:
     result = live.drive_tui("tui.launch")
     assert result["id"] == "tui.launch"
-    assert result["outcome"] == "driven"
+    assert result["outcome"] == "unshipped"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-24")
+def test_unshipped_launch_tui_does_not_fail_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "tui": [
+            {"id": "tui.launch", "outcome": "unshipped"},
+            {"id": "tui.builders", "outcome": "driven"},
+        ],
+        "ui": [{"id": "ui.workshop", "outcome": "unshipped"}],
+        "stress": [],
+        "attacks": [],
+    }
+    assert live.live_failures(report) == []
 
 
 @pytest.mark.ac("SPEC-123026-2ed6/AC-13")

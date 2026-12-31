@@ -67,6 +67,14 @@ def test_unshipped_workshop_ui_is_recorded_and_does_not_invent_a_pass(proof) -> 
     assert "ui.workshop" not in " ".join(proof.unproven(ledger))
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-24")
+def test_placeholder_launch_tui_is_recorded_and_does_not_invent_a_pass(proof) -> None:
+    ledger = proof.build_ledger(ROOT)
+    launch = next(item for item in ledger["surfaces"] if item["id"] == "tui.launch")
+    assert launch["shipped"] is False
+    assert "tui.launch" not in " ".join(proof.unproven(ledger))
+
+
 def test_shipped_cli_surfaces_are_discovered_from_the_command_table(proof) -> None:
     ledger = proof.build_ledger(ROOT)
     ids = {item["id"] for item in ledger["surfaces"]}

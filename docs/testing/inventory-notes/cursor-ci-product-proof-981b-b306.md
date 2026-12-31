@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +18
   packages/maistro-server/tests: +4
-  tests/: +86
+  tests/: +88
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -52,9 +52,9 @@ Added one live-request test. A `RemoteDisconnected` from urllib is recorded
 as a transport miss instead of crashing the cited live-proof test.
 
 Added five live TUI tests. They fail the run when a TUI surface is missing,
-count the shipped `launch tui` placeholder as driven, treat a builders
-process with no welcome screen as missing, count a welcome screen as
-driven, and open the shipped builders TUI.
+treat a builders process with no welcome screen as missing, count a welcome
+screen as driven, and open the shipped builders TUI. The launch placeholder
+is no longer counted as driven.
 
 Added five live UI tests. They fail the run when a shipped UI is missing,
 keep an unshipped Workshop UI from failing the run, count the Canvas Studio
@@ -116,3 +116,7 @@ without that inbox stays degraded.
 Added four live attack tests. A catalog bypass fails the run, a chat
 `content_filter` holds a blocked payload, an unblocked chat answer is a
 bypass, and the live drive covers every catalog seed and mutation.
+
+Added three placeholder TUI tests. The surface ledger records
+`tui.launch` as unshipped, the live drive records the placeholder as
+unshipped, and that unshipped TUI does not fail the run.

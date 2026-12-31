@@ -49,6 +49,7 @@ ac-modules:
   AC-21: '@tool/run-live-product-proof'
   AC-22: '@tool/run-live-product-proof'
   AC-23: '@tool/run-live-product-proof'
+  AC-24: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -72,6 +73,8 @@ where those surfaces exist.
 - Fail a new bypass. Record a known miss in the catalog instead of hiding it.
 - Fail a shipped API, CLI, or TUI surface that no test drives.
 - Record Workshop UI as unshipped until `packages/maistro-workshop` exists.
+- Record the dashboard TUI as unshipped while `maistro launch tui` is a
+  placeholder.
 - Drive live DoS, fuzz, and chaos against the shipped API process.
 - Fail an Accepted ADR created on or after 2026-12-28 that cites no tests,
   and fail cited tests that do not collect or, for that factory era, pass.
@@ -112,8 +115,9 @@ denied CLI command or API route fails the live proof. Live API proof
 starts with the shipped auth default, sends the matching credentials, and
 requires an unauthenticated protected route to answer 401. Workshop UI
 stays unshipped. The live proof opens each shipped websocket route and
-fails a skipped API surface. It also opens each shipped TUI: `launch tui`
-must answer, and the builders app must show its welcome screen. A shipped
+fails a skipped API surface. It also opens each shipped TUI: the builders app must show its welcome
+screen. `maistro launch tui` stays unshipped while it prints a
+placeholder. A shipped
 UI must hydrate in a browser and advance its first screen. An unproven
 shipped UI fails the live proof.
 After the surface drive, a fresh process receives every catalog seed and
@@ -189,6 +193,9 @@ seed and mutation catalog still runs.
 - [x] **AC-23** Every catalog seed and mutation is posted to the live
   chat path, and a blocked payload that is not refused fails the live
   proof.
+- [x] **AC-24** The dashboard TUI is recorded as unshipped while
+  `maistro launch tui` is a placeholder, and that placeholder does not
+  count as a driven TUI.
 
 ## Testing
 
