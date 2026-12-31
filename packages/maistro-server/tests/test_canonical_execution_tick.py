@@ -549,3 +549,52 @@ async def test_stop_cancels_a_tick_that_outlives_the_deadline(
     assert cadence_task.cancelled()
     assert cadence._task is None
     release.set()
+
+
+async def test_the_running_cadence_starts_a_queued_graph_without_a_manual_tick(
+    container: Container, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#62 and #3381: the server cadence, not a test caller, starts the Graph."""
+    workspace = "server-canonical-execution"
+    if await container.workspace_store.get(workspace) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace, workspace_id=workspace
+        )
+    root = await container.project_scope_store.create_root(workspace)
+    graph = Graph(
+        workspace_id=workspace,
+        project_id=root.project_id,
+        name="cadence graph",
+        nodes=[
+            Node(node_id="a", node_type=_StepNode.kind, parameters={"marker": "m"}),
+            Node(node_id="b", node_type=_StepNode.kind, parameters={"marker": "m"}),
+        ],
+        edges=[Edge(from_node="a", to_node="b")],
+    )
+    run = await container.run_store.create_run(
+        graph,
+        provenance={
+            ADMISSION_SOURCE: SCHEDULE_SOURCE,
+            "executor": "durable_graph",
+            **durable_graph_launch_provenance(inputs={"marker": "m"}),
+        },
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    queued = await container.run_store.get_run(run.run_id)
+    assert queued is not None and queued.status is RunStatus.QUEUED
+
+    monkeypatch.setattr(cadence, "_INTERVAL_S", 0.01)
+    assert start_canonical_execution_tick(container)
+    deadline = asyncio.get_running_loop().time() + 5
+    finished = queued
+    while asyncio.get_running_loop().time() < deadline:
+        current = await container.run_store.get_run(run.run_id)
+        if current is not None and current.status is RunStatus.COMPLETED:
+            finished = current
+            break
+        await asyncio.sleep(0.01)
+    await stop_canonical_execution_tick()
+
+    assert finished.status is RunStatus.COMPLETED
+    assert finished.result == {"text": "m"}
