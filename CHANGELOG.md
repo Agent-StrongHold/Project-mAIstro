@@ -31,6 +31,8 @@ or placeholder-only section.
 
 ### Dependencies
 
+- **Hive Conductor Playwright harness moves to 1.66.1 (#3112).** The e2e image, `@playwright/test` pin, and e2e lockfile move together with #3322. The image digest is `sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199`.
+
 - **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
 
 ### Fixed
