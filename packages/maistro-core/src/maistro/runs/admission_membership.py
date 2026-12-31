@@ -39,12 +39,45 @@ def require_membership_role(role: str | None) -> None:
         raise WorkspaceAuthorizationDenied
 
 
-async def _require_workspace_present(workspace_store: WorkspaceStore, workspace_id: str) -> None:
-    try:
-        workspace = await workspace_store.get(workspace_id)
-    except WorkspaceNotFound:
-        workspace = None
-    if workspace is None:
+async def _workspace_present_on_conn(conn: Any, workspace_id: str) -> bool | None:
+    """Whether the insert connection can see the Workspace. ``None`` if it cannot ask."""
+
+    if conn is None:
+        return None
+    fetchval = getattr(conn, "fetchval", None)
+    if callable(fetchval):
+        found = await fetchval(
+            "SELECT 1 FROM canonical_workspaces WHERE workspace_id = $1",
+            workspace_id,
+        )
+        return found is not None
+    execute = getattr(conn, "execute", None)
+    if not callable(execute):
+        return None
+    cursor = await execute(
+        "SELECT 1 FROM canonical_workspaces WHERE workspace_id = ?",
+        (workspace_id,),
+    )
+    fetchone = getattr(cursor, "fetchone", None)
+    if not callable(fetchone):
+        return None
+    return await fetchone() is not None
+
+
+async def _require_workspace_present(
+    workspace_store: WorkspaceStore,
+    workspace_id: str,
+    *,
+    conn: Any = None,
+) -> None:
+    present = await _workspace_present_on_conn(conn, workspace_id)
+    if present is None:
+        try:
+            workspace = await workspace_store.get(workspace_id)
+        except WorkspaceNotFound:
+            workspace = None
+        present = workspace is not None
+    if not present:
         raise WorkspaceAuthorizationDenied
 
 
@@ -89,7 +122,7 @@ async def require_insert_membership(
     if not principal_id:
         raise WorkspaceAuthorizationDenied
     if principal_id == workspace_agent_principal_id(workspace_id):
-        await _require_workspace_present(workspace_store, workspace_id)
+        await _require_workspace_present(workspace_store, workspace_id, conn=conn)
         return
     user_id = membership_user_id(principal_id)
     lock = getattr(workspace_store, "lock_and_read_membership", None)

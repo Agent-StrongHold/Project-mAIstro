@@ -124,6 +124,23 @@ async def test_the_workspace_agent_can_create_a_run_in_its_own_workspace() -> No
 
 
 @pytest.mark.asyncio
+async def test_sqlite_workspace_agent_admission_uses_the_insert_connection() -> None:
+    from maistro.workspaces.agent_delegation.model import workspace_agent_principal_id
+
+    store, _workspaces, graph, _owner, conn = await _sqlite()
+    try:
+        agent = workspace_agent_principal_id(graph.workspace_id)
+        run = await store.create_run(graph, actor_principal_id=agent)
+        assert run.actor_principal_id == agent
+        with pytest.raises(WorkspaceAuthorizationDenied):
+            await store.create_run(
+                graph, actor_principal_id=workspace_agent_principal_id("other-workspace")
+            )
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
 async def test_postgres_run_creation_rechecks_membership_in_the_insert(
     pg_pool: Any,
 ) -> None:
@@ -149,3 +166,9 @@ async def test_postgres_run_creation_rechecks_membership_in_the_insert(
         await store.create_run(graph, actor_principal_id="outsider")
     admitted = await store.create_run(graph, actor_principal_id="owner")
     assert admitted.actor_principal_id == "owner"
+    from maistro.workspaces.agent_delegation.model import workspace_agent_principal_id
+
+    agent = await store.create_run(
+        graph, actor_principal_id=workspace_agent_principal_id(workspace_id)
+    )
+    assert agent.actor_principal_id == workspace_agent_principal_id(workspace_id)
