@@ -319,6 +319,40 @@ def test_profile_handlers_run_off_the_event_loop() -> None:
         assert not inspect.iscoroutinefunction(handler)
 
 
+def test_profile_module_does_not_import_fcntl_at_load() -> None:
+    assert "fcntl" not in profile.__dict__
+    assert "msvcrt" not in profile.__dict__
+
+
+def test_profile_windows_lock_helpers_use_msvcrt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    calls: list[int] = []
+
+    class FakeMsvcrt:
+        LK_LOCK = 1
+        LK_UNLCK = 2
+
+        @staticmethod
+        def locking(_fd: int, mode: int, _nbytes: int) -> None:
+            calls.append(mode)
+
+    monkeypatch.setattr(profile.os, "name", "nt")
+    monkeypatch.setitem(sys.modules, "msvcrt", FakeMsvcrt)
+    empty = tmp_path / "empty.lock"
+    filled = tmp_path / "filled.lock"
+    filled.write_text("0", encoding="utf-8")
+    with empty.open("a+", encoding="utf-8") as handle:
+        profile._lock_exclusive(handle)
+        profile._unlock_exclusive(handle)
+    with filled.open("a+", encoding="utf-8") as handle:
+        profile._lock_exclusive(handle)
+        profile._unlock_exclusive(handle)
+    assert calls == [1, 2, 1, 2]
+
+
 async def test_production_server_mounts_the_profile_door(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

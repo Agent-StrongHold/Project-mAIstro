@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +17
+  packages/maistro-server/tests: +19
 ---
 # cursor-workspace-profile-api-8551-1e36
 
@@ -14,4 +14,6 @@ mismatch is 503; a write keeps a record saved by another process; a
 read-back failure after replacement does not serve the old record; a store
 corrupted after startup is refused; an unconfirmed write marks the store
 unavailable when reread fails; profile handlers run off the event loop;
-and the production `/v1/profile` mount.
+and the production `/v1/profile` mount. Two further tests pin that the
+module loads without importing `fcntl` and that the Windows lock helpers
+call `msvcrt`.
