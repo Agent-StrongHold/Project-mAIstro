@@ -926,7 +926,14 @@ class Container:
             dispatch = await self._prepare_chat_dispatch(
                 run, messages, auth=auth, session_id=session_id, intent_hint=intent_hint
             )
-            result: dict[str, Any] = await self._execute_chat_turn(run, messages, dispatch)
+
+            async def _dispatch_with_tools() -> dict[str, Any]:
+                answered = await dispatch()
+                return await self._dispatch_chat_tools(answered, auth)
+
+            result: dict[str, Any] = await self._execute_chat_turn(
+                run, messages, _dispatch_with_tools
+            )
         except ChatDispatchUnrecorded as exc:
             # The turn was answered and the spine could not say so (#1108). The
             # answer goes back as it is -- never through a second dispatch --
@@ -977,7 +984,6 @@ class Container:
             await self._close_chat_run(run, error=error, cancelled=cancelled)
             raise
         else:
-            result = await self._dispatch_chat_tools(result, auth)
             await self._close_chat_run(run, result=chat_turn_outcome(result))
         # Additive. The OpenAI-compatible shape a caller parses is untouched;
         # `run_id` is the handle for anyone who wants to follow the turn
@@ -992,20 +998,60 @@ class Container:
         handler, an unknown name, and a policy refusal all return before the
         credential resolver runs.
         """
+        from maistro.security._types import AuthContext
+
         calls = chat_tool_calls(result)
         if not calls:
             return result
+        auth_context = auth if isinstance(auth, AuthContext) else None
         principal = str(getattr(auth, "user_id", "") or "")
         rendered: list[str] = []
-        for call in calls:
-            name, args = chat_tool_request(call)
-            outcome = await self.chat_tools.dispatch(
-                name,
-                args,
-                principal=principal,
-                approved=False,
+        if auth_context is None:
+            rendered.append(
+                json.dumps(
+                    {
+                        "blocked": True,
+                        "error": "tool dispatch requires an authenticated caller",
+                    },
+                    sort_keys=True,
+                )
             )
-            rendered.append(json.dumps(outcome, sort_keys=True))
+        else:
+            for call in calls:
+                name, args = chat_tool_request(call)
+                spec = self.chat_tools.resolve(name)
+                if spec is not None and auth_context is not None:
+                    verdict = await self.sentinel.pre_call(
+                        spec.name,
+                        dict(args),
+                        auth_context,
+                        {"type": "object"},
+                    )
+                    if not verdict.allowed:
+                        rendered.append(
+                            json.dumps(
+                                {
+                                    "blocked": True,
+                                    "error": (f"tool '{spec.name}' was not run: permission denied"),
+                                },
+                                sort_keys=True,
+                            )
+                        )
+                        continue
+                    if verdict.repaired_data is not None:
+                        args = verdict.repaired_data
+                outcome = await self.chat_tools.dispatch(
+                    name,
+                    args,
+                    principal=principal,
+                    approved=False,
+                )
+                text = json.dumps(outcome, sort_keys=True)
+                if auth_context is not None:
+                    text = await self.sentinel.post_call(
+                        spec.name if spec else name, text, auth_context
+                    )
+                rendered.append(text)
         message = result["choices"][0]["message"]
         prior = message.get("content")
         prefix = prior if isinstance(prior, str) and prior else ""
