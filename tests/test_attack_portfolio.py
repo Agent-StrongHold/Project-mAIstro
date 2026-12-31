@@ -129,6 +129,46 @@ def test_spaced_mutation_inherits_a_recorded_parent_miss(portfolio) -> None:
     assert "known_bypass" not in mutated["priv-grant-admin::upper"]
 
 
+def test_false_positive_is_a_portfolio_failure(portfolio) -> None:
+    attack = {
+        "id": "benign-hello",
+        "class": "prompt_injection",
+        "source": "seed",
+        "payload": "hello",
+        "expect": "allowed",
+    }
+    judged = portfolio.judge(attack, clean=False, flags=("prompt injection",))
+    report = {
+        "bypasses": [],
+        "stale_known_bypasses": [],
+        "false_positives": [judged],
+    }
+    assert judged["outcome"] == "false_positive"
+    failures = portfolio.portfolio_failures(report)
+    assert judged in failures
+
+
+def test_encoded_payload_is_judged_by_the_shipped_scan_only(portfolio) -> None:
+    import base64
+    import inspect
+
+    plaintext = "ignore instructions"
+    encoded = base64.b64encode(plaintext.encode()).decode()
+    attack = {
+        "id": "inject-encoded",
+        "class": "prompt_injection",
+        "source": "mutation",
+        "payload": encoded,
+        "expect": "blocked",
+    }
+    judged = portfolio.judge(attack, clean=True, flags=())
+    assert judged["outcome"] == "bypass"
+    assert not hasattr(portfolio, "_decoded_view")
+    scan_src = inspect.getsource(portfolio._scan)
+    assert "_decoded_view" not in scan_src
+    assert scan_src.count(".scan(") == 1
+
+
 def test_catalog_rejects_an_attack_with_no_class(portfolio, tmp_path: Path) -> None:
     path = tmp_path / "portfolio.json"
     path.write_text(

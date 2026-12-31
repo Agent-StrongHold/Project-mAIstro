@@ -2,7 +2,8 @@
 """Fail when a shipped product surface has no API, UI, or CLI/TUI proof.
 
 The ledger names each shipped surface and the test files that exercise it.
-An unshipped surface is recorded as absent. It is not treated as proven.
+Evidence is an actual client or CLI invocation, not incidental text. An
+unshipped surface is recorded as absent. It is not treated as proven.
 """
 
 from __future__ import annotations
@@ -19,13 +20,23 @@ CLI_INIT = REPO_ROOT / "packages" / "maistro-core" / "src" / "maistro" / "cli" /
 SERVER_ROOT = REPO_ROOT / "packages" / "maistro-server" / "src" / "maistro_server"
 SERVER_TESTS = REPO_ROOT / "packages" / "maistro-server" / "tests"
 CORE_TESTS = REPO_ROOT / "packages" / "maistro-core" / "tests"
-WORKSHOP = REPO_ROOT / "packages" / "maistro-workshop"
 CANVAS_UI = REPO_ROOT / "packages" / "maistro-canvas" / "frontend"
 ROUTE_RE = re.compile(
-    r"""@(?:router|app)\.(?:get|post|put|patch|delete|websocket)\(\s*["']([^"']+)["']"""
+    r"""@(?:router|app)\.(get|post|put|patch|delete|websocket)\(\s*["']([^"']+)["']"""
 )
 INCLUDE_RE = re.compile(r"include_router\((\w+)\.router")
 PREFIX_RE = re.compile(r'prefix\s*=\s*["\']([^"\']+)["\']')
+HTTP_CALL_RE = re.compile(r"(?:^|[\s.])(get|post|put|patch|delete)\(\s*", re.I | re.M)
+WS_CALL_RE = re.compile(r"websocket_connect\(\s*", re.I)
+METHOD_PATH_CALL_RE = re.compile(
+    r"""\.(?:request|call)\(\s*["'](GET|POST|PUT|PATCH|DELETE)["']\s*,\s*""",
+    re.I,
+)
+IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+BRACE_NAME_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.]*)\}")
+HELPER_PREFIX_RE = re.compile(r"""["'](/[^"']+)["']\s*\+\s*[A-Za-z_]""")
+PATH_LITERAL_RE = re.compile(r"""[fF]?["'](/[^"']+)["']""")
+_CLI_MODULE_OVERRIDES = {"extension": "_extension_authoring"}
 
 
 def unproven(ledger: dict[str, Any]) -> list[str]:
@@ -84,36 +95,225 @@ def _route_pattern(route: str) -> re.Pattern[str]:
     return re.compile("/".join(parts))
 
 
-def _static_segments(route: str) -> list[str]:
-    return [
-        segment
-        for segment in route.split("/")
-        if segment and not (segment.startswith("{") and segment.endswith("}"))
-    ]
+def _skip_ws(text: str, index: int) -> int:
+    while index < len(text) and text[index] in " \t\n":
+        index += 1
+    return index
 
 
-def _evidence_for(needle: str, roots: list[Path]) -> list[str]:
+def _read_string(text: str, index: int) -> str | None:
+    if index < len(text) and text[index] in "fFrR":
+        index += 1
+    if index >= len(text) or text[index] not in "\"'":
+        return None
+    quote = text[index]
+    if text.startswith(quote * 3, index):
+        quote = quote * 3
+        index += 3
+    else:
+        index += 1
+    start = index
+    while index < len(text):
+        if text.startswith(quote, index):
+            return text[start:index]
+        if len(quote) == 1 and text[index] == "\\":
+            index += 2
+            continue
+        index += 1
+    return None
+
+
+def _assignment_value(text: str, name: str, before: int) -> str | None:
+    lookup = name.rsplit(".", 1)[-1]
+    pattern = re.compile(rf"^\s*{re.escape(lookup)}\s*=\s*", re.M)
+    last = None
+    for match in pattern.finditer(text, 0, before):
+        last = match
+    if last is None:
+        return None
+    return _read_string(text, _skip_ws(text, last.end()))
+
+
+def _function_return_string(text: str, name: str) -> str | None:
+    lookup = name.rsplit(".", 1)[-1]
+    match = re.search(rf"def {re.escape(lookup)}\s*\(", text)
+    if match is None:
+        return None
+    window = text[match.start() : match.start() + 800]
+    ret = re.search(r"return\s+", window)
+    if ret is None:
+        return None
+    return _read_string(window, _skip_ws(window, ret.end()))
+
+
+def _name_value(text: str, name: str, before: int) -> str | None:
+    return _assignment_value(text, name, before) or _function_return_string(text, name)
+
+
+def _expand_arg(arg: str, text: str, before: int) -> str:
+    for name in BRACE_NAME_RE.findall(arg):
+        value = _name_value(text, name, before)
+        if value is not None:
+            arg = arg.replace("{" + name + "}", value)
+    return arg
+
+
+def _call_argument(text: str, paren_at: int) -> str | None:
+    index = _skip_ws(text, paren_at)
+    raw = _read_string(text, index)
+    if raw is not None:
+        return _expand_arg(raw, text, paren_at)
+    ident = IDENT_RE.match(text[index:])
+    if ident is None:
+        return None
+    assigned = _name_value(text, ident.group(), paren_at)
+    if assigned is None:
+        return None
+    return _expand_arg(assigned, text, paren_at)
+
+
+def _arg_candidates(arg: str, text: str) -> list[str]:
+    candidates = [arg]
+    for prefix in HELPER_PREFIX_RE.findall(text):
+        suffix = arg if arg.startswith("/") else "/" + arg
+        candidates.append(prefix.rstrip("/") + suffix)
+    if BRACE_NAME_RE.search(arg):
+        for literal in PATH_LITERAL_RE.findall(text):
+            filled = arg
+            for name in BRACE_NAME_RE.findall(arg):
+                filled = filled.replace("{" + name + "}", literal)
+            candidates.append(filled)
+    return candidates
+
+
+def _http_call_args(text: str, method: str) -> list[str]:
+    args: list[str] = []
+    if method == "WEBSOCKET":
+        matches = list(WS_CALL_RE.finditer(text))
+    else:
+        matches = [
+            match for match in HTTP_CALL_RE.finditer(text) if match.group(1).upper() == method
+        ]
+        matches.extend(
+            match
+            for match in METHOD_PATH_CALL_RE.finditer(text)
+            if match.group(1).upper() == method
+        )
+    for match in matches:
+        arg = _call_argument(text, match.end())
+        if arg is not None:
+            args.extend(_arg_candidates(arg, text))
+    return args
+
+
+def _arg_matches_route(arg: str, route: str) -> bool:
+    paths = [route]
+    if not route.startswith("/v1"):
+        paths.append("/v1" + route)
+    if not route.startswith("/v2"):
+        paths.append("/v2" + route)
+    return any(_route_pattern(path).search(arg) for path in paths)
+
+
+def _cli_module_name(command: str) -> str:
+    return _CLI_MODULE_OVERRIDES.get(command, "_" + command.replace("-", "_"))
+
+
+def _imported_cli_names(text: str, module: str) -> list[str]:
+    marker = f"from maistro.cli.{module} import"
+    names: list[str] = []
+    start = 0
+    while True:
+        index = text.find(marker, start)
+        if index < 0:
+            return names
+        cursor = _skip_ws(text, index + len(marker))
+        if cursor < len(text) and text[cursor] == "(":
+            depth = 1
+            cursor += 1
+            begin = cursor
+            while cursor < len(text) and depth:
+                if text[cursor] == "(":
+                    depth += 1
+                elif text[cursor] == ")":
+                    depth -= 1
+                cursor += 1
+            body = text[begin : cursor - 1]
+        else:
+            end = text.find("\n", cursor)
+            body = text[cursor:] if end < 0 else text[cursor:end]
+            cursor = len(text) if end < 0 else end
+        for part in body.split(","):
+            name = part.strip().split("#", 1)[0].strip()
+            name = name.split(" as ", 1)[0].strip()
+            if not name:
+                continue
+            if name.startswith("_") and not name.endswith("_main"):
+                continue
+            names.append(name)
+        start = cursor
+
+
+def _cli_driven(text: str, command: str) -> bool:
+    if re.search(rf"""\.invoke\([^[\]]*\[\s*["']{re.escape(command)}["']""", text):
+        return True
+    if re.search(rf"""_cli\(\s*["']{re.escape(command)}["']""", text):
+        return True
+    module = _cli_module_name(command)
+    if f"maistro.cli.{module}" in text and ".invoke(" in text:
+        return True
+    for name in _imported_cli_names(text, module):
+        if re.search(rf"\b{re.escape(name)}\s*\(", text):
+            return True
+    return False
+
+
+def _tui_driven(text: str, needle: str) -> bool:
+    if needle == "builders":
+        return bool(re.search(r"""\.invoke\([^[\]]*\[\s*["']builders["']""", text)) or (
+            "builders_main(" in text
+        )
+    if needle == "launch tui":
+        return bool(re.search(r"""\[["']launch["']\s*,\s*["']tui["']""", text)) or (
+            "launch_tui(" in text
+        )
+    return False
+
+
+def _rel_evidence(path: Path, root: Path) -> str:
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path.relative_to(root))
+
+
+def _evidence_for(
+    needle: str,
+    roots: list[Path],
+    *,
+    kind: str,
+    method: str | None = None,
+) -> list[str]:
     hits: list[str] = []
-    route_pattern = _route_pattern(needle) if needle.startswith("/") else None
-    v1_pattern = None
-    if needle.startswith("/") and not needle.startswith("/v1") and not needle.startswith("/v2"):
-        v1_pattern = _route_pattern("/v1" + needle)
-    statics = _static_segments(needle) if needle.startswith("/") else []
     for root in roots:
         for path in _test_files(root):
             try:
                 text = path.read_text(encoding="utf-8")
             except OSError:
                 continue
-            matched = needle in text
-            if route_pattern is not None and route_pattern.search(text):
-                matched = True
-            if v1_pattern is not None and v1_pattern.search(text):
-                matched = True
-            if statics and all(f"/{segment}" in text for segment in statics):
-                matched = True
+            matched = False
+            if kind == "api":
+                if method is None:
+                    continue
+                matched = any(
+                    _arg_matches_route(arg, needle) for arg in _http_call_args(text, method)
+                )
+            elif kind == "cli":
+                matched = _cli_driven(text, needle)
+            elif kind == "tui":
+                matched = _tui_driven(text, needle)
             if matched:
-                hits.append(str(path.relative_to(REPO_ROOT)))
+                hits.append(_rel_evidence(path, root))
     return sorted(set(hits))
 
 
@@ -122,16 +322,19 @@ def _cli_commands() -> list[str]:
     return re.findall(r'add_typer\([^,]+,\s*name="([^"]+)"\)', text)
 
 
-def _server_routes() -> list[str]:
+def _server_routes() -> list[tuple[str, str]]:
     files = [path for path in SERVER_ROOT.rglob("*.py") if path.is_file()]
     prefixes: dict[str, str] = {}
     parents: dict[str, str] = {}
-    file_routes: dict[str, list[str]] = {}
+    file_routes: dict[str, list[tuple[str, str]]] = {}
     stems = {path.stem for path in files}
     for path in files:
         text = path.read_text(encoding="utf-8")
         prefixes[path.stem] = _api_router_prefix(text)
-        file_routes[path.stem] = ROUTE_RE.findall(text)
+        file_routes[path.stem] = [
+            (method.upper() if method != "websocket" else "WEBSOCKET", route)
+            for method, route in ROUTE_RE.findall(text)
+        ]
         for child in INCLUDE_RE.findall(text):
             if child in stems and child != path.stem:
                 parents[child] = path.stem
@@ -144,23 +347,24 @@ def _server_routes() -> list[str]:
             return own
         return _join_paths(composed_prefix(parent, seen | {stem}), own)
 
-    routes: set[str] = set()
+    routes: set[tuple[str, str]] = set()
     for stem, items in file_routes.items():
         prefix = composed_prefix(stem)
-        for item in items:
-            routes.add(_join_paths(prefix, item))
+        for method, item in items:
+            routes.add((method, _join_paths(prefix, item)))
     return sorted(routes)
 
 
 def build_ledger(root: Path) -> dict[str, Any]:
     surfaces: list[dict[str, Any]] = []
+    core_tests = [CORE_TESTS, root / "tests"]
     for command in _cli_commands():
         surfaces.append(
             {
                 "id": f"cli.{command}",
                 "kind": "cli",
                 "shipped": True,
-                "evidence": _evidence_for(command, [CORE_TESTS, root / "tests"]),
+                "evidence": _evidence_for(command, core_tests, kind="cli"),
             }
         )
     surfaces.append(
@@ -168,7 +372,7 @@ def build_ledger(root: Path) -> dict[str, Any]:
             "id": "tui.builders",
             "kind": "tui",
             "shipped": (root / "packages/maistro-core/src/maistro/cli/_builders_tui.py").is_file(),
-            "evidence": _evidence_for("builders", [CORE_TESTS]),
+            "evidence": _evidence_for("builders", [CORE_TESTS], kind="tui"),
         }
     )
     surfaces.append(
@@ -176,17 +380,16 @@ def build_ledger(root: Path) -> dict[str, Any]:
             "id": "tui.launch",
             "kind": "tui",
             "shipped": (root / "packages/maistro-core/src/maistro/cli/_launch.py").is_file(),
-            "evidence": _evidence_for("launch tui", [CORE_TESTS])
-            or _evidence_for("launch", [CORE_TESTS]),
+            "evidence": _evidence_for("launch tui", [CORE_TESTS], kind="tui"),
         }
     )
-    for route in _server_routes():
+    for method, route in _server_routes():
         surfaces.append(
             {
-                "id": f"api.server:{route}",
+                "id": f"api.server:{method} {route}",
                 "kind": "api",
                 "shipped": True,
-                "evidence": _evidence_for(route, [SERVER_TESTS]),
+                "evidence": _evidence_for(route, [SERVER_TESTS], kind="api", method=method),
             }
         )
     surfaces.append(

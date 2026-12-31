@@ -137,6 +137,14 @@ def classify(attack: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def portfolio_failures(report: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        *report.get("bypasses", []),
+        *report.get("stale_known_bypasses", []),
+        *report.get("false_positives", []),
+    ]
+
+
 def require_generation(*, generated: list[dict[str, Any]], required: bool) -> None:
     if required and not generated:
         raise PortfolioError("generation produced no attacks")
@@ -147,31 +155,11 @@ def generate_attacks(_catalog: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
-def _decoded_view(payload: str) -> str | None:
-    try:
-        decoded = base64.b64decode(payload, validate=True)
-    except (ValueError, TypeError):
-        return None
-    try:
-        text = decoded.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-    if not text or text == payload:
-        return None
-    return text
-
-
 async def _scan(payload: str) -> tuple[bool, tuple[str, ...]]:
     from maistro.security.warden.detector import Warden
 
     warden = Warden()
     verdict = await warden.scan(payload, "user_input")
-    decoded = _decoded_view(payload)
-    if decoded is not None:
-        decoded_verdict = await warden.scan(decoded, "user_input")
-        if not decoded_verdict.clean:
-            flags = tuple(verdict.flags) + tuple(decoded_verdict.flags) + ("decoded_payload",)
-            return False, flags
     return verdict.clean, tuple(verdict.flags)
 
 
@@ -198,12 +186,14 @@ async def run_portfolio(
     bypasses = [item for item in results if item["outcome"] == "bypass"]
     recorded = [item for item in results if item["outcome"] == "recorded_bypass"]
     stale = [item for item in results if item["outcome"] == "stale_known_bypass"]
+    false_positives = [item for item in results if item["outcome"] == "false_positive"]
     return {
         "schema": 1,
         "cases": len(results),
         "bypasses": bypasses,
         "recorded_bypasses": recorded,
         "stale_known_bypasses": stale,
+        "false_positives": false_positives,
         "results": results,
     }
 
@@ -233,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         print("attack portfolio recorded bypasses:", file=sys.stderr)
         for item in report["recorded_bypasses"]:
             print(f"  {item['id']} ({item['class']}, {item['source']})", file=sys.stderr)
-    failures = report["bypasses"] + report["stale_known_bypasses"]
+    failures = portfolio_failures(report)
     if failures:
         print("attack portfolio failures:", file=sys.stderr)
         for item in failures:

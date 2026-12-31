@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Product-surface and attack-portfolio proving gates (SPEC-123026-2ed6).** Pull requests and merge-queue candidates run a mutated red-team catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) and fail a shipped API, CLI, or TUI surface with no driving test. Catalogued Warden misses stay visible as recorded bypasses. Workshop UI is listed as unshipped. These jobs are not develop-required yet.
+- **Product-surface and attack-portfolio proving gates (SPEC-123026-2ed6).** Pull requests and merge-queue candidates run a mutated red-team catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) judged by shipped Warden, and fail a shipped API method+path, CLI, or TUI surface with no invocation-shaped driving test. Catalogued Warden misses stay visible as recorded bypasses. An allowed case that Warden rejects fails. Workshop UI is listed as unshipped. These jobs are not develop-required yet.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability

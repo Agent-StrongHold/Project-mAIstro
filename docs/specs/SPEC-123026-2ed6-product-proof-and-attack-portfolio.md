@@ -57,15 +57,17 @@ where those surfaces exist.
 ## Decision
 
 `quality/attack-portfolio.json` is the catalog. `scripts/run-attack-portfolio.py`
-mutates every seed (upper, spaced, zero-width, base64), scans through Warden,
-and classifies each case as blocked, bypass, recorded_bypass, or
-stale_known_bypass. A recorded miss that the boundary starts catching must be
-removed from the catalog.
+mutates every seed (upper, spaced, zero-width, base64) and judges the original
+payload through shipped `Warden.scan` only. Cases classify as blocked, bypass,
+recorded_bypass, stale_known_bypass, or false_positive. A recorded miss that
+the boundary starts catching must be removed from the catalog. An `expect:
+allowed` case that Warden rejects fails the run.
 
 `scripts/check-product-surface-proof.py` builds a ledger of shipped CLI
-commands, TUI entry points, and composed maistro-server routes. Evidence is a
-test file that drives the surface. An unshipped surface is listed and is not
-a pass.
+commands, TUI entry points, and composed maistro-server operations identified
+by HTTP method and path. Evidence is a test file that invokes the surface
+(client call, CLI `invoke`, or the Typer command function). Incidental text is
+not a pass. An unshipped surface is listed and is not a pass.
 
 `.github/workflows/product-proof.yml` runs both scripts on pull requests and
 merge-queue candidates. It is not a required check.
@@ -76,8 +78,11 @@ merge-queue candidates. It is not a required check.
 - A mutation of a blocked seed that Warden lets through is a bypass unless
   the catalog names that miss.
 - A catalogued miss that Warden now blocks is a stale_known_bypass failure.
+- An allowed case that Warden rejects is a false_positive failure.
+- Encoded mutations are judged by the shipped scan of the encoded payload.
 - `--require-generation` fails when generation produced no attacks.
-- A shipped CLI command, TUI, or API route with no driving test fails.
+- A shipped CLI command, TUI, or API method+path with no invocation-shaped
+  driving test fails.
 - Unshipped Workshop UI is recorded and does not count as proven.
 
 ## Testing
