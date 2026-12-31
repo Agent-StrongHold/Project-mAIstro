@@ -148,6 +148,61 @@ def test_missing_live_surfaces_fail_the_run(live) -> None:
     assert failures == ["api.server:GET /health"]
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-13")
+def test_missing_tui_surface_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "tui": [{"id": "tui.builders", "outcome": "missing"}],
+        "ui": [{"id": "ui.workshop", "outcome": "unshipped"}],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["tui.builders"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-13")
+def test_launch_tui_drive_counts_the_shipped_placeholder_as_driven(live) -> None:
+    result = live.drive_tui("tui.launch")
+    assert result["id"] == "tui.launch"
+    assert result["outcome"] == "driven"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-13")
+def test_builders_tui_without_a_welcome_screen_is_missing(live, monkeypatch) -> None:
+    monkeypatch.setattr(
+        live,
+        "_cli_executable",
+        lambda: [sys.executable, "-c", "print('no welcome')"],
+    )
+    result = live.drive_tui("tui.builders")
+    assert result["id"] == "tui.builders"
+    assert result["outcome"] == "missing"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-13")
+def test_builders_tui_drive_counts_the_welcome_screen_as_driven(live, monkeypatch) -> None:
+    monkeypatch.setattr(
+        live,
+        "_cli_executable",
+        lambda: [
+            sys.executable,
+            "-c",
+            "print('maistro builders'); print('Open a repo to start coding.')",
+        ],
+    )
+    result = live.drive_tui("tui.builders")
+    assert result["id"] == "tui.builders"
+    assert result["outcome"] == "driven"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-13")
+def test_builders_tui_opens_the_shipped_welcome_screen(live) -> None:
+    pytest.importorskip("textual")
+    result = live.drive_tui("tui.builders")
+    assert result["id"] == "tui.builders"
+    assert result["outcome"] == "driven"
+
+
 @pytest.mark.ac("SPEC-123026-2ed6/AC-9")
 def test_dos_without_a_429_fails_the_run(live) -> None:
     report = {

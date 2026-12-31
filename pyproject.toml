@@ -180,6 +180,11 @@ bootstrap = [
 s3 = [
     "maistro-core[s3]",
 ]
+# Passthrough to maistro-core's `[builders]` extra. The live product proof
+# opens the shipped builders TUI, and that app imports textual from this extra.
+builders = [
+    "maistro-core[builders]",
+]
 
 [dependency-groups]
 dev = [

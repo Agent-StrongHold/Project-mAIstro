@@ -5,7 +5,8 @@ The product-surface ledger proves a test invokes each surface. This script
 starts the shipped API, invokes each CLI command, and records whether the
 live process answered. A 404 is a missing surface. A 4xx other than 404 is
 still a driven route. A 5xx is degraded, not hidden. A shipped websocket
-route is opened on the live process. A skipped API surface fails the run.
+route is opened on the live process. A shipped TUI is opened on the live
+process. A skipped API surface or a missing TUI fails the run.
 Workshop UI stays unshipped until that package exists. After the surface
 drive, the same process is fuzzed, a default-limit process is burst until
 it rate-limits, and a killed process must recover health after restart.
@@ -15,14 +16,19 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import http.client
 import json
 import os
+import pty
 import re
+import select
 import shutil
 import socket
+import struct
 import subprocess
 import sys
+import termios
 import time
 import urllib.error
 import urllib.request
@@ -38,6 +44,7 @@ SAFE_CLI = {
     "conformance": ["conformance", "subjects"],
 }
 PARAM_RE = re.compile(r"\{[^}]+\}")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b.")
 SERVER_SRC = (
     REPO_ROOT / "packages" / "maistro-server" / "src",
     REPO_ROOT / "packages" / "maistro-core" / "src",
@@ -86,7 +93,7 @@ def cli_argv(command: str) -> list[str]:
 
 def live_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = []
-    for group in ("cli", "api"):
+    for group in ("cli", "api", "tui"):
         for item in report.get(group, []):
             if item.get("outcome") in {"missing", "skipped"}:
                 failures.append(str(item["id"]))
@@ -109,6 +116,105 @@ def _cli_executable() -> list[str]:
     if found:
         return [found]
     return [sys.executable, "-c", "from maistro.cli import main; main()"]
+
+
+def tui_surfaces() -> list[str]:
+    ledger = _load_surface_module().build_ledger(REPO_ROOT)
+    return [
+        str(item["id"])
+        for item in ledger.get("surfaces", [])
+        if item.get("kind") == "tui" and item.get("shipped")
+    ]
+
+
+def drive_tui(surface_id: str) -> dict[str, Any]:
+    if surface_id == "tui.launch":
+        return _drive_launch_tui()
+    if surface_id == "tui.builders":
+        return _drive_builders_tui()
+    return {
+        "id": surface_id,
+        "outcome": "missing",
+        "detail": "unknown TUI surface",
+    }
+
+
+def _drive_launch_tui() -> dict[str, Any]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = _pythonpath()
+    proc = subprocess.run(
+        [*_cli_executable(), "launch", "tui"],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    text = (proc.stdout or "") + (proc.stderr or "")
+    driven = proc.returncode == 0 and "coming soon" in text.lower()
+    return {
+        "id": "tui.launch",
+        "outcome": "driven" if driven else "missing",
+        "returncode": proc.returncode,
+        "detail": None if driven else text[-500:] or "launch tui did not answer",
+    }
+
+
+def _drive_builders_tui() -> dict[str, Any]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = _pythonpath()
+    env.setdefault("TERM", "xterm-256color")
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    proc = subprocess.Popen(
+        [*_cli_executable(), "builders"],
+        cwd=REPO_ROOT,
+        env=env,
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        close_fds=True,
+    )
+    os.close(slave)
+    output = b""
+    saw_welcome = False
+    deadline = time.time() + 8
+    try:
+        while time.time() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                text = _ANSI_RE.sub("", output.decode("utf-8", errors="replace")).lower()
+                if "maistro builders" in text and "open a repo" in text:
+                    saw_welcome = True
+                    os.write(master, b"\x11")
+                    break
+            if proc.poll() is not None and not ready:
+                break
+        if saw_welcome:
+            try:
+                proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=2)
+        os.close(master)
+    detail = None if saw_welcome else output.decode("utf-8", errors="replace")[-500:]
+    return {
+        "id": "tui.builders",
+        "outcome": "driven" if saw_welcome else "missing",
+        "detail": detail or (None if saw_welcome else "builders TUI did not open"),
+    }
 
 
 def drive_cli(command: str) -> dict[str, Any]:
@@ -408,6 +514,7 @@ def drive_api(base: str, method: str, route: str) -> dict[str, Any]:
 def run_live() -> dict[str, Any]:
     surface = _load_surface_module()
     cli = [drive_cli(command) for command in surface._cli_commands()]
+    tui = [drive_tui(surface_id) for surface_id in tui_surfaces()]
     proc, base = start_api()
     try:
         api = [drive_api(base, method, route) for method, route in surface._server_routes()]
@@ -435,6 +542,7 @@ def run_live() -> dict[str, Any]:
     return {
         "schema": 1,
         "cli": cli,
+        "tui": tui,
         "api": api,
         "ui": ui,
         "stress": [dos, fuzz, chaos],
@@ -472,6 +580,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(
         f"live product proof held: {len(report['cli'])} CLI, "
+        f"{len(report.get('tui', []))} TUI, "
         f"{len(report['api'])} API, {len(degraded)} degraded, {len(skipped)} skipped, "
         f"{len(report.get('stress', []))} stress"
     )

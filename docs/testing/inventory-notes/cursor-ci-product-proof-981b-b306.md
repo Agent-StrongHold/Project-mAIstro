@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +16
-  tests/: +33
+  tests/: +38
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -49,3 +49,8 @@ holds when `/health` survives.
 
 Added one live-request test. A `RemoteDisconnected` from urllib is recorded
 as a transport miss instead of crashing the cited live-proof test.
+
+Added five live TUI tests. They fail the run when a TUI surface is missing,
+count the shipped `launch tui` placeholder as driven, treat a builders
+process with no welcome screen as missing, count a welcome screen as
+driven, and open the shipped builders TUI.
