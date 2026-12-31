@@ -3106,7 +3106,7 @@
     {
       "source": "packages/maistro-server/src/maistro_server/api/budgets.py",
       "method": "PUT",
-      "route": "/prices/{model}",
+      "route": "/prices/{model:path}",
       "handler": "set_model_price",
       "disposition": "canonical",
       "production_enabled": true,
