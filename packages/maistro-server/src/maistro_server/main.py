@@ -66,6 +66,7 @@ from maistro_server.api import (
     metrics,
     model_access,
     models,
+    quotas,
     runs,
     self_improvement,
     strikes,
@@ -387,6 +388,20 @@ def _provider_data_dir() -> Path:
     """Durable directory for provider keys and connection records."""
     configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _attach_quota_door(container: Any, settings: Settings) -> None:
+    """Bind quota reads to the live tracker, outcome store, and gateway."""
+    from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
+
+    quotas.configure_quota_door(
+        container.quota_tracker,
+        container.outcome_store,
+        GatewayEndpoint(
+            base_url=settings.litellm.base_url,
+            api_key=_gateway_credential(settings),
+        ),
+    )
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
@@ -887,6 +902,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
+    _attach_quota_door(container, settings)
     model_access.configure_model_access(access)
     # External interaction gateway: scoped non-member access (#2719).
     #
@@ -1022,6 +1038,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspaces.configure_workspace_store(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        quotas.configure_quota_door(None, None, None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1237,6 +1254,10 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    quotas.list_provider_quotas,
+    quotas.list_model_quotas,
+    quotas.list_outcome_quotas,
+    quotas.list_settings_quotas,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
@@ -1249,6 +1270,8 @@ app.include_router(catalog.router, prefix=API_V1_PREFIX)
 # `/v1/v1/chat/completions` and `/v1/v1/models` (#3360).
 app.include_router(chat_completions.router)
 app.include_router(models.router)
+app.include_router(quotas.router, prefix=API_V1_PREFIX)
+app.include_router(quotas.settings_router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
@@ -1276,5 +1299,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(quotas.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.
