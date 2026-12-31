@@ -45,6 +45,8 @@ or placeholder-only section.
 
 ### Changed
 
+- **`GET /v1/models` lists the deployment gateway catalog (no linked issue: the OpenAI-compatible model list was a static tier catalog).** A missing gateway returns an empty list. A failed catalog read returns 503 and does not include the credential or the gateway URL.
+
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory
   is refused before it runs. The bound capability decides the action, and a
