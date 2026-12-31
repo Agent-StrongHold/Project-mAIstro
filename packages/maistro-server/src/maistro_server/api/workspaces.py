@@ -25,6 +25,7 @@ from maistro_server.api import (
     backlog_history,
     campaigns,
     graph_hooks,
+    invocation_reconciliation,
     model_access,
     projects,
     self_improvement,
@@ -61,6 +62,10 @@ router.include_router(workshop_agent_grants.router)
 router.include_router(graph_hooks.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
+# Ambiguous Invocation reconciliation (#3341): a Workspace owner lists and
+# settles evidence-requiring effects for one Project. The Invocation
+# authority remains the settlement and quota-repair owner.
+router.include_router(invocation_reconciliation.router)
 
 # Compatibility for callers/tests from the #37 slice. The implementation now
 # lives in workspace_access so Project and Workspace routes share one boundary.

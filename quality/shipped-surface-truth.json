@@ -3024,6 +3024,16 @@
       "effect_owner": "extension install store + owned-resource janitor + transition audit trail"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/invocation_reconciliation.py",
+      "method": "POST",
+      "route": "/{invocation_id}/reconcile",
+      "handler": "reconcile_invocation",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "a Workspace owner submits evidence that settles one ambiguous Invocation through the canonical Invocation authority, which also repairs quota evidence",
+      "effect_owner": "maistro.capabilities.invocation.InvocationExecutionService.reconcile"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/model_access.py",
       "method": "POST",
       "route": "",
