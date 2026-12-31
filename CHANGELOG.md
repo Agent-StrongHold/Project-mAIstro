@@ -39,6 +39,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Queued schedule Graphs recover with the inputs admission recorded (#3381).** Schedule admission stores `Schedule.inputs` as `schedule_inputs`. Recovery now rebuilds checkpoint 1 from those inputs when no `durable_graph_launch` snapshot exists, and refuses a snapshot that disagrees with them. #3381 stays open.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.

@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from maistro.runs.model import Run
+from maistro.runs.sources import SCHEDULE_INPUTS_KEY
 from maistro.runs.store import RunIntegrityError
 
 DURABLE_GRAPH_LAUNCH_PROVENANCE = "durable_graph_launch"
@@ -34,6 +35,28 @@ def durable_graph_launch_provenance(
     }
 
 
+def _schedule_inputs(run: Run) -> dict[str, Any] | None:
+    """Return the schedule payload recorded at admission, or None when absent."""
+    raw = run.provenance.get(SCHEDULE_INPUTS_KEY)
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise RunIntegrityError("schedule_inputs provenance must be an object")
+    return copy.deepcopy(dict(raw))
+
+
+def _snapshot_launch_state(raw: object) -> tuple[dict[str, Any], dict[str, Any]]:
+    if not isinstance(raw, Mapping):
+        raise RunIntegrityError("durable_graph_launch provenance must be an object")
+    inputs = raw.get(_INITIAL_INPUTS, {})
+    metadata = raw.get(_BLACKBOARD_METADATA, {})
+    if not isinstance(inputs, Mapping) or not isinstance(metadata, Mapping):
+        raise RunIntegrityError(
+            "durable_graph_launch initial_inputs and blackboard_metadata must be objects"
+        )
+    return copy.deepcopy(dict(inputs)), copy.deepcopy(dict(metadata))
+
+
 def launch_state_from_run(run: Run) -> tuple[dict[str, Any], dict[str, Any]]:
     """Read the exact durable Graph launch state recorded at admission.
 
@@ -42,20 +65,19 @@ def launch_state_from_run(run: Run) -> tuple[dict[str, Any], dict[str, Any]]:
     launch shape, so recovery preserves that compatibility. New non-empty
     launches are rejected before execution unless admission already recorded
     this snapshot.
+
+    Schedule admission records ``Schedule.inputs`` as ``schedule_inputs`` and
+    does not write the launch snapshot. Those inputs are the launch state when
+    the snapshot is absent. A snapshot that disagrees with them is refused.
     """
+    scheduled = _schedule_inputs(run)
     raw = run.provenance.get(DURABLE_GRAPH_LAUNCH_PROVENANCE)
     if raw is None:
-        return {}, {}
-    if not isinstance(raw, Mapping):
-        raise RunIntegrityError("durable_graph_launch provenance must be an object")
-
-    inputs = raw.get(_INITIAL_INPUTS, {})
-    metadata = raw.get(_BLACKBOARD_METADATA, {})
-    if not isinstance(inputs, Mapping) or not isinstance(metadata, Mapping):
-        raise RunIntegrityError(
-            "durable_graph_launch initial_inputs and blackboard_metadata must be objects"
-        )
-    return copy.deepcopy(dict(inputs)), copy.deepcopy(dict(metadata))
+        return (scheduled or {}), {}
+    inputs, metadata = _snapshot_launch_state(raw)
+    if scheduled is not None and scheduled != inputs:
+        raise RunIntegrityError("schedule_inputs does not match durable_graph_launch")
+    return inputs, metadata
 
 
 def require_admitted_launch_state(
