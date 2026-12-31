@@ -2179,7 +2179,10 @@ class TaskQueue:
             # Same refusal as the local path (#1338): a legacy admitter cannot
             # signal the Run, and reporting the receipt cancelled would lie.
             return False
-        return await cancel_run(receipt.run_id)
+        # ``getattr`` erases the protocol return type. Annotate the awaited
+        # result the same way ``_run_cancel_receipt`` annotates its receipt.
+        cancelled: bool = await cancel_run(receipt.run_id)
+        return cancelled
 
     async def cancel_receipt(
         self, task_id: str, *, user_id: str | None = None
