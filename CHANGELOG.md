@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace graph runs start on the canonical Run path (no linked issue: Hive H-27 replacement).** A Workspace member can start the active version of a GraphTemplate, or the Workspace champion graph, through `POST /workspaces/{workspace_id}/graph-runs` and `POST /workspaces/{workspace_id}/champion-runs`. Admission uses `RunStoreBoundary` and execution uses the durable Graph executor. A candidate version does not run.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
