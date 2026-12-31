@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +18
   packages/maistro-server/tests: +4
-  tests/: +96
+  tests/: +102
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -130,3 +130,8 @@ Added four live-proof repair tests. The webhook signature matches the
 secret the API process uses, an operator webhook secret stays in place,
 the canvas browser launch disables `/dev/shm` usage, and the canvas drive
 waits through the loading frame before judging hydration.
+
+Added six live boundary-attack tests. A user-key admin call and a hostile
+workspace path hold only when the shipped API refuses them, an accepted
+attempt is a bypass, a bypass fails the run, and the live request can send
+the user key to an admin route.

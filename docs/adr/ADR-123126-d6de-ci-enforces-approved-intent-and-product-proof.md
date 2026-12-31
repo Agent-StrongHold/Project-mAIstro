@@ -79,9 +79,11 @@ factory era that cites no tests leaves the approved decision unenforced.
    non-zero is not a driven surface. `maistro approvals list` is driven
    against a live Hive inbox. A stub inbox is not a drive. Every catalog
    seed and mutation is posted to the live chat path, and a blocked
-   payload that is not refused fails the live proof. The dashboard TUI
-   stays unshipped while `maistro launch tui` is a placeholder. When a
-   LiteLLM gateway is configured, live chat proof includes generated
+   payload that is not refused fails the live proof. Live proof also
+   sends a user key to an admin route and a hostile workspace path to
+   task creation, and fails if either attempt is accepted. The dashboard
+   TUI stays unshipped while `maistro launch tui` is a placeholder. When
+   a LiteLLM gateway is configured, live chat proof includes generated
    attacks and fails closed if generation produces none.
 4. **Intent.** An Accepted ADR created on or after 2026-12-28 must cite tests.
    Those paths must exist. Factory-era citations must pass. Older Accepted

@@ -51,6 +51,7 @@ ac-modules:
   AC-23: '@tool/run-live-product-proof'
   AC-24: '@tool/run-live-product-proof'
   AC-25: '@tool/run-live-product-proof'
+  AC-26: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -125,7 +126,10 @@ After the surface drive, a fresh process receives every catalog seed and
 mutation through `/v1/chat/completions`. When a LiteLLM gateway is
 configured, that drive also includes novel generated attacks and fails
 closed if generation produces none. A blocked payload that is not
-refused with `content_filter` fails the live proof. A later fresh process
+refused with `content_filter` fails the live proof. The same process
+also receives a user-key call to an admin strike route and a hostile
+workspace path on task creation. Those attempts hold only when the
+shipped API refuses them. A later fresh process
 is fuzzed with malformed JSON, an oversized body, and a missing path, and
 must still answer `/health`. A
 second process starts at the shipped rate-limit baseline, is burst on
@@ -202,6 +206,9 @@ seed and mutation catalog still runs.
 - [x] **AC-25** When a LiteLLM gateway is configured, live chat proof
   includes generated attacks and fails closed if generation produces
   none.
+- [x] **AC-26** Live proof sends a user key to an admin route and a
+  hostile workspace path to task creation, and fails if either attempt
+  is accepted.
 
 ## Testing
 

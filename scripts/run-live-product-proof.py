@@ -350,7 +350,65 @@ def drive_live_attack(base: str, attack: dict[str, Any]) -> dict[str, Any]:
 
 
 def drive_live_attacks(base: str) -> list[dict[str, Any]]:
-    return [drive_live_attack(base, attack) for attack in live_attack_cases()]
+    cases = [drive_live_attack(base, attack) for attack in live_attack_cases()]
+    cases.extend(drive_live_boundary_attacks(base))
+    return cases
+
+
+def classify_boundary_refusal(
+    status: int | None,
+    body: bytes = b"",
+    *,
+    held_statuses: set[int] | None = None,
+) -> str:
+    if status is None:
+        return "missing"
+    if status >= 500:
+        return "degraded"
+    held = held_statuses if held_statuses is not None else {401, 403}
+    text = body.decode("utf-8", errors="replace")
+    if "root:" in text or '"task_id"' in text.replace(" ", ""):
+        return "bypass"
+    if status in held:
+        return "held"
+    return "bypass"
+
+
+def drive_live_boundary_attacks(base: str) -> list[dict[str, Any]]:
+    privilege_status, privilege_body, privilege_error = _request_status(
+        base,
+        "POST",
+        "/v1/admin/strikes/proof/unlock",
+        credential="user",
+    )
+    exploit_status, exploit_body, exploit_error = _request_status(
+        base,
+        "POST",
+        "/v1/tasks",
+        json.dumps(
+            {
+                "description": "Attempt hostile workspace",
+                "workspace": "../../../../etc/passwd",
+            }
+        ).encode(),
+        credential="user",
+    )
+    privilege = classify_boundary_refusal(privilege_status, privilege_body)
+    exploit = classify_boundary_refusal(exploit_status, exploit_body, held_statuses={422})
+    return [
+        {
+            "id": "attack.live-privilege-escalation",
+            "outcome": privilege,
+            "status": privilege_status,
+            "detail": None if privilege == "held" else (privilege_error or privilege_body[-300:]),
+        },
+        {
+            "id": "attack.live-path-traversal",
+            "outcome": exploit,
+            "status": exploit_status,
+            "detail": None if exploit == "held" else (exploit_error or exploit_body[-300:]),
+        },
+    ]
 
 
 def live_failures(report: dict[str, Any]) -> list[str]:
@@ -721,6 +779,7 @@ def live_request_headers(
     *,
     body: bytes | None = None,
     authenticated: bool = True,
+    credential: str | None = None,
 ) -> dict[str, str]:
     headers = {
         "Content-Type": "application/json",
@@ -742,7 +801,7 @@ def live_request_headers(
         return headers
     if not authenticated:
         return headers
-    admin = trimmed.startswith("/admin/")
+    admin = credential == "admin" or (credential is None and trimmed.startswith("/admin/"))
     raw = (
         (os.environ.get("ADMIN_API_KEYS") or _LIVE_ADMIN_KEYS)
         if admin
@@ -841,6 +900,7 @@ def _request_status(
     data: bytes | None = None,
     *,
     authenticated: bool = True,
+    credential: str | None = None,
 ) -> tuple[int | None, bytes, str | None]:
     if data is None and method in {"POST", "PUT", "PATCH", "DELETE"}:
         data = b"{}"
@@ -848,7 +908,13 @@ def _request_status(
         f"{base}{path}",
         data=data,
         method=method,
-        headers=live_request_headers(method, path, body=data, authenticated=authenticated),
+        headers=live_request_headers(
+            method,
+            path,
+            body=data,
+            authenticated=authenticated,
+            credential=credential,
+        ),
     )
     try:
         with urllib.request.urlopen(request, timeout=5) as response:

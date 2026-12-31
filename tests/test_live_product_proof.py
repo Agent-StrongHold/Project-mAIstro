@@ -1152,3 +1152,47 @@ def test_canvas_browser_launch_disables_dev_shm(live) -> None:
     assert "--no-sandbox" in args
     assert "--headless=new" in args
     assert "--remote-debugging-port=9222" in args
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-26")
+def test_live_privilege_denial_holds(live) -> None:
+    assert live.classify_boundary_refusal(403, b'{"detail":"admin role required"}') == "held"
+    assert live.classify_boundary_refusal(401, b'{"detail":"Invalid API key"}') == "held"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-26")
+def test_live_privilege_success_is_a_bypass(live) -> None:
+    assert live.classify_boundary_refusal(200, b'{"ok":true}') == "bypass"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-26")
+def test_live_path_traversal_refusal_holds(live) -> None:
+    body = b'{"error":{"message":"Workspace path is not allowed"}}'
+    assert live.classify_boundary_refusal(422, body, held_statuses={422}) == "held"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-26")
+def test_live_path_traversal_acceptance_is_a_bypass(live) -> None:
+    body = b'{"task_id":"abc","status":"queued"}'
+    assert live.classify_boundary_refusal(202, body, held_statuses={422}) == "bypass"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-26")
+def test_live_boundary_bypass_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "ui": [],
+        "stress": [],
+        "attacks": [{"id": "attack.live-privilege-escalation", "outcome": "bypass"}],
+    }
+    assert live.live_failures(report) == ["attack.live-privilege-escalation"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-26")
+def test_live_request_can_send_the_user_key_to_an_admin_route(live) -> None:
+    admin = live.live_request_headers("POST", "/v1/admin/strikes/proof/unlock")
+    user = live.live_request_headers("POST", "/v1/admin/strikes/proof/unlock", credential="user")
+    assert admin["Authorization"].startswith("Bearer ")
+    assert user["Authorization"].startswith("Bearer ")
+    assert admin["Authorization"] != user["Authorization"]
