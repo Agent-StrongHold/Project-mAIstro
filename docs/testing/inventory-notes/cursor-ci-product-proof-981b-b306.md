@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +18
   packages/maistro-server/tests: +4
-  tests/: +82
+  tests/: +86
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -112,3 +112,7 @@ surface, a zero exit is driven, and a connection refusal stays degraded.
 Added three live approvals tests. The live drive starts Hive instead of a
 stub inbox, a missing inbox fails the run, and `maistro approvals list`
 without that inbox stays degraded.
+
+Added four live attack tests. A catalog bypass fails the run, a chat
+`content_filter` holds a blocked payload, an unblocked chat answer is a
+bypass, and the live drive covers every catalog seed and mutation.

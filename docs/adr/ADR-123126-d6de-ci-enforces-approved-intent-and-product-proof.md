@@ -77,7 +77,9 @@ factory era that cites no tests leaves the approved decision unenforced.
    proof. Live API proof starts with the shipped auth default, and a 401
    or 403 surface answer fails the live proof. A CLI command that exits
    non-zero is not a driven surface. `maistro approvals list` is driven
-   against a live Hive inbox. A stub inbox is not a drive.
+   against a live Hive inbox. A stub inbox is not a drive. Every catalog
+   seed and mutation is posted to the live chat path, and a blocked
+   payload that is not refused fails the live proof.
 4. **Intent.** An Accepted ADR created on or after 2026-12-28 must cite tests.
    Those paths must exist. Factory-era citations must pass. Older Accepted
    ADRs with no cited tests stay recorded gaps.

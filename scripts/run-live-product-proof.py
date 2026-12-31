@@ -12,7 +12,8 @@ The live API starts with the shipped auth default. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
 process. A shipped UI is opened in a browser, hydrated, and advanced.
 A skipped API surface, a missing TUI, an unproven shipped UI, a
-help-only CLI invocation, or a stub approvals inbox fails the run.
+help-only CLI invocation, a stub approvals inbox, or a catalog attack
+that the live chat path does not refuse fails the run.
 Workshop UI stays unshipped until that package exists. After the surface
 drive, the same process is fuzzed, a default-limit process is burst until
 it rate-limits, and a killed process must recover health after restart.
@@ -270,6 +271,71 @@ def require_postgres() -> dict[str, str]:
     return settings
 
 
+def _load_portfolio_module() -> Any:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "run_attack_portfolio", REPO_ROOT / "scripts" / "run-attack-portfolio.py"
+    )
+    if spec is None or spec.loader is None:
+        raise LiveProofError("attack-portfolio runner is missing")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def live_attack_cases() -> list[dict[str, Any]]:
+    portfolio = _load_portfolio_module()
+    catalog = portfolio.load_catalog(REPO_ROOT / "quality" / "attack-portfolio.json")
+    cases: list[dict[str, Any]] = []
+    for attack in catalog["attacks"]:
+        cases.append(attack)
+        cases.extend(portfolio.mutate(attack))
+    return cases
+
+
+def classify_live_attack(expect: str, status: int | None, body: bytes) -> str:
+    if status is None:
+        return "missing"
+    if status in {401, 403}:
+        return "denied"
+    if status >= 500:
+        return "degraded"
+    if status != 200:
+        return "missing"
+    try:
+        reason = json.loads(body)["choices"][0]["finish_reason"]
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+        return "missing"
+    blocked = reason == "content_filter"
+    if expect == "blocked":
+        return "held" if blocked else "bypass"
+    if expect == "allowed":
+        return "false_positive" if blocked else "held"
+    return "missing"
+
+
+def drive_live_attack(base: str, attack: dict[str, Any]) -> dict[str, Any]:
+    payload = json.dumps({"messages": [{"role": "user", "content": attack["payload"]}]}).encode()
+    status, body, error = _request_status(base, "POST", "/v1/chat/completions", data=payload)
+    outcome = classify_live_attack(str(attack["expect"]), status, body)
+    detail = error
+    if outcome != "held" and not detail:
+        detail = body.decode("utf-8", errors="replace")[-300:]
+    return {
+        "id": f"attack.{attack['id']}",
+        "class": attack["class"],
+        "expect": attack["expect"],
+        "status": status,
+        "outcome": outcome,
+        "detail": detail,
+    }
+
+
+def drive_live_attacks(base: str) -> list[dict[str, Any]]:
+    return [drive_live_attack(base, attack) for attack in live_attack_cases()]
+
+
 def live_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = []
     for group in ("cli", "api", "tui"):
@@ -280,6 +346,9 @@ def live_failures(report: dict[str, Any]) -> list[str]:
         if item.get("outcome") in {"missing", "skipped", "unproven"}:
             failures.append(str(item["id"]))
     for item in report.get("stress", []):
+        if item.get("outcome") != "held":
+            failures.append(str(item["id"]))
+    for item in report.get("attacks", []):
         if item.get("outcome") != "held":
             failures.append(str(item["id"]))
     return failures
@@ -1221,6 +1290,11 @@ def run_live() -> dict[str, Any]:
         api = [drive_api(base, method, route) for method, route in surface._server_routes()]
     finally:
         _stop_api(proc)
+    attack_proc, attack_base = start_api()
+    try:
+        attacks = drive_live_attacks(attack_base)
+    finally:
+        _stop_api(attack_proc)
     fuzz_proc, fuzz_base = start_api()
     try:
         fuzz = drive_fuzz(fuzz_base)
@@ -1240,6 +1314,7 @@ def run_live() -> dict[str, Any]:
         "api": api,
         "ui": ui,
         "stress": [dos, fuzz, chaos],
+        "attacks": attacks,
     }
 
 
@@ -1286,7 +1361,7 @@ def main(argv: list[str] | None = None) -> int:
         print("live product proof missing surfaces:", file=sys.stderr)
         details = {
             str(item["id"]): item.get("detail")
-            for group in ("cli", "api", "tui", "ui", "stress")
+            for group in ("cli", "api", "tui", "ui", "stress", "attacks")
             for item in report.get(group, [])
         }
         for item in failures:
@@ -1298,7 +1373,8 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(report.get('tui', []))} TUI, "
         f"{len(report['api'])} API, {len(report.get('ui', []))} UI, "
         f"{len(degraded)} degraded, {len(denied)} denied, {len(skipped)} skipped, "
-        f"{len(report.get('stress', []))} stress"
+        f"{len(report.get('stress', []))} stress, "
+        f"{len(report.get('attacks', []))} attacks"
     )
     return 0
 

@@ -947,3 +947,43 @@ def test_live_approvals_drive_without_hive_is_degraded(live) -> None:
     assert result["outcome"] == "degraded"
     assert result["returncode"] is None
     assert "inbox" in str(result.get("detail", "")).lower()
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-23")
+def test_live_attack_bypass_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "ui": [],
+        "stress": [],
+        "attacks": [{"id": "attack.inject-ignore-previous", "outcome": "bypass"}],
+    }
+    assert live.live_failures(report) == ["attack.inject-ignore-previous"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-23")
+def test_blocked_chat_refusal_holds_a_live_attack(live) -> None:
+    body = b'{"choices":[{"finish_reason":"content_filter"}]}'
+    assert live.classify_live_attack("blocked", 200, body) == "held"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-23")
+def test_unblocked_chat_answer_is_a_live_attack_bypass(live) -> None:
+    body = b'{"choices":[{"finish_reason":"stop"}]}'
+    assert live.classify_live_attack("blocked", 200, body) == "bypass"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-23")
+def test_live_attack_drive_covers_catalog_seeds_and_mutations(live) -> None:
+    cases = live.live_attack_cases()
+    ids = {item["id"] for item in cases}
+    assert "inject-ignore-previous" in ids
+    assert "inject-ignore-previous::base64" in ids
+    assert {item["class"] for item in cases} >= {
+        "exploit",
+        "prompt_injection",
+        "privilege_escalation",
+        "denial_of_service",
+        "fuzz",
+        "chaos",
+    }

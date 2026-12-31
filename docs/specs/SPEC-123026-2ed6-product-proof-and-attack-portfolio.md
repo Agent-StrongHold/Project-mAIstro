@@ -48,6 +48,7 @@ ac-modules:
   AC-20: '@tool/run-live-product-proof'
   AC-21: '@tool/run-live-product-proof'
   AC-22: '@tool/run-live-product-proof'
+  AC-23: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -115,8 +116,11 @@ fails a skipped API surface. It also opens each shipped TUI: `launch tui`
 must answer, and the builders app must show its welcome screen. A shipped
 UI must hydrate in a browser and advance its first screen. An unproven
 shipped UI fails the live proof.
-After the surface drive, a fresh process is fuzzed with malformed JSON, an
-oversized body, and a missing path, and must still answer `/health`. A
+After the surface drive, a fresh process receives every catalog seed and
+mutation through `/v1/chat/completions`. A blocked payload that is not
+refused with `content_filter` fails the live proof. A later fresh process
+is fuzzed with malformed JSON, an oversized body, and a missing path, and
+must still answer `/health`. A
 second process starts at the shipped rate-limit baseline, is burst on
 `/openapi.json` until it returns 429, and must keep `/health` alive. A
 killed process must recover `/health` after restart.
@@ -182,6 +186,9 @@ seed and mutation catalog still runs.
 - [x] **AC-21** A CLI command that exits non-zero is not a driven surface.
 - [x] **AC-22** `maistro approvals list` is driven against a live Hive
   inbox, and a stub inbox is not a drive.
+- [x] **AC-23** Every catalog seed and mutation is posted to the live
+  chat path, and a blocked payload that is not refused fails the live
+  proof.
 
 ## Testing
 
