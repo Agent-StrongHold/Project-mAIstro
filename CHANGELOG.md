@@ -43,7 +43,7 @@ or placeholder-only section.
 
 ### Fixed
 
-- **Product-proof jobs are listed as advisory merge-boundary checks (no linked issue: workflow-lint on #3424).** `attack-portfolio`, `product-surface`, and `live-product-proof` now appear in `.github/branch-protection.json` with a reason, so the required workflow-lint gate can classify them. They stay off the develop-required set.
+- **Product-proof jobs are listed as advisory merge-boundary checks (no linked issue: workflow-lint on #3424).** `attack-portfolio`, `product-surface`, and `live-product-proof` now appear in `.github/branch-protection.json` with a reason, so the required workflow-lint gate can classify them. They stay off the develop-required set. The catalog is classified in `quality/branch-independence.json`, `gates-ran` re-evaluates when Product proof completes, and the reachability provenance records the three new proof scripts.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 

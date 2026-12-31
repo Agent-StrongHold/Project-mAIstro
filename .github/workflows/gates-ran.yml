@@ -30,6 +30,7 @@ on:
       - "DevSkim"
       - "Formal Conformance"
       - "Gate C"
+      - "Product proof"
       - "Registry CI"
       - "Vulture Ratchet"
       - "mutation"
