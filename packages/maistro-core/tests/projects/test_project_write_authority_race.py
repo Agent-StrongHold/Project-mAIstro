@@ -13,6 +13,7 @@ lands before the first write commits.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from typing import Any
@@ -331,3 +332,47 @@ async def test_an_intact_admin_can_still_write(durable_spine) -> None:
     await projects.remove_membership(second_id, principal_id=peer, acting_principal_id=owner)
     await projects.delete(child.project_id, principal_id=owner)
     assert await projects.get(child.project_id) is None
+
+
+async def test_postgres_membership_write_finishes_on_a_single_connection_pool() -> None:
+    """The in-transaction re-check must not borrow a second pooled connection."""
+    dsn = postgres_dsn()
+    if not dsn:
+        if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+            raise RuntimeError("MAISTRO_REQUIRE_PG_LEGS is set but the PostgreSQL DSN is empty")
+        pytest.skip("set MAISTRO_TEST_PG_DSN to a migrated PostgreSQL database")
+
+    asyncpg = pytest.importorskip("asyncpg")
+    from maistro.projects.pg_scope_store import PgProjectScopeStore
+    from maistro.workspaces.pg_store import PgWorkspaceStore
+
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=1)
+    try:
+        projects = PgProjectScopeStore(pool)
+        workspaces = PgWorkspaceStore(pool, project_store=projects)
+        projects.bind_workspace_store(workspaces)
+        owner = _user("pool-owner")
+        peer = _user("pool-peer")
+        workspace = await workspaces.create(creator_user_id=owner, name="Single connection")
+        root = await projects.root_for_workspace(workspace.workspace_id)
+        child = await projects.create(
+            workspace_id=workspace.workspace_id,
+            parent_project_id=root.project_id,
+            name="Child",
+            principal_id=owner,
+        )
+        written = await asyncio.wait_for(
+            projects.set_membership(
+                ProjectMembership(
+                    workspace_id=workspace.workspace_id,
+                    project_id=child.project_id,
+                    principal_id=peer,
+                    grants={"publish"},
+                ),
+                principal_id=owner,
+            ),
+            timeout=5,
+        )
+        assert written.principal_id == peer
+    finally:
+        await pool.close()
