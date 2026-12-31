@@ -6,7 +6,8 @@ starts the shipped API, invokes each CLI command, and records whether the
 live process answered. A 404 is a missing surface. A 4xx other than 404 is
 still a driven route. A 5xx is degraded, not hidden. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
-process. A skipped API surface or a missing TUI fails the run.
+process. A shipped UI is opened on the live process. A skipped API
+surface, a missing TUI, or an unproven shipped UI fails the run.
 Workshop UI stays unshipped until that package exists. After the surface
 drive, the same process is fuzzed, a default-limit process is burst until
 it rate-limits, and a killed process must recover health after restart.
@@ -97,6 +98,9 @@ def live_failures(report: dict[str, Any]) -> list[str]:
         for item in report.get(group, []):
             if item.get("outcome") in {"missing", "skipped"}:
                 failures.append(str(item["id"]))
+    for item in report.get("ui", []):
+        if item.get("outcome") in {"missing", "skipped", "unproven"}:
+            failures.append(str(item["id"]))
     for item in report.get("stress", []):
         if item.get("outcome") != "held":
             failures.append(str(item["id"]))
@@ -511,6 +515,92 @@ def drive_api(base: str, method: str, route: str) -> dict[str, Any]:
     }
 
 
+CANVAS_UI = REPO_ROOT / "packages" / "maistro-canvas" / "frontend"
+
+
+def drive_workshop_ui() -> dict[str, Any]:
+    shipped = (REPO_ROOT / "packages" / "maistro-workshop").is_dir()
+    return {
+        "id": "ui.workshop",
+        "outcome": "unproven" if shipped else "unshipped",
+    }
+
+
+def _request_html(base: str, path: str) -> tuple[int | None, bytes, str | None]:
+    request = urllib.request.Request(
+        f"{base}{path}",
+        method="GET",
+        headers={
+            "Accept": "text/html",
+            "Connection": "close",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return int(response.status), response.read(), None
+    except urllib.error.HTTPError as exc:
+        return int(exc.code), exc.read(), None
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+        return None, b"", str(exc)
+
+
+def drive_canvas_ui(base: str) -> dict[str, Any]:
+    status, body, error = _request_html(base, "/")
+    text = body.decode("utf-8", errors="replace")
+    driven = status == 200 and "Canvas Studio" in text and 'id="root"' in text
+    return {
+        "id": "ui.canvas",
+        "outcome": "driven" if driven else "missing",
+        "status": status,
+        "detail": None if driven else (error or text[-500:] or "canvas UI did not answer"),
+    }
+
+
+def drive_live_canvas_ui() -> dict[str, Any]:
+    if not CANVAS_UI.is_dir():
+        return {"id": "ui.canvas", "outcome": "unshipped"}
+    try:
+        proc, base = start_canvas_ui()
+    except LiveProofError as exc:
+        return {"id": "ui.canvas", "outcome": "missing", "detail": str(exc)}
+    try:
+        return drive_canvas_ui(base)
+    finally:
+        _stop_api(proc)
+
+
+def start_canvas_ui() -> tuple[subprocess.Popen[str], str]:
+    if not (CANVAS_UI / "dist" / "index.html").is_file():
+        raise LiveProofError("canvas UI build is missing")
+    port = _free_port()
+    proc = subprocess.Popen(
+        [
+            "npx",
+            "vite",
+            "preview",
+            "--host",
+            "127.0.0.1",  # DevSkim: ignore DS162092 until 2027-12-31 -- CI loopback bind for the canvas UI
+            "--port",
+            str(port),
+            "--strictPort",
+        ],
+        cwd=CANVAS_UI,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base = f"http://127.0.0.1:{port}"  # DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31 -- loopback HTTP to the canvas UI this job started
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise LiveProofError("canvas UI exited before serving")
+        result = drive_canvas_ui(base)
+        if result["outcome"] == "driven":
+            return proc, base
+        time.sleep(0.3)
+    _stop_api(proc)
+    raise LiveProofError("canvas UI did not become live")
+
+
 def run_live() -> dict[str, Any]:
     surface = _load_surface_module()
     cli = [drive_cli(command) for command in surface._cli_commands()]
@@ -531,14 +621,7 @@ def run_live() -> dict[str, Any]:
     finally:
         _stop_api(dos_proc)
     chaos = drive_chaos()
-    ui = [
-        {
-            "id": "ui.workshop",
-            "outcome": "unshipped"
-            if not (REPO_ROOT / "packages" / "maistro-workshop").is_dir()
-            else "unproven",
-        }
-    ]
+    ui = [drive_workshop_ui(), drive_live_canvas_ui()]
     return {
         "schema": 1,
         "cli": cli,
@@ -581,7 +664,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"live product proof held: {len(report['cli'])} CLI, "
         f"{len(report.get('tui', []))} TUI, "
-        f"{len(report['api'])} API, {len(degraded)} degraded, {len(skipped)} skipped, "
+        f"{len(report['api'])} API, {len(report.get('ui', []))} UI, "
+        f"{len(degraded)} degraded, {len(skipped)} skipped, "
         f"{len(report.get('stress', []))} stress"
     )
     return 0

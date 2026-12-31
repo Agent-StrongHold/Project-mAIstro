@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +16
-  tests/: +38
+  tests/: +43
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -54,3 +54,8 @@ Added five live TUI tests. They fail the run when a TUI surface is missing,
 count the shipped `launch tui` placeholder as driven, treat a builders
 process with no welcome screen as missing, count a welcome screen as
 driven, and open the shipped builders TUI.
+
+Added five live UI tests. They fail the run when a shipped UI is missing,
+keep an unshipped Workshop UI from failing the run, count the Canvas Studio
+shell as driven, treat a closed port as missing, and require the UI drive
+to ask for HTML rather than JSON.

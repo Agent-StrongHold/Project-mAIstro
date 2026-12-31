@@ -148,6 +148,102 @@ def test_missing_live_surfaces_fail_the_run(live) -> None:
     assert failures == ["api.server:GET /health"]
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_missing_shipped_ui_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "tui": [],
+        "ui": [
+            {"id": "ui.workshop", "outcome": "unshipped"},
+            {"id": "ui.canvas", "outcome": "missing"},
+        ],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["ui.canvas"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_unshipped_workshop_ui_does_not_fail_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "tui": [],
+        "ui": [{"id": "ui.workshop", "outcome": "unshipped"}],
+        "stress": [],
+    }
+    assert live.live_failures(report) == []
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_canvas_ui_drive_counts_the_shipped_shell_as_driven(live) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b'<!doctype html><title>Canvas Studio</title><div id="root"></div>')
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.server_bind = lambda: ThreadingHTTPServer.server_bind(server)  # type: ignore[method-assign]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        result = live.drive_canvas_ui(f"http://{host}:{port}")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["id"] == "ui.canvas"
+    assert result["outcome"] == "driven"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_canvas_ui_drive_treats_a_closed_port_as_missing(live) -> None:
+    result = live.drive_canvas_ui("http://127.0.0.1:1")
+    assert result["id"] == "ui.canvas"
+    assert result["outcome"] == "missing"
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-14")
+def test_canvas_ui_drive_asks_for_html_not_json(live) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            accept = self.headers.get("Accept", "")
+            if "text/html" not in accept:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b'<!doctype html><title>Canvas Studio</title><div id="root"></div>')
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.server_bind = lambda: ThreadingHTTPServer.server_bind(server)  # type: ignore[method-assign]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        result = live.drive_canvas_ui(f"http://{host}:{port}")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["outcome"] == "driven"
+
+
 @pytest.mark.ac("SPEC-123026-2ed6/AC-13")
 def test_missing_tui_surface_fails_the_run(live) -> None:
     report = {

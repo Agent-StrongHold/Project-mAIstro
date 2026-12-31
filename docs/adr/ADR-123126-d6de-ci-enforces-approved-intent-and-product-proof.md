@@ -67,6 +67,7 @@ factory era that cites no tests leaves the approved decision unenforced.
    baseline rate limit returns 429, and killed and restarted. The process
    must keep answering `/health`. Each shipped websocket route is opened
    on the live process. Each shipped TUI is opened on the live process.
+   Each shipped UI is opened on the live process.
 4. **Intent.** An Accepted ADR created on or after 2026-12-28 must cite tests.
    Those paths must exist. Factory-era citations must pass. Older Accepted
    ADRs with no cited tests stay recorded gaps.
