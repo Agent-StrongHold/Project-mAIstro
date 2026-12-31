@@ -262,7 +262,14 @@ async def test_approval_pause_survives_sqlite_restart_and_the_effect_is_consumed
         assert invocation.attempt_id != parked_attempt_id
         assert invocation.binding.binding_id == _BINDING.binding_id
         assert invocation.binding.provider_name == resume_provider.name
-        assert invocation.revision >= 1
+        assert invocation.revision == 2
+        assert invocation.actor_id == "dev"
+        assert invocation.usage is not None
+        assert invocation.usage.units == "calls"
+        assert invocation.usage.input_units == 1
+        assert invocation.usage.provider == resume_provider.name
+        assert finished.run.workspace_id == _WORKSPACE
+        assert finished.run.actor_principal_id == "dev"
         assert invocation.effect_key == effect_key
         assert invocation.request == {"action": _ACTION, "params": _PARAMS}
         assert invocation.result == {
@@ -530,7 +537,14 @@ async def test_approval_pause_survives_postgres_restart_and_the_effect_is_consum
         assert invocation.node_run_id == node_run_id
         assert invocation.attempt_id != parked_attempt_id
         assert invocation.binding.provider_name == resume_provider.name
-        assert invocation.revision >= 1
+        assert invocation.revision == 2
+        assert invocation.actor_id == "dev"
+        assert invocation.usage is not None
+        assert invocation.usage.units == "calls"
+        assert invocation.usage.input_units == 1
+        assert invocation.usage.provider == resume_provider.name
+        assert finished.run.workspace_id == workspace_id
+        assert finished.run.actor_principal_id == "dev"
         events = [
             event
             for event in await effects.event_store.list_stream("workspace:default", limit=200)

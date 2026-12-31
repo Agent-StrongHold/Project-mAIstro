@@ -1024,3 +1024,100 @@ async def test_orphaned_pause_projection_does_not_hide_later_work() -> None:
     page = await store.list_hitl_paused(limit=5, workspace_id=WORKSPACE)
 
     assert [record.run_id for record in page.items] == [mine_id]
+
+
+async def test_undated_pause_pages_by_the_spine_timestamp(continuations) -> None:
+    """A continuation with no timestamp still has a keyset position. The
+    spine Run's created_at is that position, so the pause stays listable."""
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root(WORKSPACE)
+    run_store = InMemoryRunStore(project_store=projects)
+    store = CanonicalDurableRunStore(run_store, continuations)
+    mine_id = await _canonical_row(
+        run_store,
+        continuations,
+        run_id="undated-pause",
+        workspace_id=WORKSPACE,
+        project_id=root.project_id,
+    )
+    continuation = await continuations.get(mine_id)
+    assert continuation is not None
+    await continuations.update(
+        continuation.model_copy(update={"version": continuation.version + 1, "created_at": None})
+    )
+
+    later_id = await _canonical_row(
+        run_store,
+        continuations,
+        run_id="dated-pause-after-the-undated-one",
+        workspace_id=WORKSPACE,
+        project_id=root.project_id,
+    )
+
+    page = await store.list_hitl_paused(limit=5, workspace_id=WORKSPACE)
+
+    assert [record.run_id for record in page.items] == [mine_id, later_id]
+
+
+async def test_undated_orphan_does_not_stall_the_pause_scan(continuations) -> None:
+    """An orphaned continuation with no timestamp still advances the cursor.
+    Leaving that row without a position rereads it until the scan budget ends
+    and hides the Workspace pause behind it."""
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root(WORKSPACE)
+    run_store = InMemoryRunStore(project_store=projects)
+    store = CanonicalDurableRunStore(run_store, continuations)
+    orphan = GraphContinuation.of(_record("undated-orphan", created_at=BASE)).model_copy(
+        update={"created_at": None}
+    )
+    await continuations.create(orphan)
+    mine_id = await _canonical_row(
+        run_store,
+        continuations,
+        run_id="mine-behind-the-undated-orphan",
+        workspace_id=WORKSPACE,
+        project_id=root.project_id,
+    )
+
+    page = await store.list_hitl_paused(limit=5, max_inspected=5, workspace_id=WORKSPACE)
+
+    assert [record.run_id for record in page.items] == [mine_id]
+
+
+class _ContinuationVanishesOnAssemble:
+    """The index still names the row; the assemble read finds it gone."""
+
+    def __init__(self, inner: InMemoryGraphContinuationStore) -> None:
+        self._inner = inner
+        self._reads = 0
+
+    async def get(self, run_id: str) -> GraphContinuation | None:
+        self._reads += 1
+        if self._reads > 1:
+            return None
+        return await self._inner.get(run_id)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+async def test_pause_scan_drops_a_continuation_that_vanishes_before_assembly() -> None:
+    """A continuation deleted between the index read and assembly contributes
+    no pause. The scan does not raise and does not invent a record."""
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root(WORKSPACE)
+    run_store = InMemoryRunStore(project_store=projects)
+    continuations = InMemoryGraphContinuationStore()
+    mine_id = await _canonical_row(
+        run_store,
+        continuations,
+        run_id="vanishing-pause",
+        workspace_id=WORKSPACE,
+        project_id=root.project_id,
+    )
+    store = CanonicalDurableRunStore(run_store, _ContinuationVanishesOnAssemble(continuations))
+
+    page = await store.list_hitl_paused(limit=5, max_inspected=1, workspace_id=WORKSPACE)
+
+    assert page.items == []
+    assert mine_id

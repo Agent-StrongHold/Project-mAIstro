@@ -1,15 +1,17 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +2
+  packages/maistro-core/tests: +9
   packages/maistro-server/tests: +31
 ---
 
 # maistro-server HITL answer door (#2926)
 
 `packages/maistro-core/tests/graph/durable_runs/test_hitl_paused_index.py` adds
-two tests: a pending scan pages past a continuation whose timestamp differs from
-the spine Run, and an orphaned continuation does not hide the Workspace pause
-behind it.
+nine tests: a pending scan pages past a continuation whose timestamp differs from
+the spine Run, an orphaned continuation does not hide the Workspace pause
+behind it, an undated pause stays ahead of a later dated pause on each
+continuation backend, an undated orphan does not stall that scan, and a
+continuation that vanishes before assembly contributes no pause.
 
 `packages/maistro-server/tests/api/test_hitl_answer_door.py` adds 28 tests.
 `packages/maistro-server/tests/api/test_hitl_effect_consumption.py` adds 3 tests:

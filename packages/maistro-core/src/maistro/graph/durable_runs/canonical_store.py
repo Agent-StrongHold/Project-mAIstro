@@ -1178,8 +1178,6 @@ class CanonicalDurableRunStore:
         if loaded is None:
             return None
         position = self._hitl_cursor(continuation, loaded)
-        if position is None:
-            return None
         if isinstance(loaded, DurableRunRecord) and self._hitl_record_eligible(
             loaded, workspace_id
         ):
@@ -1189,19 +1187,19 @@ class CanonicalDurableRunStore:
     def _hitl_cursor(
         self,
         continuation: GraphContinuation,
-        loaded: DurableRunRecord | str,
-    ) -> tuple[str, str] | None:
+        _loaded: DurableRunRecord | str,
+    ) -> tuple[str, str]:
         """Keyset position of one pause-index row.
 
         The index orders by the continuation timestamp. The spine Run can
         carry an earlier ``created_at``, and a cursor taken from that earlier
-        instant leaves this row inside every later page.
+        instant leaves this row inside every later page. A continuation with
+        no timestamp stays in the undated prefix of that index, so its cursor
+        is the empty key the pause index pages, not the spine timestamp.
         """
         if continuation.created_at is not None:
             return self._continuation_cursor(continuation)
-        if isinstance(loaded, DurableRunRecord):
-            return cursor_time(loaded.run.created_at), loaded.run_id
-        return None
+        return "", continuation.run_id
 
     async def _hitl_record_or_orphan(self, run_id: str) -> DurableRunRecord | str | None:
         """Assemble one candidate, or name a continuation whose Run is gone."""

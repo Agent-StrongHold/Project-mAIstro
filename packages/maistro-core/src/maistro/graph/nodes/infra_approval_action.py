@@ -38,6 +38,7 @@ from maistro.capabilities.governed_invocation import (
     GovernedInvocationExecutionService,
     InvocationPolicyContext,
 )
+from maistro.capabilities.invocation import InvocationUsage
 from maistro.capabilities.slots.infra import (
     ActionResult,
     ActionTier,
@@ -242,9 +243,12 @@ class InfraApprovalActionNode(BaseNode[InfraApprovalActionIn, InfraApprovalActio
             lookup = self._resolve_provider or self._default_resolve_provider
             return await lookup(candidate)
 
+        resolved_provider: list[str] = []
+
         async def executor(provider: ResolvedCapabilityProvider, payload: Any) -> dict[str, Any]:
             if not isinstance(provider, InfraAction):
                 raise TypeError("infra approval Invocation resolved a non-infra provider")
+            resolved_provider[:] = [provider.name]
             body = dict(payload) if isinstance(payload, Mapping) else {}
             run_approved = self._execute_approved or self._default_execute_approved
             result = await run_approved(
@@ -257,6 +261,10 @@ class InfraApprovalActionNode(BaseNode[InfraApprovalActionIn, InfraApprovalActio
                 "detail": result.detail,
                 "blocked_pending_approval": result.blocked_pending_approval,
             }
+
+        def usage_from(_result: Any) -> InvocationUsage:
+            provider_name = resolved_provider[0] if resolved_provider else ""
+            return InvocationUsage(units="calls", input_units=1, provider=provider_name)
 
         # ``effect_scope`` is the stable effect key, so approval identity (and
         # effect lookup) survive the crash-window re-entry that rebuilds
@@ -272,6 +280,8 @@ class InfraApprovalActionNode(BaseNode[InfraApprovalActionIn, InfraApprovalActio
                 request=request,
                 resolver=resolver,
                 executor=executor,
+                usage_from=usage_from,
+                actor_id=ctx.user_id or "",
             ),
             effect_key=inputs.effect_key,
             continuation_metadata={
