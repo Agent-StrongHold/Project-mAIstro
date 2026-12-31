@@ -1,0 +1,21 @@
+---
+inventory-delta:
+  packages/maistro-server/tests: +25
+---
+
+# maistro-server HITL answer door (#2926)
+
+`packages/maistro-server/tests/api/test_hitl_answer_door.py` adds 25 tests.
+They pin the unconfigured 503, Workspace-scoped pending discovery, the shared
+404 for missing and foreign Runs, an ordinary answer that queues the paused
+node, refusal of a reserved `_pause` key and of an injection answer, a second
+answer conflict, strict capability-approval fields, resolve-before-queue,
+a stale receipt, a member who cannot resolve an approval, a contrary durable
+decision, inspection of one pause, a bound reviewer, a missing ApprovalStore,
+a missing approval receipt, a mismatched effect key, denial, an answer to a
+node that is not waiting, a missing durable store, an approval answer with no
+expected receipt, an ApprovalStore outage, an approval pause that carries no
+optional effect fields, a retry that finishes a pause left after the same
+approval decision, and the shipped app mounting the door.
+
+No tests were removed and no skips were added.

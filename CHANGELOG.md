@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **maistro-server can list and answer pending human pauses (#2926).** `GET /v1/hitl/pending`, `GET /v1/hitl/{run_id}/{node_id}`, and `POST /v1/hitl/{run_id}/{node_id}/answer` settle canonical Graph pauses. A capability-approval pause resolves the selected ApprovalStore before the Graph answer is queued. Missing and foreign Runs share one 404. #2926 stays open.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

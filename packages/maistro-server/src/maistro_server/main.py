@@ -62,6 +62,7 @@ from maistro_server.api import (
     decisions,
     extensions,
     health,
+    hitl,
     interactions,
     metrics,
     model_access,
@@ -881,6 +882,12 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    effects = container.capability_effects
+    hitl.configure_hitl(
+        container.graph_run_store,
+        container.workspace_store,
+        None if effects is None else effects.approval_store,
+    )
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
@@ -1020,6 +1027,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        hitl.configure_hitl(None, None, None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
         # External interaction gateway cleanup (#2719)
@@ -1237,6 +1245,9 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    hitl.list_pending_hitl,
+    hitl.get_pending_hitl,
+    hitl.answer_pending_hitl,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
@@ -1256,6 +1267,10 @@ app.include_router(decisions.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)
+# Canonical human-pause door (#2926): discover and settle HITL on the
+# Container-selected durable Graph store. Capability approvals resolve the
+# selected ApprovalStore before the Graph answer is queued.
+app.include_router(hitl.router, prefix=API_V1_PREFIX)
 
 # Post-settlement adoption surface (#2725): receipt + optional trial opt-in
 # for external participants, authenticated by receipt-token capability (no
