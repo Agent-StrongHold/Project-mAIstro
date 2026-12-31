@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from maistro.events.envelope import InMemoryEventStore
@@ -14,6 +14,7 @@ from maistro.graph.templates import InMemoryGraphTemplateStore
 from maistro.identity import Principal
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
+from maistro_server.api import graphs as graphs_api
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.route_table import iter_effective_routes
@@ -304,9 +305,7 @@ async def test_graph_authoring_refuses_bad_edits_and_missing_stores(
     )
     assert missing_events.status_code == 503
 
-    api.app.state.container = SimpleNamespace(
-        template_store=api.templates, event_store=api.events
-    )
+    api.app.state.container = SimpleNamespace(template_store=api.templates, event_store=api.events)
     invalid = api.client.post(
         f"/workspaces/{workspace_id}/graphs",
         json={
@@ -320,3 +319,178 @@ async def test_graph_authoring_refuses_bad_edits_and_missing_stores(
     del api.app.state.container
     missing_container = api.client.get(f"/workspaces/{workspace_id}/graphs")
     assert missing_container.status_code == 503
+
+
+async def test_bulk_writes_refuse_duplicate_node_ids(api: SimpleNamespace) -> None:
+    workspace_id = await _workspace(api)
+    _as_user(api.app, "contributor")
+    created = api.client.post(
+        f"/workspaces/{workspace_id}/graphs",
+        json={
+            "name": "Broken",
+            "nodes": [_node("n1", "collect"), _node("n1", "again")],
+        },
+    )
+    assert created.status_code == 422
+    assert "unique" in created.json()["detail"]
+
+    stored = api.client.post(
+        f"/workspaces/{workspace_id}/graphs",
+        json={"name": "Daily status", "nodes": [_node("n1", "collect")]},
+    )
+    template_id = stored.json()["template_id"]
+    replaced = api.client.put(
+        f"/workspaces/{workspace_id}/graphs/{template_id}",
+        json={
+            "name": "Daily status",
+            "nodes": [_node("n1", "collect"), _node("n1", "again")],
+        },
+    )
+    assert replaced.status_code == 422
+    assert "unique" in replaced.json()["detail"]
+    versions = await api.templates.versions(template_id)
+    assert versions == [1]
+
+
+async def test_a_stale_edit_base_does_not_drop_the_newer_candidate(
+    api: SimpleNamespace,
+) -> None:
+    workspace_id = await _workspace(api)
+    _as_user(api.app, "contributor")
+    created = api.client.post(
+        f"/workspaces/{workspace_id}/graphs",
+        json={"name": "Daily status", "nodes": [_node("n1", "collect")]},
+    )
+    template_id = created.json()["template_id"]
+    current = await api.templates.get(template_id, version=1)
+    assert current is not None
+
+    first = api.client.post(
+        f"/workspaces/{workspace_id}/graphs/{template_id}/nodes",
+        json=_node("n2", "summarize"),
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["version"] == 2
+
+    with pytest.raises(HTTPException) as refused:
+        await graphs_api._next_candidate(
+            api.templates,
+            current,
+            nodes=[*current.nodes],
+            name="Stale rewrite",
+        )
+    assert refused.value.status_code == 409
+    latest = await api.templates.get(template_id, version=2)
+    assert latest is not None
+    assert latest.version == 2
+    assert {node.node_id for node in latest.nodes} == {"n1", "n2"}
+    assert await api.templates.versions(template_id) == [1, 2]
+
+
+async def test_hook_templates_stay_on_the_hook_authoring_path(api: SimpleNamespace) -> None:
+    from maistro.graph.definitions import GraphTemplate, Node
+    from maistro.graph.hooks import hook_template_id
+
+    workspace_id = await _workspace(api)
+    template_id = hook_template_id(workspace_id, "canvas.export")
+    await api.templates.put(
+        GraphTemplate(
+            template_id=template_id,
+            workspace_id=workspace_id,
+            name="canvas.export",
+            nodes=[Node(node_id="n1", node_type="agent", name="export")],
+            lifecycle="active",
+        )
+    )
+
+    _as_user(api.app, "member")
+    listed = api.client.get(f"/workspaces/{workspace_id}/graphs")
+    assert listed.status_code == 200, listed.text
+    assert template_id in {item["template_id"] for item in listed.json()}
+
+    _as_user(api.app, "contributor")
+    replaced = api.client.put(
+        f"/workspaces/{workspace_id}/graphs/{template_id}",
+        json={"name": "canvas.export", "nodes": []},
+    )
+    assert replaced.status_code in {404, 409}
+    added = api.client.post(
+        f"/workspaces/{workspace_id}/graphs/{template_id}/nodes",
+        json=_node("n2", "extra"),
+    )
+    assert added.status_code in {404, 409}
+
+    _as_user(api.app, "owner")
+    activated = api.client.post(
+        f"/workspaces/{workspace_id}/graphs/{template_id}/versions/1/activate",
+        json={"reason": "ready"},
+    )
+    assert activated.status_code in {404, 409}
+    stored = await api.templates.get(template_id, version=1)
+    assert stored is not None
+    assert stored.lifecycle == "active"
+    assert [node.node_id for node in stored.nodes] == ["n1"]
+    assert await api.templates.versions(template_id) == [1]
+
+    with pytest.raises(HTTPException) as refused:
+        graphs_api._refuse_hook_template(template_id)
+    assert refused.value.status_code == 409
+
+
+async def test_removing_the_entry_node_clears_the_dangling_reference(
+    api: SimpleNamespace,
+) -> None:
+    from maistro.graph.definitions import GraphTemplate, Node
+
+    workspace_id = await _workspace(api)
+    await api.templates.put(
+        GraphTemplate(
+            template_id="imported",
+            workspace_id=workspace_id,
+            name="Imported",
+            nodes=[
+                Node(node_id="start", node_type="agent", name="start"),
+                Node(node_id="next", node_type="agent", name="next"),
+            ],
+            metadata={"entry_node": "start", "entry": "start"},
+            lifecycle="candidate",
+        )
+    )
+    _as_user(api.app, "contributor")
+    removed = api.client.delete(f"/workspaces/{workspace_id}/graphs/imported/nodes/start")
+    assert removed.status_code == 200, removed.text
+    assert "entry_node" not in removed.json()["metadata"]
+    assert "entry" not in removed.json()["metadata"]
+    assert [node["node_id"] for node in removed.json()["nodes"]] == ["next"]
+
+    _as_user(api.app, "owner")
+    activated = api.client.post(
+        f"/workspaces/{workspace_id}/graphs/imported/versions/{removed.json()['version']}/activate",
+        json={"reason": "ready"},
+    )
+    assert activated.status_code == 200, activated.text
+    stored = await api.templates.get("imported", version=removed.json()["version"])
+    assert stored is not None
+    graph = stored.instantiate(project_id="project")
+    assert graph.metadata.get("entry_node") in {None, "next"} or "entry_node" not in graph.metadata
+
+
+async def test_a_whitespace_activation_reason_is_a_validation_error(
+    api: SimpleNamespace,
+) -> None:
+    workspace_id = await _workspace(api)
+    _as_user(api.app, "contributor")
+    created = api.client.post(
+        f"/workspaces/{workspace_id}/graphs",
+        json={"name": "Daily status", "nodes": [_node("n1", "collect")]},
+    )
+    template_id = created.json()["template_id"]
+    _as_user(api.app, "owner")
+    refused = api.client.post(
+        f"/workspaces/{workspace_id}/graphs/{template_id}/versions/1/activate",
+        json={"reason": "   "},
+    )
+    assert refused.status_code == 422
+    stored = await api.templates.get(template_id, version=1)
+    assert stored is not None
+    assert stored.lifecycle == "candidate"

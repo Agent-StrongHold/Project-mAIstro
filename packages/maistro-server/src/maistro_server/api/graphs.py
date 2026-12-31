@@ -49,7 +49,7 @@ class GraphWrite(BaseModel):
 class ActivateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    reason: str = Field(min_length=1, max_length=2000)
+    reason: str = Field(min_length=1, max_length=2000, pattern=r"\S")
 
 
 class GraphPromotionAudit:
@@ -131,6 +131,33 @@ def _missing() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Graph not found")
 
 
+def _require_unique_nodes(nodes: list[Node]) -> None:
+    node_ids = [node.node_id for node in nodes]
+    if len(node_ids) != len(set(node_ids)):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="node_id values must be unique within a Graph",
+        )
+
+
+def _refuse_hook_template(template_id: str) -> None:
+    if template_id.startswith("hook/"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Hook templates are authored through the hook API",
+        )
+
+
+def _metadata_without_missing_entry(template: GraphTemplate) -> dict[str, Any]:
+    metadata = dict(template.metadata)
+    present = {node.node_id for node in template.nodes}
+    for key in ("entry_node", "entry"):
+        reference = metadata.get(key)
+        if isinstance(reference, str) and reference not in present:
+            metadata.pop(key, None)
+    return metadata
+
+
 async def _contributor(store: WorkspaceStore, workspace_id: str, principal: str) -> None:
     membership = await require_workspace_membership(store, workspace_id, principal)
     if not membership.can_contribute:
@@ -176,16 +203,24 @@ async def _next_candidate(
     edges: list[Edge] | None = None,
 ) -> GraphTemplate:
     versions = await templates.versions(current.template_id)
+    if not versions or versions[-1] != current.version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Graph changed; reload and retry",
+        )
+    next_nodes = current.nodes if nodes is None else nodes
+    _require_unique_nodes(next_nodes)
     draft = current.model_copy(
         update={
-            "version": versions[-1] + 1,
+            "version": current.version + 1,
             "lifecycle": "candidate",
             "name": current.name if name is None else name,
             "description": current.description if description is None else description,
-            "nodes": current.nodes if nodes is None else nodes,
+            "nodes": next_nodes,
             "edges": current.edges if edges is None else edges,
         }
     )
+    draft = draft.model_copy(update={"metadata": _metadata_without_missing_entry(draft)})
     try:
         return await templates.put(GraphTemplate.model_validate(draft.model_dump()))
     except GraphTemplateConflict as exc:
@@ -221,6 +256,7 @@ async def create_graph(
     templates: Templates,
 ) -> dict[str, Any]:
     await _contributor(workspaces, workspace_id, user_id(auth))
+    _require_unique_nodes(body.nodes)
     try:
         created = GraphTemplate(
             workspace_id=workspace_id,
@@ -261,6 +297,7 @@ async def update_graph(
     templates: Templates,
 ) -> dict[str, Any]:
     await _contributor(workspaces, workspace_id, user_id(auth))
+    _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
     updated = await _next_candidate(
         templates,
@@ -282,6 +319,7 @@ async def delete_graph(
     templates: Templates,
 ) -> None:
     await _contributor(workspaces, workspace_id, user_id(auth))
+    _refuse_hook_template(template_id)
     await _latest(templates, workspace_id, template_id)
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
@@ -299,6 +337,7 @@ async def add_node(
     templates: Templates,
 ) -> dict[str, Any]:
     await _contributor(workspaces, workspace_id, user_id(auth))
+    _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
     if any(node.node_id == body.node_id for node in current.nodes):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Node already exists")
@@ -315,6 +354,7 @@ async def remove_node(
     templates: Templates,
 ) -> dict[str, Any]:
     await _contributor(workspaces, workspace_id, user_id(auth))
+    _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
     if not any(node.node_id == node_id for node in current.nodes):
         raise _missing()
@@ -335,6 +375,7 @@ async def add_edge(
     templates: Templates,
 ) -> dict[str, Any]:
     await _contributor(workspaces, workspace_id, user_id(auth))
+    _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
     if any(edge.edge_id == body.edge_id for edge in current.edges):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Edge already exists")
@@ -351,6 +392,7 @@ async def remove_edge(
     templates: Templates,
 ) -> dict[str, Any]:
     await _contributor(workspaces, workspace_id, user_id(auth))
+    _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
     if not any(edge.edge_id == edge_id for edge in current.edges):
         raise _missing()
@@ -371,13 +413,19 @@ async def activate_graph(
 ) -> dict[str, Any]:
     principal = user_id(auth)
     await require_workspace_owner(workspaces, workspace_id, principal)
+    _refuse_hook_template(template_id)
     candidate = await _version(templates, workspace_id, template_id, version)
     if candidate.lifecycle != "candidate":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"version {version} is {candidate.lifecycle}",
         )
-    approval = PromotionApproval(approver=principal, reason=body.reason)
+    try:
+        approval = PromotionApproval(approver=principal, reason=body.reason)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
     audit = GraphPromotionAudit(events, workspace_id=workspace_id, approval=approval)
     try:
         await promote_audited(templates, template_id, version, audit=audit, approval=approval)
