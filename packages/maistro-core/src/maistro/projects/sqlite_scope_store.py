@@ -935,30 +935,6 @@ class SqliteProjectScopeStore:
                 f"destination Project cannot see required resources: {', '.join(missing)}"
             )
 
-    async def _insert_project(self, project: Project) -> None:
-        async with self._serialized_write():
-            await self._conn.execute(
-                """INSERT INTO canonical_projects
-                   (project_id, workspace_id, parent_project_id, is_root, payload)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (
-                    project.project_id,
-                    project.workspace_id,
-                    project.parent_project_id,
-                    int(project.is_root),
-                    project.model_dump_json(),
-                ),
-            )
-
-    async def _update_project(self, project: Project) -> None:
-        async with self._serialized_write():
-            await self._conn.execute(
-                """UPDATE canonical_projects
-                   SET parent_project_id = ?, payload = ?
-                   WHERE project_id = ?""",
-                (project.parent_project_id, project.model_dump_json(), project.project_id),
-            )
-
     async def _root_or_none(self, workspace_id: str) -> Project | None:
         row = await self._fetchone(
             "SELECT payload FROM canonical_projects WHERE workspace_id = ? AND is_root = 1",
