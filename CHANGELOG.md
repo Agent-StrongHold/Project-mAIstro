@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Workspace Run inspection on `maistro-server` (no linked issue: Hive capability H-28).** A Workspace member can list recent Runs, open one Run, and read its NodeRuns. The reads stay on the canonical Run store and do not start, cancel, or retry work. A caller outside the Workspace gets the same 404 a missing Workspace gets.
+- **Workspace Run inspection on `maistro-server` (no linked issue: Hive capability H-28).** A Workspace member can list recent Runs, open one Run, and read its NodeRuns, durable events, evidence, retention bounds, and time-travel history. A fork from a recorded sequence admits a queued child Run and starts no work. The reads stay on the canonical Run store and do not start, cancel, or retry work. A caller outside the Workspace gets the same 404 a missing Workspace gets.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
