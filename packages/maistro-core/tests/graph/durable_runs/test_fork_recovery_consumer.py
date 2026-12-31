@@ -87,3 +87,6 @@ async def test_fork_recovery_executes_canonical_forks_and_skips_legacy_hive_fork
     foreign = foreign.model_copy(update={"provenance": {"admission_source": "hive_legacy_dag"}})
     assert captured["eligible"](foreign) is False
     assert captured["scan"] is container._fork_recovery_scan
+    first_scan = container._fork_recovery_scan
+    assert await container.recover_queued_fork_runs(limit=7) == 4
+    assert container._fork_recovery_scan is first_scan
