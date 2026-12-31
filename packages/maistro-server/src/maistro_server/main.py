@@ -59,6 +59,7 @@ from maistro_server.api import (
     canvas,
     catalog,
     chat_completions,
+    credentials,
     decisions,
     extensions,
     health,
@@ -390,16 +391,19 @@ def _provider_data_dir() -> Path:
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
-    """Open the encrypted provider store and bind it to Workspace model access."""
+    """Open one encrypted credential store for model access and the user door."""
+    from maistro.credentials.store import UserCredentialStore
+
+    data_dir = _provider_data_dir()
+    store = UserCredentialStore.open(data_dir)
+    credentials.configure_credential_door(store, data_dir / "user-provider-config.json")
     if access is None:
         return
     from maistro.capabilities.provider_connection import WorkspaceProviderConnections
     from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
-    from maistro.credentials.store import UserCredentialStore
 
-    data_dir = _provider_data_dir()
     connections = WorkspaceProviderConnections(
-        UserCredentialStore.open(data_dir),
+        store,
         data_dir / "provider-connections.json",
     )
     access.attach_connections(connections)
@@ -1022,6 +1026,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspaces.configure_workspace_store(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        credentials.configure_credential_door(None, None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1226,6 +1231,7 @@ API_V1_PREFIX = "/v1"
 app.include_router(tasks.router, prefix=API_V1_PREFIX)
 app.include_router(runs.router, prefix=API_V1_PREFIX)
 app.include_router(strikes.router, prefix=API_V1_PREFIX)
+app.include_router(credentials.router, prefix=API_V1_PREFIX)
 # Keep the admin handlers reachable for static analysis: include_router alone
 # does not count as a use of the decorated callables (#2315). Same for the
 # adoption surface's handlers (#2725).
@@ -1233,6 +1239,13 @@ _ = (
     strikes.unlock_strikes,
     strikes.enable_strikes,
     strikes.remove_strikes,
+    credentials.list_credential_providers,
+    credentials.list_credentials,
+    credentials.get_credential_config,
+    credentials.save_credential_config,
+    credentials.test_credential,
+    credentials.save_credential,
+    credentials.delete_credential,
     adoption.register_settlement,
     adoption.get_receipt,
     adoption.get_offer,
@@ -1276,5 +1289,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(credentials.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.
