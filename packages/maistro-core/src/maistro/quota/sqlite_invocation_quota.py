@@ -447,3 +447,56 @@ class SqliteInvocationQuota:
             )
 
         await self._run(apply)
+
+    async def hold(self, *, budget: QuotaBudget, hold_id: str, amount: int) -> None:
+        """Reserve ``amount`` against one agent budget before the effect runs."""
+        require_amount(amount, "amount")
+        await self.register_budget(budget)
+
+        def admit(conn: sqlite3.Connection) -> None:
+            existing = conn.execute(
+                "SELECT state FROM invocation_quota_reservations WHERE invocation_id = ?",
+                (hold_id,),
+            ).fetchone()
+            if existing is not None:
+                return
+            balance = self._balance(conn, budget)
+            if balance.spent + balance.held + amount > balance.ceiling:
+                raise InvocationQuotaDenied(f"budget {budget.budget_id!r} cannot hold {amount}")
+            conn.execute(
+                "INSERT INTO invocation_quota_reservations "
+                "(invocation_id, identity_json, state, reason, revision) "
+                "VALUES (?, ?, 'held', '', 0)",
+                (hold_id, _json({"budget_id": budget.budget_id, "amount": amount})),
+            )
+            conn.execute(
+                "INSERT INTO invocation_quota_allocations "
+                "(invocation_id, budget_id, maximum, held, spent, measured) "
+                "VALUES (?, ?, ?, ?, 0, 0)",
+                (hold_id, budget.budget_id, amount, amount),
+            )
+
+        await self._run(admit)
+
+    async def settle(self, hold_id: str) -> None:
+        """Turn one held agent reservation into recorded spend."""
+
+        def apply(conn: sqlite3.Connection) -> None:
+            row = conn.execute(
+                "SELECT state FROM invocation_quota_reservations WHERE invocation_id = ?",
+                (hold_id,),
+            ).fetchone()
+            if row is None or row["state"] == "settled":
+                return
+            conn.execute(
+                "UPDATE invocation_quota_allocations SET spent = held, held = 0, measured = 1 "
+                "WHERE invocation_id = ?",
+                (hold_id,),
+            )
+            conn.execute(
+                "UPDATE invocation_quota_reservations SET state = 'settled', revision = 1 "
+                "WHERE invocation_id = ?",
+                (hold_id,),
+            )
+
+        await self._run(apply)

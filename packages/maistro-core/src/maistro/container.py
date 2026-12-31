@@ -3879,6 +3879,7 @@ async def create_container(
             AgentEffectGate(
                 workshop_agent_grant_store.agents,
                 capability_effects.event_store,
+                quota=capability_effects.quota,
             )
         )
 

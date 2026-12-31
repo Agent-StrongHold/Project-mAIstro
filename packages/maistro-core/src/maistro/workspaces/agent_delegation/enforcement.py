@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
+from uuid import uuid4
 
 from maistro.events.envelope import EventEnvelope, EventStore
 from maistro.workspaces.agent_delegation.agents import DelegatedAgents
@@ -55,6 +56,7 @@ class AgentEffectDecision:
     amount_minor: int = 0
     currency: str = ""
     model_cost_cents: int = 0
+    reservation_id: str = ""
 
 
 def classify_effect(effect_key: str, request: Any, capability: str = "") -> dict[str, Any]:
@@ -121,9 +123,10 @@ def _nonneg(value: Any) -> int:
 class AgentEffectGate:
     """Decide one delegated effect against the live authority record."""
 
-    def __init__(self, agents: DelegatedAgents, events: EventStore) -> None:
+    def __init__(self, agents: DelegatedAgents, events: EventStore, quota: Any = None) -> None:
         self._agents = agents
         self._events = events
+        self._quota = quota if quota is not None and hasattr(quota, "hold") else None
 
     async def decide(
         self,
@@ -204,6 +207,8 @@ class AgentEffectGate:
         agent = await self._agents._rows.load(agent_id)
         if agent is None:
             return
+        if self._quota is not None and decision.reservation_id:
+            await self._quota.settle(decision.reservation_id)
         await self._events.append(
             EventEnvelope(
                 type=SPEND_EVENT,
@@ -266,6 +271,11 @@ class AgentEffectGate:
             return decision
         if budget is None or budget.currency != currency or spent + amount > budget.amount_minor:
             return decision
+        reservation_id = await self._hold(
+            owner.agent_id, currency=currency, limit=budget.amount_minor, amount=amount, model=False
+        )
+        if reservation_id is None:
+            return decision
         return AgentEffectDecision(
             "allow",
             "real-money spend is within budget",
@@ -273,6 +283,7 @@ class AgentEffectGate:
             budget_owner=owner.agent_id,
             amount_minor=amount,
             currency=currency,
+            reservation_id=reservation_id,
         )
 
     async def _model(
@@ -288,12 +299,21 @@ class AgentEffectGate:
         spent = await self._spent(owner, currency="", model=True)
         if spent >= limit or (cost > 0 and spent + cost > limit):
             return AgentEffectDecision("refuse", "model budget is exhausted", "spend.model")
+        reservation_id = ""
+        if cost > 0:
+            held = await self._hold(
+                owner.agent_id, currency="", limit=limit, amount=cost, model=True
+            )
+            if held is None:
+                return AgentEffectDecision("refuse", "model budget is exhausted", "spend.model")
+            reservation_id = held
         return AgentEffectDecision(
             "allow",
             "model spend is within budget",
             "spend.model",
             budget_owner=owner.agent_id,
             model_cost_cents=cost,
+            reservation_id=reservation_id,
         )
 
     async def remaining_model_cents(self, agent_id: str) -> int | None:
@@ -309,7 +329,84 @@ class AgentEffectGate:
         spent = await self._spent(owner, currency="", model=True)
         return max(0, limit - spent)
 
+    def money_budget_id(self, owner_id: str, currency: str, limit: int) -> str:
+        return f"agent:{owner_id}:money:{currency}:{limit}"
+
+    def model_budget_id(self, owner_id: str, limit: int) -> str:
+        return f"agent:{owner_id}:model:{limit}"
+
+    async def ensure_money_budget(self, owner_id: str, currency: str, limit: int) -> Any:
+        from maistro.quota.invocation_quota import QuotaBudget
+
+        budget = QuotaBudget(
+            budget_id=self.money_budget_id(owner_id, currency, limit),
+            unit="micro_usd",
+            limit=limit,
+            period_start=0,
+            period_end=2**62,
+            coverage_ref="agent-money-budget",
+            opening_spend=0,
+            principal_id=owner_id,
+        )
+        if self._quota is not None:
+            await self._quota.register_budget(budget)
+        return budget
+
+    async def _hold(
+        self,
+        owner_id: str,
+        *,
+        currency: str,
+        limit: int,
+        amount: int,
+        model: bool,
+    ) -> str | None:
+        if self._quota is None:
+            return ""
+        from maistro.quota.invocation_quota import InvocationQuotaDenied, QuotaBudget
+
+        budget_id = (
+            self.model_budget_id(owner_id, limit)
+            if model
+            else self.money_budget_id(owner_id, currency, limit)
+        )
+        budget = QuotaBudget(
+            budget_id=budget_id,
+            unit="micro_usd",
+            limit=limit,
+            period_start=0,
+            period_end=2**62,
+            coverage_ref="agent-model-budget" if model else "agent-money-budget",
+            opening_spend=0,
+            principal_id=owner_id,
+        )
+        hold_id = f"{budget_id}:{uuid4().hex}"
+        try:
+            await self._quota.hold(budget=budget, hold_id=hold_id, amount=amount)
+        except InvocationQuotaDenied:
+            return None
+        return hold_id
+
     async def _spent(self, owner: DelegatedAgent, *, currency: str, model: bool) -> int:
+        if self._quota is not None:
+            limit = owner.limits.model_budget_cents if model else None
+            if not model:
+                budget = owner.limits.budget
+                if budget is None or budget.currency != currency:
+                    return 0
+                limit = budget.amount_minor
+            if limit is None:
+                return 0
+            budget_id = (
+                self.model_budget_id(owner.agent_id, limit)
+                if model
+                else self.money_budget_id(owner.agent_id, currency, limit)
+            )
+            try:
+                balance = await self._quota.balance(budget_id)
+            except KeyError:
+                return 0
+            return int(balance.spent) + int(balance.held)
         total = 0
         after = 0
         stream = f"scope:delegated-agents:{owner.user_id}"

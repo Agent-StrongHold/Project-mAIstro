@@ -110,8 +110,27 @@ async def test_effect_outside_permissions_tools_or_memory_is_refused(scene: Scen
 
 
 async def test_always_ask_actions_ask_even_when_permitted(scene: Scene) -> None:
-    agent = await scene.agent()
-    for action in ("permission.grant", "credential.read", "data.delete"):
+    agent = await scene.agent(
+        permissions=(
+            "run",
+            "permission.grant",
+            "access.change",
+            "limits.raise",
+            "credential.read",
+            "credential.change",
+            "data.delete",
+            "workspace.delete",
+        )
+    )
+    for action in (
+        "permission.grant",
+        "access.change",
+        "limits.raise",
+        "credential.read",
+        "credential.change",
+        "data.delete",
+        "workspace.delete",
+    ):
         decision = await scene.gate.decide(
             agent.agent_id, effect_key=action, request={"action": action}
         )
