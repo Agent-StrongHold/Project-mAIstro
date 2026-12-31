@@ -28,20 +28,26 @@ _stopping: asyncio.Event | None = None
 
 async def tick_forked_runs(container: Any, *, limit: int = _LIMIT) -> int:
     """Run one forked-Run tick; log failures so the next tick can retry."""
-    recover = getattr(container, "recover_queued_fork_runs", None)
-    if recover is None:
+    recovered = await _call_fork_consumer(container, "recover_queued_fork_runs", limit=limit)
+    resumed = await _call_fork_consumer(container, "resume_due_fork_runs", limit=limit)
+    return recovered + resumed
+
+
+async def _call_fork_consumer(container: Any, name: str, *, limit: int) -> int:
+    consume = getattr(container, name, None)
+    if consume is None:
         return 0
-    result = recover(limit=limit)
+    result = consume(limit=limit)
     if not inspect.isawaitable(result):
         return 0
     try:
-        recovered = await result
+        processed = await result
     except asyncio.CancelledError:
         raise
     except Exception:
         logger.exception("forked_run_tick_failed")
         return 0
-    return int(recovered or 0)
+    return int(processed or 0)
 
 
 async def _run(container: Any, stopping: asyncio.Event) -> None:

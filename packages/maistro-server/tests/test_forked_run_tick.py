@@ -34,6 +34,22 @@ async def test_tick_calls_the_container_fork_consumer() -> None:
     assert seen == [cadence._LIMIT]
 
 
+async def test_tick_also_resumes_due_fork_waits() -> None:
+    seen: list[str] = []
+
+    class Container:
+        async def recover_queued_fork_runs(self, *, limit: int = 100) -> int:
+            seen.append("recover")
+            return 1
+
+        async def resume_due_fork_runs(self, *, limit: int = 100) -> int:
+            seen.append("resume")
+            return 3
+
+    assert await tick_forked_runs(Container()) == 4
+    assert seen == ["recover", "resume"]
+
+
 async def test_tick_logs_failure_and_is_retryable(caplog: pytest.LogCaptureFixture) -> None:
     class Container:
         async def recover_queued_fork_runs(self, *, limit: int = 100) -> int:

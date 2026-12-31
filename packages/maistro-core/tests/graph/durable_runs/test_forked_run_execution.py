@@ -150,6 +150,24 @@ async def test_a_failed_fork_continuation_leaves_no_child() -> None:
     assert leftover == []
 
 
+async def test_a_continuation_collision_keeps_the_child_recovery_already_wrote() -> None:
+    """A create collision after recovery stored the continuation must not delete it."""
+    run_store, store, parent_id = await _completed_parent()
+    original_create = store._continuations.create
+
+    async def collide_after_write(continuation: Any) -> Any:
+        store._continuations.create = original_create  # type: ignore[method-assign]
+        await original_create(continuation)
+        raise ValueError(f"run_id collision: {continuation.run_id!r}")
+
+    store._continuations.create = collide_after_write  # type: ignore[method-assign]
+    child = await store.fork_from_state(parent_id, 1, "keep the recovered child")
+    kept = await store.get(child.run.run_id)
+    assert kept is not None
+    assert kept.run.run_id == child.run.run_id
+    assert await run_store.get_run(child.run.run_id) is not None
+
+
 async def test_a_crash_before_the_fork_continuation_is_recovered_and_executed() -> None:
     """A child Run written without its continuation resumes from the fork snapshot."""
     _Counting.executions = Counter()

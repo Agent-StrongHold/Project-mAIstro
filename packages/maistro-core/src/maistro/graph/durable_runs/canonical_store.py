@@ -443,6 +443,9 @@ class CanonicalDurableRunStore:
                 )
             )
         except Exception:
+            existing = await self.get(child.run_id)
+            if existing is not None:
+                return existing
             await self._discard_partial_fork(child.run_id)
             raise
 
