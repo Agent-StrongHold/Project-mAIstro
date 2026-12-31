@@ -1981,7 +1981,11 @@ class Container:
         """Announce missing recovered dispositions for one WAITING Run."""
         from maistro.runs.model import CancellationCause, RunStatus
         from maistro.runs.recovered_disposition import RecoveredDispositionRefused
-        from maistro.runs.recovery_events import _recovery_event_id, recovery_event
+        from maistro.runs.recovery_events import (
+            RECOVERY_ANNOUNCEMENT_KEY,
+            _recovery_event_id,
+            recovery_event,
+        )
         from maistro.runs.store import RunIntegrityError
 
         done = 0
@@ -1999,7 +2003,14 @@ class Container:
                 cancellation=CancellationCause.RECOVERED,
                 source="maistro.container.recover_abandoned_attempts",
             )
-            if await store.get(_recovery_event_id(fact)) is not None:
+            event_id = _recovery_event_id(fact)
+            if node_run.provenance.get(RECOVERY_ANNOUNCEMENT_KEY) == event_id:
+                continue
+            if await store.get(event_id) is not None:
+                await self.run_store.record_node_run_provenance(
+                    node_run.node_run_id,
+                    patch={RECOVERY_ANNOUNCEMENT_KEY: event_id},
+                )
                 continue
             try:
                 await reconciler.reconcile(attempt)

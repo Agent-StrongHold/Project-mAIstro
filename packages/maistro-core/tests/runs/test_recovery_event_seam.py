@@ -499,3 +499,41 @@ async def test_a_crash_between_parking_and_announcing_still_produces_the_recover
     stream = await failing.list_stream(f"workspace:{_WORKSPACE}")
     assert [event.event_id for event in stream] == [expected_id]
     assert [event.event_id for event in spy.events] == [expected_id]
+
+
+@pytest.mark.ac("ADR-082826-08f0/AC-7")
+async def test_a_purged_recovery_event_is_not_announced_again() -> None:
+    """Retention may delete a recovery event; a later tick must not recreate it.
+
+    A parked Run can outlive the event log. The next recovery sweep must treat
+    a missing row as retention only when the announcement receipt is already
+    stored, and must still announce when the first append never landed.
+    """
+    container = await _container()
+    spy = _BusSpy()
+    container.event_bus.subscribe(spy)
+    run_id, node_run_id, attempt_id, after = await _expired_running_attempt(container, _WORKSPACE)
+    await container.recover_abandoned_attempts(now=after)
+
+    parked = await container.run_store.get_node_run(node_run_id)
+    settled = await container.run_store.get_attempt(attempt_id)
+    assert parked is not None and parked.status is RunStatus.WAITING
+    assert settled is not None
+    fact = _announced_fact(settled, parked)
+    expected_id = _recovery_event_id(fact)
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    assert await store.get(expected_id) is not None
+
+    store._events_by_id.pop(expected_id)
+    stream_id = f"workspace:{_WORKSPACE}"
+    store._streams[stream_id] = [
+        event for event in store._streams.get(stream_id, []) if event.event_id != expected_id
+    ]
+    spy.events.clear()
+
+    await container.recover_abandoned_attempts(now=after)
+
+    assert await store.get(expected_id) is None
+    assert spy.events == []
+    parked_run = await container.run_store.get_run(run_id)
+    assert parked_run is not None and parked_run.status is RunStatus.WAITING
