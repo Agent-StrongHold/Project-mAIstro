@@ -54,6 +54,9 @@ _CONTAINER_ATTRIBUTE = {
     # fusion.fan_out node resolves the pack-driven lane graph template from.
     "graph_template_store": "template_store",
     "hook_services": "hook_services",
+    # In-installation handoff (#3337): `agent.run` executes a roster agent
+    # from the Container-owned map the resolver already hands other nodes.
+    "agents": "agents",
 }
 
 

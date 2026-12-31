@@ -50,6 +50,7 @@ AUTHORITY_NAMES: Final[frozenset[str]] = frozenset(
         "usage_log",
         "a2a_delegator",
         "guest_peers",
+        "agents",
         "run_store",
         "graph_run_store",
         "effect_context",
@@ -258,6 +259,7 @@ def _import_node_modules() -> None:
 
     module_names = (
         "agent_delegate_remote",  # registers "agent.delegate_remote"
+        "agent_run",  # registers "agent.run"
         "agent_spawn_harness",  # registers "agent.spawn_harness"
         "agent_synth_dag",  # registers "agent.synth_dag"
         "airtable_poll",  # registers "airtable.poll"

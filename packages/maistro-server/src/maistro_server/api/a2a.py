@@ -1,8 +1,8 @@
 """Inbound A2A admission at the canonical Run boundary (#1194).
 
-The endpoint intentionally does not create an independent A2A task record. The
-returned task id is a receipt for the canonical Run, and the idempotency key is
-claimed by the Run store before any work can be accepted.
+Cross-installation delegation is deferred (#3337). ``POST /a2a/tasks/create``
+is unavailable so this process cannot admit a Run nobody executes. The
+idempotency receipt lookup remains for keys claimed before that cutoff.
 """
 
 from __future__ import annotations
@@ -11,11 +11,9 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
 from maistro.a2a.delegation_context import DelegationContext
-from maistro.graph.definitions import Graph, Node
 from maistro.projects.scope_store import ProjectScopeStore
 from maistro.runs.store import RunStore
 from maistro_server.api.auth import RequireAuth
-from maistro_server.api.principal import Principal
 
 router = APIRouter(prefix="/a2a", tags=["a2a"])
 
@@ -71,46 +69,19 @@ async def create_a2a_task(
     request: A2ATaskCreate,
     auth: RequireAuth,
 ) -> A2ATaskCreated:
-    """Durably admit one idempotent remote delegation.
+    """Refuse inbound cross-installation delegation until v1.2 (#3337).
 
-    Authentication identifies the peer principal, while this service's
-    configured Workspace selects its own destination scope. A caller cannot
-    smuggle a tenant selector through the A2A body.
+    Same-installation handoff runs as an ordinary child Run. Admitting a
+    CREATED ``a2a_delegation`` Run here would leave work with no executor.
     """
-    store, projects, workspace_id = _stores()
-    root = await projects.root_for_workspace(workspace_id)
-    text = "\n".join(str(message.get("content", "")) for message in request.messages)
-    graph = Graph(
-        workspace_id=workspace_id,
-        project_id=root.project_id,
-        name=f"a2a:{request.agent_id}",
-        nodes=[
-            Node(
-                node_type="agent.remote_work",
-                name=request.agent_id,
-                inputs={"task": text, "agent_id": request.agent_id},
-            )
-        ],
+    del auth
+    # Keep the inbound envelope live: the schema still accepts a peer's
+    # delegation context even while admission itself is unavailable.
+    _ = request.delegation_context
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="cross-installation delegation is unavailable",
     )
-    principal = auth if isinstance(auth, Principal) else None
-    provenance: dict[str, object] = {
-        "admission_source": "a2a_delegation",
-        "a2a_task_id": request.idempotency_key,
-        "a2a_agent_id": request.agent_id,
-        "a2a_messages": request.messages,
-    }
-    if request.delegation_context is not None:
-        # The delegating side's caller/scope/Goal/Run binding, recorded as
-        # evidence so the remote execution is traceable from the delegating
-        # Goal/Run. The receiving scope stays this service's own.
-        provenance["a2a_delegation_context"] = request.delegation_context.as_payload()
-    claim = await store.claim_run_by_effect(
-        graph,
-        effect_key=request.idempotency_key,
-        actor_principal_id=principal.user_id if principal is not None else None,
-        provenance=provenance,
-    )
-    return A2ATaskCreated(task_id=claim.run.run_id, run_id=claim.run.run_id)
 
 
 @router.get("/tasks/by-idempotency-key/{idempotency_key}")

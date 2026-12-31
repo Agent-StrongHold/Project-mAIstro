@@ -41,7 +41,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from maistro.graph.nodes.agent_delegate_remote import DelegationStatus
+    from maistro.graph.nodes.agent_delegate_remote import DelegationOutcome
 
 __all__ = [
     "PROGRESS_HISTORY_KEY",
@@ -67,9 +67,8 @@ class RemoteState:
     """The projection of one raw remote protocol state, decomposed.
 
     Deliberately *not* a second state ladder: a remote observation is judged
-    onto the delegation's own outcome vocabulary — the ``DelegationStatus``
-    Literal of ``agent.delegate_remote``, already classified in
-    ``quality/execution-lifecycles.json`` — plus two orthogonal facts:
+    onto the delegation's own outcome vocabulary — the ``DelegationOutcome``
+    Literal of ``agent.delegate_remote`` — plus two orthogonal facts:
 
     ``outcome``
         the recognized terminal outcome (``completed``, ``failed``,
@@ -93,7 +92,7 @@ class RemoteState:
     canonical authorities.
     """
 
-    outcome: DelegationStatus | None = None
+    outcome: DelegationOutcome | None = None
     progress: bool = False
     cancelled: bool = False
 

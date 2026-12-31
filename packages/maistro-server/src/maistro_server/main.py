@@ -51,6 +51,10 @@ from maistro_server.abandoned_attempt_recovery import (
     start_abandoned_attempt_recovery,
     stop_abandoned_attempt_recovery,
 )
+from maistro_server.admitted_run_tick import (
+    start_admitted_run_tick,
+    stop_admitted_run_tick,
+)
 from maistro_server.api import (
     a2a,
     adoption,
@@ -733,6 +737,15 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _require_admitted_run_tick(container: Any) -> None:
+    """Start the admitted-Run cadence or refuse to serve (#3337)."""
+    if not start_admitted_run_tick(container):
+        raise RuntimeError(
+            "admitted-Run tick failed to start; queued handoff children "
+            "would have no executor (#3337)"
+        )
+
+
 def _require_durable_event_tick(container: Any) -> None:
     """Start the durable-event cadence or refuse to serve (#3334).
 
@@ -961,6 +974,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # canonical Event whose bridge append failed never reached the durable log
     # and trigger dispatch never ran. The tick is replica-safe and idempotent.
     _require_durable_event_tick(container)
+    _require_admitted_run_tick(container)
     # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
     # shipped server process owns a live claim/lease/reap loop over the same
     # durable generation_jobs queue the Canvas surfaces write to, so admitted
@@ -989,6 +1003,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
         await stop_durable_event_tick()
+        await stop_admitted_run_tick()
         await _teardown_phase("decision_refit_stop", decisions.stop_decisions)
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded

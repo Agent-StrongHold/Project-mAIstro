@@ -44,6 +44,7 @@ from maistro.runs.service import RunExecutionService
 from maistro.runs.sources import (
     ADMISSION_SOURCE,
     GOAL_RECONCILIATION_SOURCE,
+    IN_PROCESS_HANDOFF_SOURCE,
     SCHEDULE_INPUTS_KEY,
     SCHEDULE_SOURCE,
 )
@@ -76,7 +77,9 @@ DEFAULT_SCHEDULE_LEASE_TTL = timedelta(seconds=30)
 #: admitter with no caller holding a receipt — the exact shape this consumer
 #: exists to drive — so leaving them QUEUED forever would recreate the
 #: "admitted work nobody executes" state #251 removed for schedules.
-CONSUMABLE_SOURCES = frozenset({SCHEDULE_SOURCE, GOAL_RECONCILIATION_SOURCE})
+CONSUMABLE_SOURCES = frozenset(
+    {SCHEDULE_SOURCE, GOAL_RECONCILIATION_SOURCE, IN_PROCESS_HANDOFF_SOURCE}
+)
 
 
 class ScheduleExecutionFailed(RuntimeError):
@@ -204,6 +207,27 @@ class ScheduleAttemptExecutor:
         spec = self._single_node(run)
         inputs = self._inputs(run, spec)
         ctx = self._context(run, spec, resumed=pause)
+
+        with contextlib.suppress(ScheduleExecutionFailed):
+            await self._service.retry_node(
+                pause.node_run_id,
+                inputs,
+                ctx,
+                executor=self._node_executor(run, spec, inputs),
+                executor_id=SCHEDULE_EXECUTOR_ID,
+                timeout_s=self._timeout_s,
+                context_factory=_with_attempt_identity,
+            )
+        return await self._settled(run.run_id)
+
+    async def resume_answered(self, run: Run, pause: ParkedPause, answer: dict[str, Any]) -> Run:
+        """Continue a parked NodeRun with the answer its pause was waiting for."""
+        spec = self._single_node(run)
+        inputs = self._inputs(run, spec)
+        ctx = self._context(run, spec, resumed=pause)
+        metadata = dict(ctx.metadata or {})
+        metadata["hitl_answers"] = {spec.node_id: answer}
+        ctx = ctx.model_copy(update={"metadata": metadata})
 
         with contextlib.suppress(ScheduleExecutionFailed):
             await self._service.retry_node(

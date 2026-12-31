@@ -17,26 +17,19 @@ Properties verified against real production A2A modules:
    - `validate_goal_binding` matches an independent boolean oracle:
      `goal_id` iff `goal_revision is not None`, and `subgoal_of => goal_id`.
    - `as_payload()` produces a clean JSON-round-trippable wire envelope.
-3. **Priority `TaskQueue` (`RuleBasedStateMachine`) & `WorkerPool` ceiling:**
-   - Strict priority scheduling (`P0 < P1 < P2 < P3 < P4 < P5`) with strict
-     FIFO ordering within each priority band, exact `size()` and
-     `size_by_priority(p)` conservation against an independent oracle.
-   - `WorkerPool.submit` strictly enforces `max_workers` capacity ceiling.
-4. **Inbound untrusted peer response scanning (`scan_inbound`):**
+3. **Inbound untrusted peer response scanning (`scan_inbound`):**
    - Prompt-injection payloads returned by an authenticated peer are still
      flagged/blocked fail-closed when scanned by `scan_inbound` with Warden.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Any
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 from maistro.a2a.delegation_context import (
     DelegationContext,
     DelegationContextError,
@@ -45,7 +38,6 @@ from maistro.a2a.delegation_context import (
     validate_goal_binding,
 )
 from maistro.a2a.inbound import scan_inbound
-from maistro.a2a.lifecycle import TaskQueue, WorkerConfig, WorkerPool
 from maistro.security.warden.detector import Warden
 from pydantic import ValidationError
 
@@ -57,10 +49,6 @@ _SCOPE_POOL = (
     "memory:write",
     "admin:exec",
 )
-_PRIORITIES = ("P0", "P1", "P2", "P3", "P4", "P5")
-_PRIORITY_RANK = {p: i for i, p in enumerate(_PRIORITIES)}
-
-
 def _valid_context(**overrides: Any) -> DelegationContext:
     base: dict[str, Any] = {
         "caller_principal_id": "principal-alice",
@@ -175,87 +163,8 @@ def test_delegation_context_rejects_blank_identities_and_extra_fields(field_name
         _valid_context(spoofed_admin=True)
 
 
-class _TaskQueueStateMachine(RuleBasedStateMachine):
-    """Stateful model over A2A TaskQueue checking strict priority + intra-tier FIFO."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._loop = asyncio.new_event_loop()
-        self._queue = TaskQueue()
-        self._oracle: dict[str, list[str]] = {p: [] for p in _PRIORITIES}
-        self._seq = 0
-
-    def _run(self, coro: Any) -> Any:
-        return self._loop.run_until_complete(coro)
-
-    def teardown(self) -> None:
-        self._loop.close()
-
-    @rule(priority=st.sampled_from(_PRIORITIES))
-    def enqueue_task(self, priority: str) -> None:
-        self._seq += 1
-        label = f"task-{self._seq}"
-        tid = self._run(self._queue.enqueue({"label": label}, priority=priority))
-        self._oracle[priority].append(tid)
-
-    @rule()
-    def dequeue_highest_priority(self) -> None:
-        got = self._run(self._queue.dequeue())
-        expected_id: str | None = None
-        for p in _PRIORITIES:
-            if self._oracle[p]:
-                expected_id = self._oracle[p].pop(0)
-                break
-        if expected_id is None:
-            assert got is None
-        else:
-            assert got is not None
-            assert got["id"] == expected_id
-
-    @rule(priority=st.sampled_from(_PRIORITIES))
-    def dequeue_specific_priority(self, priority: str) -> None:
-        got = self._run(self._queue.dequeue(priority=priority))
-        if self._oracle[priority]:
-            expected_id = self._oracle[priority].pop(0)
-            assert got is not None
-            assert got["id"] == expected_id
-        else:
-            # Falls back to highest non-empty priority band
-            expected_id = None
-            for p in _PRIORITIES:
-                if self._oracle[p]:
-                    expected_id = self._oracle[p].pop(0)
-                    break
-            if expected_id is None:
-                assert got is None
-            else:
-                assert got is not None
-                assert got["id"] == expected_id
-
-    @invariant()
-    def queue_sizes_match_oracle(self) -> None:
-        total = sum(len(v) for v in self._oracle.values())
-        assert self._queue.size() == total
-        for p in _PRIORITIES:
-            assert self._queue.size_by_priority(p) == len(self._oracle[p])
-
-
-TestA2ATaskQueueStateMachine = _TaskQueueStateMachine.TestCase
-TestA2ATaskQueueStateMachine.settings = settings(
-    max_examples=40,
-    stateful_step_count=30,
-    deadline=None,
-)
-
-
-async def test_worker_pool_capacity_ceiling_and_inbound_warden_scan() -> None:
-    """WorkerPool strictly enforces max_workers; scan_inbound catches injection from peers."""
-    pool = WorkerPool(WorkerConfig(max_workers=3))
-    for i in range(3):
-        await pool.submit(f"t-{i}", {"payload": i})
-    with pytest.raises(RuntimeError, match="capacity"):
-        await pool.submit("t-overflow", {"payload": 99})
-
+async def test_inbound_warden_scan() -> None:
+    """scan_inbound catches injection from peers."""
     # Authenticated external peer response is STILL untrusted — Warden blocks injection
     # in BOTH values AND attacker-controlled JSON keys!
     warden = Warden()

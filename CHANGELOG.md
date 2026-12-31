@@ -45,6 +45,8 @@ or placeholder-only section.
 
 ### Changed
 
+- **In-installation agent handoff runs as an ordinary child Run (#3337).** Handing part of a job to another agent in the same installation admits a queued child Run, executes it on the regular consumer, and resumes the parent with the child result. The child stays in the parent project, records the parent as budget owner, and times out. `POST /a2a/tasks/create` stays unavailable until cross-installation delegation. The in-memory delegation queue and its competing lifecycle entries are gone.
+
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory
   is refused before it runs. The bound capability decides the action, and a

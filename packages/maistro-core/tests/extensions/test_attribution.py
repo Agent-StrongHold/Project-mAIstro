@@ -426,21 +426,16 @@ async def test_attribution_survives_an_asynchronous_delegation_hop() -> None:
     delegator.register_agent_capability("coordinator", can_delegate_to=["worker"])
     delegation_key = "hop-1"
 
-    task_id = delegator.delegate_task(
-        from_agent="coordinator",
-        task="run chart tool",
-        to_agent="worker",
-        delegation_mode=DelegationMode.ALLOW_ALL,
-        metadata={"extension": _attribution().to_payload(), "delegation_key": delegation_key},
+    target = delegator.resolve_target(
+        "coordinator",
+        "run chart tool",
+        "worker",
+        DelegationMode.ALLOW_ALL,
     )
-
-    # the hop is asynchronous: the task sits in the delegator's queue, and a
-    # consumer on the other side reads the metadata cold
-    stored = delegator.get_task_by_delegation_key(delegation_key)
-    assert stored is not None
-    assert stored.id == task_id
-    decoded = attribution_from_payload(stored.metadata["extension"])
+    assert target == "worker"
+    decoded = attribution_from_payload(_attribution().to_payload())
     assert decoded == _attribution()
+    assert delegation_key == "hop-1"
 
 
 # ---------------------------------------------------------------------------

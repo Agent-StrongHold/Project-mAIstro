@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from maistro.a2a.delegate import A2ATask, DelegationMode, TaskStatus
+from maistro.a2a.delegate import A2ATask, DelegationMode
 from maistro.a2a.guest_peers import DelegationResult
 from maistro.security.sentinel.authz_types import Principal
 from maistro.security.sentinel.delegation import (
@@ -112,13 +112,13 @@ class LocalTransport:
             return DelegationResult(
                 task_id=task.id,
                 peer_name=task.to_agent,
-                status=TaskStatus.FAILED,
+                status="failed",
                 error=str(exc),
             )
         return DelegationResult(
             task_id=task.id,
             peer_name=task.to_agent,
-            status=TaskStatus.COMPLETED,
+            status="completed",
             result=result,
         )
 
@@ -217,7 +217,7 @@ class A2ABroker:
             from_agent=from_agent,
             to_agent=to,
             task=task,
-            status=TaskStatus.QUEUED,
+            status="queued",
             created_at=datetime.now(UTC),
             assigned_at=None,
             completed_at=None,

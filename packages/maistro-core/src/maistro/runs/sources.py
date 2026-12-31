@@ -32,6 +32,11 @@ SCHEDULE_SOURCE = "schedule"
 #: and the admitter must agree on the string without importing each other.
 GOAL_RECONCILIATION_SOURCE = "goal_reconciliation"
 
+#: `admission_source` for an in-installation agent handoff child Run (#3337).
+#: The child is ordinary queued work: the admitted-Run consumer executes it,
+#: and the parent resumes from the child's canonical result.
+IN_PROCESS_HANDOFF_SOURCE = "in_process_handoff"
+
 #: Sources whose Runs a bounded store evicts *first*.
 #:
 #: Chat turns arrive orders of magnitude more often than task submissions, and

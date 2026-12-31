@@ -1541,6 +1541,7 @@ class Container:
             usage_log=self.usage_log,
             a2a_delegator=self.a2a_delegator,
             guest_peers=self.guest_peers,
+            agents=self.agents,
             run_store=self.run_store,
             # The inbound A2A warden and the security audit log (#1137): the
             # delegate node scans peer-controlled payloads at the canonical
@@ -2146,6 +2147,7 @@ class Container:
                 attempted += 1
                 if attempted >= limit:
                     break
+        await self.settle_in_process_handoffs(limit=limit)
         return TickAccounting(
             attempted=attempted,
             succeeded=succeeded,
@@ -2153,6 +2155,210 @@ class Container:
             parked=parked,
             skipped=skipped,
         )
+
+    async def settle_in_process_handoffs(
+        self, *, limit: int = 100, now: datetime | None = None
+    ) -> int:
+        """Resume parents whose in-installation child Run has finished (#3337).
+
+        The child executes on the regular admitted-Run queue. The parent stays
+        parked on ``awaiting_remote_delegation`` until this tick sees a
+        terminal child, or times the child out when its deadline has elapsed.
+        """
+        from maistro.graph.nodes.base import PAUSE_AWAITING_REMOTE_DELEGATION
+        from maistro.runs.consumption import (
+            PARKED_RUN_STATUSES,
+            ScheduleAttemptExecutor,
+        )
+        from maistro.runs.model import TERMINAL_RUN_STATUSES
+        from maistro.runs.sources import IN_PROCESS_HANDOFF_SOURCE
+
+        moment = now if now is not None else datetime.now(UTC)
+        executor = ScheduleAttemptExecutor(self.run_store, node_resolver=self.node_resolver())
+        settled = 0
+        for status in PARKED_RUN_STATUSES:
+            parked = await self.run_store.list_by_status(status, limit=limit)
+            for run in parked:
+                if settled >= limit:
+                    return settled
+                if await self._settle_one_handoff(
+                    run,
+                    executor,
+                    moment=moment,
+                    terminal=TERMINAL_RUN_STATUSES,
+                    source=IN_PROCESS_HANDOFF_SOURCE,
+                    pause_reason=PAUSE_AWAITING_REMOTE_DELEGATION,
+                ):
+                    settled += 1
+        return settled
+
+    async def _settle_one_handoff(
+        self,
+        run: Any,
+        executor: Any,
+        *,
+        moment: datetime,
+        terminal: Any,
+        source: str,
+        pause_reason: str,
+    ) -> bool:
+        pause = await self._handoff_pause_for(run)
+        if pause is None or pause.reason != pause_reason:
+            return False
+        child_id = str(pause.metadata.get("run_id") or "")
+        if not child_id:
+            return False
+        child = await self.run_store.get_run(child_id)
+        if child is None or child.provenance.get("admission_source") != source:
+            return False
+        child = await self._terminal_or_timed_out_child(child, child_id, moment, terminal)
+        if child is None:
+            return False
+        return await self._resume_handoff_parent(run, pause, child, executor)
+
+    async def _terminal_or_timed_out_child(
+        self, child: Any, child_id: str, moment: datetime, terminal: Any
+    ) -> Any | None:
+        if child.status in terminal:
+            return child
+        if not await self._timeout_handoff_child(child, moment):
+            return None
+        refreshed = await self.run_store.get_run(child_id)
+        if refreshed is None or refreshed.status not in terminal:
+            return None
+        return refreshed
+
+    async def _handoff_pause_for(self, run: Any) -> Any:
+        from maistro.runs.consumption import _pause_from_attempt
+
+        node_runs = await self.run_store.list_node_runs(run.run_id)
+        if len(node_runs) != 1:
+            return None
+        attempts = await self.run_store.list_attempts(node_runs[0].node_run_id)
+        if not attempts:
+            return None
+        return _pause_from_attempt(node_runs[0], attempts[-1])
+
+    def _handoff_deadline(self, run: Any) -> datetime | None:
+        from maistro.runs.sources import IN_PROCESS_HANDOFF_SOURCE
+
+        if run.provenance.get("admission_source") != IN_PROCESS_HANDOFF_SOURCE:
+            return None
+        raw = str(run.provenance.get("handoff_deadline_at") or "")
+        if not raw:
+            return None
+        try:
+            deadline = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        if deadline.tzinfo is None:
+            return None
+        return deadline
+
+    async def _timeout_expired_handoff_child(self, run: Any) -> Any | None:
+        deadline = self._handoff_deadline(run)
+        if deadline is None or datetime.now(UTC) < deadline:
+            return None
+        if not await self._timeout_handoff_child(run, datetime.now(UTC)):
+            return None
+        return await self.run_store.get_run(run.run_id)
+
+    async def _execute_handoff_or_run(self, executor: Any, run: Any) -> Any:
+        from maistro.runs.consumption import ScheduleAttemptExecutor
+
+        deadline = self._handoff_deadline(run)
+        if deadline is None:
+            return await executor.execute(run)
+        remaining = (deadline - datetime.now(UTC)).total_seconds()
+        if remaining <= 0:
+            timed_out = await self._timeout_expired_handoff_child(run)
+            return timed_out if timed_out is not None else run
+        timed = ScheduleAttemptExecutor(
+            self.run_store,
+            node_resolver=self.node_resolver(),
+            timeout_s=remaining,
+        )
+        return await timed.execute(run)
+
+    async def _timeout_handoff_child(self, child: Any, moment: datetime) -> bool:
+        from maistro.runs.model import RunStatus
+
+        raw = str(child.provenance.get("handoff_deadline_at") or "")
+        if not raw:
+            return False
+        try:
+            deadline = datetime.fromisoformat(raw)
+        except ValueError:
+            return False
+        if deadline.tzinfo is None or moment < deadline:
+            return False
+        try:
+            await self.run_store.transition_run(
+                child.run_id,
+                RunStatus.TIMED_OUT,
+                error="in-installation handoff deadline elapsed",
+            )
+        except Exception:
+            logger.warning("handoff child %s could not be timed out", child.run_id, exc_info=True)
+            return False
+        return True
+
+    async def _resume_handoff_parent(
+        self, parent: Any, pause: Any, child: Any, executor: Any
+    ) -> bool:
+        from maistro.runs.model import RunStatus
+
+        answer = {
+            "status": (
+                "completed"
+                if child.status is RunStatus.COMPLETED
+                else "timed_out"
+                if child.status is RunStatus.TIMED_OUT
+                else "failed"
+            ),
+            "run_id": child.run_id,
+            "result": child.result,
+            "error": child.error,
+            "_pause": {"metadata": dict(pause.metadata), "run_id": child.run_id},
+        }
+        if self.graph_run_store is not None:
+            record = await self.graph_run_store.get(parent.run_id)
+            if record is not None:
+                try:
+                    await self.graph_run_store.submit_external_result(
+                        parent.run_id, pause.node_id, answer
+                    )
+                    from maistro.graph.durable_runs import resume_durable_graph
+
+                    await resume_durable_graph(
+                        parent.run_id,
+                        store=self.graph_run_store,
+                        node_resolver=self.node_resolver(),
+                        run_store=self.run_store,
+                    )
+                    return True
+                except (KeyError, ValueError):
+                    logger.info(
+                        "handoff child %s did not wake durable parent %s",
+                        child.run_id,
+                        parent.run_id,
+                    )
+                    return False
+        try:
+            current = parent
+            if current.status is RunStatus.PAUSED:
+                # PAUSED has no edge to RUNNING. Queue first so the resume
+                # claim uses the same QUEUED -> RUNNING mutex as first reach.
+                current = await self.run_store.transition_run(parent.run_id, RunStatus.QUEUED)
+            claimed = await self.run_store.transition_run(current.run_id, RunStatus.RUNNING)
+        except Exception:
+            return False
+        try:
+            await executor.resume_answered(claimed, pause, answer)
+        except Exception:
+            logger.warning("handoff parent %s failed during resume", parent.run_id, exc_info=True)
+            return False
+        return True
 
     async def _consume_or_skip(
         self, executor: Any, run: Any
@@ -2180,8 +2386,11 @@ class Container:
             return None, None
         if not executable_by_consumer(run):
             return None, None
+        timed_out = await self._timeout_expired_handoff_child(run)
+        if timed_out is not None:
+            return timed_out, None
         try:
-            return await executor.execute(run), None
+            return await self._execute_handoff_or_run(executor, run), None
         except ConsumerClaimLost:
             # Another tick won the atomic Run + NodeRun + Attempt claim — a
             # skip, not an attempt: this tick touched no state.
@@ -3097,7 +3306,8 @@ class Container:
             return
         run_id = str(metadata.get("parent_run_id") or "")
         node_id = str(metadata.get("parent_node_id") or "")
-        status = getattr(getattr(task, "status", None), "value", None)
+        raw_status = getattr(task, "status", None)
+        status = str(getattr(raw_status, "value", raw_status) or "")
         if not run_id or not node_id or status not in {"completed", "failed", "cancelled"}:
             return
         try:
@@ -5276,6 +5486,7 @@ def build_node_resolver(
     usage_log: InMemoryUsageLog | None = None,
     a2a_delegator: Any = None,
     guest_peers: Any = None,
+    agents: dict[str, Any] | None = None,
     run_store: RunStore | None = None,
     warden: Any = None,
     audit_log: Any = None,
@@ -5354,6 +5565,7 @@ def build_node_resolver(
         "usage_log": resolved_usage_log,
         "a2a_delegator": a2a_delegator,
         "guest_peers": guest_peers,
+        "agents": agents if agents is not None else {},
         "run_store": run_store,
         # Inbound-content policy and its audit trail (#1137): composed
         # delegation nodes scan peer payloads and record verdicts with the
