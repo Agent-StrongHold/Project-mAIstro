@@ -65,7 +65,8 @@ factory era that cites no tests leaves the approved decision unenforced.
    capability checklist, not the product UI.
 3. **Live stress.** The shipped API process is fuzzed, burst until the
    baseline rate limit returns 429, and killed and restarted. The process
-   must keep answering `/health`.
+   must keep answering `/health`. Each shipped websocket route is opened
+   on the live process.
 4. **Intent.** An Accepted ADR created on or after 2026-12-28 must cite tests.
    Those paths must exist. Factory-era citations must pass. Older Accepted
    ADRs with no cited tests stay recorded gaps.
@@ -92,4 +93,3 @@ factory era that cites no tests leaves the approved decision unenforced.
 
 - Hive Conductor backend citations are existence-checked and recorded as
   unrun.
-- The websocket stream is outside this decision's first proof slice.

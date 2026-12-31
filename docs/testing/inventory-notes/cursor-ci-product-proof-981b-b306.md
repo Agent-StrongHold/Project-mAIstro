@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +16
-  tests/: +27
+  tests/: +32
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -38,3 +38,11 @@ no cited tests, record a pre-factory gap, fail a missing citation, fail a
 cited test that does not pass, hold a cited passing test, fail a
 pre-factory citation that does not collect, and ignore a Proposed ADR
 with no tests.
+
+Added four live websocket tests. They fail the run when an API surface is
+skipped, count an application websocket answer as driven, retry the `/v1`
+mount when the unprefixed handshake is refused, and treat a closed port
+as a missing surface.
+
+Added one fuzz test. An oversized body that breaks the client pipe still
+holds when `/health` survives.

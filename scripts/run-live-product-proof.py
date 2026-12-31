@@ -4,15 +4,17 @@
 The product-surface ledger proves a test invokes each surface. This script
 starts the shipped API, invokes each CLI command, and records whether the
 live process answered. A 404 is a missing surface. A 4xx other than 404 is
-still a driven route. A 5xx is degraded, not hidden. Workshop UI stays
-unshipped until that package exists. After the surface drive, the same
-process is fuzzed, a default-limit process is burst until it rate-limits,
-and a killed process must recover health after restart.
+still a driven route. A 5xx is degraded, not hidden. A shipped websocket
+route is opened on the live process. A skipped API surface fails the run.
+Workshop UI stays unshipped until that package exists. After the surface
+drive, the same process is fuzzed, a default-limit process is burst until
+it rate-limits, and a killed process must recover health after restart.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -85,7 +87,7 @@ def live_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = []
     for group in ("cli", "api"):
         for item in report.get(group, []):
-            if item.get("outcome") == "missing":
+            if item.get("outcome") in {"missing", "skipped"}:
                 failures.append(str(item["id"]))
     for item in report.get("stress", []):
         if item.get("outcome") != "held":
@@ -268,22 +270,24 @@ def drive_fuzz(base: str) -> dict[str, Any]:
         base, "GET", "/proof-fuzz-missing-route"
     )
     health = _health_ok(base)
-    failed = (
-        any(status is None for status in (malformed_status, oversize_status, garbage_status))
-        or not health
-    )
+    # A refused oversized body can break the client pipe while the process
+    # stays up. The proof fails when health does not survive, not when the
+    # server closes the write.
     detail = None
-    if malformed_status is None:
-        detail = malformed_error or "malformed request killed the process"
+    if not health:
+        if malformed_status is None:
+            detail = malformed_error or "malformed request killed the process"
+        elif oversize_status is None:
+            detail = oversize_error or "oversize request killed the process"
+        elif garbage_status is None:
+            detail = garbage_error or "garbage path killed the process"
+        else:
+            detail = "health did not survive fuzz"
     elif oversize_status is None:
-        detail = oversize_error or "oversize request killed the process"
-    elif garbage_status is None:
-        detail = garbage_error or "garbage path killed the process"
-    elif not health:
-        detail = "health did not survive fuzz"
+        detail = oversize_error or "oversize request closed the connection"
     return {
         "id": "stress.fuzz",
-        "outcome": "failed" if failed else "held",
+        "outcome": "held" if health else "failed",
         "malformed_status": malformed_status,
         "oversize_status": oversize_status,
         "garbage_status": garbage_status,
@@ -328,13 +332,49 @@ def drive_chaos() -> dict[str, Any]:
     }
 
 
+def _websocket_url(base: str, path: str) -> str:
+    if base.startswith("https://"):
+        return "wss://" + base.removeprefix("https://") + path
+    return (
+        "ws://" + base.removeprefix("http://") + path
+    )  # DevSkim: ignore DS137138 until 2027-12-31 -- loopback websocket to the process this job started
+
+
+def drive_websocket(base: str, route: str) -> dict[str, Any]:
+    from websockets.sync.client import connect
+
+    path = fill_path(route)
+    candidates = [path]
+    if not path.startswith("/v1/") and path != "/v1":
+        candidates.append("/v1" + path)
+    last_error = "websocket handshake failed"
+    for candidate in candidates:
+        url = _websocket_url(base, candidate)
+        try:
+            with (
+                connect(url, proxy=None, open_timeout=5, close_timeout=2) as connection,
+                contextlib.suppress(TimeoutError),
+            ):
+                connection.recv(timeout=5)
+        except Exception as exc:
+            last_error = str(exc)
+            continue
+        return {
+            "id": f"api.server:WEBSOCKET {route}",
+            "path": candidate,
+            "outcome": "driven",
+        }
+    return {
+        "id": f"api.server:WEBSOCKET {route}",
+        "path": path,
+        "outcome": "missing",
+        "detail": last_error,
+    }
+
+
 def drive_api(base: str, method: str, route: str) -> dict[str, Any]:
     if method == "WEBSOCKET":
-        return {
-            "id": f"api.server:{method} {route}",
-            "outcome": "skipped",
-            "detail": "websocket live drive is not in this slice",
-        }
+        return drive_websocket(base, route)
     path = fill_path(route)
     status, body, error = _request_status(base, method, path)
     outcome = classify_http(status, body) if status is not None else "missing"

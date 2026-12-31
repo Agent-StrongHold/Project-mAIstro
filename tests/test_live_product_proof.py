@@ -45,6 +45,85 @@ def test_http_500_is_recorded_as_degraded_not_missing(live) -> None:
     assert live.classify_http(500, b"{}") == "degraded"
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-12")
+def test_skipped_api_surface_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [
+            {
+                "id": "api.server:WEBSOCKET /stream/{task_id}",
+                "outcome": "skipped",
+            }
+        ],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["api.server:WEBSOCKET /stream/{task_id}"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-12")
+def test_websocket_drive_counts_an_application_answer_as_driven(live) -> None:
+    import threading
+
+    from websockets.sync.server import serve
+
+    def handler(connection) -> None:
+        connection.send('{"error":"Task not found"}')
+
+    server = serve(handler, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.socket.getsockname()[:2]
+        result = live.drive_api(
+            f"http://{host}:{port}",
+            "WEBSOCKET",
+            "/stream/{task_id}",
+        )
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["outcome"] == "driven"
+    assert result["path"] == "/stream/proof"
+
+
+def test_websocket_drive_retries_the_v1_mount(live) -> None:
+    import threading
+
+    from websockets.datastructures import Headers
+    from websockets.http11 import Response
+    from websockets.sync.server import serve
+
+    def handler(connection) -> None:
+        connection.send('{"error":"Task not found"}')
+
+    def only_v1(connection, request):
+        if request.path != "/v1/stream/proof":
+            return Response(404, "Not Found", Headers())
+        return None
+
+    server = serve(handler, "127.0.0.1", 0, process_request=only_v1)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.socket.getsockname()[:2]
+        result = live.drive_api(
+            f"http://{host}:{port}",
+            "WEBSOCKET",
+            "/stream/{task_id}",
+        )
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["outcome"] == "driven"
+    assert result["path"] == "/v1/stream/proof"
+
+
+def test_websocket_drive_treats_a_closed_port_as_missing(live) -> None:
+    result = live.drive_api("http://127.0.0.1:1", "WEBSOCKET", "/stream/{task_id}")
+    assert result["outcome"] == "missing"
+
+
 def test_cli_drive_covers_every_shipped_command(live) -> None:
     commands = live.cli_commands()
     assert commands
@@ -155,6 +234,49 @@ def test_dos_driver_requires_a_429_and_surviving_health(live) -> None:
     assert result["id"] == "stress.dos"
     assert result["outcome"] == "held"
     assert result["saw_429"] is True
+
+
+def test_fuzz_driver_holds_when_an_oversize_body_breaks_the_pipe(live) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path.startswith("/health"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok"}')
+                return
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(b'{"detail":"Not Found"}')
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 1_048_576:
+                self.close_connection = True
+                return
+            self.rfile.read(length)
+            self.send_response(422)
+            self.end_headers()
+            self.wfile.write(b'{"detail":"invalid json"}')
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.server_bind = lambda: ThreadingHTTPServer.server_bind(server)  # type: ignore[method-assign]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        result = live.drive_fuzz(f"http://{host}:{port}")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["outcome"] == "held"
+    assert result["health"] is True
+    assert result["oversize_status"] is None
 
 
 def test_fuzz_driver_treats_413_as_held_when_health_survives(live) -> None:

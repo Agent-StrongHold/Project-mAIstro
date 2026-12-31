@@ -37,6 +37,7 @@ ac-modules:
   AC-9: '@tool/run-live-product-proof'
   AC-10: '@tool/check-intent-proof'
   AC-11: '@tool/check-intent-proof'
+  AC-12: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -92,7 +93,8 @@ not a pass. An unshipped surface is listed and is not a pass.
 command, and records whether the live process answered. A Starlette
 `Not Found` is a missing surface. An application 404 such as "Task not
 found" is a driven route. A 5xx is degraded and stays visible. Workshop UI
-stays unshipped. The websocket stream is recorded as skipped in this slice.
+stays unshipped. The live proof opens each shipped websocket route and
+fails a skipped API surface.
 After the surface drive, a fresh process is fuzzed with malformed JSON, an
 oversized body, and a missing path, and must still answer `/health`. A
 second process starts at the shipped rate-limit baseline, is burst on
@@ -137,6 +139,8 @@ seed and mutation catalog still runs.
   cited tests fails.
 - [x] **AC-11** A cited test path that does not exist, does not collect,
   or, for that factory era, does not pass, fails the intent proof.
+- [x] **AC-12** A shipped websocket route is opened on the live process,
+  and a skipped API surface fails the live proof.
 
 ## Testing
 
