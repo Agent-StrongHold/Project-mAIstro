@@ -484,7 +484,8 @@ async def _queued_record_for_recovery(store: DurableRunStore, run: Run) -> Durab
     sequence = fact.get("source_event_sequence")
     if not isinstance(parent_id, str) or not isinstance(sequence, int):
         raise ValueError(f"forked Run {run.run_id!r} has an incomplete fork fact")
-    snapshot = await load_state(parent_id, sequence)
+    load = cast(Callable[[str, int], Awaitable[Any]], load_state)
+    snapshot = await load(parent_id, sequence)
     return DurableRunRecord(
         run=run,
         graph_state=forked_child_state(snapshot.graph_state, child_run_id=run.run_id),

@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 from maistro.runs.aggregation import terminal_run_payload
 from maistro.runs.fence import FenceRedirectTarget
@@ -468,7 +468,10 @@ class CanonicalDurableRunStore:
         ):
             return None
         assert pool is not None
-        child = await prepare_run(
+        prepare = cast(Callable[..., Awaitable[Run]], prepare_run)
+        insert = cast(Callable[..., Awaitable[None]], insert_prepared_run)
+        create = cast(Callable[..., Awaitable[object]], create_on)
+        child = await prepare(
             parent.graph.materialize(),
             parent_run_id=parent.run_id,
             actor_principal_id=actor_principal_id,
@@ -486,8 +489,8 @@ class CanonicalDurableRunStore:
             graph_snapshot_hash=child.graph.content_hash,
         )
         async with pool.acquire() as conn, conn.transaction():
-            await insert_prepared_run(conn, child)
-            await create_on(conn, continuation)
+            await insert(conn, child)
+            await create(conn, continuation)
         await mirror_lifecycle(record, run_store=self._run_store)
         return await self._require(child.run_id)
 
@@ -495,7 +498,8 @@ class CanonicalDurableRunStore:
         """Remove a child whose continuation write failed, so the fork leaves nothing."""
         delete_continuation = getattr(self._continuations, "delete", None)
         if callable(delete_continuation):
-            await delete_continuation(run_id)
+            delete = cast(Callable[[str], Awaitable[object]], delete_continuation)
+            await delete(run_id)
         try:
             await self._run_store.delete_run(run_id, force=True)
         except Exception:
