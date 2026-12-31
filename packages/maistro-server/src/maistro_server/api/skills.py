@@ -9,6 +9,7 @@ not go through the import pipeline.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime
@@ -29,6 +30,7 @@ router = APIRouter(prefix="/skills", tags=["skills"])
 
 _STATE_PATH: Path | None = None
 _SKILLS: dict[str, SkillRecord] = {}
+_UPDATE_LOCK = asyncio.Lock()
 
 
 class SkillRecord(BaseModel):
@@ -238,9 +240,10 @@ async def forge_skill(body: ForgeSkillBody, auth: RequireAuth) -> SkillRecord:
         category="generated",
         author="forge",
     )
-    previous = dict(_SKILLS)
-    _SKILLS[skill_id] = record
-    _commit(previous)
+    async with _UPDATE_LOCK:
+        previous = dict(_SKILLS)
+        _SKILLS[skill_id] = record
+        _commit(previous)
     return record
 
 
@@ -251,9 +254,10 @@ async def create_skill(body: CreateSkillBody, auth: RequireAuth) -> SkillRecord:
     _require_admin(principal)
     _reject_if_unsafe(body.name, body.description, body.parameters)
     record = SkillRecord(id=str(uuid4()), **body.model_dump())
-    previous = dict(_SKILLS)
-    _SKILLS[record.id] = record
-    _commit(previous)
+    async with _UPDATE_LOCK:
+        previous = dict(_SKILLS)
+        _SKILLS[record.id] = record
+        _commit(previous)
     return record
 
 
@@ -272,9 +276,10 @@ async def update_skill(skill_id: str, body: UpdateSkillBody, auth: RequireAuth) 
     current = _get(skill_id)
     updated = current.model_copy(update=body.model_dump(exclude_none=True))
     _reject_if_unsafe(updated.name, updated.description, updated.parameters)
-    previous = dict(_SKILLS)
-    _SKILLS[skill_id] = updated
-    _commit(previous)
+    async with _UPDATE_LOCK:
+        previous = dict(_SKILLS)
+        _SKILLS[skill_id] = updated
+        _commit(previous)
     return updated
 
 
@@ -284,9 +289,10 @@ async def delete_skill(skill_id: str, auth: RequireAuth) -> None:
     principal = _require_principal(auth)
     _require_admin(principal)
     _get(skill_id)
-    previous = dict(_SKILLS)
-    del _SKILLS[skill_id]
-    _commit(previous)
+    async with _UPDATE_LOCK:
+        previous = dict(_SKILLS)
+        del _SKILLS[skill_id]
+        _commit(previous)
 
 
 @router.patch("/{skill_id}/toggle")
@@ -296,7 +302,8 @@ async def toggle_skill(skill_id: str, auth: RequireAuth) -> SkillRecord:
     _require_admin(principal)
     current = _get(skill_id)
     updated = current.model_copy(update={"enabled": not current.enabled})
-    previous = dict(_SKILLS)
-    _SKILLS[skill_id] = updated
-    _commit(previous)
+    async with _UPDATE_LOCK:
+        previous = dict(_SKILLS)
+        _SKILLS[skill_id] = updated
+        _commit(previous)
     return updated
