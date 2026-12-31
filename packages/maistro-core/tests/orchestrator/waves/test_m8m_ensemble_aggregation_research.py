@@ -28,7 +28,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, ClassVar
@@ -743,17 +743,27 @@ async def _enumerate_failure(kind: str, width: int) -> FailureEnumeration:
     )
 
 
+# A width-5 slice of 81 trials rebuilds twice inside the determinism case.
+# Under branch coverage that call exceeded the 30 second suite timeout, while
+# a later slice of the same size finished. 27 trials is the width-3 ladder,
+# which stayed well inside the timeout on the same runner.
+_GRADED_SLICE_LIMIT = 27
+
+
 def graded_slices(width: int) -> tuple[tuple[int, int], ...]:
-    """Width 5 is 243 trials. Under branch coverage that ladder alone is close
-    to the 30 second suite timeout, so it is built in three slices."""
+    """Keep each graded build inside the suite timeout.
+
+    Width 5 is 243 trials. The cases build one slice at a time, and
+    `test_graded_slices_cover_every_quality_vector` checks the slices still
+    cover the full ladder.
+    """
     count = len(ladder_vectors(max(width, 1)))
-    if width < 5:
+    if count <= _GRADED_SLICE_LIMIT:
         return ((0, count),)
-    step = (count + 2) // 3
-    bounds = []
+    bounds: list[tuple[int, int]] = []
     start = 0
     while start < count:
-        stop = min(start + step, count)
+        stop = min(start + _GRADED_SLICE_LIMIT, count)
         bounds.append((start, stop))
         start = stop
     return tuple(bounds)
@@ -975,6 +985,10 @@ async def build_graded() -> tuple[GradedEnumeration, ...]:
     return tuple(built)
 
 
+async def build_structure() -> tuple[TrialRecord, ...]:
+    return tuple([await _structure_arm(w, n) for w in WORKLOADS for n in (0, *WIDTHS)])
+
+
 async def build_base_report() -> EnsembleReport:
     """Build every report section except the graded enumeration.
 
@@ -996,7 +1010,7 @@ async def build_base_report() -> EnsembleReport:
         success_threshold=_frac_str(SUCCESS_THRESHOLD),
         common_mode_q=_frac_str(COMMON_MODE_Q),
         common_mode_p=_frac_str(COMMON_MODE_P),
-        structure=tuple([await _structure_arm(w, n) for w in WORKLOADS for n in (0, *WIDTHS)]),
+        structure=await build_structure(),
         wave_failure=tuple([await _enumerate_failure("crash", n) for n in (0, *WIDTHS)]),
         task_failure=tuple([await _enumerate_failure("wrong", n) for n in (0, *WIDTHS)]),
         graded=(),
@@ -1008,8 +1022,6 @@ async def build_base_report() -> EnsembleReport:
 
 
 def assemble_report(base: EnsembleReport, graded: tuple[GradedEnumeration, ...]) -> EnsembleReport:
-    from dataclasses import replace
-
     return replace(
         base,
         graded=graded,
@@ -1067,16 +1079,59 @@ class TestEvidenceContract:
         assert statuses["ADR-071-task-planner-orchestration.md"] == "Proposed"
         assert statuses["ADR-056-task-crash-recovery.md"] == "Accepted"
 
-    async def test_report_fixture_builds_inside_the_suite_timeout(self) -> None:
-        # The widest graded slice is the build that approaches the 30 second
-        # suite timeout. This case owns that slice rather than the whole ladder.
-        start, stop = graded_slices(5)[-1]
-        built = await build_graded_slice(5, start, stop)
-        assert built.vectors == stop - start
-        assert built.runs_completed == built.vectors
+    def test_report_fixture_builds_inside_the_suite_timeout(self, report: EnsembleReport) -> None:
+        # pytest-timeout charges module fixture setup to the first test that
+        # asks for the report. This case owns that build and does not rebuild it.
+        assert report.structure
+        assert report.wave_failure
+        assert report.task_failure
 
-    async def test_report_is_deterministic_across_invocations(self, report: EnsembleReport) -> None:
-        again = await build_base_report()
+    async def test_structure_is_deterministic_across_invocations(
+        self, report: EnsembleReport
+    ) -> None:
+        again = replace(report, structure=await build_structure())
+        assert again.to_json() == report.to_json()
+
+    @pytest.mark.parametrize("width", (0, *WIDTHS))
+    async def test_wave_failure_is_deterministic_across_invocations(
+        self, report: EnsembleReport, width: int
+    ) -> None:
+        rebuilt: list[FailureEnumeration] = []
+        for item in report.wave_failure:
+            rebuilt.append(
+                await _enumerate_failure("crash", width) if item.width == width else item
+            )
+        again = replace(report, wave_failure=tuple(rebuilt))
+        assert again.to_json() == report.to_json()
+
+    @pytest.mark.parametrize("width", (0, *WIDTHS))
+    async def test_task_failure_is_deterministic_across_invocations(
+        self, report: EnsembleReport, width: int
+    ) -> None:
+        rebuilt: list[FailureEnumeration] = []
+        for item in report.task_failure:
+            rebuilt.append(
+                await _enumerate_failure("wrong", width) if item.width == width else item
+            )
+        again = replace(report, task_failure=tuple(rebuilt))
+        assert again.to_json() == report.to_json()
+
+    async def test_isolation_is_deterministic_across_invocations(
+        self, report: EnsembleReport
+    ) -> None:
+        again = replace(report, isolation=await _isolation_probe())
+        assert again.to_json() == report.to_json()
+
+    async def test_timeout_probe_is_deterministic_across_invocations(
+        self, report: EnsembleReport
+    ) -> None:
+        again = replace(report, timeout=await _timeout_probe())
+        assert again.to_json() == report.to_json()
+
+    async def test_recovery_is_deterministic_across_invocations(
+        self, report: EnsembleReport
+    ) -> None:
+        again = replace(report, recovery=await _recovery_probe())
         assert again.to_json() == report.to_json()
 
     @pytest.mark.parametrize(
