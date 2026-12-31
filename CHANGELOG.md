@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **maistro-server ticks canonical execution (#3381).** The server process now starts queued schedule Runs, wakes elapsed waits, recovers stranded chat admissions, and resumes crashed durable Graphs on a cadence, so that work proceeds with Hive Conductor absent. Startup fails if the cadence cannot start. Schedule firing, named worker identity, pause, and alerts stay outside this change.
+- **maistro-server ticks canonical execution (#3381).** The server process now starts queued schedule Runs, wakes elapsed waits, recovers stranded chat admissions, and resumes crashed durable Graphs on a cadence, so that work proceeds with Hive Conductor absent. Startup fails if the cadence cannot start. Graph recovery leaves Evolve cycles and parameterized schedule Graphs queued: Evolve keeps its own resolver, and schedule inputs are not in the durable launch snapshot. Schedule firing, named worker identity, pause, and alerts stay outside this change.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability

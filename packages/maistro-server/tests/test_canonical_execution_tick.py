@@ -300,6 +300,84 @@ async def test_tick_leaves_a_hive_legacy_graph_queued(container: Container) -> N
     assert held is not None and held.status is RunStatus.QUEUED
 
 
+async def test_tick_leaves_a_parameterized_schedule_graph_queued(container: Container) -> None:
+    """Schedule inputs are not in the durable launch snapshot.
+
+    Checkpoint reconstruction would start the Graph with empty inputs, so a
+    multi-node schedule Run that carries ``schedule_inputs`` stays QUEUED.
+    """
+    workspace = "server-canonical-execution"
+    if await container.workspace_store.get(workspace) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace, workspace_id=workspace
+        )
+    root = await container.project_scope_store.create_root(workspace)
+    graph = Graph(
+        workspace_id=workspace,
+        project_id=root.project_id,
+        name="parameterized schedule",
+        nodes=[
+            Node(node_id="a", node_type=_StepNode.kind, parameters={"marker": "m"}),
+            Node(node_id="b", node_type=_StepNode.kind, parameters={"marker": "m"}),
+        ],
+        edges=[Edge(from_node="a", to_node="b")],
+    )
+    run = await container.run_store.create_run(
+        graph,
+        provenance={
+            ADMISSION_SOURCE: SCHEDULE_SOURCE,
+            "executor": "durable_graph",
+            SCHEDULE_INPUTS_KEY: {"marker": "configured"},
+        },
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+
+    await tick_canonical_execution(container)
+
+    held = await container.run_store.get_run(run.run_id)
+    assert held is not None and held.status is RunStatus.QUEUED
+    if container.graph_run_store is not None:
+        assert await container.graph_run_store.get(run.run_id) is None
+
+
+async def test_tick_leaves_an_evolve_graph_queued(container: Container) -> None:
+    """Evolve recovery owns ``admission_source=evolve`` and its own resolver."""
+    workspace = "server-canonical-execution"
+    if await container.workspace_store.get(workspace) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace, workspace_id=workspace
+        )
+    root = await container.project_scope_store.create_root(workspace)
+    graph = Graph(
+        workspace_id=workspace,
+        project_id=root.project_id,
+        name="evolve cycle",
+        nodes=[
+            Node(node_id="a", node_type=_StepNode.kind, parameters={"marker": "m"}),
+            Node(node_id="b", node_type=_StepNode.kind, parameters={"marker": "m"}),
+        ],
+        edges=[Edge(from_node="a", to_node="b")],
+    )
+    run = await container.run_store.create_run(
+        graph,
+        provenance={
+            ADMISSION_SOURCE: "evolve",
+            "executor": "durable_graph",
+            **durable_graph_launch_provenance(inputs={"marker": "m"}),
+        },
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+
+    await tick_canonical_execution(container)
+
+    held = await container.run_store.get_run(run.run_id)
+    assert held is not None and held.status is RunStatus.QUEUED
+    if container.graph_run_store is not None:
+        assert await container.graph_run_store.get(run.run_id) is None
+
+
 async def test_running_tick_drives_the_container_without_a_caller(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

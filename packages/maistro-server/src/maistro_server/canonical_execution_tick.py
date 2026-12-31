@@ -28,6 +28,7 @@ from maistro.graph.durable_runs import (
 )
 from maistro.runs.model import Run
 from maistro.runs.recovery_events import CanonicalRecoveryEventSink
+from maistro.runs.sources import SCHEDULE_INPUTS_KEY
 
 logger = logging.getLogger("maistro_server.canonical_execution_tick")
 
@@ -44,8 +45,17 @@ def _scan(seam: str, store: Any) -> ScanContinuation[tuple[str, str]]:
 
 
 def _graph_traversal(run: Run) -> bool:
-    """Multi-node Graphs and durable-graph Runs. Single-node consumer Runs stay with the admitted-Run tick."""
-    if run.provenance.get("admission_source") == "hive_legacy_dag":
+    """Multi-node Graphs and durable-graph Runs. Single-node consumer Runs stay with the admitted-Run tick.
+
+    Hive legacy Graphs and Evolve cycles keep their own recovery owners and
+    resolvers. A schedule Run whose configured inputs live outside the durable
+    launch snapshot stays QUEUED: checkpoint reconstruction would otherwise
+    start different work than was admitted.
+    """
+    source = run.provenance.get("admission_source")
+    if source in {"hive_legacy_dag", "evolve"}:
+        return False
+    if run.provenance.get(SCHEDULE_INPUTS_KEY):
         return False
     nodes = run.graph.materialize().nodes
     return len(nodes) > 1 or run.provenance.get("executor") == "durable_graph"
