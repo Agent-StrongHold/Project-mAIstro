@@ -18,6 +18,7 @@ from maistro.runs.model import AttemptStatus
 from maistro.types import AgentConfig
 from maistro.workspaces import WorkspaceRole
 from maistro_server.api import runs as runs_api
+from maistro_server.api import workspace_run_compare as compare_api
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.route_table import iter_effective_routes
@@ -123,8 +124,8 @@ async def test_faster_measured_model_ranks_ahead(api: SimpleNamespace) -> None:
 async def test_unmeasured_latency_cannot_win(api: SimpleNamespace) -> None:
     _as_user(api.app, "member")
     run = await _run(api)
-    await _attempt(api, run, metrics={"model_used": "timed", "latency_ms": 80})
     silent = await _attempt(api, run, metrics={"model_used": "silent"})
+    await _attempt(api, run, metrics={"model_used": "timed", "latency_ms": 80})
     stored = api.container.run_store._attempts[silent.attempt_id]
     api.container.run_store._attempts[silent.attempt_id] = stored.model_copy(
         update={"started_at": None, "finished_at": None}
@@ -249,3 +250,60 @@ async def test_node_id_group_and_unconfigured_run_store(api: SimpleNamespace) ->
     missing = await api.client.get(f"/workspaces/{api.workspace_id}/run-compare")
     assert missing.status_code == 503
     runs_api.configure_run_store(api.container.run_store)
+
+
+async def test_logical_node_failure_is_not_a_success(api: SimpleNamespace) -> None:
+    from maistro.graph.nodes.base import NodeResult
+
+    _as_user(api.app, "member")
+    run = await _run(api)
+    await _attempt(
+        api,
+        run,
+        result=NodeResult(
+            success=False,
+            status="failed",
+            error_code="RuntimeError",
+            latency_ms=12,
+            output={"model_used": "logical"},
+        ),
+    )
+    await _attempt(api, run, metrics={"model_used": "logical", "latency_ms": 12})
+    body = (await api.client.get(f"/workspaces/{api.workspace_id}/run-compare")).json()
+    row = next(item for item in body["variants"] if item["label"] == "logical")
+    assert row["count"] == 2
+    assert row["succeeded"] == 1
+    assert row["success_rate"] == 0.5
+
+
+async def test_model_used_under_node_output_groups_the_bucket(api: SimpleNamespace) -> None:
+    _as_user(api.app, "member")
+    run = await _run(api)
+    await _attempt(
+        api,
+        run,
+        result={
+            "success": True,
+            "status": "completed",
+            "latency_ms": 18,
+            "output": {"summary": "ok", "model_used": "nested-model"},
+        },
+    )
+    body = (await api.client.get(f"/workspaces/{api.workspace_id}/run-compare")).json()
+    assert [row["label"] for row in body["variants"]] == ["nested-model"]
+
+
+async def test_graph_filter_pages_past_newer_other_graphs(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(compare_api, "SCAN_LIMIT", 1)
+    _as_user(api.app, "member")
+    kept = await _run(api, name="Kept")
+    await _attempt(api, kept, metrics={"model_used": "kept", "latency_ms": 10})
+    newer = await _run(api, name="Other")
+    await _attempt(api, newer, metrics={"model_used": "other", "latency_ms": 10})
+    filtered = await api.client.get(
+        f"/workspaces/{api.workspace_id}/run-compare",
+        params={"graph_id": kept.graph.graph_id},
+    )
+    assert [row["label"] for row in filtered.json()["variants"]] == ["kept"]

@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 
 from maistro.runs.model import Attempt, AttemptStatus, NodeRun, Run
 from maistro.runs.store import RunStore
@@ -38,6 +39,8 @@ __all__ = [
 
 ALLOWED_GROUP_FIELDS = ("model_used", "node_kind", "node_id")
 SCAN_LIMIT = 100
+#: Cap how far a graph filter walks older Runs after newer Runs of other graphs.
+MAX_RUN_SCAN = 1000
 DEFAULT_WINDOW_SECONDS = 24 * 3600
 MAX_WINDOW_SECONDS = 7 * 24 * 3600
 W_SUCCESS = 0.5
@@ -61,7 +64,17 @@ def _window(seconds: int) -> int:
 
 def _payload(attempt: Attempt) -> dict[str, Any]:
     result = attempt.result
+    if isinstance(result, BaseModel):
+        dumped = result.model_dump(mode="json")
+        return dumped if isinstance(dumped, dict) else {}
     return result if isinstance(result, dict) else {}
+
+
+def _succeeded(attempt: Attempt, payload: dict[str, Any]) -> bool:
+    """A physically completed Attempt can still carry a logical node failure."""
+    if attempt.status is not AttemptStatus.COMPLETED:
+        return False
+    return not (payload.get("success") is False or payload.get("status") == "failed")
 
 
 def _optional_int(mapping: dict[str, Any], *keys: str) -> int | None:
@@ -94,7 +107,11 @@ def _latency_ms(attempt: Attempt, payload: dict[str, Any], metrics: dict[str, An
 
 
 def _model_used(payload: dict[str, Any], metrics: dict[str, Any]) -> str:
-    for mapping in (metrics, payload):
+    output = payload.get("output")
+    mappings: list[dict[str, Any]] = [metrics, payload]
+    if isinstance(output, dict):
+        mappings.append(output)
+    for mapping in mappings:
         raw = mapping.get("model_used", mapping.get("model"))
         if isinstance(raw, str) and raw.strip():
             return raw.strip()
@@ -143,20 +160,42 @@ def _observation(run: Run, node_run: NodeRun, attempt: Attempt) -> dict[str, Any
         "node_id": node_run.node_id,
         "node_kind": _node_kind(run, node_run.node_id),
         "model_used": _model_used(payload, metrics),
-        "succeeded": attempt.status is AttemptStatus.COMPLETED,
+        "succeeded": _succeeded(attempt, payload),
         "latency_ms": _latency_ms(attempt, payload, metrics),
         "graph_id": run.graph.graph_id,
         "recorded_at": recorded,
     }
 
 
+async def _recent_runs(store: RunStore, workspace_id: str, *, graph_id: str) -> list[Run]:
+    """Newest Runs in the Workspace, paging past other graphs when asked."""
+    if not graph_id:
+        return await store.list_recent_runs(workspace_id, limit=SCAN_LIMIT)
+    matched: list[Run] = []
+    offset = 0
+    scanned = 0
+    while len(matched) < SCAN_LIMIT and scanned < MAX_RUN_SCAN:
+        page = await store.list_recent_runs(workspace_id, limit=SCAN_LIMIT, offset=offset)
+        if not page:
+            break
+        scanned += len(page)
+        offset += len(page)
+        for run in page:
+            if run.graph.graph_id != graph_id:
+                continue
+            matched.append(run)
+            if len(matched) >= SCAN_LIMIT:
+                break
+        if len(page) < SCAN_LIMIT:
+            break
+    return matched
+
+
 async def _observations(
     store: RunStore, workspace_id: str, *, graph_id: str, cutoff: datetime
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for run in await store.list_recent_runs(workspace_id, limit=SCAN_LIMIT):
-        if graph_id and run.graph.graph_id != graph_id:
-            continue
+    for run in await _recent_runs(store, workspace_id, graph_id=graph_id):
         for node_run in await store.list_node_runs(run.run_id):
             for attempt in await store.list_attempts(node_run.node_run_id):
                 if attempt.status not in _TERMINAL:
@@ -215,7 +254,11 @@ def _rank(observations: list[dict[str, Any]], group_by: str) -> list[dict[str, A
         _variant_row(label, buckets[label], success_rates[index], p95s[index], norm_lat[index])
         for index, label in enumerate(labels)
     ]
-    ranked.sort(key=lambda row: row["composite_score"], reverse=True)
+    # Equal scores keep a measured latency ahead of the unmeasured midpoint.
+    ranked.sort(
+        key=lambda row: (row["composite_score"], row["latency_measured"]),
+        reverse=True,
+    )
     for rank, row in enumerate(ranked, 1):
         row["rank"] = rank
     return ranked
