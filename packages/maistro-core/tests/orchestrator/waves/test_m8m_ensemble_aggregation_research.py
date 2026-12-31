@@ -994,6 +994,12 @@ class TestEvidenceContract:
         assert statuses["ADR-071-task-planner-orchestration.md"] == "Proposed"
         assert statuses["ADR-056-task-crash-recovery.md"] == "Accepted"
 
+    def test_report_fixture_builds_inside_the_suite_timeout(self, report: EnsembleReport) -> None:
+        # The module fixture builds the full report once. pytest-timeout charges
+        # that setup to the first test that requests it, so this case owns the
+        # build and the determinism case only pays for the second invocation.
+        assert len(report.digest) == 64
+
     async def test_report_is_deterministic_across_invocations(self, report: EnsembleReport) -> None:
         again = await build_report()
         assert again.digest == report.digest
