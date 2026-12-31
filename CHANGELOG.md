@@ -47,6 +47,8 @@ or placeholder-only section.
 
 - **Product-surface ledger reads each test file once (no linked issue: root coverage timeout on #3424).** The surface checker re-read the test tree for every shipped surface, and four ledger tests exceeded the root coverage job's 30-second cap. The scan now keeps the files it has already read, and a repeated ledger build reuses the first result.
 
+- **Live product proof records a remote disconnect instead of crashing (no linked issue: intent-proof on #3424).** Linux urllib can raise `RemoteDisconnected` when a fuzzed server closes without a response. The live request helper now records that as a transport miss, so a surviving `/health` still holds the fuzz proof.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.

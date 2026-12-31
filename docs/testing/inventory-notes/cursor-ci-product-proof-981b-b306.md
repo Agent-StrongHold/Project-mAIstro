@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +16
-  tests/: +32
+  tests/: +33
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -46,3 +46,6 @@ as a missing surface.
 
 Added one fuzz test. An oversized body that breaks the client pipe still
 holds when `/health` survives.
+
+Added one live-request test. A `RemoteDisconnected` from urllib is recorded
+as a transport miss instead of crashing the cited live-proof test.

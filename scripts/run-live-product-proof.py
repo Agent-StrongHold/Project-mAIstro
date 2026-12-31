@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -153,7 +154,7 @@ def _wait_health(base: str, proc: subprocess.Popen[str], timeout_s: float = 30.0
             with urllib.request.urlopen(f"{base}/health", timeout=1) as response:
                 if response.status == 200:
                     return
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
             time.sleep(0.3)
     raise LiveProofError("API process did not become live")
 
@@ -218,7 +219,9 @@ def _request_status(
             return int(response.status), response.read(), None
     except urllib.error.HTTPError as exc:
         return int(exc.code), exc.read(), None
-    except (urllib.error.URLError, TimeoutError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+        # Linux urllib can raise RemoteDisconnected unwrapped when the server
+        # closes without a response. That is a transport miss, not a crash.
         return None, b"", str(exc)
 
 

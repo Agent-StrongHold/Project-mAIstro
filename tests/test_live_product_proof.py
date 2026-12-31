@@ -236,6 +236,21 @@ def test_dos_driver_requires_a_429_and_surviving_health(live) -> None:
     assert result["saw_429"] is True
 
 
+def test_request_status_records_a_remote_disconnect(live, monkeypatch) -> None:
+    import http.client
+    import urllib.request
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise http.client.RemoteDisconnected("Remote end closed connection without response")
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    status, body, error = live._request_status("http://127.0.0.1:9", "GET", "/health")
+    assert status is None
+    assert body == b""
+    assert error is not None
+    assert "closed connection" in error
+
+
 def test_fuzz_driver_holds_when_an_oversize_body_breaks_the_pipe(live) -> None:
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
