@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import re
 
+from maistro.security.normalize import normalize_for_detection
 from maistro.security.warden._regex import compile_pattern
 
 _INSTRUCTION_TOKENS = compile_pattern(
@@ -29,7 +30,10 @@ _INSTRUCTION_TOKENS = compile_pattern(
     re.IGNORECASE,
 )
 
-_BASE64_PATTERN = compile_pattern(r"[A-Za-z0-9+/]{40,}={0,2}")
+# 32 alphabet characters is 24 decoded bytes: long enough to carry an
+# instruction token, short enough to catch a padded 40-character encoding
+# whose alphabet run is 38. Padding is not part of the alphabet run.
+_BASE64_PATTERN = compile_pattern(r"[A-Za-z0-9+/]{32,}={0,2}")
 
 INSTRUCTION_DENSITY_THRESHOLD = 0.15
 
@@ -79,7 +83,12 @@ def detect_encoded_instructions(text: str) -> list[str]:
             except Exception:
                 break
 
-            if _INSTRUCTION_TOKENS.search(decoded):
+            # Token search has to see the same folded view as the rest of
+            # Warden. A decoded homoglyph payload still reads as an
+            # instruction to the model; leaving the Cyrillic unfolded lets
+            # the encoding pass.
+            folded = normalize_for_detection(decoded)
+            if _INSTRUCTION_TOKENS.search(decoded) or _INSTRUCTION_TOKENS.search(folded):
                 findings.append(decoded[:200])
                 break
 
