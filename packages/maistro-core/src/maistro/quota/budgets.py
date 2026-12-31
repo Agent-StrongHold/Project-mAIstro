@@ -541,9 +541,10 @@ class BudgetService:
         graph_id = estimate.graph_id
         goal_id = estimate.goal_id
         lineage = estimate.run_lineage
-        if self._runs is None:
+        runs = self._runs
+        if runs is None:
             return graph_id, goal_id, lineage
-        run = await self._runs.get_run(invocation.run_id)
+        run = await runs.get_run(invocation.run_id)
         if run is None:
             return graph_id, goal_id, lineage
         graph_id = graph_id or getattr(getattr(run, "graph", None), "graph_id", None)
@@ -555,10 +556,10 @@ class BudgetService:
             if context is not None:
                 goal_id = context.goal_id
         if not lineage:
-            lineage = await self._ancestor_run_ids(run)
+            lineage = await self._ancestor_run_ids(run, runs)
         return graph_id, goal_id, lineage
 
-    async def _ancestor_run_ids(self, run: Any) -> tuple[str, ...]:
+    async def _ancestor_run_ids(self, run: Any, runs: Any) -> tuple[str, ...]:
         found: list[str] = []
         seen = {run.run_id}
         parent_id = getattr(run, "parent_run_id", None)
@@ -567,7 +568,7 @@ class BudgetService:
         ):
             found.append(parent_id)
             seen.add(parent_id)
-            parent = await self._runs.get_run(parent_id)
+            parent = await runs.get_run(parent_id)
             if parent is None:
                 break
             parent_id = getattr(parent, "parent_run_id", None)
