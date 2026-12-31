@@ -16,6 +16,7 @@ import pytest
 
 from maistro.container import _schedule_agent_budget_check
 from maistro.graph.definitions import GraphTemplate, Node
+from maistro.graph.seeds.shared import bundled_shared_template, ensure_bundled_seed
 from maistro.graph.templates import GraphTemplateConflict, InMemoryGraphTemplateStore
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.store import InMemoryRunStore
@@ -516,3 +517,113 @@ async def test_agent_budget_check_pauses_only_a_spent_agent() -> None:
     assert await _schedule_agent_budget_check(_Gate(4))(spent) is None
     assert await _schedule_agent_budget_check(_Gate(0))(person) is None
     assert await _schedule_agent_budget_check(_Gate(None))(spent) is None
+
+
+async def _foreign_admitter():
+    projects = InMemoryProjectScopeStore()
+    workspaces = InMemoryWorkspaceStore(project_store=projects)
+    await workspaces.create(
+        creator_user_id="owner",
+        name="One",
+        workspace_id="w1",
+        initial_memberships={ACTOR: WorkspaceRole.CONTRIBUTOR},
+    )
+    await workspaces.create(
+        creator_user_id="other-owner",
+        name="Two",
+        workspace_id="w2",
+        initial_memberships={ACTOR: WorkspaceRole.CONTRIBUTOR},
+    )
+    root = await projects.root_for_workspace("w2")
+    project = await projects.create(
+        workspace_id="w2", parent_project_id=root.project_id, name="Scheduled"
+    )
+    runs = InMemoryRunStore(project_store=projects)
+    templates = InMemoryGraphTemplateStore()
+    schedules = InMemoryScheduleStore()
+    admitter = ScheduleRunAdmitter(
+        runs,
+        templates,
+        schedules,
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    return admitter, runs, templates, schedules, project
+
+
+@pytest.mark.asyncio
+async def test_a_missing_bundled_seed_is_registered_shared_and_fires_elsewhere() -> None:
+    admitter, runs, templates, schedules, project = await _foreign_admitter()
+    schedule = await _schedule(
+        schedules,
+        project.project_id,
+        workspace_id="w2",
+        graph_template_id="daily-status",
+    )
+
+    result = await admitter.admit_due(schedule, now=NOON)
+
+    assert len(result.run_ids) == 1
+    stored = await templates.get("daily-status")
+    assert stored is not None and stored.shared is True
+    run = await runs.get_run(result.run_ids[0])
+    assert run is not None
+    assert run.workspace_id == "w2"
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_unshared_seed_is_promoted_before_a_foreign_fire() -> None:
+    admitter, runs, templates, schedules, project = await _foreign_admitter()
+    seed = bundled_shared_template("daily-status", "w1")
+    assert seed is not None
+    await templates.put(seed.model_copy(update={"shared": False}))
+    schedule = await _schedule(
+        schedules,
+        project.project_id,
+        workspace_id="w2",
+        graph_template_id="daily-status",
+    )
+
+    result = await admitter.admit_due(schedule, now=NOON)
+
+    assert len(result.run_ids) == 1
+    stored = await templates.get("daily-status")
+    assert stored is not None and stored.shared is True
+    run = await runs.get_run(result.run_ids[0])
+    assert run is not None and run.workspace_id == "w2"
+
+
+@pytest.mark.asyncio
+async def test_a_private_template_that_reuses_a_seed_id_stays_private() -> None:
+    admitter, _runs, templates, schedules, project = await _foreign_admitter()
+    await templates.put(_template(workspace_id="w1", template_id="daily-status"))
+    schedule = await _schedule(
+        schedules,
+        project.project_id,
+        workspace_id="w2",
+        graph_template_id="daily-status",
+    )
+
+    result = await admitter.admit_due(schedule, now=NOON)
+
+    assert result.run_ids == ()
+    stored = await templates.get("daily-status")
+    assert stored is not None and stored.shared is False
+    paused = await schedules.get(schedule.schedule_id)
+    assert paused is not None and paused.enabled is False
+    assert paused.pause_reason
+
+
+@pytest.mark.asyncio
+async def test_ensure_bundled_seed_leaves_unknown_and_pinned_versions_alone() -> None:
+    templates = InMemoryGraphTemplateStore()
+    await ensure_bundled_seed(templates, "not-a-seed", workspace_id="w1")
+    assert await templates.get("not-a-seed") is None
+    await ensure_bundled_seed(templates, "daily-status", workspace_id="w1", version=9)
+    assert await templates.get("daily-status") is None
+    seed = bundled_shared_template("fusion", "w1")
+    assert seed is not None
+    await templates.put(seed)
+    await ensure_bundled_seed(templates, "fusion", workspace_id="w2")
+    stored = await templates.get("fusion")
+    assert stored is not None and stored.shared is True

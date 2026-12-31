@@ -91,6 +91,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
+from maistro.graph.seeds.shared import ensure_bundled_seed
 from maistro.graph.templates import require_template
 from maistro.observability.correlation import (
     bind_execution_context,
@@ -503,6 +504,12 @@ class ScheduleRunAdmitter:
         self, schedule: Schedule, decision: ScheduleEvaluation
     ) -> GraphTemplate | ScheduleAdmission:
         """Resolve the firing template and refuse a firing that lost authority."""
+        await ensure_bundled_seed(
+            self._templates,
+            schedule.graph_template_id,
+            workspace_id=schedule.workspace_id,
+            version=schedule.template_version,
+        )
         try:
             template = await require_template(
                 self._templates,
@@ -1258,6 +1265,12 @@ class ScheduleRunAdmitter:
         caller-visible misconfiguration, raised after a warning rather than
         folded into a scheduler failure.
         """
+        await ensure_bundled_seed(
+            self._templates,
+            schedule.graph_template_id,
+            workspace_id=schedule.workspace_id,
+            version=schedule.template_version,
+        )
         try:
             return await require_template(
                 self._templates,

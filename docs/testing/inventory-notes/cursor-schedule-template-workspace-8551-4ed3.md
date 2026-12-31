@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/hive-conductor/backend/tests: +8
-  packages/maistro-core/tests: +23
+  packages/maistro-core/tests: +27
 ---
 # cursor-schedule-template-workspace-8551-4ed3
 
@@ -20,4 +20,9 @@ a second Workspace, and a previously persisted unshared seed is promoted
 before that foreign fire. Five further cases cover the Hive pause path:
 membership loss on the evaluate and manual-fire doors, an unknown project,
 a missing canonical row, and a schedule with no mission template. Those
-Hive additions are the +8.
+Hive additions are the +8. Four further core cases cover the bundled-seed
+promotion on the schedule admission path: a missing seed is registered
+shared and fires in another Workspace, a legacy unshared seed is promoted
+before that foreign fire, a private template that reused the seed id stays
+private, and an unknown id or pinned version is left alone. Those four
+bring the core delta to +27.
