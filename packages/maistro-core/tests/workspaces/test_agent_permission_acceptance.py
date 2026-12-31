@@ -273,7 +273,18 @@ async def test_quota_hold_refuses_a_charge_past_the_ceiling(tmp_path: Path) -> N
     quota = await _quota(tmp_path / "quota.sqlite")
     scene = await Scene().start(quota)
     agent = await scene.agent()
-    budget = await scene.gate.ensure_money_budget(agent.agent_id, "USD", 500)
+    from maistro.quota.invocation_quota import QuotaBudget
+
+    budget = QuotaBudget(
+        budget_id=scene.gate.money_budget_id(agent.agent_id, "USD", 500),
+        unit="micro_usd",
+        limit=500,
+        period_start=0,
+        period_end=2**62,
+        coverage_ref="agent-money-budget",
+        opening_spend=0,
+        principal_id=agent.agent_id,
+    )
     await quota.hold(budget=budget, hold_id="hold-1", amount=400)
     with pytest.raises(InvocationQuotaDenied):
         await quota.hold(budget=budget, hold_id="hold-2", amount=200)

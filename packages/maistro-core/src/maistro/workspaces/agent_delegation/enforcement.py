@@ -335,23 +335,6 @@ class AgentEffectGate:
     def model_budget_id(self, owner_id: str, limit: int) -> str:
         return f"agent:{owner_id}:model:{limit}"
 
-    async def ensure_money_budget(self, owner_id: str, currency: str, limit: int) -> Any:
-        from maistro.quota.invocation_quota import QuotaBudget
-
-        budget = QuotaBudget(
-            budget_id=self.money_budget_id(owner_id, currency, limit),
-            unit="micro_usd",
-            limit=limit,
-            period_start=0,
-            period_end=2**62,
-            coverage_ref="agent-money-budget",
-            opening_spend=0,
-            principal_id=owner_id,
-        )
-        if self._quota is not None:
-            await self._quota.register_budget(budget)
-        return budget
-
     async def _hold(
         self,
         owner_id: str,
