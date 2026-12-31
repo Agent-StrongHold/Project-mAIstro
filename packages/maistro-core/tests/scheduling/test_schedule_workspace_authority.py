@@ -14,13 +14,20 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from maistro.container import _schedule_agent_budget_check
 from maistro.graph.definitions import GraphTemplate, Node
 from maistro.graph.templates import GraphTemplateConflict, InMemoryGraphTemplateStore
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.store import InMemoryRunStore
 from maistro.scheduling.admission import ManualFireRefused, ScheduleRunAdmitter
+from maistro.scheduling.authority import (
+    ScheduleAccessPaused,
+    require_schedule_firing,
+    schedule_actor_user_id,
+)
 from maistro.scheduling.model import Schedule
 from maistro.scheduling.store import InMemoryScheduleStore
+from maistro.workspaces.agent_delegation.identity import AgentId
 from maistro.workspaces.model import WorkspaceRole
 from maistro.workspaces.store import InMemoryWorkspaceStore
 
@@ -339,3 +346,173 @@ async def test_a_definition_refresh_keeps_the_pause_reason_until_reenabled() -> 
     reenabled = await schedules.put(refreshed.model_copy(update={"enabled": True}))
     assert reenabled.enabled is True
     assert reenabled.pause_reason is None
+
+
+def test_schedule_actor_user_id_reads_people_agents_and_blank_actors() -> None:
+    agent = str(AgentId.mint("alice", "w1", "task"))
+    assert schedule_actor_user_id(None) is None
+    assert schedule_actor_user_id("  ") is None
+    assert schedule_actor_user_id("workspace-agent:w1") is None
+    assert schedule_actor_user_id(agent) == "alice"
+    assert schedule_actor_user_id("maistro-agent:broken") == "maistro-agent:broken"
+    assert schedule_actor_user_id("alice") == "alice"
+
+
+@pytest.mark.asyncio
+async def test_a_shared_template_accepts_an_identical_reregistration() -> None:
+    templates = InMemoryGraphTemplateStore()
+    original = _template(workspace_id="w1", template_id="builtin-status", shared=True)
+    await templates.put(original)
+    again = await templates.put(original)
+    assert again.content_hash == original.content_hash
+    await templates.put(_template(workspace_id="w1", template_id="daily-status", shared=False))
+    with pytest.raises(GraphTemplateConflict, match="read-only"):
+        await templates.put(
+            GraphTemplate(
+                template_id="daily-status",
+                workspace_id="w1",
+                version=1,
+                name="daily status",
+                shared=True,
+                nodes=[Node(node_id="n1", node_type="agent", name="a")],
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_firing_rechecks_workspace_agent_actor_and_missing_project() -> None:
+    projects = InMemoryProjectScopeStore()
+    workspaces = InMemoryWorkspaceStore(project_store=projects)
+    await workspaces.create(creator_user_id="owner", name="One", workspace_id="w1")
+    root = await projects.root_for_workspace("w1")
+    template = _template(workspace_id="w1")
+    foreign_agent = Schedule(
+        workspace_id="w1",
+        project_id=root.project_id,
+        cron="0 * * * *",
+        graph_template_id=TEMPLATE_ID,
+        actor_principal_id="workspace-agent:w2",
+    )
+    with pytest.raises(ScheduleAccessPaused, match="another Workspace"):
+        await require_schedule_firing(
+            foreign_agent,
+            template,
+            workspace_store=workspaces,
+            project_store=projects,
+            budget_check=None,
+        )
+
+    missing_workspace = Schedule(
+        workspace_id="gone",
+        project_id=root.project_id,
+        cron="0 * * * *",
+        graph_template_id=TEMPLATE_ID,
+        actor_principal_id="workspace-agent:gone",
+    )
+    with pytest.raises(ScheduleAccessPaused, match="no longer exists"):
+        await require_schedule_firing(
+            missing_workspace,
+            _template(workspace_id="gone"),
+            workspace_store=workspaces,
+            project_store=None,
+            budget_check=None,
+        )
+
+    no_actor = Schedule(
+        workspace_id="w1",
+        project_id=root.project_id,
+        cron="0 * * * *",
+        graph_template_id=TEMPLATE_ID,
+        actor_principal_id=None,
+    )
+    with pytest.raises(ScheduleAccessPaused, match="no actor"):
+        await require_schedule_firing(
+            no_actor,
+            template,
+            workspace_store=workspaces,
+            project_store=None,
+            budget_check=None,
+        )
+
+    class _MissingProject:
+        async def get(self, project_id: str, *, principal_id: str | None) -> None:
+            del project_id, principal_id
+            return None
+
+    missing_project = Schedule(
+        workspace_id="w1",
+        project_id="missing",
+        cron="0 * * * *",
+        graph_template_id=TEMPLATE_ID,
+        actor_principal_id="owner",
+    )
+    with pytest.raises(ScheduleAccessPaused, match="project access lost"):
+        await require_schedule_firing(
+            missing_project,
+            template,
+            workspace_store=None,
+            project_store=_MissingProject(),  # type: ignore[arg-type]
+            budget_check=None,
+        )
+
+    same_workspace_agent = Schedule(
+        workspace_id="w1",
+        project_id=root.project_id,
+        cron="0 * * * *",
+        graph_template_id=TEMPLATE_ID,
+        actor_principal_id="workspace-agent:w1",
+    )
+    await require_schedule_firing(
+        same_workspace_agent,
+        template,
+        workspace_store=workspaces,
+        project_store=None,
+        budget_check=None,
+    )
+
+    class _ForeignWorkspaceProject:
+        async def get(self, project_id: str, *, principal_id: str | None) -> object:
+            del principal_id
+            return type("Project", (), {"project_id": project_id, "workspace_id": "w2"})()
+
+    foreign_project = Schedule(
+        workspace_id="w1",
+        project_id=root.project_id,
+        cron="0 * * * *",
+        graph_template_id=TEMPLATE_ID,
+        actor_principal_id="owner",
+    )
+    with pytest.raises(ScheduleAccessPaused, match="belongs to another Workspace"):
+        await require_schedule_firing(
+            foreign_project,
+            template,
+            workspace_store=None,
+            project_store=_ForeignWorkspaceProject(),  # type: ignore[arg-type]
+            budget_check=None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_agent_budget_check_pauses_only_a_spent_agent() -> None:
+    agent = str(AgentId.mint("alice", "w1", "task"))
+
+    class _Gate:
+        def __init__(self, remaining: int | None) -> None:
+            self.remaining = remaining
+
+        async def remaining_model_cents(self, actor: str) -> int | None:
+            del actor
+            return self.remaining
+
+    spent = Schedule(
+        workspace_id="w1",
+        project_id="p1",
+        cron="0 * * * *",
+        graph_template_id=TEMPLATE_ID,
+        actor_principal_id=agent,
+    )
+    person = spent.model_copy(update={"actor_principal_id": "alice"})
+    assert await _schedule_agent_budget_check(_Gate(0))(spent) == "budget exhausted"
+    assert await _schedule_agent_budget_check(_Gate(4))(spent) is None
+    assert await _schedule_agent_budget_check(_Gate(0))(person) is None
+    assert await _schedule_agent_budget_check(_Gate(None))(spent) is None
