@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +3
+  packages/hive-conductor/backend/tests: +8
   packages/maistro-core/tests: +23
 ---
 # cursor-schedule-template-workspace-8551-4ed3
@@ -17,4 +17,7 @@ shared template. Those additions are the +23. Hive replaced the old
 foreign-template reuse case with a refusal case and added one
 shared-template firing case, then two more cases: a bundled seed fires in
 a second Workspace, and a previously persisted unshared seed is promoted
-before that foreign fire. Those Hive additions are the +3.
+before that foreign fire. Five further cases cover the Hive pause path:
+membership loss on the evaluate and manual-fire doors, an unknown project,
+a missing canonical row, and a schedule with no mission template. Those
+Hive additions are the +8.

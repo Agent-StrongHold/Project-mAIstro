@@ -1270,3 +1270,144 @@ def test_restart_after_a_cursor_crash_keeps_the_same_run(
             await second.aclose()
 
     asyncio.run(scenario())
+
+
+def test_evaluate_schedule_pauses_after_membership_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unlocked evaluate path pauses a stored schedule that lost membership."""
+
+    from services.scheduler import _ScheduleRunner, put_canonical_definition
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        await put_canonical_definition("s-1", row)
+        await container.workspace_store.remove_membership("ws-1", user_id="user-1")
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            recorded = await container.schedule_store.get("s-1")
+            assert recorded is not None
+            assert recorded.enabled is False
+            assert recorded.pause_reason == "membership lost"
+            assert recorded.last_run_id is None
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_membership_loss_before_the_canonical_row_exists_still_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no stored definition there is nothing to pause, and the fire still refuses."""
+
+    from services.scheduler import _ScheduleRunner
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        await container.workspace_store.remove_membership("ws-1", user_id="user-1")
+        try:
+            with pytest.raises(ValueError, match="no longer a Workspace member"):
+                await _ScheduleRunner()._evaluate_schedule(
+                    "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+                )
+            assert await container.schedule_store.get("s-1") is None
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_an_unknown_project_pauses_the_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.scheduler import _ScheduleRunner, put_canonical_definition
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        await put_canonical_definition("s-1", row)
+        stored = await container.schedule_store.get("s-1")
+        assert stored is not None
+        await container.schedule_store.put(
+            stored.model_copy(update={"project_id": "missing-project"})
+        )
+        row.project_id = "missing-project"
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            recorded = await container.schedule_store.get("s-1")
+            assert recorded is not None
+            assert recorded.enabled is False
+            assert recorded.pause_reason == "project access lost"
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_a_schedule_with_no_mission_template_admits_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.scheduler import _ScheduleRunner
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        row.mission_template_id = ""
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            assert await container.schedule_store.get("s-1") is None
+            assert list(container.run_store._runs.values()) == []  # type: ignore[attr-defined]
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_a_manual_fire_pauses_when_membership_is_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.scheduler import (
+        ScheduleNotFireable,
+        _ScheduleRunner,
+        fire_now,
+        put_canonical_definition,
+    )
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        await put_canonical_definition("s-1", row)
+        await container.workspace_store.remove_membership("ws-1", user_id="user-1")
+        try:
+            with pytest.raises(ScheduleNotFireable, match="no longer a Workspace member"):
+                await fire_now("s-1", fire_id="lost-member")
+            recorded = await container.schedule_store.get("s-1")
+            assert recorded is not None
+            assert recorded.enabled is False
+            assert recorded.pause_reason == "membership lost"
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
