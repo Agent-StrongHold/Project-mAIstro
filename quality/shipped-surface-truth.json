@@ -3672,6 +3672,66 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/mcp.py",
+      "method": "POST",
+      "route": "/servers",
+      "handler": "register_mcp_server",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "registers an MCP server unapproved after URL validation and a Warden scan; user-supplied URLs stay off the outbound allowlist",
+      "effect_owner": "MAISTRO_DATA_DIR/mcp-servers.json"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/mcp.py",
+      "method": "POST",
+      "route": "/servers/{server_id}/scan",
+      "handler": "scan_mcp_server",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "scans the stored server text with Warden and returns the verdict; a missing scanner is not reported as clean",
+      "effect_owner": "maistro.security.warden.detector.Warden"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/mcp.py",
+      "method": "POST",
+      "route": "/servers/{server_id}/discover",
+      "handler": "discover_mcp_tools",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "discovers tools through MCP initialize and tools/list; a failed discovery is 502 and never an empty success",
+      "effect_owner": "remote MCP server via maistro.http.shared_client"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/mcp.py",
+      "method": "POST",
+      "route": "/servers/{server_id}/approve",
+      "handler": "approve_mcp_server",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "approves a server only with a non-empty allowlist of discovered tool names",
+      "effect_owner": "MAISTRO_DATA_DIR/mcp-servers.json"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/mcp.py",
+      "method": "POST",
+      "route": "/test",
+      "handler": "test_mcp_connection",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "checks that an approved MCP server answers; an unapproved server is refused",
+      "effect_owner": "remote MCP server via maistro.http.shared_client"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/mcp.py",
+      "method": "DELETE",
+      "route": "/servers/{server_id}",
+      "handler": "delete_mcp_server",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deletes the stored MCP server and the tools discovered from it",
+      "effect_owner": "MAISTRO_DATA_DIR/mcp-servers.json"
     }
   ],
   "frontend_surfaces": [
