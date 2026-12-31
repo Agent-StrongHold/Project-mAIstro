@@ -21,6 +21,7 @@ tests:
   - tests/test_attack_portfolio.py
   - tests/test_product_surface_proof.py
   - tests/test_live_product_proof.py
+  - tests/test_intent_proof.py
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -44,14 +45,18 @@ where those surfaces exist.
 - Fail a new bypass. Record a known miss in the catalog instead of hiding it.
 - Fail a shipped API, CLI, or TUI surface that no test drives.
 - Record Workshop UI as unshipped until `packages/maistro-workshop` exists.
+- Drive live DoS, fuzz, and chaos against the shipped API process.
+- Fail an Accepted ADR created on or after 2026-12-28 that cites no tests,
+  and fail cited tests that do not collect or, for that factory era, pass.
 - Run the proof on pull requests and merge-queue candidates without making
   it a develop-required check until the owner promotes it.
 
 ## Non-goals
 
-- Live DoS, fuzz, or chaos against a running stack.
 - Hive Conductor UI proof. Hive is a capability checklist only.
 - Adding these jobs to `branch-protection.json` as required checks.
+- Rewriting pre-factory Accepted ADRs that still cite no tests. Those gaps
+  stay recorded.
 
 ## Decision
 
@@ -73,13 +78,25 @@ command, and records whether the live process answered. A Starlette
 `Not Found` is a missing surface. An application 404 such as "Task not
 found" is a driven route. A 5xx is degraded and stays visible. Workshop UI
 stays unshipped. The websocket stream is recorded as skipped in this slice.
+After the surface drive, a fresh process is fuzzed with malformed JSON, an
+oversized body, and a missing path, and must still answer `/health`. A
+second process starts at the shipped rate-limit baseline, is burst on
+`/openapi.json` until it returns 429, and must keep `/health` alive. A
+killed process must recover `/health` after restart.
+
+`scripts/check-intent-proof.py` reads Accepted ADRs. One created on or
+after 2026-12-28 with no cited tests fails. A cited path that does not
+exist fails. `--run-tests` collects older cited tests and executes the
+factory-era citations. Hive Conductor backend citations are existence-
+checked and recorded as unrun. Older Accepted ADRs with no cited tests
+are recorded gaps.
 
 `.github/workflows/product-proof.yml` runs the catalog, the surface ledger,
-and the live proof on pull requests and merge-queue candidates. It is not a
-required check. When a LiteLLM gateway base URL and key are present, the
-portfolio job passes `--require-generation` and fails closed if the gateway
-produces no attacks. Without a gateway the seed and mutation catalog still
-runs.
+the live proof, and the intent proof on pull requests and merge-queue
+candidates. It is not a required check. When a LiteLLM gateway base URL
+and key are present, the portfolio job passes `--require-generation` and
+fails closed if the gateway produces no attacks. Without a gateway the
+seed and mutation catalog still runs.
 
 ## Acceptance criteria
 
@@ -93,6 +110,11 @@ runs.
 - A shipped CLI command, TUI, or API method+path with no invocation-shaped
   driving test fails.
 - Unshipped Workshop UI is recorded and does not count as proven.
+- A live burst that never returns 429, a fuzz that kills the process, or a
+  restart that does not recover `/health` fails the live proof.
+- An Accepted ADR created on or after 2026-12-28 with no cited tests fails.
+- A cited test path that does not exist, does not collect, or, for that
+  factory era, does not pass, fails the intent proof.
 
 ## Testing
 

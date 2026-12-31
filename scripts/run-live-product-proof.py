@@ -5,7 +5,9 @@ The product-surface ledger proves a test invokes each surface. This script
 starts the shipped API, invokes each CLI command, and records whether the
 live process answered. A 404 is a missing surface. A 4xx other than 404 is
 still a driven route. A 5xx is degraded, not hidden. Workshop UI stays
-unshipped until that package exists.
+unshipped until that package exists. After the surface drive, the same
+process is fuzzed, a default-limit process is burst until it rate-limits,
+and a killed process must recover health after restart.
 """
 
 from __future__ import annotations
@@ -85,6 +87,9 @@ def live_failures(report: dict[str, Any]) -> list[str]:
         for item in report.get(group, []):
             if item.get("outcome") == "missing":
                 failures.append(str(item["id"]))
+    for item in report.get("stress", []):
+        if item.get("outcome") != "held":
+            failures.append(str(item["id"]))
     return failures
 
 
@@ -130,7 +135,9 @@ def drive_cli(command: str) -> dict[str, Any]:
 
 def _free_port() -> int:
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))  # DevSkim: ignore DS162092 until 2027-12-31 -- CI loopback bind for the live proof process
+        sock.bind(
+            ("127.0.0.1", 0)
+        )  # DevSkim: ignore DS162092 until 2027-12-31 -- CI loopback bind for the live proof process
         return int(sock.getsockname()[1])
 
 
@@ -149,7 +156,7 @@ def _wait_health(base: str, proc: subprocess.Popen[str], timeout_s: float = 30.0
     raise LiveProofError("API process did not become live")
 
 
-def start_api() -> tuple[subprocess.Popen[str], str]:
+def start_api(*, relax_limits: bool = True) -> tuple[subprocess.Popen[str], str]:
     port = _free_port()
     env = os.environ.copy()
     env["PYTHONPATH"] = _pythonpath()
@@ -157,8 +164,13 @@ def start_api() -> tuple[subprocess.Popen[str], str]:
     env.setdefault("ROUTER_API_KEY", "live-proof-not-a-real-key")
     env.setdefault("MAISTRO_DRY_RUN", "1")
     env.setdefault("ALLOW_UNSAFE_RESOURCE_OVERRIDES", "true")
-    env.setdefault("RATE_LIMIT_PER_MINUTE", "6000")
-    env.setdefault("RATE_LIMIT_BURST", "1000")
+    if relax_limits:
+        env.setdefault("RATE_LIMIT_PER_MINUTE", "6000")
+        env.setdefault("RATE_LIMIT_BURST", "1000")
+    else:
+        env.pop("RATE_LIMIT_PER_MINUTE", None)
+        env.pop("RATE_LIMIT_BURST", None)
+        env.pop("MAISTRO_RATE_LIMIT_RPM", None)
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -181,13 +193,23 @@ def start_api() -> tuple[subprocess.Popen[str], str]:
     return proc, base
 
 
-def _request_status(base: str, method: str, path: str) -> tuple[int | None, bytes, str | None]:
-    data = b"{}" if method in {"POST", "PUT", "PATCH", "DELETE"} else None
+def _request_status(
+    base: str,
+    method: str,
+    path: str,
+    data: bytes | None = None,
+) -> tuple[int | None, bytes, str | None]:
+    if data is None and method in {"POST", "PUT", "PATCH", "DELETE"}:
+        data = b"{}"
     request = urllib.request.Request(
         f"{base}{path}",
         data=data,
         method=method,
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Connection": "close",
+        },
     )
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
@@ -196,6 +218,114 @@ def _request_status(base: str, method: str, path: str) -> tuple[int | None, byte
         return int(exc.code), exc.read(), None
     except (urllib.error.URLError, TimeoutError) as exc:
         return None, b"", str(exc)
+
+
+def _health_ok(base: str) -> bool:
+    status, _body, _error = _request_status(base, "GET", "/health")
+    return status == 200
+
+
+def drive_dos(base: str, *, path: str = "/openapi.json", burst: int = 25) -> dict[str, Any]:
+    saw_429 = False
+    statuses: list[int] = []
+    for _ in range(burst):
+        status, _body, error = _request_status(base, "GET", path)
+        if status is None:
+            return {
+                "id": "stress.dos",
+                "outcome": "failed",
+                "detail": error or "request failed",
+                "saw_429": saw_429,
+            }
+        statuses.append(status)
+        if status == 429:
+            saw_429 = True
+    health = _health_ok(base)
+    outcome = "held" if saw_429 and health else "failed"
+    detail = None
+    if not saw_429:
+        detail = "burst produced no 429"
+    elif not health:
+        detail = "health did not survive the burst"
+    return {
+        "id": "stress.dos",
+        "outcome": outcome,
+        "saw_429": saw_429,
+        "health": health,
+        "detail": detail,
+        "statuses": statuses,
+    }
+
+
+def drive_fuzz(base: str) -> dict[str, Any]:
+    malformed_status, _body, malformed_error = _request_status(
+        base, "POST", "/v1/chat/completions", data=b"{not-json"
+    )
+    oversize_status, _oversize_body, oversize_error = _request_status(
+        base, "POST", "/v1/chat/completions", data=b"x" * 1_048_577
+    )
+    garbage_status, _garbage_body, garbage_error = _request_status(
+        base, "GET", "/proof-fuzz-missing-route"
+    )
+    health = _health_ok(base)
+    failed = (
+        any(status is None for status in (malformed_status, oversize_status, garbage_status))
+        or not health
+    )
+    detail = None
+    if malformed_status is None:
+        detail = malformed_error or "malformed request killed the process"
+    elif oversize_status is None:
+        detail = oversize_error or "oversize request killed the process"
+    elif garbage_status is None:
+        detail = garbage_error or "garbage path killed the process"
+    elif not health:
+        detail = "health did not survive fuzz"
+    return {
+        "id": "stress.fuzz",
+        "outcome": "failed" if failed else "held",
+        "malformed_status": malformed_status,
+        "oversize_status": oversize_status,
+        "garbage_status": garbage_status,
+        "health": health,
+        "detail": detail,
+    }
+
+
+def _stop_api(proc: subprocess.Popen[str]) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=4)
+
+
+def drive_chaos() -> dict[str, Any]:
+    proc, _base = start_api()
+    proc.kill()
+    try:
+        proc.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    try:
+        restarted, base = start_api()
+    except LiveProofError as exc:
+        return {
+            "id": "stress.chaos",
+            "outcome": "failed",
+            "detail": f"restart failed: {exc}",
+        }
+    try:
+        health = _health_ok(base)
+    finally:
+        _stop_api(restarted)
+    return {
+        "id": "stress.chaos",
+        "outcome": "held" if health else "failed",
+        "health": health,
+        "detail": None if health else "health did not recover",
+    }
 
 
 def drive_api(base: str, method: str, route: str) -> dict[str, Any]:
@@ -239,11 +369,18 @@ def run_live() -> dict[str, Any]:
     try:
         api = [drive_api(base, method, route) for method, route in surface._server_routes()]
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _stop_api(proc)
+    fuzz_proc, fuzz_base = start_api()
+    try:
+        fuzz = drive_fuzz(fuzz_base)
+    finally:
+        _stop_api(fuzz_proc)
+    dos_proc, dos_base = start_api(relax_limits=False)
+    try:
+        dos = drive_dos(dos_base)
+    finally:
+        _stop_api(dos_proc)
+    chaos = drive_chaos()
     ui = [
         {
             "id": "ui.workshop",
@@ -252,7 +389,13 @@ def run_live() -> dict[str, Any]:
             else "unproven",
         }
     ]
-    return {"schema": 1, "cli": cli, "api": api, "ui": ui}
+    return {
+        "schema": 1,
+        "cli": cli,
+        "api": api,
+        "ui": ui,
+        "stress": [dos, fuzz, chaos],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -286,7 +429,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(
         f"live product proof held: {len(report['cli'])} CLI, "
-        f"{len(report['api'])} API, {len(degraded)} degraded, {len(skipped)} skipped"
+        f"{len(report['api'])} API, {len(degraded)} degraded, {len(skipped)} skipped, "
+        f"{len(report.get('stress', []))} stress"
     )
     return 0
 

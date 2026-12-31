@@ -67,3 +67,137 @@ def test_missing_live_surfaces_fail_the_run(live) -> None:
     }
     failures = live.live_failures(report)
     assert failures == ["api.server:GET /health"]
+
+
+def test_dos_without_a_429_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "ui": [],
+        "stress": [{"id": "stress.dos", "outcome": "failed", "detail": "no 429"}],
+    }
+    assert live.live_failures(report) == ["stress.dos"]
+
+
+def test_fuzz_process_death_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "ui": [],
+        "stress": [{"id": "stress.fuzz", "outcome": "failed", "detail": "process died"}],
+    }
+    assert live.live_failures(report) == ["stress.fuzz"]
+
+
+def test_chaos_without_health_recovery_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [],
+        "ui": [],
+        "stress": [{"id": "stress.chaos", "outcome": "failed", "detail": "health did not recover"}],
+    }
+    assert live.live_failures(report) == ["stress.chaos"]
+
+
+def test_held_stress_does_not_fail_the_run(live) -> None:
+    report = {
+        "cli": [{"id": "cli.sandbox", "outcome": "driven"}],
+        "api": [{"id": "api.server:GET /health", "outcome": "driven"}],
+        "ui": [{"id": "ui.workshop", "outcome": "unshipped"}],
+        "stress": [
+            {"id": "stress.dos", "outcome": "held"},
+            {"id": "stress.fuzz", "outcome": "held"},
+            {"id": "stress.chaos", "outcome": "held"},
+        ],
+    }
+    assert live.live_failures(report) == []
+
+
+def test_dos_driver_requires_a_429_and_surviving_health(live) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    hits = {"n": 0}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path.startswith("/health"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok"}')
+                return
+            hits["n"] += 1
+            if hits["n"] > 3:
+                self.send_response(429)
+                self.end_headers()
+                self.wfile.write(b'{"error":{"type":"rate_limited"}}')
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.server_bind = lambda: ThreadingHTTPServer.server_bind(server)  # type: ignore[method-assign]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        result = live.drive_dos(f"http://{host}:{port}", path="/openapi.json", burst=8)
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["id"] == "stress.dos"
+    assert result["outcome"] == "held"
+    assert result["saw_429"] is True
+
+
+def test_fuzz_driver_treats_413_as_held_when_health_survives(live) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path.startswith("/health"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok"}')
+                return
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(b'{"detail":"Not Found"}')
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            if length > 1_048_576:
+                self.send_response(413)
+                self.end_headers()
+                self.wfile.write(b'{"error":{"code":"PAYLOAD_TOO_LARGE"}}')
+                return
+            if body[:1] != b"{":
+                self.send_response(422)
+                self.end_headers()
+                self.wfile.write(b'{"detail":"invalid json"}')
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        result = live.drive_fuzz(f"http://{host}:{port}")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+    assert result["id"] == "stress.fuzz"
+    assert result["outcome"] == "held"
+    assert result["oversize_status"] == 413

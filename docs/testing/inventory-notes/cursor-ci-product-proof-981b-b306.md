@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +16
-  tests/: +14
+  tests/: +27
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -27,3 +27,14 @@ Added eight root-suite tests for live product proof. They cover path-parameter
 filling, Starlette versus application 404 classification, 422 and 500
 outcomes, CLI coverage of every shipped command, safe real subcommands, and
 failure when a live surface is missing.
+
+Added six live-stress tests. They fail the run when DoS produces no 429,
+when fuzz kills the process, or when chaos does not recover health; they
+keep a held stress report green; and they drive DoS and fuzz against a
+local HTTP server that rate-limits and rejects an oversized body.
+
+Added seven intent-proof tests. They fail a factory-era Accepted ADR with
+no cited tests, record a pre-factory gap, fail a missing citation, fail a
+cited test that does not pass, hold a cited passing test, fail a
+pre-factory citation that does not collect, and ignore a Proposed ADR
+with no tests.

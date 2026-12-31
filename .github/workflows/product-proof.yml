@@ -61,7 +61,7 @@ jobs:
   live-product-proof:
     name: live-product-proof
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-uv
@@ -71,3 +71,17 @@ jobs:
         run: uv sync --locked --extra dev
       - name: Drive shipped CLI and API surfaces live
         run: uv run python scripts/run-live-product-proof.py
+
+  intent-proof:
+    name: intent-proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: Restore locked repository environment
+        run: uv sync --locked --extra dev
+      - name: Enforce Accepted ADR intent
+        run: uv run python scripts/check-intent-proof.py --run-tests

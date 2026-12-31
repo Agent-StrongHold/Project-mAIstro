@@ -148,6 +148,7 @@ wait forever for an `Expected` result.
 | Gate C | `Gate C — canonical clean install` | every PR |
 | Integration Scope | `integration-scope` | every PR |
 | Product proof | `attack-portfolio` | every PR |
+| Product proof | `intent-proof` | every PR |
 | Product proof | `live-product-proof` | every PR |
 | Product proof | `product-surface` | every PR |
 | Registry CI | `Validate ADR/spec front-matter` | every PR |

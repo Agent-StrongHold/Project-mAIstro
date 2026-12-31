@@ -126,6 +126,7 @@ an assumption — the read-back region below and `known_live_drift` record it.
 | `hive-conductor-e2e` | adv | ● |
 | `hive-conductor-e2e-ui` | adv | ● |
 | `integration-scope` | ● | adv |
+| `intent-proof` | adv | adv |
 | `lint-and-type-check` | ● | ● |
 | `live-product-proof` | adv | adv |
 | `object storage (MinIO)` | adv | ● |
@@ -324,6 +325,7 @@ The divergences recorded today are not cosmetic: six checks the policy declares 
 | `hive-conductor-e2e` | ● | ● |
 | `hive-conductor-e2e-ui` | ● | ● |
 | `integration-scope` | - | - |
+| `intent-proof` | - | - |
 | `lint-and-type-check` | ● | ● |
 | `live-product-proof` | - | - |
 | `object storage (MinIO)` | ● | ● |
