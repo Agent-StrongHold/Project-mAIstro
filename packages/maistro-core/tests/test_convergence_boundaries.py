@@ -22,6 +22,7 @@ class ChatBoundaryTests(IsolatedAsyncioTestCase):
         self.owner._close_chat_run = Container._close_chat_run.__get__(self.owner)
         self.owner._release_chat_dispatch = Container._release_chat_dispatch.__get__(self.owner)
         self.owner._prepare_chat_dispatch = Container._prepare_chat_dispatch.__get__(self.owner)
+        self.owner._dispatch_chat_tools = Container._dispatch_chat_tools.__get__(self.owner)
 
     async def test_context_is_prepared_once_before_dispatch(self) -> None:
         messages = [{"role": "user", "content": "hello"}]
