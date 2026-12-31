@@ -747,7 +747,7 @@ class TestTheRealRepo:
 
     def test_direct_deps_listing_covers_every_surface(self, gate: Any) -> None:
         deps = gate.direct_dependencies(ROOT)
-        assert set(deps) == set(gate.SURFACES)
+        assert set(deps) == {name for name, surface in gate.SURFACES.items() if surface.audited}
         for surface, direct in deps.items():
             assert direct, f"{surface} lists no direct dependencies"
 
@@ -758,9 +758,10 @@ class TestTheRealRepo:
             for update in config["updates"]
             if update["package-ecosystem"] == "npm"
         }
-        assert npm_dirs == {f"/{name}" for name in gate.SURFACES}, (
-            "Dependabot npm entries and the gate's surfaces drifted: a surface "
-            "without update coverage fails #344's definition of done"
+        audited = {f"/{name}" for name, surface in gate.SURFACES.items() if surface.audited}
+        assert npm_dirs == audited, (
+            "Dependabot npm entries and the gate's audited surfaces drifted: a "
+            "surface without update coverage fails #344's definition of done"
         )
         for update in config["updates"]:
             if update["package-ecosystem"] == "npm":
@@ -794,8 +795,13 @@ class TestTheRealRepo:
         ]
         assert gate_steps, "security.yml must run the JS dependency gate"
         all_steps_text = "\n".join(str(step.get("run", "")) for step in job["steps"])
-        for name in gate.SURFACES:
-            assert name in all_steps_text, f"the js-supply-chain job lost its coverage of {name}"
+        for name, surface in gate.SURFACES.items():
+            if surface.audited:
+                assert name in all_steps_text, f"the js-supply-chain job lost its coverage of {name}"
+            else:
+                assert name not in all_steps_text, (
+                    f"{name} is retained but no longer a JS merge gate"
+                )
 
 
 class TestGuardDogScanDriver:

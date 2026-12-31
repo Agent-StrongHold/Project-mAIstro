@@ -100,6 +100,10 @@ class Surface:
     #: an honest answer.
     shipped: bool
     description: str
+    #: False while the tree stays for the capability checklist and this
+    #: surface is no longer a merge gate. Inventory still requires the
+    #: package.json and lockfile; audit, GuardDog, and Dependabot do not.
+    audited: bool = True
 
 
 #: The inventory. Adding a workspace or lockfile without an entry here fails
@@ -108,7 +112,8 @@ SURFACES: dict[str, Surface] = {
     "packages/hive-conductor/frontend": Surface(
         directory="packages/hive-conductor/frontend",
         shipped=True,
-        description="Conductor SPA, built into the hive-conductor image",
+        description="Conductor SPA, retained as a capability checklist and not a merge gate",
+        audited=False,
     ),
     "packages/maistro-canvas/frontend": Surface(
         directory="packages/maistro-canvas/frontend",
@@ -118,7 +123,8 @@ SURFACES: dict[str, Surface] = {
     "packages/hive-conductor/tests/e2e": Surface(
         directory="packages/hive-conductor/tests/e2e",
         shipped=False,
-        description="Playwright end-to-end tooling; never shipped, still inventoried and audited",
+        description="Playwright end-to-end tooling, retained with Hive and not a merge gate",
+        audited=False,
     ),
 }
 
@@ -1139,7 +1145,9 @@ def direct_dependencies(root: Path) -> dict[str, dict[str, str]]:
     gate's version binding come from one place: the lockfiles.
     """
     result: dict[str, dict[str, str]] = {}
-    for surface_name in SURFACES:
+    for surface_name, surface in SURFACES.items():
+        if not surface.audited:
+            continue
         directory = root / surface_name
         lockfile = _lockfile(directory)
         package_json_path = directory / "package.json"
@@ -1340,6 +1348,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     for surface_name, surface in SURFACES.items():
+        if not surface.audited:
+            continue
         surface_findings, surface_failures = _check_surface(
             root,
             surface_name=surface_name,

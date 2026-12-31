@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Security
 
+- **Hive Conductor is no longer a JavaScript or end-to-end merge gate (no linked issue: Hive stays in the tree as a capability checklist until it is deleted).** The JS supply-chain job audits the Canvas frontend only. The required `hive-conductor-e2e` and `hive-conductor-e2e-ui` checks still report, and they no longer build or run Hive.
+
 - **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
 
 - **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
