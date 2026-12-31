@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **`projects.get` is one operation contract (#3378).** The existing Project read, an in-process call, and `WS /operations` apply the same validation, Workspace authorization, and idempotency key.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

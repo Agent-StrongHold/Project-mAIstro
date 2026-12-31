@@ -1,0 +1,110 @@
+"""One contract for a product operation: validation, authorization, idempotency, version."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from maistro.projects.scope import ProjectScopeDenied
+from maistro.projects.scope_store import ProjectScopeStore
+from maistro.workspaces import WorkspaceAction, WorkspaceAuthorizationDenied, WorkspaceAuthorizer
+from maistro.workspaces.store import WorkspaceStore
+
+_PROJECTS_GET = ("projects.get", "1")
+_idempotency: dict[tuple[str, str, str], tuple[str, OperationResult]] = {}
+
+
+@dataclass(frozen=True)
+class OperationCall:
+    """One invocation of a named operation."""
+
+    name: str
+    version: str
+    principal_id: str | None
+    payload: Mapping[str, Any]
+    idempotency_key: str | None = None
+
+
+@dataclass(frozen=True)
+class OperationResult:
+    """The status and body every transport returns for one operation call."""
+
+    status: int
+    body: dict[str, Any]
+
+
+def reset_idempotency() -> None:
+    """Drop recorded operation results. Tests use this between cases."""
+    _idempotency.clear()
+
+
+def _fingerprint(call: OperationCall) -> str:
+    return json.dumps(
+        {"name": call.name, "version": call.version, "payload": dict(call.payload)},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _text(payload: Mapping[str, Any], field: str) -> str | None:
+    value = payload.get(field)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value
+
+
+async def _projects_get(
+    call: OperationCall,
+    *,
+    workspace_store: WorkspaceStore,
+    project_store: ProjectScopeStore,
+) -> OperationResult:
+    workspace_id = _text(call.payload, "workspace_id")
+    project_id = _text(call.payload, "project_id")
+    if workspace_id is None or project_id is None:
+        return OperationResult(422, {"detail": "workspace_id and project_id are required"})
+    principal_id = call.principal_id
+    if principal_id is None or not principal_id.strip():
+        return OperationResult(401, {"detail": "Not authenticated"})
+    try:
+        await WorkspaceAuthorizer(workspace_store).require(
+            principal_id, workspace_id, WorkspaceAction.VIEW
+        )
+    except WorkspaceAuthorizationDenied:
+        return OperationResult(404, {"detail": "Workspace not found"})
+    try:
+        project = await project_store.get(project_id, principal_id=principal_id)
+    except ProjectScopeDenied:
+        return OperationResult(404, {"detail": "Project not found"})
+    if project is None or project.workspace_id != workspace_id:
+        return OperationResult(404, {"detail": "Project not found"})
+    return OperationResult(200, project.model_dump(mode="json"))
+
+
+async def execute_operation(
+    call: OperationCall,
+    *,
+    workspace_store: WorkspaceStore,
+    project_store: ProjectScopeStore,
+) -> OperationResult:
+    """Run one operation. Transports translate the result; they do not re-decide it."""
+    if (call.name, call.version) != _PROJECTS_GET:
+        return OperationResult(422, {"detail": "Unknown operation version"})
+    fingerprint = _fingerprint(call)
+    recorded: tuple[str, str, str] | None = None
+    if call.idempotency_key:
+        principal = call.principal_id or ""
+        recorded = (principal, call.name, call.idempotency_key)
+        prior = _idempotency.get(recorded)
+        if prior is not None:
+            if prior[0] != fingerprint:
+                return OperationResult(
+                    409, {"detail": "Idempotency key reused with a different request"}
+                )
+            return prior[1]
+    result = await _projects_get(call, workspace_store=workspace_store, project_store=project_store)
+    if recorded is not None:
+        _idempotency[recorded] = (fingerprint, result)
+    return result

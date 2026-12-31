@@ -3374,6 +3374,16 @@
       "effect_owner": "workspace store"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/operations.py",
+      "method": "WEBSOCKET",
+      "route": "/operations",
+      "handler": "serve_operations",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "browser RPC for shared operation contracts; the socket authenticates itself and calls the same projects.get contract as the REST read and the in-process caller",
+      "effect_owner": "maistro.operations.execute_operation"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/ws.py",
       "method": "WEBSOCKET",
       "route": "/stream/{task_id}",

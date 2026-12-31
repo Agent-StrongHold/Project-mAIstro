@@ -121,6 +121,7 @@ CORE_PUBLIC_SURFACE = [
     "maistro.http",
     "maistro.memory",
     "maistro.ontology",
+    "maistro.operations",
     "maistro.orchestrator",
     "maistro.persistence",
     "maistro.projects",

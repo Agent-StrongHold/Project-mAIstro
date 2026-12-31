@@ -15,6 +15,7 @@ from typing import Annotated, Any, Self, TypeVar, cast
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from maistro.operations import OperationCall, execute_operation
 from maistro.projects.authorization import require_delegable_grant
 from maistro.projects.scope import (
     Project,
@@ -183,13 +184,19 @@ async def get_project(
     project_store: Annotated[ProjectScopeStore, Depends(get_project_scope_store)],
 ) -> Project:
     requester = user_id(auth)
-    await require_workspace_membership(workspace_store, workspace_id, requester)
-    return await _require_project(
-        project_store,
-        workspace_id=workspace_id,
-        project_id=project_id,
-        principal_id=requester,
+    result = await execute_operation(
+        OperationCall(
+            name="projects.get",
+            version="1",
+            principal_id=requester,
+            payload={"workspace_id": workspace_id, "project_id": project_id},
+        ),
+        workspace_store=workspace_store,
+        project_store=project_store,
     )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return Project.model_validate(result.body)
 
 
 @router.get("/{project_id}/children", response_model=list[Project])

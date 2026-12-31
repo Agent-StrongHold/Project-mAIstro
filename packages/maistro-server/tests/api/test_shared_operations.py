@@ -1,0 +1,260 @@
+"""projects.get is one operation in process, over REST, and over WebSocket (#3378)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from maistro.config.settings import Settings, get_settings
+from maistro.operations import OperationCall, execute_operation, reset_idempotency
+from maistro.projects.scope_store import InMemoryProjectScopeStore
+from maistro.workspaces import InMemoryWorkspaceStore
+from maistro_server.api import operations as operations_api
+from maistro_server.api import workspaces as workspace_api
+from maistro_server.api.auth import verify_api_key
+from maistro_server.api.principal import Principal
+
+
+def _as_user(app: FastAPI, user_id: str) -> None:
+    principal = Principal(user_id=user_id, roles=frozenset({"user"}))
+    app.dependency_overrides[verify_api_key] = lambda: principal
+    operations_api._principal_override = lambda: principal
+
+
+@pytest.fixture
+async def api() -> AsyncIterator[
+    tuple[FastAPI, TestClient, InMemoryWorkspaceStore, InMemoryProjectScopeStore]
+]:
+    projects = InMemoryProjectScopeStore()
+    workspaces = InMemoryWorkspaceStore(project_store=projects)
+    app = FastAPI()
+    app.state.container = SimpleNamespace(project_scope_store=projects)
+    app.include_router(workspace_api.router)
+    app.include_router(operations_api.router)
+    workspace_api.configure_workspace_store(workspaces)
+    operations_api.configure_operation_stores(workspaces, projects)
+    reset_idempotency()
+    client = TestClient(app)
+    try:
+        yield app, client, workspaces, projects
+    finally:
+        client.close()
+        app.dependency_overrides.clear()
+        workspace_api.configure_workspace_store(None)
+        operations_api.configure_operation_stores(None, None)
+        operations_api._principal_override = None
+
+
+async def _owned_project(client: TestClient, app: FastAPI) -> tuple[str, str, str]:
+    _as_user(app, "alice")
+    workspace_id = client.post("/workspaces", json={"name": "Alpha"}).json()["workspace_id"]
+    root = client.get(f"/workspaces/{workspace_id}/projects/root").json()
+    created = client.post(
+        f"/workspaces/{workspace_id}/projects",
+        json={"parent_project_id": root["project_id"], "name": "Delivery"},
+    ).json()
+    return workspace_id, created["project_id"], created["name"]
+
+
+async def test_projects_get_matches_in_process_rest_and_websocket(api) -> None:
+    app, client, workspaces, projects = api
+    workspace_id, project_id, name = await _owned_project(client, app)
+    call = OperationCall(
+        name="projects.get",
+        version="1",
+        principal_id="alice",
+        payload={"workspace_id": workspace_id, "project_id": project_id},
+        idempotency_key="read-1",
+    )
+    in_process = await execute_operation(call, workspace_store=workspaces, project_store=projects)
+    rest = client.get(f"/workspaces/{workspace_id}/projects/{project_id}")
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(
+            {
+                "id": "rpc-1",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+                "idempotency_key": "read-1",
+            }
+        )
+        rpc = socket.receive_json()
+
+    assert in_process.status == 200
+    assert rest.status_code == 200
+    assert rpc["status"] == 200
+    assert in_process.body["name"] == name
+    assert rest.json()["project_id"] == project_id
+    assert rpc["body"]["project_id"] == project_id
+    assert in_process.body["project_id"] == rest.json()["project_id"] == rpc["body"]["project_id"]
+
+
+async def test_projects_get_hides_a_foreign_project_on_every_transport(api) -> None:
+    app, client, workspaces, projects = api
+    workspace_id, project_id, _name = await _owned_project(client, app)
+    _as_user(app, "mallory")
+    call = OperationCall(
+        name="projects.get",
+        version="1",
+        principal_id="mallory",
+        payload={"workspace_id": workspace_id, "project_id": project_id},
+    )
+    in_process = await execute_operation(call, workspace_store=workspaces, project_store=projects)
+    rest = client.get(f"/workspaces/{workspace_id}/projects/{project_id}")
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(
+            {
+                "id": "rpc-2",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+            }
+        )
+        rpc = socket.receive_json()
+
+    assert in_process.status == 404
+    assert rest.status_code == 404
+    assert rpc["status"] == 404
+    assert in_process.body == rest.json() == rpc["body"]
+    assert in_process.body["detail"] == "Workspace not found"
+
+
+async def test_projects_get_refuses_a_blank_id_and_an_unknown_version(api) -> None:
+    app, client, workspaces, projects = api
+    workspace_id, _project_id, _name = await _owned_project(client, app)
+    blank = OperationCall(
+        name="projects.get",
+        version="1",
+        principal_id="alice",
+        payload={"workspace_id": workspace_id, "project_id": " "},
+    )
+    unknown = OperationCall(
+        name="projects.get",
+        version="9",
+        principal_id="alice",
+        payload={"workspace_id": workspace_id, "project_id": "missing"},
+    )
+    blank_result = await execute_operation(
+        blank, workspace_store=workspaces, project_store=projects
+    )
+    version_result = await execute_operation(
+        unknown, workspace_store=workspaces, project_store=projects
+    )
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(
+            {
+                "id": "rpc-3",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": " "},
+            }
+        )
+        blank_rpc = socket.receive_json()
+        socket.send_json(
+            {
+                "id": "rpc-4",
+                "name": "projects.get",
+                "version": "9",
+                "payload": {"workspace_id": workspace_id, "project_id": "missing"},
+            }
+        )
+        version_rpc = socket.receive_json()
+
+    assert blank_result.status == 422
+    assert blank_rpc["status"] == 422
+    assert version_result.status == 422
+    assert version_rpc["status"] == 422
+
+
+async def test_projects_get_replays_an_idempotency_key_and_refuses_a_different_payload(
+    api,
+) -> None:
+    app, client, workspaces, projects = api
+    workspace_id, project_id, _name = await _owned_project(client, app)
+    root = client.get(f"/workspaces/{workspace_id}/projects/root").json()
+    first = OperationCall(
+        name="projects.get",
+        version="1",
+        principal_id="alice",
+        payload={"workspace_id": workspace_id, "project_id": project_id},
+        idempotency_key="same-read",
+    )
+    replay = await execute_operation(first, workspace_store=workspaces, project_store=projects)
+    again = await execute_operation(first, workspace_store=workspaces, project_store=projects)
+    conflict = await execute_operation(
+        OperationCall(
+            name="projects.get",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id, "project_id": root["project_id"]},
+            idempotency_key="same-read",
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(
+            {
+                "id": "rpc-5",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": root["project_id"]},
+                "idempotency_key": "same-read",
+            }
+        )
+        rpc = socket.receive_json()
+
+    assert replay.status == 200
+    assert again.body == replay.body
+    assert conflict.status == 409
+    assert rpc["status"] == 409
+
+
+async def test_operations_socket_refuses_a_missing_principal_and_missing_stores(api) -> None:
+    app, client, _workspaces, _projects = api
+    operations_api._principal_override = None
+    app.dependency_overrides[get_settings] = lambda: Settings(api_keys=["ops:secret"])
+    with pytest.raises(WebSocketDisconnect) as refused, client.websocket_connect("/operations"):
+        pass
+    assert refused.value.code == 1008
+    app.dependency_overrides.pop(get_settings, None)
+
+    _as_user(app, "alice")
+    operations_api.configure_operation_stores(None, None)
+    with pytest.raises(WebSocketDisconnect) as unavailable, client.websocket_connect("/operations"):
+        pass
+    assert unavailable.value.code == 1011
+
+
+async def test_operations_socket_refuses_a_call_that_is_not_an_object(api) -> None:
+    app, client, _workspaces, _projects = api
+    _as_user(app, "alice")
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(["projects.get"])
+        refused = socket.receive_json()
+        socket.send_json(
+            {
+                "id": "rpc-6",
+                "name": "projects.get",
+                "version": "1",
+                "payload": "nope",
+            }
+        )
+        bad_payload = socket.receive_json()
+        socket.send_json(
+            {
+                "id": "rpc-7",
+                "name": "projects.get",
+                "version": "1",
+                "idempotency_key": 7,
+            }
+        )
+        blank_key = socket.receive_json()
+    assert refused["status"] == 422
+    assert bad_payload["status"] == 422
+    assert blank_key["status"] == 422
