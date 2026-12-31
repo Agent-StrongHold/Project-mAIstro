@@ -92,6 +92,10 @@ from maistro_server.durable_event_tick import (
     stop_durable_event_tick,
 )
 from maistro_server.graph_hooks import unwire_graph_hooks, wire_graph_hooks
+from maistro_server.hitl_cleanup_tick import (
+    start_hitl_cleanup_tick,
+    stop_hitl_cleanup_tick,
+)
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
 
 if TYPE_CHECKING:
@@ -733,6 +737,20 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _require_hitl_cleanup_tick(container: Any) -> None:
+    """Start the Cleanup expiry cadence or refuse to serve (#3335).
+
+    Expired HITL pauses stayed PAUSED unless an operator called a manual
+    route. A cadence that failed to register would silently bring that gap
+    back, so startup fails instead.
+    """
+    if not start_hitl_cleanup_tick(container):
+        raise RuntimeError(
+            "HITL Cleanup tick failed to start; expired pauses would stay "
+            "unanswered forever (#3335)"
+        )
+
+
 def _require_durable_event_tick(container: Any) -> None:
     """Start the durable-event cadence or refuse to serve (#3334).
 
@@ -961,6 +979,9 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # canonical Event whose bridge append failed never reached the durable log
     # and trigger dispatch never ran. The tick is replica-safe and idempotent.
     _require_durable_event_tick(container)
+    # Expired HITL pauses (#3335): only a manual Hive route settled them, so
+    # a pause past its stored deadline stayed PAUSED and could not be answered.
+    _require_hitl_cleanup_tick(container)
     # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
     # shipped server process owns a live claim/lease/reap loop over the same
     # durable generation_jobs queue the Canvas surfaces write to, so admitted
@@ -989,6 +1010,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
         await stop_durable_event_tick()
+        await stop_hitl_cleanup_tick()
         await _teardown_phase("decision_refit_stop", decisions.stop_decisions)
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded

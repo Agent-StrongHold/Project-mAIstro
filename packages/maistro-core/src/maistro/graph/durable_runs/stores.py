@@ -30,14 +30,19 @@ from maistro.sqlite_schema import (
 
 from .fair_scan import DEFAULT_MAX_INSPECTED, ScanPage, cursor_time
 from .hitl import (
+    CLEANUP_HITL_REASON,
+    CLEANUP_WORKER_ID,
+    HITL_EXPIRY_ANNOUNCEMENT_KEY,
     HitlAuthorization,
     HitlDeadlineElapsed,
     HitlDeadlinePending,
     earliest_hitl_deadline,
+    hitl_authorization_covers,
     hitl_deadline,
     hitl_pause,
     record_has_hitl_pause,
     require_hitl_authorization,
+    require_user_hitl_decision,
     settlement_time,
 )
 from .types import DurableRunRecord
@@ -488,12 +493,67 @@ def external_result_record(
     )
 
 
+def _hitl_settlement_reason(
+    node_id: str,
+    *,
+    target: RunStatus,
+    deadline: datetime | None,
+    reason: str | None,
+) -> str:
+    if reason:
+        return reason
+    if target is RunStatus.TIMED_OUT:
+        assert deadline is not None
+        return f"human input for node {node_id!r} timed out at {deadline.isoformat()}"
+    return f"human input for node {node_id!r} was cancelled"
+
+
+def _hitl_settlement_metadata(
+    record: DurableRunRecord,
+    *,
+    node_id: str,
+    outcome: Literal["timed_out", "cancelled"],
+    moment: datetime,
+    pause: Mapping[str, Any],
+    node_run_id: str,
+    decided_by: str | None,
+    reason: str,
+) -> dict[str, Any]:
+    metadata = dict(record.graph_state.metadata)
+    settlements_raw = metadata.get("hitl_settlements", {})
+    settlements = dict(settlements_raw) if isinstance(settlements_raw, Mapping) else {}
+    settlements[node_id] = {
+        "outcome": outcome,
+        "decided_at": moment.isoformat(),
+        "node_id": node_id,
+        "node_run_id": node_run_id,
+        "pause": pause,
+        "decided_by": decided_by or "",
+        "reason": reason,
+    }
+    metadata["hitl_settlements"] = settlements
+    if decided_by == CLEANUP_WORKER_ID and outcome == "timed_out":
+        metadata[HITL_EXPIRY_ANNOUNCEMENT_KEY] = {
+            "status": "pending",
+            "node_id": node_id,
+            "worker": CLEANUP_WORKER_ID,
+            "reason": reason,
+        }
+    metadata.pop("pauses", None)
+    metadata.pop("pause", None)
+    metadata.pop("deferred_frontier", None)
+    metadata.pop("deferred_fanins", None)
+    return metadata
+
+
 def settle_hitl_record(
     record: DurableRunRecord,
     node_id: str,
     outcome: Literal["timed_out", "cancelled"],
     *,
     at: datetime | None = None,
+    decided_by: str | None = None,
+    reason: str | None = None,
 ) -> DurableRunRecord:
     """Apply the one canonical terminal decision for a durable human pause."""
     if record.run.status is not RunStatus.PAUSED:
@@ -523,46 +583,39 @@ def settle_hitl_record(
         settled_outcome = "timed_out"
     target = RunStatus.TIMED_OUT if settled_outcome == "timed_out" else RunStatus.CANCELLED
 
-    if target is RunStatus.TIMED_OUT:
-        assert deadline is not None
-        reason = f"human input for node {node_id!r} timed out at {deadline.isoformat()}"
-    else:
-        reason = f"human input for node {node_id!r} was cancelled"
+    settlement_reason = _hitl_settlement_reason(
+        node_id, target=target, deadline=deadline, reason=reason
+    )
 
     node_runs = list(record.node_runs)
     node_runs[paused_index] = transition_node_run(
         node_runs[paused_index],
         target,
         at=moment,
-        error=reason,
+        error=settlement_reason,
     )
     for index, node_run in enumerate(node_runs):
         if index == paused_index or node_run.status in TERMINAL_RUN_STATUSES:
             continue
         node_runs[index] = settle_open_node_run(node_run, target, at=moment)
 
-    metadata = dict(record.graph_state.metadata)
-    settlements_raw = metadata.get("hitl_settlements", {})
-    settlements = dict(settlements_raw) if isinstance(settlements_raw, Mapping) else {}
-    settlements[node_id] = {
-        "outcome": settled_outcome,
-        "decided_at": moment.isoformat(),
-        "node_id": node_id,
-        "node_run_id": node_runs[paused_index].node_run_id,
-        "pause": pause,
-    }
-    metadata["hitl_settlements"] = settlements
-    metadata.pop("pauses", None)
-    metadata.pop("pause", None)
-    metadata.pop("deferred_frontier", None)
-    metadata.pop("deferred_fanins", None)
+    metadata = _hitl_settlement_metadata(
+        record,
+        node_id=node_id,
+        outcome=settled_outcome,
+        moment=moment,
+        pause=pause,
+        node_run_id=node_runs[paused_index].node_run_id,
+        decided_by=decided_by,
+        reason=settlement_reason,
+    )
 
     graph_state = _replace_state(
         record.graph_state,
         active_node_ids=(),
         metadata=metadata,
     )
-    run = transition_run(record.run, target, at=moment, error=reason)
+    run = transition_run(record.run, target, at=moment, error=settlement_reason)
     return _replace_record(
         record,
         run=run,
@@ -1042,7 +1095,7 @@ class InMemoryDurableRunStore:
         )
         visible: list[DurableRunRecord] = []
         for record in rows:
-            if record.run.workspace_id not in authorization.workspace_ids:
+            if not hitl_authorization_covers(authorization, record.run.workspace_id):
                 continue
             if not await authorization.permits(record.run.workspace_id, consume_evidence=False):
                 continue
@@ -1092,6 +1145,7 @@ class InMemoryDurableRunStore:
         at: datetime | None = None,
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
+        require_user_hitl_decision(authorization, verb="answer")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: answer_record(current, node_id, answer, at=at),
@@ -1124,9 +1178,17 @@ class InMemoryDurableRunStore:
         at: datetime | None = None,
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
+        reason = CLEANUP_HITL_REASON if authorization.system_scope else None
         return await self._mutate_authorized_hitl(
             run_id,
-            lambda current: settle_hitl_record(current, node_id, "timed_out", at=at),
+            lambda current: settle_hitl_record(
+                current,
+                node_id,
+                "timed_out",
+                at=at,
+                decided_by=authorization.effective_principal,
+                reason=reason,
+            ),
             authorization=authorization,
             workspace_id=workspace_id,
         )
@@ -1140,9 +1202,16 @@ class InMemoryDurableRunStore:
         at: datetime | None = None,
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
+        require_user_hitl_decision(authorization, verb="cancel")
         return await self._mutate_authorized_hitl(
             run_id,
-            lambda current: settle_hitl_record(current, node_id, "cancelled", at=at),
+            lambda current: settle_hitl_record(
+                current,
+                node_id,
+                "cancelled",
+                at=at,
+                decided_by=authorization.effective_principal,
+            ),
             authorization=authorization,
             workspace_id=workspace_id,
         )
@@ -1158,6 +1227,7 @@ class InMemoryDurableRunStore:
         note: str = "",
     ) -> DurableRunRecord:
         """Record a park decision on a waiting fence; the Run stays waiting."""
+        require_user_hitl_decision(authorization, verb="park")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: park_record(
@@ -1178,6 +1248,7 @@ class InMemoryDurableRunStore:
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
         """Rebind a live human pause to a new reviewer; stale binding revoked."""
+        require_user_hitl_decision(authorization, verb="reassign")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: reassign_hitl_record(
@@ -1205,6 +1276,7 @@ class InMemoryDurableRunStore:
         new_brief_version: int | None = None,
     ) -> DurableRunRecord:
         """Record a targeted redirect and resolve the waiting fence toward it."""
+        require_user_hitl_decision(authorization, verb="redirect")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: redirect_record(
@@ -1234,6 +1306,7 @@ class InMemoryDurableRunStore:
         rationale: str = "",
     ) -> DurableRunRecord:
         """Record an accept; a failing gate carries recorded rationale."""
+        require_user_hitl_decision(authorization, verb="accept")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: accept_record(
@@ -1469,12 +1542,11 @@ class SqliteDurableRunStore:
                 if record.run_id in seen:
                     continue
                 seen.add(record.run_id)
-                if (
-                    record.run.workspace_id in authorization.workspace_ids
-                    and await authorization.permits(
-                        record.run.workspace_id,
-                        consume_evidence=False,
-                    )
+                if hitl_authorization_covers(
+                    authorization, record.run.workspace_id
+                ) and await authorization.permits(
+                    record.run.workspace_id,
+                    consume_evidence=False,
                 ):
                     visible.append(record)
                     if len(visible) >= limit:
@@ -1528,6 +1600,7 @@ class SqliteDurableRunStore:
         at: datetime | None = None,
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
+        require_user_hitl_decision(authorization, verb="answer")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: answer_record(current, node_id, answer, at=at),
@@ -1560,9 +1633,17 @@ class SqliteDurableRunStore:
         at: datetime | None = None,
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
+        reason = CLEANUP_HITL_REASON if authorization.system_scope else None
         return await self._mutate_authorized_hitl(
             run_id,
-            lambda current: settle_hitl_record(current, node_id, "timed_out", at=at),
+            lambda current: settle_hitl_record(
+                current,
+                node_id,
+                "timed_out",
+                at=at,
+                decided_by=authorization.effective_principal,
+                reason=reason,
+            ),
             authorization=authorization,
             workspace_id=workspace_id,
         )
@@ -1576,9 +1657,16 @@ class SqliteDurableRunStore:
         at: datetime | None = None,
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
+        require_user_hitl_decision(authorization, verb="cancel")
         return await self._mutate_authorized_hitl(
             run_id,
-            lambda current: settle_hitl_record(current, node_id, "cancelled", at=at),
+            lambda current: settle_hitl_record(
+                current,
+                node_id,
+                "cancelled",
+                at=at,
+                decided_by=authorization.effective_principal,
+            ),
             authorization=authorization,
             workspace_id=workspace_id,
         )
@@ -1594,6 +1682,7 @@ class SqliteDurableRunStore:
         note: str = "",
     ) -> DurableRunRecord:
         """Record a park decision on a waiting fence; the Run stays waiting."""
+        require_user_hitl_decision(authorization, verb="park")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: park_record(
@@ -1618,6 +1707,7 @@ class SqliteDurableRunStore:
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
         """Rebind a live human pause to a new reviewer; stale binding revoked."""
+        require_user_hitl_decision(authorization, verb="reassign")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: reassign_hitl_record(
@@ -1645,6 +1735,7 @@ class SqliteDurableRunStore:
         new_brief_version: int | None = None,
     ) -> DurableRunRecord:
         """Record a targeted redirect and resolve the waiting fence toward it."""
+        require_user_hitl_decision(authorization, verb="redirect")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: redirect_record(
@@ -1674,6 +1765,7 @@ class SqliteDurableRunStore:
         rationale: str = "",
     ) -> DurableRunRecord:
         """Record an accept; a failing gate carries recorded rationale."""
+        require_user_hitl_decision(authorization, verb="accept")
         return await self._mutate_authorized_hitl(
             run_id,
             lambda current: accept_record(

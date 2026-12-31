@@ -1,0 +1,254 @@
+"""Cleanup worker settlement of expired HITL pauses (#3335)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from maistro.container import create_container
+from maistro.events.envelope import EventEnvelope, InMemoryEventStore
+from maistro.events.publisher import CanonicalEventPublisher
+from maistro.graph.durable_runs.hitl import (
+    CLEANUP_HITL_REASON,
+    CLEANUP_WORKER_ID,
+    HITL_EXPIRY_EVENT_TYPE,
+    HitlDeadlinePending,
+    HitlSettlementError,
+    cleanup_hitl_authorization,
+    expire_cleanup_hitl_pauses,
+    expire_hitl_pauses,
+    hitl_expiry_event_id,
+)
+from maistro.graph.durable_runs.stores import InMemoryDurableRunStore
+from maistro.graph.durable_runs.types import DurableRunRecord
+from maistro.runs.lifecycle import transition_attempt, transition_node_run
+from maistro.runs.model import Attempt, AttemptStatus, NodeRun, RunStatus
+from maistro.types import AgentConfig
+
+from .._canonical_helpers import durable_record
+
+pytestmark = [pytest.mark.contract("behavioral")]
+
+_DEADLINE = datetime(2026, 8, 30, 20, 0, tzinfo=UTC)
+_BEFORE = _DEADLINE - timedelta(seconds=1)
+_AFTER = _DEADLINE + timedelta(seconds=1)
+
+
+def _paused_node_run(run_id: str) -> NodeRun:
+    node_run = NodeRun(run_id=run_id, node_id="ask", ordinal=1)
+    node_run = transition_node_run(node_run, RunStatus.QUEUED, at=_BEFORE)
+    node_run = transition_node_run(node_run, RunStatus.RUNNING, at=_BEFORE)
+    return transition_node_run(node_run, RunStatus.PAUSED, at=_BEFORE)
+
+
+def _yielded_attempt(node_run: NodeRun) -> Attempt:
+    attempt = Attempt(node_run_id=node_run.node_run_id, ordinal=1)
+    attempt = transition_attempt(attempt, AttemptStatus.RUNNING, at=_BEFORE)
+    return transition_attempt(
+        attempt,
+        AttemptStatus.YIELDED,
+        at=_BEFORE,
+        result={
+            "status": "paused",
+            "paused_reason": "awaiting_human_answer",
+            "resume_at": _DEADLINE.isoformat(),
+            "metadata": {"question": "Ship it?", "timeout_seconds": 1},
+        },
+    )
+
+
+def _paused_record(run_id: str, *, workspace_id: str = "test-workspace") -> DurableRunRecord:
+    node_run = _paused_node_run(run_id)
+    attempt = _yielded_attempt(node_run)
+    record = durable_record(
+        {
+            "id": "hitl-timeout",
+            "nodes": [{"id": "ask", "kind": "human.ask_question"}],
+            "edges": [],
+        },
+        run_id=run_id,
+        status=RunStatus.PAUSED,
+        active_node_id="ask",
+        workspace_id=workspace_id,
+        node_runs=(node_run,),
+        metadata={
+            "initial_inputs": {},
+            "hitl_answers": {},
+            "pauses": {
+                "ask": {
+                    "kind": "hitl",
+                    "metadata": {"question": "Ship it?", "timeout_seconds": 1},
+                    "paused_at": _BEFORE.isoformat(),
+                    "resume_at": _DEADLINE.isoformat(),
+                }
+            },
+            "pause": {
+                "kind": "hitl",
+                "metadata": {"question": "Ship it?", "timeout_seconds": 1},
+                "paused_at": _BEFORE.isoformat(),
+                "resume_at": _DEADLINE.isoformat(),
+            },
+        },
+        resume_at=_DEADLINE,
+    )
+    return DurableRunRecord.model_validate(
+        {**record.model_dump(mode="python"), "attempts": (attempt,)}
+    )
+
+
+async def _store_with_pause(run_id: str = "cleanup-pause") -> InMemoryDurableRunStore:
+    store = InMemoryDurableRunStore()
+    await store.create(_paused_record(run_id))
+    return store
+
+
+def _publisher() -> tuple[InMemoryEventStore, CanonicalEventPublisher]:
+    events = InMemoryEventStore()
+    return events, CanonicalEventPublisher(events)
+
+
+async def test_cleanup_worker_settles_an_expired_pause_without_an_api_call() -> None:
+    store = await _store_with_pause()
+    events, publisher = _publisher()
+
+    settled = await expire_cleanup_hitl_pauses(store, events=publisher, now=_AFTER)
+
+    assert [record.run_id for record in settled] == ["cleanup-pause"]
+    current = await store.get("cleanup-pause")
+    assert current is not None
+    assert current.run.status is RunStatus.TIMED_OUT
+    assert current.hitl_answers == {}
+    stored = await events.get(hitl_expiry_event_id("cleanup-pause", "ask"))
+    assert stored is not None
+
+
+async def test_cleanup_settlement_records_the_worker_reason_and_event() -> None:
+    store = await _store_with_pause("cleanup-evidence")
+    events, publisher = _publisher()
+
+    [settled] = await expire_cleanup_hitl_pauses(store, events=publisher, now=_AFTER)
+
+    evidence = settled.graph_state.metadata["hitl_settlements"]["ask"]
+    assert evidence["outcome"] == "timed_out"
+    assert evidence["decided_by"] == CLEANUP_WORKER_ID
+    assert evidence["reason"] == CLEANUP_HITL_REASON
+    event = await events.get(hitl_expiry_event_id("cleanup-evidence", "ask"))
+    assert event is not None
+    assert event.type == HITL_EXPIRY_EVENT_TYPE
+    assert event.payload["worker"] == CLEANUP_WORKER_ID
+    assert event.payload["reason"] == CLEANUP_HITL_REASON
+    assert event.payload["run_id"] == "cleanup-evidence"
+    assert event.payload["node_id"] == "ask"
+    assert event.source == CLEANUP_WORKER_ID
+
+
+async def test_cleanup_worker_cannot_settle_before_the_stored_deadline() -> None:
+    store = await _store_with_pause("cleanup-early")
+    events, publisher = _publisher()
+
+    settled = await expire_cleanup_hitl_pauses(store, events=publisher, now=_BEFORE)
+
+    assert settled == []
+    current = await store.get("cleanup-early")
+    assert current is not None
+    assert current.run.status is RunStatus.PAUSED
+    with pytest.raises(HitlDeadlinePending):
+        await store.timeout_hitl(
+            "cleanup-early",
+            "ask",
+            authorization=cleanup_hitl_authorization(),
+            at=_BEFORE,
+        )
+    assert await events.get(hitl_expiry_event_id("cleanup-early", "ask")) is None
+
+
+async def test_cleanup_worker_cannot_answer_a_pause() -> None:
+    store = await _store_with_pause("cleanup-answer")
+    authorization = cleanup_hitl_authorization()
+
+    with pytest.raises(HitlSettlementError, match="cannot answer"):
+        await store.submit_hitl_answer(
+            "cleanup-answer",
+            "ask",
+            {"answer": "yes"},
+            authorization=authorization,
+            at=_BEFORE,
+        )
+    current = await store.get("cleanup-answer")
+    assert current is not None
+    assert current.run.status is RunStatus.PAUSED
+    assert current.hitl_answers == {}
+
+
+async def test_cleanup_worker_cannot_cancel_a_pause() -> None:
+    store = await _store_with_pause("cleanup-cancel")
+
+    with pytest.raises(HitlSettlementError, match="cannot cancel"):
+        await store.cancel_hitl(
+            "cleanup-cancel",
+            "ask",
+            authorization=cleanup_hitl_authorization(),
+            at=_AFTER,
+        )
+    current = await store.get("cleanup-cancel")
+    assert current is not None
+    assert current.run.status is RunStatus.PAUSED
+
+
+async def test_a_lost_expiry_event_is_announced_on_the_next_cleanup_tick() -> None:
+    store = await _store_with_pause("cleanup-replay")
+    events, publisher = _publisher()
+
+    class _FailingPublisher:
+        async def emit(self, event: EventEnvelope) -> EventEnvelope:
+            raise RuntimeError("event store unavailable")
+
+    with pytest.raises(RuntimeError, match="event store unavailable"):
+        await expire_cleanup_hitl_pauses(store, events=_FailingPublisher(), now=_AFTER)
+
+    current = await store.get("cleanup-replay")
+    assert current is not None
+    assert current.run.status is RunStatus.TIMED_OUT
+    assert await events.get(hitl_expiry_event_id("cleanup-replay", "ask")) is None
+
+    settled = await expire_cleanup_hitl_pauses(store, events=publisher, now=_AFTER)
+    assert settled == []
+    replayed = await events.get(hitl_expiry_event_id("cleanup-replay", "ask"))
+    assert replayed is not None
+    assert replayed.payload["worker"] == CLEANUP_WORKER_ID
+
+
+async def test_operator_expiry_still_requires_workspace_authorization() -> None:
+    store = await _store_with_pause("operator-scope")
+
+    expired = await expire_hitl_pauses(
+        store,
+        now=_AFTER,
+        authorization=cleanup_hitl_authorization(),
+    )
+
+    # The Cleanup worker is a separate entry point. The operator tick stays
+    # bound to an explicit Workspace page and must not inherit system scope.
+    assert expired == []
+    current = await store.get("operator-scope")
+    assert current is not None
+    assert current.run.status is RunStatus.PAUSED
+
+
+async def test_container_cleanup_tick_settles_the_graph_store_pause() -> None:
+    store = await _store_with_pause("container-cleanup")
+    events, publisher = _publisher()
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    container.graph_run_store = store
+    container.canonical_event_publisher = publisher
+
+    settled = await container.expire_due_hitl_pauses(now=_AFTER)
+
+    assert settled == 1
+    current = await store.get("container-cleanup")
+    assert current is not None
+    assert current.run.status is RunStatus.TIMED_OUT
+    event = await events.get(hitl_expiry_event_id("container-cleanup", "ask"))
+    assert event is not None
+    assert event.payload["reason"] == CLEANUP_HITL_REASON

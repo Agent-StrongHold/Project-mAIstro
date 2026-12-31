@@ -47,10 +47,13 @@ from .fair_scan import (
     fair_page_scan,
 )
 from .hitl import (
+    CLEANUP_HITL_REASON,
     HitlAuthorization,
     earliest_hitl_deadline,
+    hitl_authorization_covers,
     record_has_hitl_pause,
     require_hitl_authorization,
+    require_user_hitl_decision,
     settlement_time,
 )
 from .spine import mirror_lifecycle
@@ -1295,7 +1298,7 @@ class CanonicalDurableRunStore:
             due = []
             for record in await self._assemble_all(run_ids):
                 workspace_id = record.run.workspace_id
-                if workspace_id not in authorization.workspace_ids:
+                if not hitl_authorization_covers(authorization, workspace_id):
                     continue
                 if not await authorization.permits(
                     workspace_id,
@@ -1357,6 +1360,7 @@ class CanonicalDurableRunStore:
         metadata is, and when the Run becomes runnable again. Only where the
         result lands has changed.
         """
+        require_user_hitl_decision(authorization, verb="answer")
         return await self._mutate_hitl(
             run_id,
             lambda current: answer_record(current, node_id, answer, at=at),
@@ -1400,9 +1404,17 @@ class CanonicalDurableRunStore:
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
         """Persist an elapsed HITL deadline and mirror its terminal lifecycle."""
+        reason = CLEANUP_HITL_REASON if authorization.system_scope else None
         return await self._mutate_hitl(
             run_id,
-            lambda current: settle_hitl_record(current, node_id, "timed_out", at=at),
+            lambda current: settle_hitl_record(
+                current,
+                node_id,
+                "timed_out",
+                at=at,
+                decided_by=authorization.effective_principal,
+                reason=reason,
+            ),
             workspace_id=workspace_id,
             authorization=authorization,
         )
@@ -1417,9 +1429,16 @@ class CanonicalDurableRunStore:
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
         """Persist explicit HITL cancellation and mirror its terminal lifecycle."""
+        require_user_hitl_decision(authorization, verb="cancel")
         return await self._mutate_hitl(
             run_id,
-            lambda current: settle_hitl_record(current, node_id, "cancelled", at=at),
+            lambda current: settle_hitl_record(
+                current,
+                node_id,
+                "cancelled",
+                at=at,
+                decided_by=authorization.effective_principal,
+            ),
             workspace_id=workspace_id,
             authorization=authorization,
         )
@@ -1435,6 +1454,7 @@ class CanonicalDurableRunStore:
         note: str = "",
     ) -> DurableRunRecord:
         """Record a park decision on a waiting fence; the Run stays waiting."""
+        require_user_hitl_decision(authorization, verb="park")
         return await self._mutate_hitl(
             run_id,
             lambda current: park_record(
@@ -1459,6 +1479,7 @@ class CanonicalDurableRunStore:
         workspace_id: str | None = None,
     ) -> DurableRunRecord:
         """Rebind a live human pause to a new reviewer; stale binding revoked."""
+        require_user_hitl_decision(authorization, verb="reassign")
         return await self._mutate_hitl(
             run_id,
             lambda current: reassign_hitl_record(
@@ -1486,6 +1507,7 @@ class CanonicalDurableRunStore:
         new_brief_version: int | None = None,
     ) -> DurableRunRecord:
         """Record a targeted redirect and resolve the waiting fence toward it."""
+        require_user_hitl_decision(authorization, verb="redirect")
         return await self._mutate_hitl(
             run_id,
             lambda current: redirect_record(
@@ -1515,6 +1537,7 @@ class CanonicalDurableRunStore:
         rationale: str = "",
     ) -> DurableRunRecord:
         """Record an accept; a failing gate carries recorded rationale."""
+        require_user_hitl_decision(authorization, verb="accept")
         return await self._mutate_hitl(
             run_id,
             lambda current: accept_record(
