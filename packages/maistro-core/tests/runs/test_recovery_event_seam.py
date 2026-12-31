@@ -43,7 +43,10 @@ from maistro.events.publisher import CANONICAL_EVENT_METADATA
 from maistro.graph import Graph, Node
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
+from maistro.runs.reconciliation import AttemptLifecycleReconciler
+from maistro.runs.recovered_disposition import RecoveredDispositionRefused
 from maistro.runs.recovery_events import (
+    RECOVERY_ANNOUNCEMENT_KEY,
     RECOVERY_EVENT_TYPE,
     CanonicalRecoveryEventSink,
     RecoveryDispositionEvent,
@@ -537,3 +540,114 @@ async def test_a_purged_recovery_event_is_not_announced_again() -> None:
     assert spy.events == []
     parked_run = await container.run_store.get_run(run_id)
     assert parked_run is not None and parked_run.status is RunStatus.WAITING
+
+
+async def _park_without_announcing(container: Container) -> tuple[str, str, str, Any]:
+    """Park one recovered Attempt and leave its canonical announcement missing."""
+    run_id, node_run_id, attempt_id, after = await _expired_running_attempt(container, _WORKSPACE)
+    failing = _FailingThenHealedStore(container.canonical_event_publisher.store)
+    container.canonical_event_publisher._store = failing
+    with pytest.raises(RuntimeError, match="canonical event store unavailable"):
+        await container.recover_abandoned_attempts(now=after)
+    failing.healed = True
+    container.canonical_event_publisher._store = failing._inner
+    return run_id, node_run_id, attempt_id, after
+
+
+async def test_parked_recovery_reannounce_stays_quiet_without_a_publisher_or_budget() -> None:
+    container = await _container()
+    await _park_without_announcing(container)
+    container.canonical_event_publisher = None
+    assert await container._reannounce_parked_recoveries(now=None, limit=1) == 0
+    container = await _container()
+    await _park_without_announcing(container)
+    assert await container._reannounce_parked_recoveries(now=None, limit=0) == 0
+
+
+async def test_parked_recovery_reannounce_stops_when_the_tick_budget_is_spent() -> None:
+    container = await _container()
+    first = await _park_without_announcing(container)
+    second = await _park_without_announcing(container)
+    announced = await container._reannounce_parked_recoveries(now=first[3], limit=1)
+    assert announced == 1
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    parked = await container.run_store.get_node_run(first[1])
+    settled = await container.run_store.get_attempt(first[2])
+    assert parked is not None and settled is not None
+    first_id = _recovery_event_id(_announced_fact(settled, parked))
+    other = await container.run_store.get_node_run(second[1])
+    other_attempt = await container.run_store.get_attempt(second[2])
+    assert other is not None and other_attempt is not None
+    second_id = _recovery_event_id(_announced_fact(other_attempt, other))
+    present = [event_id for event_id in (first_id, second_id) if await store.get(event_id)]
+    assert len(present) == 1
+
+
+async def test_parked_recovery_reannounce_records_an_event_that_already_landed() -> None:
+    container = await _container()
+    run_id, node_run_id, attempt_id, after = await _expired_running_attempt(container, _WORKSPACE)
+    await container.recover_abandoned_attempts(now=after)
+    parked = await container.run_store.get_node_run(node_run_id)
+    settled = await container.run_store.get_attempt(attempt_id)
+    assert parked is not None and settled is not None
+    expected_id = _recovery_event_id(_announced_fact(settled, parked))
+    await container.run_store.record_node_run_provenance(
+        node_run_id, patch={RECOVERY_ANNOUNCEMENT_KEY: ""}
+    )
+    assert await container._reannounce_parked_recoveries(now=after, limit=1) == 0
+    restored = await container.run_store.get_node_run(node_run_id)
+    assert restored is not None
+    assert restored.provenance.get(RECOVERY_ANNOUNCEMENT_KEY) == expected_id
+    parked_run = await container.run_store.get_run(run_id)
+    assert parked_run is not None and parked_run.status is RunStatus.WAITING
+
+
+async def test_parked_recovery_reannounce_skips_a_refused_disposition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container = await _container()
+    _run_id, node_run_id, attempt_id, after = await _park_without_announcing(container)
+
+    async def refuse(self: AttemptLifecycleReconciler, attempt: object, **_kwargs: object) -> None:
+        del self, attempt
+        raise RecoveredDispositionRefused("held")
+
+    monkeypatch.setattr(AttemptLifecycleReconciler, "reconcile", refuse)
+    assert await container._reannounce_parked_recoveries(now=after, limit=1) == 0
+    parked = await container.run_store.get_node_run(node_run_id)
+    settled = await container.run_store.get_attempt(attempt_id)
+    assert parked is not None and settled is not None
+    expected_id = _recovery_event_id(_announced_fact(settled, parked))
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    assert await store.get(expected_id) is None
+
+
+async def test_parked_recovery_reannounce_ignores_a_node_run_that_is_not_waiting() -> None:
+    container = await _container()
+    run_id, node_run_id, _attempt_id, after = await _park_without_announcing(container)
+    real_list = container.run_store.list_node_runs
+
+    async def mixed(run: str) -> list[Any]:
+        rows = await real_list(run)
+        if run != run_id or not rows:
+            return rows
+        finished = rows[0].model_copy(update={"status": RunStatus.COMPLETED})
+        return [finished, *rows]
+
+    container.run_store.list_node_runs = mixed  # type: ignore[method-assign]
+    assert await container._reannounce_parked_recoveries(now=after, limit=1) == 1
+    parked = await container.run_store.get_node_run(node_run_id)
+    assert parked is not None and parked.status is RunStatus.WAITING
+
+
+async def test_parked_announcement_receipt_skips_a_lookup_that_cannot_record_it() -> None:
+    sink = CanonicalRecoveryEventSink(object(), _RecordingSink())
+    await sink._record_parked_announcement("node-missing", "recovery-missing")
+
+    class _LookupOnly:
+        async def get_node_run(self, node_run_id: str) -> None:
+            del node_run_id
+            return None
+
+    lookup = CanonicalRecoveryEventSink(_LookupOnly(), _RecordingSink())
+    await lookup._record_parked_announcement("node-missing", "recovery-missing")
