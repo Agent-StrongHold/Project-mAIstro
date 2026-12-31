@@ -261,6 +261,50 @@ class TestScannerReports:
         assert any("no usable scan" in f for f in findings)
         assert any("could not scan" in f for f in findings)
 
+    def test_whois_rule_timeout_does_not_fail_the_gate(self, gate: Any) -> None:
+        """A timed-out maintainer-domain WHOIS lookup is not a supply-chain verdict."""
+        report = {
+            "react": {
+                "errors": {
+                    "unclaimed_maintainer_email_domain": (
+                        "failed to run rule unclaimed_maintainer_email_domain: timed out"
+                    ),
+                    "potentially_compromised_email_domain": (
+                        "failed to run rule potentially_compromised_email_domain: timed out"
+                    ),
+                },
+                "results": {},
+            }
+        }
+        assert gate.check_guarddog_report("s", report, {"react": {"19.0.0"}}) == []
+
+    def test_other_guarddog_rule_errors_still_fail_the_gate(self, gate: Any) -> None:
+        report = {
+            "react": {
+                "errors": {
+                    "repository_integrity_mismatch": (
+                        "failed to run rule repository_integrity_mismatch: timed out"
+                    )
+                }
+            }
+        }
+        findings = gate.check_guarddog_report("s", report, {"react": {"19.0.0"}})
+        assert len(findings) == 1 and "could not scan" in findings[0]
+
+    def test_whois_timeout_does_not_hide_a_real_finding(self, gate: Any) -> None:
+        report = {
+            "suspect": {
+                "errors": {
+                    "unclaimed_maintainer_email_domain": (
+                        "failed to run rule unclaimed_maintainer_email_domain: timed out"
+                    )
+                },
+                "results": {"typosquatting": [{"message": "x"}]},
+            }
+        }
+        findings = gate.check_guarddog_report("s", report, {"suspect": {"1.0.0"}})
+        assert len(findings) == 1 and "typosquatting" in findings[0]
+
     def test_guarddog_exception_version_binds(
         self, gate: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:

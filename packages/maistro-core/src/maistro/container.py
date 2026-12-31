@@ -3906,6 +3906,14 @@ async def create_container(
             workspace_store=workspace_store,
             event_store=capability_effects.event_store,
         )
+        from maistro.workspaces.agent_delegation.enforcement import AgentEffectGate
+
+        capability_effects.invocations.install_agent_gate(
+            AgentEffectGate(
+                workshop_agent_grant_store.agents,
+                capability_effects.event_store,
+            )
+        )
 
         # --- Governed communication adapters (#2707) -----------------------------
         # An operator-declared ``communication.email`` Binding becomes a real
