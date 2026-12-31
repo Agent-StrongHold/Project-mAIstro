@@ -30,7 +30,7 @@ the later decision governs.
 | I10 | Builders is outside M1. Its direct model calls are disabled. | #3385 | Open. #3449 disables the Builders product path. |
 | I11 | One governed model and effect door. No reachable unowned bypass. | #56, #2926, #2928, #2929, #2930 | Open. Hive callers are recorded as retired at cutover and are not patched. |
 | I12 | Interrupted Runs retry a limited number of times when safe, and an unclear outside effect is reconciled or asked. | #3336, #3341 | Open. #3336 stays open for explicit chat retry. #3434 is the reconciliation slice. |
-| I13 | Product state survives restart. | Owner decision 20 | Partial. Interaction invites are still process memory. See leftovers. |
+| I13 | Product state survives restart. | Owner decision 20 | Open for M1 product stores. External interaction invites stay in process memory; durable settlement is deferred to #2721. |
 | I14 | The seven proof scenarios and this audit pass. | #459, #3111 | Open. This note is the first Now pass only. |
 | I15 | Every M1 child is completed, obsolete with evidence, or reclassified, and has one canonical parent. | #5, #446 | Open. |
 
@@ -62,7 +62,7 @@ Observed on develop `a922bd6be`:
 - Lifespan starts `TaskRunner` over the task queue. `#3383` owns retiring that queue in favor of Run admission.
 - Lifespan starts abandoned-Attempt recovery and the durable-event tick. It does not start queued Graph recovery, due Graph resume, or schedule firing.
 - `packages/maistro-server` has no HITL route. Hive Conductor still serves `/v1/hitl/...`.
-- External interaction invites use `InMemoryInteractionInviteStore` in `main.py`. A restart drops those invites.
+- External interaction invites use `InMemoryInteractionInviteStore` in `main.py`. The lifespan comment assigns durable invite state to #2721, which is deferred to v1.2.
 - `POST /v1/chat/completions` remains the OpenAI-shaped chat door. Chat tests send `maistro-tier-3`. That door is separate from the Agent conversation path in I3.
 
 Provider probe and model discovery use the approved gateway `/models` seam. They are setup calls, not chat completions.
@@ -84,8 +84,7 @@ Other closed titles describe library repairs, CI ratchets, or Hive surfaces. Tho
 ## Unassigned gaps from this pass
 
 - Replace or retire the static `GET /v1/models` list. No open issue owns it.
-- Persist external interaction invites, or record why they are outside decision 20. No open issue owns the in-memory store.
-- The rest of I1 through I14 already has an open issue. Those issues stay open until their full contracts and required CI evidence land.
+- The rest of I1 through I14 already has an open issue, or a recorded deferral. Those issues stay open until their full contracts and required CI evidence land. External invite durability stays with deferred #2721.
 
 ## What this pass does not do
 
