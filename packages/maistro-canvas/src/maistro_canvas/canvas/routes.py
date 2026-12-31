@@ -312,10 +312,13 @@ def _make_canvas_router(
 ) -> APIRouter:
     """Register handlers against already-selected dependencies."""
     router = APIRouter()
+    # `/models` must be registered before `/{canvas_id}`, or the canvas-id
+    # route captures the static path and the model list never runs.
+    _register_model_routes(router, image_client)
     _register_canvas_routes(router, store, compositor)
     _register_layer_routes(router, store, compositor)
     _register_composite_routes(router, store, compositor)
-    _register_export_routes(router, store, compositor, image_client)
+    _register_export_routes(router, store, compositor)
     return router
 
 
@@ -572,7 +575,6 @@ def _register_export_routes(
     router: APIRouter,
     store: CanvasStore,
     compositor: CompositorService,
-    image_client: ImageGenClient | None = None,
 ) -> None:
     # ── Export ─────────────────────────────────────────────────────────
 
@@ -599,8 +601,11 @@ def _register_export_routes(
             store, compositor, canvas, canvas_id, fmt, quality, scope_org_id(auth)
         )
 
-    # ── Models ─────────────────────────────────────────────────────────
 
+def _register_model_routes(
+    router: APIRouter,
+    image_client: ImageGenClient | None = None,
+) -> None:
     @router.get("/models")
     async def list_models(
         auth: Principal = Depends(get_current_user),

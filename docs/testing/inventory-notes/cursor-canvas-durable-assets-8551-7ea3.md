@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-canvas/tests: -283
+  packages/maistro-canvas/tests: -280
   packages/maistro-server/tests: -42
 ---
 # cursor-canvas-durable-assets-8551-7ea3
@@ -13,3 +13,5 @@ Durable asset and background-Run coverage added earlier on this branch:
 - `tests/api/test_graph_hooks_api.py` (+7): image generation returns a queued Run before the provider finishes, then stores a versioned asset; refused admissions map to 404, 422, 429, and 409; a background Run that cannot store the asset is logged and the missing store answers 503.
 
 Job-spine retirement then removed the generation-queue suites and the cases that only existed to drive them. Canvas collection fell by 283 from the earlier +5, and server collection fell by 42 from the earlier +11, because the executor, runner, worker, job-store, lease, and scope-postgres job tests are gone. Remaining route tests now prove the retired job paths answer 404, and the supported-path E2E stores blob bytes without a generation job.
+
+- `tests/test_canvas_router_composition.py` (+3): the composition seam builds the transitional router, `/models` is empty without an image client, and a wired client returns its model list.
