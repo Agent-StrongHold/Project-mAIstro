@@ -3672,6 +3672,36 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/profile.py",
+      "method": "PUT",
+      "route": "",
+      "handler": "put_profile",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces the caller's profile and acknowledges only the document the store reads back",
+      "effect_owner": "MAISTRO_DATA_DIR/user-profiles.json"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/profile.py",
+      "method": "PATCH",
+      "route": "",
+      "handler": "patch_profile",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "sets one profile field and leaves the rest of the caller's record unchanged",
+      "effect_owner": "MAISTRO_DATA_DIR/user-profiles.json"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/profile.py",
+      "method": "DELETE",
+      "route": "",
+      "handler": "delete_profile",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes the caller's profile record",
+      "effect_owner": "MAISTRO_DATA_DIR/user-profiles.json"
     }
   ],
   "frontend_surfaces": [
