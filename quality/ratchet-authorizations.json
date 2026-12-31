@@ -101,6 +101,11 @@
     }
   },
   "vulture": {
+    "packages/maistro-server/src/maistro_server/api/operations.py::unused function 'serve_operations'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3378",
+      "reason": "WS /operations serves the shared projects.get contract over the browser RPC channel. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.websocket decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_shared_operations.py."
+    },
     "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'retry_run'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#3336",
