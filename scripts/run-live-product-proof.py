@@ -6,7 +6,8 @@ starts the shipped API against PostgreSQL, invokes each CLI command with a
 real safe subcommand, and records whether the live process answered. A
 `--help` invocation is not a drive. A 404 is a missing surface. A 4xx other
 than 404 is still a driven route. A 5xx is degraded, not hidden. A durable
-API route that stays 5xx fails the run. A shipped websocket
+API route that stays 5xx fails the run. Canvas asset listing and admin
+strike recovery fail the run if they stay 5xx. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
 process. A shipped UI is opened in a browser, hydrated, and advanced.
 A skipped API surface, a missing TUI, an unproven shipped UI, or a
@@ -181,6 +182,9 @@ def cli_argv(command: str) -> list[str]:
 
 _PG_SCHEMES = frozenset({"postgresql", "postgres"})
 _DURABLE_API_PREFIXES = ("/health/ready", "/user-model", "/decisions", "/v2/canvas")
+_CONFIGURED_API_PREFIXES = ("/webhooks/github", "/adoption", "/agent-keys")
+_RECOVERY_API_PREFIXES = ("/admin/strikes",)
+_LIVE_CONFIG_DIR: Path | None = None
 
 
 def _api_path(surface_id: str) -> str:
@@ -191,6 +195,42 @@ def _api_path(surface_id: str) -> str:
 def _durable_api_path(path: str) -> bool:
     trimmed = path[3:] if path.startswith("/v1/") else path
     return trimmed == "/health/ready" or trimmed.startswith(_DURABLE_API_PREFIXES[1:])
+
+
+def _configured_api_path(path: str) -> bool:
+    trimmed = path[3:] if path.startswith("/v1/") else path
+    return trimmed.startswith(_CONFIGURED_API_PREFIXES) or trimmed.endswith("/agent-access")
+
+
+def _recovery_api_path(path: str) -> bool:
+    trimmed = path[3:] if path.startswith("/v1/") else path
+    return trimmed.startswith(_RECOVERY_API_PREFIXES)
+
+
+def _canvas_assets_path(path: str) -> bool:
+    trimmed = path[3:] if path.startswith("/v1/") else path
+    return trimmed == "/v2/canvas/assets"
+
+
+def live_operator_config() -> str:
+    """Write a live-proof YAML that arms strike recovery without changing the shipped default."""
+    existing = os.environ.get("MAISTRO_CONFIG", "").strip()
+    if existing:
+        return existing
+    global _LIVE_CONFIG_DIR
+    if _LIVE_CONFIG_DIR is None:
+        _LIVE_CONFIG_DIR = Path(tempfile.mkdtemp(prefix="live-proof-config-"))
+    dest = _LIVE_CONFIG_DIR / "maistro.yaml"
+    if not dest.exists():
+        import yaml
+
+        shipped = REPO_ROOT / "config" / "maistro.yaml"
+        raw = yaml.safe_load(shipped.read_text(encoding="utf-8")) or {}
+        security = dict(raw.get("security") or {})
+        security["strike_tracking_enabled"] = True
+        raw["security"] = security
+        dest.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return str(dest)
 
 
 def postgres_url(env: dict[str, str] | None = None) -> str:
@@ -245,9 +285,15 @@ def require_postgres() -> dict[str, str]:
 def _durable_degraded(report: dict[str, Any]) -> list[str]:
     failed: list[str] = []
     for item in report.get("api", []):
-        if item.get("outcome") != "degraded" or item.get("status") == 501:
+        if item.get("outcome") != "degraded":
             continue
-        if _durable_api_path(_api_path(str(item["id"]))):
+        path = _api_path(str(item["id"]))
+        if _canvas_assets_path(path) or _recovery_api_path(path):
+            failed.append(str(item["id"]))
+            continue
+        if item.get("status") == 501:
+            continue
+        if _durable_api_path(path) or _configured_api_path(path):
             failed.append(str(item["id"]))
     return failed
 
@@ -532,15 +578,22 @@ def _wait_health(base: str, proc: subprocess.Popen[str], timeout_s: float = 30.0
     raise LiveProofError("API process did not become live")
 
 
-def start_api(*, relax_limits: bool = True) -> tuple[subprocess.Popen[str], str]:
-    port = _free_port()
+def live_api_env(*, relax_limits: bool = True) -> dict[str, str]:
     env = os.environ.copy()
-    env.update(require_postgres())
     env["PYTHONPATH"] = _pythonpath()
     env.setdefault("REQUIRE_AUTH", "false")
     env.setdefault("ROUTER_API_KEY", "live-proof-not-a-real-key")
     env.setdefault("MAISTRO_DRY_RUN", "1")
     env.setdefault("ALLOW_UNSAFE_RESOURCE_OVERRIDES", "true")
+    env.setdefault("GITHUB_WEBHOOK_SECRET", "live-proof-webhook-secret")
+    env.setdefault("ADOPTION_RECEIPT_TOKEN_SECRET", "live-proof-adoption-receipt")
+    # A generated key would change on every process restart and refuse the
+    # keys the previous live-proof process stored.
+    env.setdefault(
+        "MAISTRO_DELEGATION_KEY",
+        "SRPj73cSJURetg7a0nwRCaB8jJTjd59M7nyKhZmBMys=",
+    )
+    env.setdefault("MAISTRO_CONFIG", live_operator_config())
     if relax_limits:
         env.setdefault("RATE_LIMIT_PER_MINUTE", "6000")
         env.setdefault("RATE_LIMIT_BURST", "1000")
@@ -548,6 +601,13 @@ def start_api(*, relax_limits: bool = True) -> tuple[subprocess.Popen[str], str]
         env.pop("RATE_LIMIT_PER_MINUTE", None)
         env.pop("RATE_LIMIT_BURST", None)
         env.pop("MAISTRO_RATE_LIMIT_RPM", None)
+    return env
+
+
+def start_api(*, relax_limits: bool = True) -> tuple[subprocess.Popen[str], str]:
+    port = _free_port()
+    env = live_api_env(relax_limits=relax_limits)
+    env.update(require_postgres())
     proc = subprocess.Popen(
         [
             sys.executable,

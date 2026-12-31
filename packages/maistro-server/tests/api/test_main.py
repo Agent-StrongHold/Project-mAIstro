@@ -758,6 +758,35 @@ class TestCanvasAbilityWiring:
         assert main_module._wire_canvas_assetinstance(test_app) is True
         assert test_app.state.canvas_asset_tool is tool
 
+    def test_assetinstance_wire_lists_registered_canvas_assets(self) -> None:
+        import asyncio
+
+        test_app = FastAPI()
+        assert main_module._wire_canvas_assetinstance(test_app) is True
+        registry = test_app.state.canvas_asset_registry
+        tool = test_app.state.canvas_asset_tool
+        asyncio.run(
+            tool.call(
+                "register_definition",
+                {
+                    "definition": {
+                        "asset_id": "house_a",
+                        "kind": "structure",
+                        "base_prompt": "a house",
+                    }
+                },
+            )
+        )
+        listed = asyncio.run(registry.list_by_kind("structure"))
+        assert [item.asset_id for item in listed] == ["house_a"]
+
+    def test_assetinstance_wire_keeps_an_injected_asset_registry(self) -> None:
+        test_app = FastAPI()
+        sentinel = object()
+        test_app.state.canvas_asset_registry = sentinel
+        assert main_module._wire_canvas_assetinstance(test_app) is True
+        assert test_app.state.canvas_asset_registry is sentinel
+
     def test_assetinstance_skips_remount_when_router_flag_already_set(self) -> None:
         """Branch at main.py:202 True — router already mounted, tool still absent."""
         from maistro_canvas.canvas.asset_tool import AssetTool

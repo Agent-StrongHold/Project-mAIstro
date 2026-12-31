@@ -580,10 +580,12 @@ class SecurityConfig(BaseModel):
     # deployment that wants tool authority states it here. `maistro-server`
     # copies both onto `AgentConfig.security`, which is what
     # `create_container` builds the table from -- unlike the four knobs above,
-    # these two are read. `strike_tracking_enabled` is deliberately still not
-    # mirrored: it has no unlock path and would lock an operator out.
+    # these two are read. `strike_tracking_enabled` is also read: admin
+    # unlock, enable, and remove routes now recover a lockout. Default stays
+    # off so a deployment arms the ladder on purpose.
     permission_preset: str = "none"
     permissions: dict[str, list[str]] = Field(default_factory=dict)
+    strike_tracking_enabled: bool = False
 
     _check_permission_preset = field_validator("permission_preset")(validate_permission_preset)
 

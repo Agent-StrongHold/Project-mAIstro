@@ -70,7 +70,10 @@ factory era that cites no tests leaves the approved decision unenforced.
    Each shipped UI is opened in a browser, hydrated, and advanced.
    Each shipped CLI command is invoked with a real safe subcommand.
    Live API proof starts against PostgreSQL, and a durable route that
-   stays 5xx fails the live proof.
+   stays 5xx fails the live proof. Live API proof also configures the
+   shipped fail-closed webhook, adoption, and delegation secrets.
+   Canvas asset listing and admin strike recovery fail the live proof
+   if they stay 5xx.
 4. **Intent.** An Accepted ADR created on or after 2026-12-28 must cite tests.
    Those paths must exist. Factory-era citations must pass. Older Accepted
    ADRs with no cited tests stay recorded gaps.

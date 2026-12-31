@@ -107,10 +107,10 @@ class SecurityConfig(BaseModel):
     permission_preset: str = "none"
     # Explicit tool_name -> [role, ...] overrides, applied on top of the preset.
     permissions: dict[str, list[str]] = Field(default_factory=dict)
-    # Defaults False: no admin unlock path exists yet for the 3-strike ladder
-    # (InMemoryStrikeTracker.unlock()/.enable() have no HTTP route, CLI
-    # command, or admin surface) -- enabling this can lock an owner out of
-    # their own homelab instance with no recovery short of a process restart.
+    # Defaults False. Admin unlock, enable, and remove routes recover a
+    # lockout, so an operator can arm the ladder without losing recovery.
+    # Leaving the default off keeps a shipped process from locking an owner
+    # until that operator opts in.
     strike_tracking_enabled: bool = False
 
 

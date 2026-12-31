@@ -692,7 +692,8 @@ def test_degraded_user_model_route_fails_the_run(live) -> None:
     assert live.live_failures(report) == ["api.server:GET /user-model"]
 
 
-def test_unimplemented_canvas_assets_stay_visible_without_failing(live) -> None:
+@pytest.mark.ac("SPEC-123026-2ed6/AC-18")
+def test_degraded_canvas_assets_fail_the_run(live) -> None:
     report = {
         "cli": [],
         "api": [
@@ -705,7 +706,43 @@ def test_unimplemented_canvas_assets_stay_visible_without_failing(live) -> None:
         "ui": [],
         "stress": [],
     }
-    assert live.live_failures(report) == []
+    assert live.live_failures(report) == ["api.server:GET /v2/canvas/assets"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-18")
+def test_degraded_strike_recovery_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [
+            {
+                "id": "api.server:POST /admin/strikes/{target_user_id}/unlock",
+                "outcome": "degraded",
+                "status": 503,
+            }
+        ],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["api.server:POST /admin/strikes/{target_user_id}/unlock"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-18")
+def test_live_api_enables_strike_recovery_through_operator_yaml(
+    live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MAISTRO_CONFIG", raising=False)
+    env = live.live_api_env()
+    config = Path(env["MAISTRO_CONFIG"])
+    assert config.is_file()
+    assert "strike_tracking_enabled: true" in config.read_text(encoding="utf-8")
+    shipped = (ROOT / "config" / "maistro.yaml").read_text(encoding="utf-8")
+    assert "strike_tracking_enabled: true" not in shipped
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-18")
+def test_live_api_keeps_operator_config_path(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MAISTRO_CONFIG", "/tmp/operator-maistro.yaml")
+    assert live.live_api_env()["MAISTRO_CONFIG"] == "/tmp/operator-maistro.yaml"
 
 
 def test_live_product_proof_job_starts_postgres() -> None:
@@ -714,3 +751,48 @@ def test_live_product_proof_job_starts_postgres() -> None:
     assert "pgvector/pgvector:pg17" in live_job
     assert "alembic upgrade head" in live_job
     assert "DATABASE_URL:" in live_job
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-17")
+def test_live_api_configures_fail_closed_secrets(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "GITHUB_WEBHOOK_SECRET",
+        "ADOPTION_RECEIPT_TOKEN_SECRET",
+        "MAISTRO_DELEGATION_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    env = live.live_api_env()
+    assert env["GITHUB_WEBHOOK_SECRET"]
+    assert env["ADOPTION_RECEIPT_TOKEN_SECRET"]
+    from cryptography.fernet import Fernet
+
+    Fernet(env["MAISTRO_DELEGATION_KEY"].encode("ascii"))
+    assert live.live_api_env()["MAISTRO_DELEGATION_KEY"] == env["MAISTRO_DELEGATION_KEY"]
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-17")
+def test_live_api_keeps_operator_fail_closed_secrets(live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "operator-webhook")
+    monkeypatch.setenv("ADOPTION_RECEIPT_TOKEN_SECRET", "operator-adoption")
+    monkeypatch.setenv("MAISTRO_DELEGATION_KEY", "YK2e0ASd31HXDEz9D4fJk4cMXvALWe54bLWgxTX75hI=")
+    env = live.live_api_env()
+    assert env["GITHUB_WEBHOOK_SECRET"] == "operator-webhook"
+    assert env["ADOPTION_RECEIPT_TOKEN_SECRET"] == "operator-adoption"
+    assert env["MAISTRO_DELEGATION_KEY"] == "YK2e0ASd31HXDEz9D4fJk4cMXvALWe54bLWgxTX75hI="
+
+
+@pytest.mark.ac("SPEC-123026-2ed6/AC-17")
+def test_degraded_webhook_route_fails_the_run(live) -> None:
+    report = {
+        "cli": [],
+        "api": [
+            {
+                "id": "api.server:POST /webhooks/github",
+                "outcome": "degraded",
+                "status": 503,
+            }
+        ],
+        "ui": [],
+        "stress": [],
+    }
+    assert live.live_failures(report) == ["api.server:POST /webhooks/github"]

@@ -1,7 +1,8 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +18
-  tests/: +61
+  packages/maistro-server/tests: +4
+  tests/: +67
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -77,8 +78,22 @@ Added two maistro-core CLI tests. `maistro install` forwards
 `--answers-file` and `--json` to bootstrap, and `maistro upgrade --dry-run`
 resolves the install without a backup or an external command.
 
-Added eight live Postgres tests. They require live proof to refuse a
+Added seven live Postgres tests. They require live proof to refuse a
 missing database and a SQLite URL, fill readiness `DB_*` settings from the
 PostgreSQL URL, fail the run when `/health/ready` or `/user-model` stays
-5xx, keep an unimplemented canvas assets 501 visible without failing, and
-require the live product-proof job to start pgvector and apply migrations.
+5xx, and require the live product-proof job to start pgvector and apply
+migrations.
+
+Added three live fail-closed secret tests. They require live proof to
+configure webhook, adoption, and delegation secrets, keep operator secrets
+when they are already set, and fail the run when the GitHub webhook stays
+5xx.
+
+Replaced the canvas-assets 501 exemption with four live remaining-route
+tests. Canvas assets 501 and strike recovery 503 now fail the run. Live
+proof writes an operator YAML that arms strike tracking, keeps an operator
+`MAISTRO_CONFIG` path, and leaves the shipped YAML default off.
+
+Added four maistro-server tests. AssetInstance wiring lists a registered
+canvas asset and keeps an injected registry. Operator YAML can arm strike
+tracking, and the shipped YAML keeps it off.

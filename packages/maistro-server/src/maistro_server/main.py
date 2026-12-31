@@ -234,13 +234,38 @@ def _validate_startup(settings: Settings) -> None:
         )
 
 
+class _CanvasAssetRegistry:
+    """Adapt the AssetInstance store to ``GET /v2/canvas/assets``.
+
+    The canvas route lists through ``AssetRegistry.list_by_kind``. The
+    AssetInstance store lists through ``list_definitions_by_kind`` and an
+    org id. This adapter is that seam, scoped to the canvas default org.
+    """
+
+    def __init__(self, store: Any, *, org_id: str = "default") -> None:
+        self._store = store
+        self._org_id = org_id
+
+    async def list_by_kind(self, kind: str) -> list[Any]:
+        rows = await self._store.list_definitions_by_kind(kind, org_id=self._org_id)
+        return list(rows)
+
+
+def _bind_canvas_asset_registry(app: FastAPI, store: Any) -> None:
+    """Set ``canvas_asset_registry`` unless a deployment already injected one."""
+    if getattr(app.state, "canvas_asset_registry", None) is None:
+        app.state.canvas_asset_registry = _CanvasAssetRegistry(store)
+
+
 def _wire_canvas_assetinstance(app: FastAPI) -> bool:
     """Mount the ADR-044 AssetInstance surface on the process (#2311 CONNECT).
 
     LayerRecord ``canvas_store`` stays the design/persistence path (#851). This
     binds ``AssetTool`` plus the asset ``/v2/canvas`` router (definitions,
     instances, sheets, plan) so ``asset_*`` modules are process-reachable from
-    ``maistro_server.main``. Idempotent: an already-mounted surface is kept.
+    ``maistro_server.main``. It also binds ``canvas_asset_registry`` so
+    ``GET /v2/canvas/assets`` lists the same store. Idempotent: an
+    already-mounted surface is kept.
     """
     if getattr(app.state, "canvas_asset_tool", None) is not None:
         return True
@@ -254,6 +279,7 @@ def _wire_canvas_assetinstance(app: FastAPI) -> bool:
         return False
     surface = build_asset_instance_surface()
     app.state.canvas_asset_tool = surface.tool
+    _bind_canvas_asset_registry(app, surface.store)
     if not getattr(app.state, "canvas_asset_router_mounted", False):
         app.include_router(surface.router)
         app.state.canvas_asset_router_mounted = True
@@ -554,12 +580,12 @@ def _evaluator_binding() -> str:
 
 
 def _security_config() -> SecurityConfig:
-    """The Sentinel grants, from `maistro.yaml`'s `security` section.
+    """The Sentinel grants and strike-tracking switch, from `maistro.yaml`.
 
     Read through the loaded YAML config like `_router_api_key` and
     `_agents_dir`, because that is where an operator states them; a server
     started without a YAML file gets the shipped defaults, which is the empty
-    fail-closed table (#1165).
+    fail-closed table (#1165) and strike tracking off.
     """
     yaml_config = settings_module.get_yaml_config()
     if yaml_config is None:
@@ -567,6 +593,7 @@ def _security_config() -> SecurityConfig:
     return SecurityConfig(
         permission_preset=yaml_config.security.permission_preset,
         permissions=yaml_config.security.permissions,
+        strike_tracking_enabled=yaml_config.security.strike_tracking_enabled,
     )
 
 
