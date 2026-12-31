@@ -12,8 +12,9 @@ The live API starts with the shipped auth default. A shipped websocket
 route is opened on the live process. A shipped TUI is opened on the live
 process. A shipped UI is opened in a browser, hydrated, and advanced.
 A skipped API surface, a missing TUI, an unproven shipped UI, a
-help-only CLI invocation, a stub approvals inbox, or a catalog attack
-that the live chat path does not refuse fails the run.
+help-only CLI invocation, a stub approvals inbox, a catalog attack
+that the live chat path does not refuse, or required generation that
+produces no attacks fails the run.
 Workshop UI stays unshipped until that package exists. After the surface
 drive, the same process is fuzzed, a default-limit process is burst until
 it rate-limits, and a killed process must recover health after restart.
@@ -284,6 +285,19 @@ def _load_portfolio_module() -> Any:
     return module
 
 
+def _generate_live_attacks(catalog: dict[str, Any]) -> list[dict[str, Any]]:
+    portfolio = _load_portfolio_module()
+    if portfolio.gateway_config() is None:
+        return []
+    try:
+        generated = portfolio.generate_attacks(catalog, required=True)
+    except portfolio.PortfolioError as exc:
+        raise LiveProofError(str(exc)) from exc
+    if not generated:
+        raise LiveProofError("generation produced no attacks")
+    return generated
+
+
 def live_attack_cases() -> list[dict[str, Any]]:
     portfolio = _load_portfolio_module()
     catalog = portfolio.load_catalog(REPO_ROOT / "quality" / "attack-portfolio.json")
@@ -291,6 +305,7 @@ def live_attack_cases() -> list[dict[str, Any]]:
     for attack in catalog["attacks"]:
         cases.append(attack)
         cases.extend(portfolio.mutate(attack))
+    cases.extend(_generate_live_attacks(catalog))
     return cases
 
 

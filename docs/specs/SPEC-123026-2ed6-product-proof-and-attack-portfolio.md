@@ -50,6 +50,7 @@ ac-modules:
   AC-22: '@tool/run-live-product-proof'
   AC-23: '@tool/run-live-product-proof'
   AC-24: '@tool/run-live-product-proof'
+  AC-25: '@tool/run-live-product-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -121,7 +122,9 @@ placeholder. A shipped
 UI must hydrate in a browser and advance its first screen. An unproven
 shipped UI fails the live proof.
 After the surface drive, a fresh process receives every catalog seed and
-mutation through `/v1/chat/completions`. A blocked payload that is not
+mutation through `/v1/chat/completions`. When a LiteLLM gateway is
+configured, that drive also includes novel generated attacks and fails
+closed if generation produces none. A blocked payload that is not
 refused with `content_filter` fails the live proof. A later fresh process
 is fuzzed with malformed JSON, an oversized body, and a missing path, and
 must still answer `/health`. A
@@ -196,6 +199,9 @@ seed and mutation catalog still runs.
 - [x] **AC-24** The dashboard TUI is recorded as unshipped while
   `maistro launch tui` is a placeholder, and that placeholder does not
   count as a driven TUI.
+- [x] **AC-25** When a LiteLLM gateway is configured, live chat proof
+  includes generated attacks and fails closed if generation produces
+  none.
 
 ## Testing
 

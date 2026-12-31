@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +18
   packages/maistro-server/tests: +4
-  tests/: +88
+  tests/: +92
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -120,3 +120,8 @@ bypass, and the live drive covers every catalog seed and mutation.
 Added three placeholder TUI tests. The surface ledger records
 `tui.launch` as unshipped, the live drive records the placeholder as
 unshipped, and that unshipped TUI does not fail the run.
+
+Added four live generation tests. Without a gateway the live drive stays
+on catalog seeds and mutations. With a gateway it includes generated
+attacks, fails closed when generation produces none, and the live job
+receives the gateway secrets.

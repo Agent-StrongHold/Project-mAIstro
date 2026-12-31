@@ -101,6 +101,11 @@ jobs:
         working-directory: packages/maistro-canvas/frontend
         run: npm ci && npm run build
       - name: Drive shipped CLI, TUI, API, and UI surfaces live
+        env:
+          LITELLM_API_BASE: ${{ secrets.LITELLM_API_BASE }}
+          LITELLM_API_KEY: ${{ secrets.LITELLM_API_KEY }}
+          LITELLM_PROXY_URL: ${{ secrets.LITELLM_PROXY_URL }}
+          LITELLM_PROXY_KEY: ${{ secrets.LITELLM_PROXY_KEY }}
         run: uv run python scripts/run-live-product-proof.py
 
   intent-proof:
