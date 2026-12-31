@@ -111,18 +111,29 @@ async def _recover_graphs(container: Any, *, limit: int) -> int:
     return recovered + resumed
 
 
+def _bound(container: Any, name: str) -> Any:
+    """Return a named Container tick, or None when this object does not expose it."""
+    if not hasattr(container, name):
+        return None
+    if name == "execute_admitted_runs":
+        return container.execute_admitted_runs
+    if name == "resume_parked_runs":
+        return container.resume_parked_runs
+    if name == "recover_stranded_chat_admissions":
+        return container.recover_stranded_chat_admissions
+    return None
+
+
 def _halves(container: Any, *, limit: int) -> tuple[tuple[str, Callable[[], Awaitable[int]]], ...]:
     return (
         (
             "admitted_runs",
-            lambda: _call(getattr(container, "execute_admitted_runs", None), limit=limit),
+            lambda: _call(_bound(container, "execute_admitted_runs"), limit=limit),
         ),
-        ("parked_runs", lambda: _call(getattr(container, "resume_parked_runs", None), limit=limit)),
+        ("parked_runs", lambda: _call(_bound(container, "resume_parked_runs"), limit=limit)),
         (
             "stranded_chat_admissions",
-            lambda: _call(
-                getattr(container, "recover_stranded_chat_admissions", None), limit=limit
-            ),
+            lambda: _call(_bound(container, "recover_stranded_chat_admissions"), limit=limit),
         ),
         ("graph_runs", lambda: _recover_graphs(container, limit=limit)),
     )
