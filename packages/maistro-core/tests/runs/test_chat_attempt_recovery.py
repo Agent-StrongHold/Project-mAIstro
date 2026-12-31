@@ -38,7 +38,7 @@ from maistro.runs.lifecycle import InvalidLifecycleTransition
 from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.store import StaleExecutionFence
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_configured_workspace_membership
 from maistro.types.config import AgentConfig
 
 MESSAGES = [{"role": "user", "content": "hi"}]
@@ -81,7 +81,9 @@ class _Conduit:
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await grant_configured_workspace_membership(container)
+    return container
 
 
 async def _open_run(container: Container) -> Any:

@@ -51,7 +51,11 @@ from maistro.runs.recovery_events import (
     recovery_event,
 )
 from maistro.runs.store import InMemoryRunStore
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import (
+    DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    grant_configured_workspace_membership,
+    grant_workspace_membership,
+)
 from maistro.types.config import AgentConfig
 
 _WORKSPACE = "ws-recovery-seam"
@@ -109,7 +113,9 @@ class _FailingThenHealedStore(InMemoryEventStore):
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await grant_configured_workspace_membership(container)
+    return container
 
 
 async def _expired_running_attempt(
@@ -125,6 +131,7 @@ async def _expired_running_attempt(
         await container.workspace_store.create(
             creator_user_id="test", name=workspace_id, workspace_id=workspace_id
         )
+    await grant_workspace_membership(container.workspace_store, workspace_id)
     root = await container.project_scope_store.create_root(workspace_id)
     graph = Graph(
         workspace_id=workspace_id,

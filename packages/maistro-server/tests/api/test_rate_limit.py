@@ -229,19 +229,11 @@ class TestPrincipalIdentityKeying:
     def test_delegated_users_have_independent_budgets_behind_one_service_key(
         self, tight_limits: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        configure_api_keys(monkeypatch, "conductor:rl-key")
-        monkeypatch.setenv("TASK_DELEGATION_KEY", "delegation-key")
+        configure_api_keys(monkeypatch, "alice:alice-key", "bob:bob-key")
         client = TestClient(_make_app())
 
         def headers(user_id: str) -> dict[str, str]:
-            return {
-                "Authorization": "Bearer rl-key",
-                DELEGATION_HEADER: sign_delegation_context(
-                    service_principal="conductor",
-                    originating_principal=user_id,
-                    key="delegation-key",
-                ),
-            }
+            return {"Authorization": f"Bearer {user_id}-key"}
 
         assert client.get("/thing", headers=headers("alice")).status_code == 200
         assert client.get("/thing", headers=headers("alice")).status_code == 200
@@ -256,7 +248,6 @@ class TestPrincipalIdentityKeying:
         bucket, so a hostile client cannot rotate fake envelopes to evade the
         per-user limit behind one shared key."""
         configure_api_keys(monkeypatch, "conductor:rl-key")
-        monkeypatch.setenv("TASK_DELEGATION_KEY", "delegation-key")
         client = TestClient(_make_app())
 
         def garbage_headers(envelope: str) -> dict[str, str]:
@@ -288,8 +279,8 @@ class TestPrincipalIdentityKeying:
         # The service principal's own bucket is now exhausted...
         assert client.get("/thing", headers=garbage_headers(tampered_alice)).status_code == 429
         assert client.get("/thing", headers={"Authorization": "Bearer rl-key"}).status_code == 429
-        # ...and a valid delegated principal keeps its independent budget.
-        assert client.get("/thing", headers=delegated_headers("alice")).status_code == 200
+        # A leftover delegation envelope cannot mint a fresh budget.
+        assert client.get("/thing", headers=delegated_headers("alice")).status_code == 429
 
     def test_anonymous_traffic_cannot_evade_the_network_floor_by_changing_headers(
         self, tight_limits: None, monkeypatch: pytest.MonkeyPatch
@@ -463,7 +454,6 @@ class TestNoAuthDevelopmentBucket:
         exists to verify a delegation envelope against, so the envelope must
         not open a ``delegated-principal:`` bucket — the request stays in the
         connecting address's pre-auth bucket."""
-        monkeypatch.setenv("TASK_DELEGATION_KEY", "delegation-key")
         client = TestClient(_make_app())
         envelope = sign_delegation_context(
             service_principal="dev", originating_principal="alice", key="delegation-key"
@@ -799,7 +789,6 @@ class TestRateLimitExactContracts:
         self, tight_limits: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         configure_api_keys(monkeypatch, "conductor:rl-key")
-        monkeypatch.setenv("TASK_DELEGATION_KEY", "delegation-key")
         client = TestClient(_make_app())
 
         # Exhaust principal:conductor bucket

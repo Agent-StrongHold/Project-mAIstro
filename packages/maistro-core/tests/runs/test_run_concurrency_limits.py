@@ -947,6 +947,9 @@ async def test_a_chat_turn_over_the_ceiling_is_refused_not_answered_unrecorded()
     from maistro.types.config import AgentConfig
 
     container = await create_container(AgentConfig(router_api_key="test-key"))
+    from maistro.testing import grant_configured_workspace_membership
+
+    await grant_configured_workspace_membership(container, "alice")
     messages = [{"role": "user", "content": "hi"}]
     alice = SimpleNamespace(user_id="alice")
     for _ in range(8):
@@ -966,6 +969,9 @@ async def test_a_full_ceiling_of_stranded_chat_turns_is_reclaimed_not_permanent(
     from maistro.types.config import AgentConfig
 
     container = await create_container(AgentConfig(router_api_key="test-key"))
+    from maistro.testing import grant_configured_workspace_membership
+
+    await grant_configured_workspace_membership(container, "alice")
     messages = [{"role": "user", "content": "hi"}]
     alice = SimpleNamespace(user_id="alice")
     long_ago = datetime.now(UTC) - timedelta(hours=1)
@@ -995,6 +1001,9 @@ async def test_a_failed_reclamation_leaves_the_refusal_standing(
     from maistro.types.config import AgentConfig
 
     container = await create_container(AgentConfig(router_api_key="test-key"))
+    from maistro.testing import grant_configured_workspace_membership
+
+    await grant_configured_workspace_membership(container, "alice")
     messages = [{"role": "user", "content": "hi"}]
     alice = SimpleNamespace(user_id="alice")
     for _ in range(8):

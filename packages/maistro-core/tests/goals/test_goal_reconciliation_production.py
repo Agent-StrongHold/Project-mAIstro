@@ -462,6 +462,9 @@ async def _container(database_url: str = "sqlite://") -> tuple[Container, str]:
             workspace_id=WORKSPACE,
         )
     )
+    from maistro.testing import grant_workspace_membership
+
+    await grant_workspace_membership(container.workspace_store, WORKSPACE, AGENT)
     root = await container.project_scope_store.create_root(WORKSPACE)
     return container, root.project_id
 

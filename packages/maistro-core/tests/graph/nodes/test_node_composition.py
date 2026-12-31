@@ -33,7 +33,7 @@ from maistro.graph.nodes import (
     list_kinds,
     register_node,
 )
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 
 # Importing the helper performs the production loading itself (the reachable
 # registration modules, `maistro_design.creative_nodes` included), so the
@@ -314,6 +314,7 @@ async def test_the_container_composed_node_admits_canonical_work(
         await container.workspace_store.create(
             creator_user_id="test", name="ws-composition", workspace_id="ws-composition"
         )
+    await grant_workspace_membership(container.workspace_store, "ws-composition")
     projects = container.project_scope_store
     root = await projects.create_root("ws-composition")
     # The parent is a real canonical Run with a NodeRun for the synth node,

@@ -20,6 +20,7 @@ from maistro.runs.model import (
 )
 from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.store import RunIntegrityError, RunStore
+from maistro.testing import grant_workspace_membership
 from maistro.types.config import AgentConfig
 
 
@@ -248,6 +249,12 @@ async def test_sqlite_reopen_recovers_later_completion(tmp_path: Any) -> None:
             await first.workspace_store.create(
                 creator_user_id="test", name="recovery-restart", workspace_id="recovery-restart"
             )
+        await grant_workspace_membership(
+            first.workspace_store,
+            "recovery-restart",
+            "test:recovery-budget",
+            "test:refusal-sweep",
+        )
         project = await first.project_scope_store.create_root("recovery-restart")
         run_id, nodes, attempts = await _completed_pair(
             first, "recovery-restart", project.project_id

@@ -29,12 +29,20 @@ from maistro.runs.lifecycle import InvalidLifecycleTransition
 from maistro.runs.model import TERMINAL_RUN_STATUSES, Run, RunStatus
 from maistro.runs.store import RunIntegrityError, RunNotFound
 from maistro.security._types import ANONYMOUS_AUTH
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.types.config import AgentConfig
+from maistro.workspaces import WorkspaceRole
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    workspace_id = container.config.workspace_id
+    for user_id in (DEFAULT_TEST_ACTOR_PRINCIPAL_ID, "operator-9"):
+        if await container.workspace_store.get_membership(workspace_id, user_id=user_id) is None:
+            await container.workspace_store.set_membership(
+                workspace_id, user_id=user_id, role=WorkspaceRole.CONTRIBUTOR
+            )
+    return container
 
 
 class _Conduit:
@@ -108,6 +116,18 @@ async def _provisioned_root(container, workspace_id: str) -> str:
     if await container.workspace_store.get(workspace_id) is None:
         await container.workspace_store.create(
             creator_user_id="test", name=workspace_id, workspace_id=workspace_id
+        )
+    await grant_workspace_membership(container.workspace_store, workspace_id)
+    if (
+        await container.workspace_store.get_membership(
+            workspace_id, user_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+        )
+        is None
+    ):
+        await container.workspace_store.set_membership(
+            workspace_id,
+            user_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+            role=WorkspaceRole.CONTRIBUTOR,
         )
     return (await container.project_scope_store.create_root(workspace_id)).project_id
 

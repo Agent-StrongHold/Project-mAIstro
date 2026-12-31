@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Security
 
+- **Run creation rechecks Workspace membership in the insert transaction (#3343).** A principal without current membership and role is refused before the Run row is written. Default-install task admission uses that membership check. `WORKSPACE_SCOPE_KEY` and `TASK_DELEGATION_KEY` are gone from core, `maistro-server`, and deployment config.
+
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
 
 - **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.

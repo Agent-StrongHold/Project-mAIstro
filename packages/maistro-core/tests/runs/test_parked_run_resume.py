@@ -37,7 +37,11 @@ from maistro.graph.nodes.base import (
 from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, SCHEDULE_INPUTS_KEY, SCHEDULE_SOURCE
 from maistro.runs.store import RunIntegrityError
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import (
+    DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    grant_configured_workspace_membership,
+    grant_workspace_membership,
+)
 from maistro.types.config import AgentConfig
 
 pytestmark = [pytest.mark.contract("behavioral")]
@@ -233,7 +237,9 @@ for _cls in (
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await grant_configured_workspace_membership(container)
+    return container
 
 
 async def _parked_run(container: Container, kind: str, *, workspace: str) -> str:
@@ -247,6 +253,7 @@ async def _parked_run(container: Container, kind: str, *, workspace: str) -> str
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,
@@ -1436,6 +1443,7 @@ class TestAMultiNodeRunIsNotThisTicksToResume:
             await container.workspace_store.create(
                 creator_user_id="test", name="multi-ws", workspace_id="multi-ws"
             )
+        await grant_workspace_membership(container.workspace_store, "multi-ws")
         root = await container.project_scope_store.create_root("multi-ws")
         graph = Graph(
             workspace_id="multi-ws",

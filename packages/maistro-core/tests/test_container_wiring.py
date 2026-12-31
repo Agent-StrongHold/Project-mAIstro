@@ -20,7 +20,7 @@ from maistro.container import Container, create_container
 from maistro.persistence.audit_pages import AUDIT_PAGE_INDEXES
 from maistro.persistence.decision_evidence import DECISION_COLUMNS
 from maistro.providers.errors import ProviderConfigError
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.types.config import AgentConfig
 
 PERSONA_YAML = Path(__file__).parent / "personas" / "fixtures" / "plant_wellness_local_seller.yaml"
@@ -45,6 +45,7 @@ async def _provisioned_root(container, workspace_id: str) -> str:
         await container.workspace_store.create(
             creator_user_id="test", name=workspace_id, workspace_id=workspace_id
         )
+    await grant_workspace_membership(container.workspace_store, workspace_id)
     return (await container.project_scope_store.create_root(workspace_id)).project_id
 
 

@@ -27,7 +27,7 @@ from maistro.events.publisher import CANONICAL_EVENT_METADATA
 from maistro.graph import Graph, Node
 from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.runs.recovery_events import RECOVERY_EVENT_TYPE, recovery_event
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.testing.postgres import postgres_dsn
 from maistro.types.config import AgentConfig
 
@@ -78,6 +78,7 @@ async def _expired_running_attempt(container: Any, workspace: str) -> tuple[str,
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,

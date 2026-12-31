@@ -51,7 +51,11 @@ from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, SCHEDULE_INPUTS_KEY, SCHEDULE_SOURCE
 from maistro.runs.store import run_cursor_key
 from maistro.scheduling.model import Schedule
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import (
+    DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    grant_configured_workspace_membership,
+    grant_workspace_membership,
+)
 from maistro.types.config import AgentConfig
 
 
@@ -91,7 +95,9 @@ for _cls in (_TickNode, _BoomTickNode):
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await grant_configured_workspace_membership(container)
+    return container
 
 
 async def _admit_schedule_run(
@@ -108,6 +114,7 @@ async def _admit_schedule_run(
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,
@@ -139,6 +146,7 @@ async def test_the_schedule_admitter_run_reaches_the_consumer_tick() -> None:
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
     root = await container.project_scope_store.create_root(workspace)
     now = datetime.now(UTC).replace(second=0, microsecond=0)
     template = GraphTemplate(
@@ -217,6 +225,7 @@ async def test_admitted_schedule_run_executes_on_the_sqlite_container(tmp_path: 
             await container.workspace_store.create(
                 creator_user_id="test", name=workspace, workspace_id=workspace
             )
+        await grant_workspace_membership(container.workspace_store, workspace)
         root = await container.project_scope_store.create_root(workspace)
         template = GraphTemplate(
             template_id="sqlite-admitter-consumer-template",

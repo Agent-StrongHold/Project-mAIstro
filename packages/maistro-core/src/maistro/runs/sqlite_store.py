@@ -17,6 +17,7 @@ from maistro.observability.metrics import (
 )
 from maistro.projects.scope_store import ProjectScopeStore
 from maistro.runs.access import RunAuthorization, admission_identity_fields
+from maistro.runs.admission_membership import admission_principal_id, require_insert_membership
 from maistro.runs.concurrency import (
     ACTIVE_ROOT_STATUS_VALUES,
     RunConcurrencyLimits,
@@ -478,6 +479,10 @@ class SqliteRunStore:
         # `_flush`. Only ever non-empty inside one `_write_lock` holder.
         self._pending: list[tuple[tuple[str, str], str, str, str]] = []
 
+    def bind_workspace_store(self, workspace_store: WorkspaceStore | None) -> None:
+        """Attach the Workspace authority Run admission rechecks (#3343)."""
+        self._workspace_store = workspace_store
+
     def _run_boundary(self) -> RunStoreBoundary:
         if self._workspace_store is None:
             from maistro.runs.scoped_reads import RunNotVisible
@@ -560,6 +565,12 @@ class SqliteRunStore:
                 # window in which a process death leaves a CREATED Run whose
                 # provenance names a receipt that was already queued.
                 run = admit_in_state(run, initial_status)
+                await require_insert_membership(
+                    self._workspace_store,
+                    self._conn,
+                    workspace_id=run.workspace_id,
+                    principal_id=admission_principal_id(run),
+                )
                 # A root may be refused by the active ceiling after its insert
                 # (#1182). The savepoint lets that refusal undo exactly this row:
                 # nested inside a sibling store's open transaction it leaves that
@@ -763,6 +774,12 @@ class SqliteRunStore:
                         retention_expires_at=retention_expires_at,
                     ),
                     initial_status,
+                )
+                await require_insert_membership(
+                    self._workspace_store,
+                    self._conn,
+                    workspace_id=run.workspace_id,
+                    principal_id=admission_principal_id(run),
                 )
                 await self._conn.execute(
                     """INSERT INTO canonical_runs

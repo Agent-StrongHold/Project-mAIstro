@@ -50,7 +50,6 @@ is exceeded.
 
 from __future__ import annotations
 
-import os
 import time
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -66,7 +65,6 @@ from maistro.observability.metrics import (
 )
 from maistro.security._types import RateLimitConfig
 from maistro.security.rate_limiter import InMemoryRateLimiter
-from maistro.tasks.http_contract import DELEGATION_HEADER, verify_delegation_context
 from maistro_server.api.auth import auth_enabled, resolve_principal
 from maistro_server.api.route_table import iter_effective_routes
 
@@ -153,19 +151,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # request in the pre-auth bucket below — never in a synthetic one.
         principal = await resolve_principal(bearer, settings, headers=dict(request.headers))
         if principal is not None:
-            if bearer:
-                delegation = request.headers.get(DELEGATION_HEADER)
-                if delegation:
-                    try:
-                        context = verify_delegation_context(
-                            delegation, os.getenv("TASK_DELEGATION_KEY", "")
-                        )
-                    except ValueError:
-                        context = None
-                    if context is not None and context.service_principal == principal.user_id:
-                        # The service credential remains the authenticated caller;
-                        # the signed originating principal gets its own abuse budget.
-                        return ":".join(("delegated-principal", context.originating_principal))
             return ":".join(("principal", principal.user_id))
 
         return _pre_auth_client_key(request)

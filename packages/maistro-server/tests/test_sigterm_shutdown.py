@@ -95,7 +95,9 @@ def _server_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         {
             "ROUTER_API_KEY": "sigterm-test-router-key",
             # Startup validates API_KEY identities even when auth is disabled.
-            "API_KEYS": '["sigterm-test:sigterm-test-api-key"]',
+            # Auth is on whenever API_KEYS is set. The default Workspace owner
+            # is `dev`, so the drain caller has to be that member (#3343).
+            "API_KEYS": '["dev:sigterm-test-api-key"]',
             "REQUIRE_AUTH": "false",
             "DEBUG": "true",
         }

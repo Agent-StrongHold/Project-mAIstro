@@ -45,7 +45,7 @@ from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.service import RunExecutionService
 from maistro.runs.store import RunIntegrityError
 from maistro.runtime import PythonExecutionRuntime, RuntimeDeadlineExceeded
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_configured_workspace_membership
 from maistro.types.config import AgentConfig
 
 MESSAGES = [{"role": "user", "content": "hi"}]
@@ -60,7 +60,9 @@ async def _route_request(
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await grant_configured_workspace_membership(container)
+    return container
 
 
 class _Conduit:

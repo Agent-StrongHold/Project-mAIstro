@@ -51,8 +51,6 @@ services:
       # install.sh writes for new installs.
       ADMIN_API_KEYS: ${ADMIN_API_KEYS:?Set ADMIN_API_KEYS in .env (use [] when no admin keys)}
       REQUIRE_AUTH: "true"
-      # Shared only with the trusted Hive delegation bridge, never clients.
-      TASK_DELEGATION_KEY: ${TASK_DELEGATION_KEY:?Set TASK_DELEGATION_KEY in .env}
       # The server refuses to start without it -- it builds a maistro-core
       # Container, and create_container needs a router key (#142). The dev
       # stack and installer have required it for a long time; this file was
@@ -140,7 +138,6 @@ services:
       # migrates the retired MAISTRO_ACCESS_TOKEN alias into it (#402).
       - MAISTRO_BASE_URL=http://maistro-server-1:8000  # DevSkim: ignore DS137138 until 2027-12-31 -- internal compose network name; TLS terminates at the ingress
       - MAISTRO_ROUTER_API_KEY=${MAISTRO_ROUTER_API_KEY:-}
-      - WORKSPACE_SCOPE_KEY=${WORKSPACE_SCOPE_KEY:-}
       # Sentinel must be armed here like in every other shipped stack: the
       # preset default is "none", which fail-closed denies every tool
       # (ADR-072726-0d6b, #1165). Same grant set as the dev/pm-poc/
@@ -152,8 +149,7 @@ services:
       # dispatch_tool's executables, so without this grant the fail-closed
       # table denies every node and no DAG can run (#60, #845).
       - 'MAISTRO_PERMISSIONS={"graph.node.execute": ["admin", "user"]}'
-      # Must match the task server's TASK_DELEGATION_KEY; never reuse the API key.
-      - MAISTRO_DELEGATION_KEY=${TASK_DELEGATION_KEY:?Run ./install.sh to generate TASK_DELEGATION_KEY}
+      - MAISTRO_DELEGATION_KEY=${MAISTRO_DELEGATION_KEY:-}
       - MAISTRO_SERVICE_PRINCIPAL=${MAISTRO_SERVICE_PRINCIPAL:-conductor}
       # Langfuse credentials for the Langfuse service's own UI/API. These
       # do NOT enable trace export from this app: the conductor's spans go

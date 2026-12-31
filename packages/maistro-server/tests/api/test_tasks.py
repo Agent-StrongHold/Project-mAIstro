@@ -13,11 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from maistro.runs.concurrency import RunConcurrencyExceeded
-from maistro.tasks.http_contract import (
-    WORKSPACE_ID_HEADER,
-    WORKSPACE_SCOPE_SIGNATURE_HEADER,
-    sign_workspace_scope,
-)
+from maistro.tasks.http_contract import WORKSPACE_ID_HEADER
 from maistro.tasks.idempotency import IdempotencyKeyMismatch, InvalidIdempotencyKey
 from maistro.tasks.queue import get_task_queue
 from maistro_server.api.tasks import _owner_id
@@ -247,34 +243,9 @@ class TestTaskWorkspaceScopeAndErrorMappings:
         blank = client.post("/tasks", json=body, headers={WORKSPACE_ID_HEADER: "   "})
         assert blank.status_code == 422
 
-        # Missing WORKSPACE_SCOPE_KEY -> 403
-        monkeypatch.delenv("WORKSPACE_SCOPE_KEY", raising=False)
-        no_key = client.post(
-            "/tasks",
-            json=body,
-            headers={WORKSPACE_ID_HEADER: "ws-1", WORKSPACE_SCOPE_SIGNATURE_HEADER: "sig"},
-        )
-        assert no_key.status_code == 403
-
-        # Key configured: missing sig -> 403, invalid sig -> 403, valid sig -> 202
-        monkeypatch.setenv("WORKSPACE_SCOPE_KEY", "test-scope-secret")
-        no_sig = client.post("/tasks", json=body, headers={WORKSPACE_ID_HEADER: "ws-1"})
-        assert no_sig.status_code == 403
-
-        bad_sig = client.post(
-            "/tasks",
-            json=body,
-            headers={WORKSPACE_ID_HEADER: "ws-1", WORKSPACE_SCOPE_SIGNATURE_HEADER: "bad-sig"},
-        )
-        assert bad_sig.status_code == 403
-
-        good_sig = sign_workspace_scope("ws-1", "test-scope-secret")
-        ok = client.post(
-            "/tasks",
-            json=body,
-            headers={WORKSPACE_ID_HEADER: "ws-1", WORKSPACE_SCOPE_SIGNATURE_HEADER: good_sig},
-        )
-        assert ok.status_code == 202
+        # Named Workspace without membership is refused; a signature is not authority.
+        named = client.post("/tasks", json=body, headers={WORKSPACE_ID_HEADER: "ws-1"})
+        assert named.status_code in {403, 404}
 
     def test_queue_error_status_code_mappings(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch

@@ -43,7 +43,11 @@ from maistro.runs.sources import (
     SCHEDULE_INPUTS_KEY,
     SCHEDULE_SOURCE,
 )
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import (
+    DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    grant_configured_workspace_membership,
+    grant_workspace_membership,
+)
 from maistro.types.config import AgentConfig
 
 MESSAGES = [{"role": "user", "content": "hi"}]
@@ -86,6 +90,7 @@ async def container(tmp_path: Path) -> AsyncIterator[Container]:
     built = await create_container(
         AgentConfig(router_api_key="test-key", database_url=f"sqlite:///{tmp_path / 'hive.db'}")
     )
+    await grant_configured_workspace_membership(built)
     yield built
     if built.db_pool is not None:
         with contextlib.suppress(Exception):
@@ -189,6 +194,7 @@ async def _parked_schedule_run(container: Container) -> str:
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,
@@ -465,6 +471,8 @@ async def _root_project_id(container: Container) -> str:
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
+    await grant_workspace_membership(container.workspace_store, workspace, "goal-agent")
     root = await container.project_scope_store.create_root(workspace)
     return root.project_id
 

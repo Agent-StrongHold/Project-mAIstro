@@ -15,6 +15,7 @@ from maistro.archive.types import ArchiveKey
 from maistro.graph.definitions import Graph
 from maistro.projects.scope_store import ProjectScopeStore
 from maistro.runs.access import RunAuthorization, admission_identity_fields
+from maistro.runs.admission_membership import admission_principal_id, require_store_membership
 from maistro.runs.concurrency import (
     ACTIVE_ROOT_STATUSES,
     RunConcurrencyExceeded,
@@ -967,6 +968,10 @@ class InMemoryRunStore:
         # spine maps run_id -> node_run_ids already.
         self._eval_scores: dict[str, RunEvalScore] = {}
 
+    def bind_workspace_store(self, workspace_store: WorkspaceStore | None) -> None:
+        """Attach the Workspace authority Run admission rechecks (#3343)."""
+        self._workspace_store = workspace_store
+
     def _run_boundary(self) -> RunStoreBoundary:
         if self._workspace_store is None:
             from maistro.runs.scoped_reads import RunNotVisible
@@ -1122,6 +1127,11 @@ class InMemoryRunStore:
             goal_revision=goal_revision,
         )
         run = admit_in_state(run, initial_status)
+        await require_store_membership(
+            self._workspace_store,
+            workspace_id=run.workspace_id,
+            principal_id=admission_principal_id(run),
+        )
         self._claim_occurrence(run)
         self._claim_canvas_job(run)
         # After the claims, so a duplicate is refused as one rather than as
@@ -1541,6 +1551,11 @@ class InMemoryRunStore:
                 retention_expires_at=retention_expires_at,
             ),
             initial_status,
+        )
+        await require_store_membership(
+            self._workspace_store,
+            workspace_id=run.workspace_id,
+            principal_id=admission_principal_id(run),
         )
         self._runs[run.run_id] = run
         self._prune_terminal_runs()

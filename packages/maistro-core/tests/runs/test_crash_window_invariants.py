@@ -53,7 +53,7 @@ from maistro.runs.model import (
 )
 from maistro.runs.store import RunStore
 from maistro.runtime import PythonExecutionRuntime
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.types.config import AgentConfig
 
 WINDOWS = frozenset(
@@ -231,6 +231,7 @@ async def _spine() -> _Spine:
         await container.workspace_store.create(
             creator_user_id="test", name=_WORKSPACE, workspace_id=_WORKSPACE
         )
+    await grant_workspace_membership(container.workspace_store, _WORKSPACE)
     root = await container.project_scope_store.create_root(_WORKSPACE)
     return _Spine(container, root.project_id)
 

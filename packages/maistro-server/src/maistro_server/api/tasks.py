@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
+from maistro.config.settings import get_settings
 from maistro.runs.chat_refusal import CHAT_TURN_RETRY_AFTER_S
 from maistro.runs.concurrency import RunConcurrencyExceeded
 from maistro.security.task_policy import TaskPolicyDenied
@@ -14,17 +14,18 @@ from maistro.tasks.http_contract import (
     DELEGATION_HEADER,
     IDEMPOTENCY_KEY_HEADER,
     WORKSPACE_ID_HEADER,
-    WORKSPACE_SCOPE_SIGNATURE_HEADER,
-    verify_workspace_scope_signature,
 )
 from maistro.tasks.idempotency import IdempotencyKeyMismatch, InvalidIdempotencyKey
 from maistro.tasks.models import TaskCreate, TaskResponse, TaskResult
 from maistro.tasks.queue import TaskQueue, get_task_queue
 from maistro.tools.sandbox.workspace import validate_workspace_path
+from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
+from maistro.workspaces.model import WorkspaceNotFound
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.delegation import resolve_delegated_identity
 from maistro_server.api.principal import Principal
 from maistro_server.api.schemas import PaginatedTasks, TaskCancelledResponse, TaskCreatedResponse
+from maistro_server.api.workspace_access import get_workspace_store, workspace_denial
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -44,25 +45,24 @@ def _validate_task_workspace(workspace: str) -> None:
         ) from exc
 
 
-def _authorize_workspace_scope(workspace_id: str, signature: str | None) -> None:
-    """Accept named scope only when the trusted Hive boundary proves it.
-
-    Ordinary API authentication identifies who may call maistro-server; it does
-    not prove Hive has checked that caller's Workspace membership. The separate
-    HMAC capability keeps that membership decision authoritative in Hive while
-    preventing any holder of a normal API token from turning this header into a
-    tenant selector.
-    """
-    key = os.getenv("WORKSPACE_SCOPE_KEY", "")
-    if (
-        not key
-        or signature is None
-        or not verify_workspace_scope_signature(workspace_id, signature, key)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Workspace scope assertion is not authorized",
-        )
+async def _authorize_workspace_membership(
+    workspace_id: str, principal_id: str, *, required: bool
+) -> None:
+    """Refuse admission unless the authenticated principal is a current member."""
+    try:
+        store = get_workspace_store()
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+            if required:
+                raise workspace_denial(WorkspaceAuthorizationDenied()) from exc
+            return
+        raise
+    try:
+        membership = await store.get_membership(workspace_id, user_id=principal_id)
+    except WorkspaceNotFound:
+        membership = None
+    if membership is None:
+        raise workspace_denial(WorkspaceAuthorizationDenied())
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
@@ -73,20 +73,29 @@ async def create_task(
     queue: Annotated[TaskQueue, Depends(get_task_queue)],
     delegation: Annotated[str | None, Header(alias=DELEGATION_HEADER)] = None,
     workspace_id: Annotated[str | None, Header(alias=WORKSPACE_ID_HEADER)] = None,
-    workspace_signature: Annotated[
-        str | None, Header(alias=WORKSPACE_SCOPE_SIGNATURE_HEADER)
-    ] = None,
     idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> TaskCreatedResponse:
     _validate_task_workspace(request.workspace)
-    if workspace_id is not None:
-        if not workspace_id.strip():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Workspace id must be a non-empty string",
-            )
-        _authorize_workspace_scope(workspace_id, workspace_signature)
+    if workspace_id is not None and not workspace_id.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Workspace id must be a non-empty string",
+        )
     uid, service_principal, delegation_id, actor_kind = resolve_delegated_identity(auth, delegation)
+    # Membership is checked on the Workspace the caller named, before the
+    # admitter tries to mint a Root for an id nothing owns. An unnamed
+    # submission still resolves the queue's configured Workspace, which is
+    # the one a default install admits into.
+    effective_workspace = workspace_id
+    if workspace_id is None:
+        resolve_workspace = getattr(queue, "effective_admission_workspace", None)
+        if resolve_workspace is not None:
+            effective_workspace = await resolve_workspace(None)
+    await _authorize_workspace_membership(
+        (effective_workspace or get_settings().workspace_id),
+        uid,
+        required=workspace_id is not None,
+    )
     try:
         # The queue owns key validation and reconciliation (#1176); this layer
         # only translates the refusal shapes into their status codes — 422 for
@@ -106,6 +115,10 @@ async def create_task(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
+        ) from exc
+    except (WorkspaceAuthorizationDenied, WorkspaceNotFound) as exc:
+        raise workspace_denial(
+            exc if isinstance(exc, WorkspaceAuthorizationDenied) else WorkspaceAuthorizationDenied()
         ) from exc
     except TaskPolicyDenied as exc:
         # Admission refused by the task acceptance policy (#2315): the queue

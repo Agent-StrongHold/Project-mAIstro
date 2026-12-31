@@ -39,7 +39,7 @@ from maistro.graph.durable_runs.protocol import RecoveryInfrastructureError
 from maistro.graph.nodes import BaseNode, NodeContext, NodeResult
 from maistro.runs.lifecycle import lease_is_expired
 from maistro.runs.model import TERMINAL_ATTEMPT_STATUSES, Attempt, AttemptStatus, RunStatus
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.types.config import AgentConfig
 
 _WORKSPACE = "ws-frontier-active-attempt-guard"
@@ -98,6 +98,7 @@ async def test_terminal_write_failure_leaves_the_run_to_its_live_attempt() -> No
         await container.workspace_store.create(
             creator_user_id="test", name=_WORKSPACE, workspace_id=_WORKSPACE
         )
+    await grant_workspace_membership(container.workspace_store, _WORKSPACE)
     root = await container.project_scope_store.create_root(_WORKSPACE)
     graph = Graph(
         workspace_id=_WORKSPACE,

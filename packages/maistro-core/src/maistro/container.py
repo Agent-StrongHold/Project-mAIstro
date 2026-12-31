@@ -3246,6 +3246,15 @@ async def _provision_configured_workspace(
         except Exception:
             if await workspace_store.get(workspace_id) is None:
                 raise
+    # Auth-disabled chat still admits as the anonymous principal (#1165).
+    # Default-install admission (#3343) needs that principal to hold a current
+    # membership; the owner remains `dev`.
+    from maistro.workspaces.model import WorkspaceRole
+
+    if await workspace_store.get_membership(workspace_id, user_id="anonymous") is None:
+        await workspace_store.set_membership(
+            workspace_id, user_id="anonymous", role=WorkspaceRole.MEMBER
+        )
 
 
 @dataclass
@@ -3522,6 +3531,9 @@ async def create_container(
         # gives the admission fence a Workspace row to verify against, so the
         # eager Root below proves the authority rather than bypassing it.
         await _provision_configured_workspace(workspace_store, config.workspace_id)
+        bind_workspace = getattr(run_store, "bind_workspace_store", None)
+        if bind_workspace is not None:
+            bind_workspace(workspace_store)
         # The eager-Root guarantee, kept: the default Workspace's Root exists
         # before the first request, so a misconfigured scope store fails at
         # startup rather than on somebody's first task. Resolving it through
