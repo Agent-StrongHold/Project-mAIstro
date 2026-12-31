@@ -93,7 +93,9 @@ def _evidence(payload: dict[str, Any]) -> dict[str, Any]:
     output = payload.get("output")
     if isinstance(output, dict):
         for key, value in output.items():
-            if value is None or (isinstance(value, int) and not isinstance(value, bool) and value == 0):
+            if value is None or (
+                isinstance(value, int) and not isinstance(value, bool) and value == 0
+            ):
                 continue
             merged.setdefault(key, value)
     return merged
@@ -193,6 +195,13 @@ async def _observations(store: RunStore, workspace_id: str) -> list[dict[str, An
                     continue
                 rows.append(_observation(run, node_run, attempt))
     return rows
+
+
+def _recorded_at(row: dict[str, Any]) -> datetime:
+    recorded = row["_recorded"]
+    if isinstance(recorded, datetime) and recorded.tzinfo is None:
+        return recorded.replace(tzinfo=UTC)
+    return recorded if isinstance(recorded, datetime) else datetime.min.replace(tzinfo=UTC)
 
 
 def _matches(
@@ -395,7 +404,8 @@ async def list_workspace_run_metric_observations(
         dag_id=dag_id,
         window_seconds=window_seconds,
     )
-    return [_public(row) for row in rows[-limit:]]
+    rows.sort(key=_recorded_at, reverse=True)
+    return [_public(row) for row in rows[:limit]]
 
 
 __all__ = [

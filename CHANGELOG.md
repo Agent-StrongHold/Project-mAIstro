@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Workspace node metrics (no linked issue: Hive H-30 replacement).** `maistro-server` now serves `GET /workspaces/{workspace_id}/run-metrics`, `GET .../run-metrics/observations`, and `GET .../run-metrics/retention`. The reads derive latency and token aggregates from canonical Attempt records in that Workspace. An unmeasured field stays absent.
+- **Workspace node metrics (no linked issue: Hive H-30 replacement).** `maistro-server` now serves `GET /workspaces/{workspace_id}/run-metrics`, `GET .../run-metrics/observations`, and `GET .../run-metrics/retention`. The reads derive latency and token aggregates from canonical Attempt records in that Workspace. An unmeasured field stays absent. Observation lists return the newest recorded Attempts first. LLM usage recorded on the wrapped node output is read when the `NodeResult` envelope leaves those fields at their defaults.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability

@@ -229,9 +229,10 @@ async def test_a_failed_attempt_counts_as_failed(api: SimpleNamespace) -> None:
 
 
 async def test_observations_honor_the_limit(api: SimpleNamespace) -> None:
-    run = await _run(api)
-    await _attempt(api, run, metrics={"latency_ms": 1})
-    await _attempt(api, run, metrics={"latency_ms": 2})
+    older = await _run(api, name="Older")
+    await _attempt(api, older, metrics={"latency_ms": 1})
+    newer = await _run(api, name="Newer")
+    await _attempt(api, newer, metrics={"latency_ms": 2})
     _as_user(api.app, "member")
     rows = (
         await api.client.get(
@@ -240,6 +241,7 @@ async def test_observations_honor_the_limit(api: SimpleNamespace) -> None:
         )
     ).json()
     assert len(rows) == 1
+    assert rows[0]["run_id"] == newer.run_id
 
 
 async def test_missing_runtime_stores_are_unavailable(api: SimpleNamespace) -> None:
