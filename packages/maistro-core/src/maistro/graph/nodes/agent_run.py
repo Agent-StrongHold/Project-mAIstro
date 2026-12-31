@@ -13,6 +13,8 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
+from maistro.security._types import AuthContext
+
 from . import register_node
 from .base import BaseNode, KindCategory, NodeContext, ReplaySemantics
 
@@ -33,6 +35,10 @@ class AgentRunOut(BaseModel):
     result: str | None = None
     error: str | None = None
     agent_name: str = ""
+
+
+class AgentRunFailed(RuntimeError):
+    """The target agent failed, was blocked, or could not be invoked."""
 
 
 @register_node
@@ -56,14 +62,12 @@ class AgentRunNode(BaseNode[AgentRunIn, AgentRunOut]):
     async def _execute(self, inputs: AgentRunIn, ctx: NodeContext) -> AgentRunOut:
         target = inputs.to_agent.strip()
         handle = self._target_handle(target)
-        if isinstance(handle, AgentRunOut):
-            return handle
         if inputs.timeout_seconds <= 0:
             raise TimeoutError("in-installation handoff deadline elapsed")
         response = await asyncio.wait_for(
             handle(
                 [{"role": "user", "content": inputs.task}],
-                None,
+                self._caller_auth(ctx),
                 run_id=ctx.run_id,
                 session_id=ctx.run_id,
             ),
@@ -73,22 +77,36 @@ class AgentRunNode(BaseNode[AgentRunIn, AgentRunOut]):
 
     def _target_handle(self, target: str) -> Any:
         if not target:
-            return AgentRunOut(status="failed", error="handoff child has no target agent")
+            raise AgentRunFailed("handoff child has no target agent")
         agent = self._agents.get(target)
         if agent is None:
-            return AgentRunOut(
-                status="failed",
-                error=f"handoff target agent {target!r} is not on this installation's roster",
-                agent_name=target,
+            raise AgentRunFailed(
+                f"handoff target agent {target!r} is not on this installation's roster"
             )
         handle = getattr(agent, "handle", None)
         if not callable(handle):
-            return AgentRunOut(
-                status="failed",
-                error=f"handoff target agent {target!r} cannot execute work",
-                agent_name=target,
-            )
+            raise AgentRunFailed(f"handoff target agent {target!r} cannot execute work")
         return handle
+
+    @staticmethod
+    def _caller_auth(ctx: NodeContext) -> AuthContext:
+        """The admitted Run's caller, never the anonymous fallback.
+
+        ``Agent.handle`` replaces ``None`` with ``ANONYMOUS_AUTH``, which has
+        no roles and an empty user id. Sentinel then denies every tool, and
+        user-scoped attribution is lost, even when the parent caller was
+        authorized. The Run already recorded that caller as ``user_id``.
+        """
+        user_id = (ctx.user_id or "").strip()
+        if not user_id:
+            raise AgentRunFailed("handoff child has no caller identity")
+        return AuthContext(
+            user_id=user_id,
+            username=user_id,
+            roles=frozenset({"user"}),
+            project_id=ctx.project_id or "",
+            auth_method="run",
+        )
 
     @staticmethod
     def _outcome_from_response(target: str, response: Any) -> AgentRunOut:
@@ -96,10 +114,5 @@ class AgentRunNode(BaseNode[AgentRunIn, AgentRunOut]):
         content = str(getattr(response, "content", "") or "")
         error = str(getattr(response, "error", "") or getattr(response, "block_reason", "") or "")
         if failed:
-            return AgentRunOut(
-                status="failed",
-                result=content or None,
-                error=error or "target agent failed",
-                agent_name=target,
-            )
+            raise AgentRunFailed(error or "target agent failed")
         return AgentRunOut(status="completed", result=content, agent_name=target)

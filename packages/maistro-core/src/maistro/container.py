@@ -2172,24 +2172,32 @@ class Container:
         )
         from maistro.runs.model import TERMINAL_RUN_STATUSES
         from maistro.runs.sources import IN_PROCESS_HANDOFF_SOURCE
+        from maistro.runs.store import run_cursor_key
 
         moment = now if now is not None else datetime.now(UTC)
         executor = ScheduleAttemptExecutor(self.run_store, node_resolver=self.node_resolver())
         settled = 0
         for status in PARKED_RUN_STATUSES:
-            parked = await self.run_store.list_by_status(status, limit=limit)
-            for run in parked:
-                if settled >= limit:
-                    return settled
-                if await self._settle_one_handoff(
-                    run,
-                    executor,
-                    moment=moment,
-                    terminal=TERMINAL_RUN_STATUSES,
-                    source=IN_PROCESS_HANDOFF_SOURCE,
-                    pause_reason=PAUSE_AWAITING_REMOTE_DELEGATION,
-                ):
-                    settled += 1
+            after = None
+            while settled < limit:
+                parked = await self.run_store.list_by_status(status, limit=limit, after=after)
+                if not parked:
+                    break
+                for run in parked:
+                    after = run_cursor_key(run)
+                    if settled >= limit:
+                        return settled
+                    if await self._settle_one_handoff(
+                        run,
+                        executor,
+                        moment=moment,
+                        terminal=TERMINAL_RUN_STATUSES,
+                        source=IN_PROCESS_HANDOFF_SOURCE,
+                        pause_reason=PAUSE_AWAITING_REMOTE_DELEGATION,
+                    ):
+                        settled += 1
+                if len(parked) < limit:
+                    break
         return settled
 
     async def _settle_one_handoff(
@@ -2221,6 +2229,10 @@ class Container:
     ) -> Any | None:
         if child.status in terminal:
             return child
+        if await self._fail_parked_handoff_child(child):
+            refreshed = await self.run_store.get_run(child_id)
+            if refreshed is not None and refreshed.status in terminal:
+                return refreshed
         if not await self._timeout_handoff_child(child, moment):
             return None
         refreshed = await self.run_store.get_run(child_id)
@@ -2229,15 +2241,18 @@ class Container:
         return refreshed
 
     async def _handoff_pause_for(self, run: Any) -> Any:
+        from maistro.graph.nodes.base import PAUSE_AWAITING_REMOTE_DELEGATION
         from maistro.runs.consumption import _pause_from_attempt
 
         node_runs = await self.run_store.list_node_runs(run.run_id)
-        if len(node_runs) != 1:
-            return None
-        attempts = await self.run_store.list_attempts(node_runs[0].node_run_id)
-        if not attempts:
-            return None
-        return _pause_from_attempt(node_runs[0], attempts[-1])
+        for node_run in node_runs:
+            attempts = await self.run_store.list_attempts(node_run.node_run_id)
+            if not attempts:
+                continue
+            pause = _pause_from_attempt(node_run, attempts[-1])
+            if pause is not None and pause.reason == PAUSE_AWAITING_REMOTE_DELEGATION:
+                return pause
+        return None
 
     def _handoff_deadline(self, run: Any) -> datetime | None:
         from maistro.runs.sources import IN_PROCESS_HANDOFF_SOURCE
@@ -2279,6 +2294,37 @@ class Container:
             timeout_s=remaining,
         )
         return await timed.execute(run)
+
+    async def _fail_parked_handoff_child(self, child: Any) -> bool:
+        """A failed handoff child parks WAITING; settlement has to finish it.
+
+        The admitted-Run consumer parks a failed node for a retry decision.
+        A handoff child is one shot: leaving it WAITING keeps the parent
+        paused forever, and the parent never sees the failure.
+        """
+        from maistro.runs.model import AttemptStatus, RunStatus
+
+        if child.status is not RunStatus.WAITING:
+            return False
+        error = child.error or "handoff child failed"
+        failed = False
+        for node_run in await self.run_store.list_node_runs(child.run_id):
+            attempts = await self.run_store.list_attempts(node_run.node_run_id)
+            if not attempts:
+                continue
+            latest = attempts[-1]
+            if latest.status in {AttemptStatus.FAILED, AttemptStatus.TIMED_OUT}:
+                failed = True
+                error = latest.error or error
+        if not failed:
+            return False
+        try:
+            await self.run_store.transition_run(child.run_id, RunStatus.RUNNING)
+            await self.run_store.transition_run(child.run_id, RunStatus.FAILED, error=error)
+        except Exception:
+            logger.warning("handoff child %s could not be failed", child.run_id, exc_info=True)
+            return False
+        return True
 
     async def _timeout_handoff_child(self, child: Any, moment: datetime) -> bool:
         from maistro.runs.model import RunStatus
@@ -2344,6 +2390,7 @@ class Container:
                         parent.run_id,
                     )
                     return False
+        parked_as = parent.status
         try:
             current = parent
             if current.status is RunStatus.PAUSED:
@@ -2355,10 +2402,28 @@ class Container:
             return False
         try:
             await executor.resume_answered(claimed, pause, answer)
+            await self._complete_resumed_handoff_parent(parent.run_id)
         except Exception:
             logger.warning("handoff parent %s failed during resume", parent.run_id, exc_info=True)
+            await self._repark_after_failed_resume(parent.run_id, pause.node_run_id, parked_as)
             return False
         return True
+
+    async def _complete_resumed_handoff_parent(self, run_id: str) -> None:
+        """Finish a multi-node parent once every node has completed."""
+        from maistro.runs.model import TERMINAL_RUN_STATUSES, RunStatus
+
+        run = await self.run_store.get_run(run_id)
+        if run is None or run.status in TERMINAL_RUN_STATUSES:
+            return
+        node_runs = await self.run_store.list_node_runs(run_id)
+        if not node_runs or any(node.status is not RunStatus.COMPLETED for node in node_runs):
+            return
+        result = next(
+            (node.result for node in node_runs if node.node_id and node.result is not None),
+            None,
+        )
+        await self.run_store.transition_run(run_id, RunStatus.COMPLETED, result=result)
 
     async def _consume_or_skip(
         self, executor: Any, run: Any

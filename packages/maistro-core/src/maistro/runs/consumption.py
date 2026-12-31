@@ -36,6 +36,7 @@ from maistro.graph.nodes.base import (
     RESUMED_PAUSE_KEY,
     TIMER_RESUMABLE_PAUSE_REASONS,
 )
+from maistro.observability.correlation import bind_execution_context
 from maistro.runs.consumer_claim import ConsumerClaimStore
 from maistro.runs.execution import AttemptExecutionService, ExecutionYielded
 from maistro.runs.model import Attempt, AttemptStatus, NodeRun, Run, RunStatus
@@ -179,7 +180,18 @@ class ScheduleAttemptExecutor:
                 return output.model_dump(mode="json")
             return output
 
-        with contextlib.suppress(ScheduleExecutionFailed):
+        # `execute_claimed` binds the NodeRun and Attempt. `set_turn` also
+        # requires the Run id that `execute_node` binds and this claim path
+        # otherwise skips, so a roster agent backed by GovernedLLMClient
+        # cannot invoke a model without it.
+        with (
+            bind_execution_context(
+                run_id=run.run_id,
+                workspace_id=run.workspace_id,
+                project_id=run.project_id,
+            ),
+            contextlib.suppress(ScheduleExecutionFailed),
+        ):
             await self._attempts.execute_claimed(
                 claim.attempt,
                 inputs,
@@ -222,7 +234,7 @@ class ScheduleAttemptExecutor:
 
     async def resume_answered(self, run: Run, pause: ParkedPause, answer: dict[str, Any]) -> Run:
         """Continue a parked NodeRun with the answer its pause was waiting for."""
-        spec = self._single_node(run)
+        spec = self._paused_node(run, pause)
         inputs = self._inputs(run, spec)
         ctx = self._context(run, spec, resumed=pause)
         metadata = dict(ctx.metadata or {})
@@ -317,6 +329,21 @@ class ScheduleAttemptExecutor:
                 "Graph path"
             )
         return nodes[0]
+
+    def _paused_node(self, run: Run, pause: ParkedPause) -> GraphNode:
+        """The Graph node a recorded pause belongs to.
+
+        First reach stays single-node. A resume names the NodeRun that parked,
+        so a multi-node parent can continue that node without pretending the
+        rest of the Graph is absent.
+        """
+        nodes = run.graph.materialize().nodes
+        for node in nodes:
+            if node.node_id == pause.node_id:
+                return node
+        if len(nodes) == 1:
+            return nodes[0]
+        raise RunIntegrityError(f"Run {run.run_id!r} has no Graph node {pause.node_id!r} to resume")
 
     def _resolve(self, run: Run, spec: GraphNode) -> Any:
         """The node as the wired resolver builds it, falling back to the registry.

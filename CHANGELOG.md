@@ -39,6 +39,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **In-installation handoff fails closed and resumes parked parents (#3337).** A failed or blocked target agent fails the child Run. The child executes as the admitted caller with the canonical Run bound, a multi-node parent still finds its delegation pause, settlement pages past unrelated parked Runs, and a transient resume error reparks the parent.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
