@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-import aiosqlite
 from pydantic import BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    import aiosqlite
 
 from maistro.sqlite_schema import (
     connection_transaction_lock,
@@ -90,6 +92,8 @@ class SqliteSubagentDefinitions:
         if self._conn is None:
             if self._path is None:
                 raise RuntimeError("subagent definitions need a SQLite path or connection")
+            import aiosqlite
+
             self._conn = await aiosqlite.connect(self._path)
             self._lock = connection_transaction_lock(self._conn)
         if not self._ready:
