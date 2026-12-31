@@ -296,7 +296,6 @@ async def test_lifespan_wires_graph_hooks(monkeypatch: pytest.MonkeyPatch) -> No
     with (
         patch("maistro.memory.store.get_engine", return_value=None),
         patch("maistro.memory.store.reset_engine_cache"),
-        patch("maistro_server.main._start_canvas_job_runner", AsyncMock(return_value=None)),
         patch("maistro_server.main._wire_canvas_assetinstance", MagicMock(return_value=False)),
     ):
         async with lifespan(app):

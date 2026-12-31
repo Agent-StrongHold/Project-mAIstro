@@ -75,10 +75,6 @@ class _FakeStore:
         return []
 
 
-class _FakeExecutor:
-    pass
-
-
 class _FakeCompositor:
     pass
 
@@ -92,7 +88,6 @@ def _make_app() -> FastAPI:
     app.include_router(
         _make_canvas_router(
             store=store,  # type: ignore[arg-type]
-            executor=_FakeExecutor(),  # type: ignore[arg-type]
             compositor=_FakeCompositor(),  # type: ignore[arg-type]
         ),
         prefix="/api/canvas",

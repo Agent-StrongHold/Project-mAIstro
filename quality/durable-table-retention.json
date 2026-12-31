@@ -882,7 +882,7 @@
       "deletion_path": "maistro_canvas.canvas.store:PgCanvasStore.remove_layer",
       "issue": null,
       "parent": "layers",
-      "notes": "ON DELETE CASCADE from layers (migration 044): removed with its layer on an explicit layer removal, or with the canvas. No retention sweep of terminal receipts. The cascade exists where 044 created the column; an adopted table keeps whatever foreign key it had."
+      "notes": "Retired generation queue (#2311, #93). The table remains until a later migration drops it. ON DELETE CASCADE from layers (migration 044) still removes leftover rows with their layer."
     },
     {
       "table": "genomes",

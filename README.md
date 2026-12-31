@@ -221,7 +221,7 @@ tested modules with no call path, so "the code is there" is not the bar.
 | `/v1/design/*` | **Partial** | Project preparation, discovery, and domain packs are available; server-side rendering/export integration remains gated on the optional `maistro-design` router and Design Studio product E2E (`quality/shipped-surface-truth.json`, #286, #773). |
 | `/v1/harness/*` (inbound foreign-harness API) | **Complete** | Lets another orchestrator drive this instance. |
 | `/v1/models` | **Partial** | Four static tier pseudo-models (`maistro-tier-1`..`4`). |
-| `/v2/canvas` | **Partial** | `maistro-server` wires `PgCanvasStore` + ADR-044 AssetInstance routes when PostgreSQL is configured (#851, #2311), with governed `design.export` publish/export (#94) and a built-in `maistro-canvas-worker` (SPEC-203); answers 503 honestly when no database is configured. Product E2E remains open ([KNOWN-GAPS.md](KNOWN-GAPS.md)). |
+| `/v2/canvas` | **Partial** | `maistro-server` wires `PgCanvasStore` + ADR-044 AssetInstance routes when PostgreSQL is configured (#851, #2311), with governed `design.export` publish/export (#94). Image generation is a background Run. Answers 503 honestly when no database is configured. Product E2E remains open ([KNOWN-GAPS.md](KNOWN-GAPS.md)). |
 | Program / Work Items (`/v1/program`, `/v1/work-items`) | **Partial** | Mounted unconditionally; Jira posting remains a stub. |
 
 ### CLI and packages
@@ -236,7 +236,7 @@ tested modules with no call path, so "the code is there" is not the bar.
 | `maistro-rsi`, `maistro-rsi-autorun`, `maistro-rsi-campaign` | **Complete** | The real RSI product is the CLI, not the UI page. `maistro-rsi-campaign` runs a bounded frontier-vs-baseline objective-pool experiment through the gateway (#114). |
 | `maistro launch tui` | **TODO** | Prints "coming soon". |
 | `maistro-core`, `-server`, `-evolve`, `-registry`, `-bootstrap`, `-design` | **Complete** | |
-| `maistro-canvas` (Python library + worker) | **Complete** | Mounted in `maistro-server` (`/v2/canvas`, #851/#2311) and `hive-conductor` (optional router), plus `maistro-canvas-worker` (SPEC-203). |
+| `maistro-canvas` (Python library) | **Complete** | Mounted in `maistro-server` (`/v2/canvas`, #851/#2311). Generation runs as a background Run; the separate worker is retired (#93). |
 | Canvas book-maker (Node app, Lulu print ordering) | **Partial** | Runs standalone; not in the root compose or installer. |
 | `maistro-turing` | **v1.1+** | A separate FastAPI app; its former Astro frontend has been removed from this repo and it is not deployed by compose or the installer. |
 | Flutter gateway node | **v1.2** | Planned/spec-only; the former README shell was removed and no implementation is present in this tree. |

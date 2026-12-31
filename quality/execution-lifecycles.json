@@ -44,11 +44,6 @@
       "classification": "DOMAIN",
       "rationale": "Per-stage projection for the reusable issue-to-merge composition. Canonical NodeRun state is authoritative for shipped execution, while this receipt remains domain compatibility data."
     },
-    "maistro_canvas.types::JobStatus": {
-      "classification": "CONVERGE",
-      "rationale": "Canvas generation job states, driven by canvas.runner's claim/lease/reap loop. #52 makes canvas stages canonical NodeRuns and retries Attempts.",
-      "converged_by": "#52"
-    },
     "maistro.graph.nodes.agent_delegate_remote::DelegationStatus": {
       "classification": "CONVERGE",
       "rationale": "Delegation's Literal status ladder is a worker-owned execution debt, not canonical Run truth. #47 moves delegation onto child Runs with durable parent correlation.",

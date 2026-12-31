@@ -168,15 +168,6 @@ class TestLifespan:
         # reasoning as the database above: these tests are not about that
         # check, and `test_startup.py` is.
         monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
-        # The lifespan also starts the Canvas job runner when a durable spine
-        # and a Canvas store are present (#2311). These tests drive the
-        # lifespan with MagicMock containers that cannot satisfy that
-        # composition; the runner's own start/stop contract is covered in
-        # test_canvas_runtime.py, and the lifespan's start/skip decision has
-        # its own test below.
-        monkeypatch.setattr(
-            "maistro_server.main._start_canvas_job_runner", AsyncMock(return_value=None)
-        )
 
     @pytest.mark.contract("behavioral")
     async def test_lifespan_starts_and_stops_runner(self) -> None:
@@ -632,15 +623,6 @@ class TestRunStorePool:
         # reasoning as the database above: these tests are not about that
         # check, and `test_startup.py` is.
         monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
-        # The lifespan also starts the Canvas job runner when a durable spine
-        # and a Canvas store are present (#2311). These tests drive the
-        # lifespan with MagicMock containers that cannot satisfy that
-        # composition; the runner's own start/stop contract is covered in
-        # test_canvas_runtime.py, and the lifespan's start/skip decision has
-        # its own test below.
-        monkeypatch.setattr(
-            "maistro_server.main._start_canvas_job_runner", AsyncMock(return_value=None)
-        )
 
     async def test_no_database_configured_is_none_not_an_error(self) -> None:
         assert await main_module._run_store_pool() is None
@@ -838,117 +820,32 @@ class TestLifespanCanvasRunnerStart:
         monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
 
     @pytest.mark.contract("behavioral")
-    async def test_started_on_durable_spine_and_skipped_without_one(self) -> None:
-        from maistro_server import canvas_runtime
-
+    async def test_the_lifespan_logs_that_the_generation_worker_is_retired(self) -> None:
         test_app = MagicMock()
         test_app.state = MagicMock()
-        test_app.state.canvas_store = object()  # a wired store: the spine decides
-
-        for spine_pool, expected_calls in ((object(), 0), (None, 0)):
-            composed = AsyncMock(return_value=None)
-            mock_container = MagicMock()
-            mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
-            mock_container.flush_usage_log = AsyncMock()
-            mock_container.aclose = AsyncMock()
-            with (
-                patch("maistro.agents.conductor.run_task"),
-                patch("maistro.memory.store.get_engine", return_value=None),
-                patch("maistro.memory.store.reset_engine_cache"),
-                patch("maistro.tools.sandbox.server.cleanup_all_containers", AsyncMock()),
-                patch(
-                    "maistro_server.main.logger",
-                    MagicMock(ainfo=AsyncMock(), awarning=AsyncMock()),
-                ),
-                patch("maistro_server.main.TaskRunner", return_value=_stopped_runner()),
-                patch("maistro_server.main._run_store_pool", AsyncMock(return_value=spine_pool)),
-                patch(
-                    "maistro_server.main._build_container",
-                    AsyncMock(return_value=(mock_container, MagicMock())),
-                ),
-                patch.object(canvas_runtime, "start_canvas_job_runner", composed),
-            ):
-                async with lifespan(test_app):
-                    pass
-            assert composed.await_count == expected_calls
-
-    @pytest.mark.contract("behavioral")
-    async def test_skipped_when_no_store_is_wired(self) -> None:
-        """A durable spine with no Canvas store is still a skip: the runner
-        would have nothing durable to claim from."""
-        from maistro_server import canvas_runtime
-
-        test_app = MagicMock()
-        test_app.state = MagicMock()
-        # MagicMock attribute access would fabricate a store; delete it.
-        del test_app.state.canvas_store
-
-        composed = AsyncMock(return_value=None)
         mock_container = MagicMock()
         mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
         mock_container.flush_usage_log = AsyncMock()
         mock_container.aclose = AsyncMock()
+        mock_logger = MagicMock(ainfo=AsyncMock(), awarning=AsyncMock())
         with (
             patch("maistro.agents.conductor.run_task"),
             patch("maistro.memory.store.get_engine", return_value=None),
             patch("maistro.memory.store.reset_engine_cache"),
             patch("maistro.tools.sandbox.server.cleanup_all_containers", AsyncMock()),
-            patch(
-                "maistro_server.main.logger",
-                MagicMock(ainfo=AsyncMock(), awarning=AsyncMock()),
-            ),
+            patch("maistro_server.main.logger", mock_logger),
             patch("maistro_server.main.TaskRunner", return_value=_stopped_runner()),
             patch("maistro_server.main._run_store_pool", AsyncMock(return_value=object())),
             patch(
                 "maistro_server.main._build_container",
                 AsyncMock(return_value=(mock_container, MagicMock())),
             ),
-            patch.object(canvas_runtime, "start_canvas_job_runner", composed),
         ):
             async with lifespan(test_app):
                 pass
-        assert composed.await_count == 0
-
-    @pytest.mark.contract("behavioral")
-    async def test_disabled_by_configuration_skips_the_start(self) -> None:
-        """The external-worker opt-out (#2311 review): a deployment running the
-        supported ``maistro-canvas-worker`` service sets
-        ``CANVAS_SERVER_CONSUMER_ENABLED=false``, and the server then never
-        competes for the shared queue — even with a durable spine and a wired
-        store. ``tick_once`` claims without capability filtering and the
-        server's governed egress cannot execute ``refine``, so an unfiltered
-        server claim would burn a refine job's attempts into a terminal
-        failure; supplying the external adapter alone does not prevent that
-        race, so the off switch must gate the start itself."""
-        test_app = MagicMock()
-        test_app.state = MagicMock()
-        test_app.state.canvas_store = object()
-        settings = Settings(api_keys=[], require_auth=True, canvas_server_consumer_enabled=False)
-
-        composed = AsyncMock(return_value=None)
-        mock_logger = MagicMock(ainfo=AsyncMock(), awarning=AsyncMock())
-        with (
-            patch("maistro_server.main.logger", mock_logger),
-            patch("maistro_server.canvas_runtime.start_canvas_job_runner", composed),
-        ):
-            handle = await main_module._start_canvas_job_runner(
-                test_app, settings, MagicMock(), object()
-            )
-
-        assert handle is None
-        assert composed.await_count == 0
-        skipped = [
+        retired = [
             call
-            for call in mock_logger.ainfo.await_args_list + mock_logger.awarning.await_args_list
-            if call.args and call.args[0] == "canvas_runner_not_started"
+            for call in mock_logger.ainfo.await_args_list
+            if call.args and call.args[0] == "canvas_runner_retired"
         ]
-        assert skipped, "the configuration skip must be logged truthfully"
-        assert any(
-            "CANVAS_SERVER_CONSUMER_ENABLED" in str(call.kwargs.get("detail", ""))
-            for call in skipped
-        )
-
-    @pytest.mark.contract("behavioral")
-    async def test_the_opt_out_defaults_off_so_default_composition_is_unchanged(self) -> None:
-        """The retired worker stays off the default composition (#93)."""
-        assert Settings(api_keys=[], require_auth=True).canvas_server_consumer_enabled is True
+        assert retired, "startup must say the generation_jobs worker is retired"

@@ -207,11 +207,6 @@ class RunExecutionService:
 
         return await self._attempts.accept_outcome(outcome)
 
-    async def cancel_attempt(self, attempt_id: str) -> bool:
-        """Request cancellation using canonical physical Attempt identity."""
-
-        return await self._attempts.cancel(attempt_id)
-
     async def _fence_cancelled_run(self, run_id: str, *, error: str) -> Run:
         """Persist the cancellation winner, tolerating a concurrent loser."""
         try:

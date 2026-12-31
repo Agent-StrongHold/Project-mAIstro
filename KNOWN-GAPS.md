@@ -37,52 +37,28 @@ spine is in-process only, so admitted tasks are still lost on restart
 quarantine, checkpoint version gating) remains
 [ADR-056](docs/adr/ADR-056-task-crash-recovery.md)'s orchestrator path.
 
-### Canvas built-in worker — product E2E still pending
+### Canvas generation — product E2E still pending
 
-The built-in Canvas worker described by SPEC-203 now ships: jobs admitted
-through the Canvas generation routes are claimed, executed, retried, and
-recovered by `CanvasJobRunner` over the canonical Run/NodeRun/Attempt spine,
-and a supported deployment can run the worker as a first-class service
-(`maistro-canvas-worker`, configured entirely through the environment) or
-in-process with the router lifecycle — no external ad-hoc runner is
-required, and multiple workers never double-process one job (atomic claims,
-fenced writes, lease reaping). Since #2311 the default composition also
-starts a runner inside the maistro-server process itself: when a Canvas
-store is wired and the spine is durable, the server lifespan builds the
-runtime through `build_canvas_runtime` and runs the claim/lease/reap loop
-with the app's lifecycle, with a truthful logged skip otherwise. A
-deployment that runs the `maistro-canvas-worker` service instead sets
-`CANVAS_SERVER_CONSUMER_ENABLED=false` so the server never starts that
-in-process consumer: claiming is not capability-filtered, and the server's
-governed egress cannot execute `refine`, so an unfiltered server claim
-could burn a `refine` (or `reference` side/back-stage) job's attempts and
-terminalize it as failed before the external worker ever saw it.
+Image generation on `/v2/canvas` is a background Run. The completed Run
+leaves a durable, versioned asset, and an authorized caller can retrieve
+that asset after the store is rewired. The `generation_jobs` queue,
+`CanvasJobRunner`, and `maistro-canvas-worker` are retired (#2311, #93).
 
-The server-composed runner's image provider is the governed egress
-(`maistro_server.canvas_runtime`): every generation crosses the Binding →
-Invocation → approved-provider boundary and stores bytes in `canvas_blobs`,
-replacing the retired `canvas/tool.py` direct LiteLLM POST (the unowned
-image-generation bypass under the #56 umbrella). Two truthful gaps remain
-by design: `refine` is unsupported (the governed gateway exposes no
-image-edits endpoint — deployments that need it supply an adapter through
-`maistro-canvas-worker`, and must also set
-`CANVAS_SERVER_CONSUMER_ENABLED=false`, since the server-consumer race
-described above would otherwise claim those jobs first), and `seed` / `negative_prompt` / conditioning
-args are not yet part of the governed image request contract, so the
-server-composed client ignores them rather than smuggling them around the
-boundary. The default draft model comes from
-`MAISTRO_CANVAS_DEFAULT_DRAFT_MODEL`; unset, model-default admissions fail
-with a configuration error naming the variable rather than guessing, and
-an unreadable gateway model list leaves the registry fail-closed.
+The image provider is the governed egress (`canvas.generation_hook`):
+every generation crosses the Binding → Invocation → approved-provider
+boundary and stores bytes in `canvas_blobs`. `seed` / `negative_prompt` /
+conditioning args are not yet part of the governed image request contract,
+so the generation client ignores them rather than smuggling them around
+the boundary.
 
 What keeps this entry open is proof at the product level: the #773/#95
 Design Studio cutover E2E — delegate a Canvas-backed artifact branch, leave
 and reload the UI, and observe the same durable work complete — has not run
-yet. Until it does, canvas jobs as exercised by the shipped product surfaces
-cannot be described as end-to-end self-progressing.
+yet. Until it does, canvas generation as exercised by the shipped product
+surfaces cannot be described as end-to-end self-progressing.
 
-Tracking: close this entry after the #773 product E2E exercises the built-in
-worker durably.
+Tracking: close this entry after the #773 product E2E exercises generation
+durably.
 
 ### Orphaned `character_references` table in deployed POC databases
 

@@ -423,81 +423,6 @@ def _attach_provider_connections(access: Any, settings: Settings) -> None:
     )
 
 
-async def _stop_canvas_job_runner(handle: Any) -> None:
-    """Stop the Canvas runner boundedly, or no-op when none was started."""
-    if handle is None:
-        return
-    from maistro_server.canvas_runtime import stop_canvas_job_runner
-
-    await stop_canvas_job_runner(handle)
-
-
-async def _start_canvas_job_runner(
-    app: FastAPI, settings: Settings, container: Any, spine_pool: Any
-) -> Any:
-    """Start the Canvas job runner on this process, or skip truthfully (#2311).
-
-    Start conditions are exactly the two the issue's composition owes: a
-    wired Canvas store (PostgreSQL configured — the same resolver the spine
-    reads) and a durable spine (``spine_pool`` is not None). Anything else is
-    a logged skip, not a degraded start: a runner claiming against an
-    in-process spine cannot see admitted Runs, and the worker service refuses
-    the same situation for the same reason.
-
-    An explicit opt-out precedes all of that: a deployment running the
-    supported ``maistro-canvas-worker`` service sets
-    ``CANVAS_SERVER_CONSUMER_ENABLED=false`` so this process never competes
-    for the shared ``generation_jobs`` queue. The server's governed image
-    egress cannot execute ``refine``, so a claim it wins against the external
-    worker would burn the job's attempts and terminalize it as failed —
-    supplying the external adapter alone does not prevent that race.
-
-    Returns the runner handle for the lifespan's shutdown, or None.
-    """
-    if not settings.canvas_server_consumer_enabled:
-        await logger.ainfo(
-            "canvas_runner_not_started",
-            detail="disabled by configuration (CANVAS_SERVER_CONSUMER_ENABLED=false); "
-            "an externally managed maistro-canvas-worker owns the queue",
-        )
-        return None
-    store = getattr(app.state, "canvas_store", None)
-    if spine_pool is None:
-        await logger.ainfo(
-            "canvas_runner_not_started",
-            detail="no durable PostgreSQL spine; Canvas jobs cannot be claimed in-process",
-        )
-        return None
-    if store is None:
-        await logger.ainfo(
-            "canvas_runner_not_started",
-            detail="no Canvas store wired; /v2/canvas answers 503",
-        )
-        return None
-    from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
-    from maistro_server.canvas_runtime import start_canvas_job_runner
-
-    try:
-        return await start_canvas_job_runner(
-            store=store,
-            container=container,
-            endpoint=GatewayEndpoint(
-                base_url=settings.litellm.base_url,
-                api_key=_gateway_credential(settings),
-            ),
-            workspace_id=settings.workspace_id,
-        )
-    except ImportError as exc:  # pragma: no cover - shipped envs always have it
-        # Same contract as `_wire_canvas_ability`: a leaner environment
-        # without maistro-canvas keeps a truthful no-runner log rather than
-        # failing startup — the Canvas surface there already answers 503.
-        await logger.awarning(
-            "canvas_runner_not_started",
-            detail=f"maistro-canvas is not installed ({exc})",
-        )
-        return None
-
-
 def _agents_dir() -> str:
     """`agents_dir`, from the same place, for the same reason."""
     yaml_config = settings_module.get_yaml_config()
@@ -974,9 +899,6 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # and trigger dispatch never ran. The tick is replica-safe and idempotent.
     _require_durable_event_tick(container)
     # ADR-122926-98a4 / #2311 / #93: Canvas generation is a background Run.
-    # The separate generation_jobs worker is retired, so this process does
-    # not start CanvasJobRunner.
-    canvas_runner = None
     await logger.ainfo(
         "canvas_runner_retired",
         detail="Canvas generation runs as a background Run; the generation_jobs worker is retired",
@@ -1008,10 +930,6 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # FAILED, and shutdown continues to process exit either way.
         if _runner:
             await _runner.stop(drain_timeout=SHUTDOWN_DRAIN_TIMEOUT)
-        # The Canvas runner stops before the container closes: its poll loop
-        # holds no provider calls while idle, and a stuck tick gets the same
-        # bounded cancel-and-abandon ladder the composition seam uses.
-        await _stop_canvas_job_runner(canvas_runner)
         unwire_graph_hooks(app)
         container = getattr(app.state, "container", None)
         if container is not None:

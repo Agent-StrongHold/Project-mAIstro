@@ -45,7 +45,7 @@ or placeholder-only section.
 
 ### Changed
 
-- **Canvas image generation returns a background Run (#2311, #93).** `POST /v2/canvas/image` admits a `canvas.image` Run and returns immediately. The completed Run leaves a durable, versioned asset that records the producing Run. An authorized caller can retrieve that asset, and a foreign or revoked caller cannot. The default server no longer starts the `generation_jobs` worker.
+- **Canvas image generation returns a background Run (#2311, #93).** `POST /v2/canvas/image` admits a `canvas.image` Run and returns immediately. The completed Run leaves a durable, versioned asset that records the producing Run. An authorized caller can retrieve that asset after the store is rewired, and a foreign or revoked caller cannot. The `generation_jobs` queue, `CanvasJobRunner`, `maistro-canvas-worker`, and the `JobStatus` lifecycle are retired.
 
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory

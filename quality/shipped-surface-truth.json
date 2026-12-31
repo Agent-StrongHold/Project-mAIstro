@@ -2576,22 +2576,12 @@
     {
       "source": "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py",
       "method": "DELETE",
-      "route": "/jobs/{job_id}",
-      "handler": "cancel_job",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "cancels a real generation job",
-      "effect_owner": "canvas executor.cancel_job"
-    },
-    {
-      "source": "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py",
-      "method": "DELETE",
       "route": "/{canvas_id}",
       "handler": "delete_canvas",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "archives the canvas and cancels its active jobs",
-      "effect_owner": "canvas store (archive) + active job cancellation"
+      "reason": "archives the canvas",
+      "effect_owner": "canvas store (archive)"
     },
     {
       "source": "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py",
@@ -2636,16 +2626,6 @@
     {
       "source": "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py",
       "method": "POST",
-      "route": "/jobs/{job_id}/accept/{variant_index}",
-      "handler": "accept_variant",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "accepts a variant and applies it to the layer",
-      "effect_owner": "canvas executor.accept_variant"
-    },
-    {
-      "source": "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py",
-      "method": "POST",
       "route": "/{canvas_id}/composite",
       "handler": "composite_canvas",
       "disposition": "canonical",
@@ -2672,16 +2652,6 @@
       "production_enabled": true,
       "reason": "reorders stored layers",
       "effect_owner": "canvas store layers"
-    },
-    {
-      "source": "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py",
-      "method": "POST",
-      "route": "/{canvas_id}/layers/{layer_id}/generate",
-      "handler": "start_generate",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "starts a real async generation job",
-      "effect_owner": "canvas executor.start_job"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/a2a.py",

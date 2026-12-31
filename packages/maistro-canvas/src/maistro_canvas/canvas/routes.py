@@ -27,12 +27,6 @@ Route summary:
   DELETE /api/canvas/{id}/layers/{lid}            remove layer
   POST   /api/canvas/{id}/layers/reorder          reorder layers
 
-  POST   /api/canvas/{id}/layers/{lid}/generate   start generation job
-  GET    /api/canvas/{id}/layers/{lid}/jobs        list layer jobs
-  GET    /api/canvas/jobs/{jid}                   get job
-  DELETE /api/canvas/jobs/{jid}                   cancel job
-  POST   /api/canvas/jobs/{jid}/accept/{variant}  accept variant
-
   POST   /api/canvas/{id}/composite               composite layers
   GET    /api/canvas/{id}/composite/latest        latest composite
 
@@ -47,21 +41,17 @@ Route summary:
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 
 from maistro.identity import Principal
-from maistro.runs.store import RunIntegrityError
-from maistro.tasks.idempotency import InvalidIdempotencyKey, normalize_idempotency_key
 from maistro_canvas.auth import get_current_user, scope_org_id
 from maistro_canvas.canvas.limits import load_image_limits, validate_scale
 from maistro_canvas.types import (
-    _MAX_GENERATE_COUNT,
     _VALID_EXPORT_FORMATS,
     CanvasArchivedError,
     CanvasError,
@@ -70,21 +60,12 @@ from maistro_canvas.types import (
     CompositeTimeoutError,
     DuplicateZIndexError,
     IncompleteReorderError,
-    JobAlreadyTerminalError,
-    JobInProgressError,
-    JobNotDoneError,
-    JobNotFoundError,
     LayerLimitExceededError,
     LayerLockedError,
     LayerNotFoundError,
     LayerPixelBudgetError,
     LayerScaleLimitError,
-    PromptBlockedError,
-    RefineNoSourceError,
-    TextLayerNoGenError,
-    UnknownModelError,
     UnsupportedFormatError,
-    VariantIndexOutOfRangeError,
     normalise_rotation,
     validate_canvas_dimensions,
 )
@@ -93,9 +74,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from maistro_canvas.canvas.composition import CanvasRuntime
-    from maistro_canvas.canvas.executor import CanvasExecutor
-    from maistro_canvas.protocols import CanvasStore, CompositorService
-    from maistro_canvas.types import CanvasRecord, GenerationJobRecord, LayerRecord
+    from maistro_canvas.protocols import CanvasStore, CompositorService, ImageGenClient
+    from maistro_canvas.types import CanvasRecord, LayerRecord
 
 logger = logging.getLogger("maistro_canvas.canvas.routes")
 
@@ -137,22 +117,13 @@ _NULLABLE_STR_LAYER_FIELDS: dict[str, str] = {
 _ERROR_STATUS_MAP: dict[type, int] = {
     CanvasNotFoundError: 404,
     LayerNotFoundError: 404,
-    JobNotFoundError: 404,
     CanvasArchivedError: 410,
     CanvasHasLayersError: 409,
     LayerLimitExceededError: 409,
     LayerLockedError: 409,
-    JobInProgressError: 409,
-    JobAlreadyTerminalError: 409,
-    JobNotDoneError: 409,
-    TextLayerNoGenError: 400,
-    UnknownModelError: 400,
-    PromptBlockedError: 400,
-    RefineNoSourceError: 400,
     UnsupportedFormatError: 400,
     DuplicateZIndexError: 422,
     IncompleteReorderError: 422,
-    VariantIndexOutOfRangeError: 422,
     # #393 image resource limits
     LayerScaleLimitError: 422,
     LayerPixelBudgetError: 422,
@@ -270,18 +241,6 @@ async def _export_image(
     )
 
 
-async def _cancel_active_jobs(
-    store: CanvasStore, executor: CanvasExecutor, canvas_id: str, org_id: str
-) -> None:
-    """Best-effort cancel of any active jobs on a canvas before archiving."""
-    layers = await store.list_layers(canvas_id, org_id=org_id)
-    for lyr in layers:
-        active = await store.active_job_for_layer(lyr.id, org_id=org_id)
-        if active is not None:
-            with contextlib.suppress(Exception):
-                await executor.cancel_job(active.id, org_id=org_id)
-
-
 async def _require_layer(
     store: CanvasStore, canvas_id: str, layer_id: str, org_id: str
 ) -> LayerRecord:
@@ -290,20 +249,6 @@ async def _require_layer(
     if layer is None or layer.canvas_id != canvas_id:
         raise HTTPException(status_code=404)
     return layer
-
-
-async def _require_job(store: CanvasStore, job_id: str, org_id: str) -> GenerationJobRecord:
-    """Fetch a job whose canvas belongs to ``org_id`` or raise 404.
-
-    The store joins the job to its layer and the layer to its canvas, so
-    the org predicate is in the query itself rather than a fetch-then-check
-    (#857). Whether a job with that id exists in another org is itself
-    scoped information.
-    """
-    job = await store.get_job(job_id, org_id=org_id)
-    if job is None:
-        raise HTTPException(status_code=404)
-    return job
 
 
 def _apply_canvas_updates(canvas: CanvasRecord, body: dict[str, Any]) -> None:
@@ -362,43 +307,34 @@ _ASPECT_RATIO_BASES: dict[str, tuple[int, int]] = {
 def _make_canvas_router(
     *,
     store: CanvasStore,
-    executor: CanvasExecutor,
     compositor: CompositorService,
+    image_client: ImageGenClient | None = None,
 ) -> APIRouter:
     """Register handlers against already-selected dependencies."""
     router = APIRouter()
-    _register_canvas_routes(router, store, executor, compositor)
-    _register_layer_routes(router, store, executor, compositor)
-    _register_job_routes(router, store, executor, compositor)
-    _register_composite_routes(router, store, executor, compositor)
-    _register_export_routes(router, store, executor, compositor)
+    _register_canvas_routes(router, store, compositor)
+    _register_layer_routes(router, store, compositor)
+    _register_composite_routes(router, store, compositor)
+    _register_export_routes(router, store, compositor, image_client)
     return router
 
 
 def make_canvas_router(*, runtime: CanvasRuntime, compositor: CompositorService) -> APIRouter:
-    """Return the production router bound to canonical Canvas execution.
+    """Return the transitional LayerRecord router.
 
-    A route cannot be mounted with a separately injected executor. The runtime
-    owns the scope-bound ``CanvasCanonicalExecution`` and its worker together,
-    so every generation admission through this boundary is canonical.
+    Generation is a background Run on ``/v2/canvas``; this transitional router
+    does not admit ``generation_jobs`` or start a generation worker.
     """
-    router = _make_canvas_router(
+    return _make_canvas_router(
         store=runtime.store,
-        executor=runtime.executor,
         compositor=compositor,
+        image_client=runtime.image_client,
     )
-    # The router is the production ownership boundary: mounting it also
-    # mounts the worker lifecycle, so admitted jobs have a reachable consumer.
-    from maistro_canvas.canvas.composition import bind_canvas_runner_lifecycle
-
-    bind_canvas_runner_lifecycle(router=router, runtime=runtime)
-    return router
 
 
 def _register_canvas_routes(
     router: APIRouter,
     store: CanvasStore,
-    executor: CanvasExecutor,
     compositor: CompositorService,
 ) -> None:
     # ── Canvas CRUD ────────────────────────────────────────────────────
@@ -475,9 +411,6 @@ def _register_canvas_routes(
         if canvas is None or canvas.org_id != scope_org_id(auth):
             raise HTTPException(status_code=404)
 
-        # Cancel any active jobs on this canvas before archiving
-        await _cancel_active_jobs(store, executor, canvas_id, scope_org_id(auth))
-
         canvas.archived_at = datetime.now(UTC)
         await store.update_canvas(canvas, org_id=scope_org_id(auth))
         return JSONResponse(content={"archived": True, "id": canvas_id})
@@ -486,7 +419,6 @@ def _register_canvas_routes(
 def _register_layer_routes(
     router: APIRouter,
     store: CanvasStore,
-    executor: CanvasExecutor,
     compositor: CompositorService,
 ) -> None:
     # ── Layer CRUD ─────────────────────────────────────────────────────
@@ -585,173 +517,9 @@ def _register_layer_routes(
         return JSONResponse(content=[lyr.to_dict() for lyr in layers])
 
 
-def _register_job_routes(  # noqa: C901  route-registration closure: independent handlers, one per endpoint
-    router: APIRouter,
-    store: CanvasStore,
-    executor: CanvasExecutor,
-    compositor: CompositorService,
-) -> None:
-    # ── Generation jobs ────────────────────────────────────────────────
-
-    @router.post("/{canvas_id}/layers/{layer_id}/generate")
-    async def start_generate(
-        canvas_id: str,
-        layer_id: str,
-        body: dict[str, Any],
-        auth: Principal = Depends(get_current_user),
-        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    ) -> JSONResponse:
-        await _require_canvas(store, canvas_id, scope_org_id(auth))
-        await _require_layer(store, canvas_id, layer_id, scope_org_id(auth))
-
-        count = int(body.get("count", 1))
-        if not (1 <= count <= _MAX_GENERATE_COUNT):
-            raise HTTPException(
-                status_code=422,
-                detail=f"count must be between 1 and {_MAX_GENERATE_COUNT}",
-            )
-
-        # `body.get("idempotency_key", idempotency_key)` looks like a fallback
-        # to the header, but `dict.get`'s default only applies when the key is
-        # *absent* -- a generated client's `"idempotency_key": null` supplies
-        # the key with value `None`, which silently suppressed the header and
-        # admitted the request with no operation identity at all.
-        # `normalize_idempotency_key` treats every `None` candidate as absent
-        # and only refuses when the header and body both carry different
-        # non-null values -- a genuine conflict, not this case.
-        body_key = body.get("idempotency_key")
-        try:
-            resolved_idempotency_key = normalize_idempotency_key(
-                idempotency_key, str(body_key) if body_key is not None else None
-            )
-        except InvalidIdempotencyKey as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        try:
-            job = await executor.start_job(
-                canvas_id=canvas_id,
-                layer_id=layer_id,
-                org_id=scope_org_id(auth),
-                action=str(body.get("action", "generate")),
-                model_id=body.get("model_id"),
-                prompt=str(body.get("prompt", "")),
-                count=count,
-                seed=body.get("seed"),
-                negative_prompt=str(body.get("negative_prompt", "")),
-                region=str(body.get("region", "full")),
-                strength=float(body.get("strength", 0.6)),
-                actor_principal_id=auth.user_id,
-                idempotency_key=resolved_idempotency_key,
-            )
-        except (
-            TextLayerNoGenError,
-            JobInProgressError,
-            UnknownModelError,
-            PromptBlockedError,
-            RefineNoSourceError,
-        ) as exc:
-            return _error(exc)
-        except RunIntegrityError as exc:
-            # A same idempotency key retried with different inputs, once the
-            # earlier operation is no longer active to answer the in-flight
-            # check above. A deterministic 409, not the generic 500 this
-            # would otherwise fall through to the global exception handler
-            # as -- `RunIntegrityError` is a core canonical-execution error,
-            # not one of the Canvas domain errors `_error()`/
-            # `_ERROR_STATUS_MAP` above know how to translate. The detail is
-            # fixed public text: exception messages can name operation ids
-            # and internal run state (CodeQL py/stack-trace-exposure).
-            logger.warning(
-                "canvas idempotency conflict for %s: %s",
-                canvas_id,
-                exc,
-                exc_info=True,
-            )
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "code": "IDEMPOTENCY_KEY_CONFLICT",
-                    "detail": "idempotency key reused with different inputs",
-                },
-            )
-
-        return JSONResponse(
-            status_code=202,
-            content={"job_id": job.id, "status": job.status},
-        )
-
-    @router.get("/{canvas_id}/layers/{layer_id}/jobs")
-    async def list_layer_jobs(
-        canvas_id: str,
-        layer_id: str,
-        auth: Principal = Depends(get_current_user),
-    ) -> JSONResponse:
-        await _require_canvas(store, canvas_id, scope_org_id(auth))
-        await _require_layer(store, canvas_id, layer_id, scope_org_id(auth))
-        jobs = await store.list_jobs_for_layer(layer_id, org_id=scope_org_id(auth))
-        return JSONResponse(content=[j.to_dict() for j in jobs])
-
-    async def job_queue_health(
-        auth: Principal = Depends(get_current_user),
-    ) -> JSONResponse:
-        """Queue health for the caller's org (#398): stuck / retrying / exhausted.
-
-        Registered before ``/jobs/{job_id}`` on purpose — FastAPI matches in
-        registration order, so ``job_id`` must not be able to swallow the
-        literal ``health`` segment. ``add_api_route`` is the exact call the
-        ``@router.get`` sugar makes; spelling it out keeps the registration
-        order in one visible place and the handler name reachable by static
-        analysis rather than only through decorator dispatch.
-        """
-        stats = await store.job_queue_stats(org_id=scope_org_id(auth))
-        return JSONResponse(content=stats.to_dict())
-
-    router.add_api_route("/jobs/health", job_queue_health, methods=["GET"])
-
-    @router.get("/jobs/{job_id}")
-    async def get_job(
-        job_id: str,
-        auth: Principal = Depends(get_current_user),
-    ) -> JSONResponse:
-        job = await _require_job(store, job_id, scope_org_id(auth))
-        return JSONResponse(content=job.to_dict())
-
-    @router.delete("/jobs/{job_id}")
-    async def cancel_job(
-        job_id: str,
-        auth: Principal = Depends(get_current_user),
-    ) -> JSONResponse:
-        await _require_job(store, job_id, scope_org_id(auth))
-        try:
-            updated = await executor.cancel_job(job_id, org_id=scope_org_id(auth))
-        except JobAlreadyTerminalError as exc:
-            return _error(exc)
-        return JSONResponse(content=updated.to_dict())
-
-    @router.post("/jobs/{job_id}/accept/{variant_index}")
-    async def accept_variant(
-        job_id: str,
-        variant_index: int,
-        auth: Principal = Depends(get_current_user),
-    ) -> JSONResponse:
-        await _require_job(store, job_id, scope_org_id(auth))
-        try:
-            updated_job, updated_layer = await executor.accept_variant(
-                job_id, variant_index, org_id=scope_org_id(auth)
-            )
-        except (JobNotDoneError, JobAlreadyTerminalError) as exc:
-            return _error(exc)
-        except VariantIndexOutOfRangeError as exc:
-            return _error(exc)
-        return JSONResponse(
-            content={"job": updated_job.to_dict(), "layer": updated_layer.to_dict()}
-        )
-
-
 def _register_composite_routes(
     router: APIRouter,
     store: CanvasStore,
-    executor: CanvasExecutor,
     compositor: CompositorService,
 ) -> None:
     # ── Compositing ────────────────────────────────────────────────────
@@ -803,8 +571,8 @@ def _register_composite_routes(
 def _register_export_routes(
     router: APIRouter,
     store: CanvasStore,
-    executor: CanvasExecutor,
     compositor: CompositorService,
+    image_client: ImageGenClient | None = None,
 ) -> None:
     # ── Export ─────────────────────────────────────────────────────────
 
@@ -837,12 +605,8 @@ def _register_export_routes(
     async def list_models(
         auth: Principal = Depends(get_current_user),
     ) -> JSONResponse:
-        # In production, this delegates to the model registry / LiteLLM;
-        # the executor's model_registry exposes list_image_models() if available.
-        if hasattr(executor, "_image_client") and hasattr(
-            executor._image_client, "list_image_models"
-        ):
-            models = await executor._image_client.list_image_models()
+        if image_client is not None and hasattr(image_client, "list_image_models"):
+            models = await image_client.list_image_models()
             return JSONResponse(
                 content=[
                     {

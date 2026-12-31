@@ -6,9 +6,9 @@ org-scope lane (#857) then rewired nearly every handler body to thread
 module drives each mainline body (and the on-demand export branch) with
 an org-scoped fake store so the changed lines execute for real:
 
-    update/archive canvas, update/delete/reorder layers, layer jobs,
-    job cancel/accept, composite save/latest, and the export path that
-    composites on demand when nothing is stored.
+    update/archive canvas, update/delete/reorder layers, composite
+    save/latest, and the export path that composites on demand when
+    nothing is stored. The retired generation-job routes stay absent.
 """
 
 from __future__ import annotations
@@ -25,8 +25,6 @@ from maistro_canvas.canvas.routes import _make_canvas_router
 from maistro_canvas.types import (
     CanvasRecord,
     CompositeResult,
-    GenerationJobRecord,
-    JobStatus,
     LayerRecord,
 )
 
@@ -40,7 +38,6 @@ class _OrgStore:
     def __init__(self) -> None:
         self._canvases: dict[str, CanvasRecord] = {}
         self._layers: dict[str, LayerRecord] = {}
-        self._jobs: dict[str, GenerationJobRecord] = {}
         self._composites: dict[str, CompositeResult] = {}
         self._seq = 0
 
@@ -110,69 +107,12 @@ class _OrgStore:
                 lyr.z_index = int(a["z_index"])
         return [lyr for lyr in self._layers.values() if lyr.canvas_id == canvas_id]
 
-    async def active_job_for_layer(
-        self, layer_id: str, *, org_id: str = ""
-    ) -> GenerationJobRecord | None:
-        for job in self._jobs.values():
-            if job.layer_id == layer_id and job.is_active():
-                return job
-        return None
-
-    async def get_job(self, job_id: str, *, org_id: str = "") -> GenerationJobRecord | None:
-        job = self._jobs.get(job_id)
-        if job is None or job.org_id != org_id:
-            return None
-        return job
-
-    async def list_jobs_for_layer(
-        self, layer_id: str, *, org_id: str = ""
-    ) -> list[GenerationJobRecord]:
-        return [j for j in self._jobs.values() if j.layer_id == layer_id]
-
     async def save_composite(self, comp: CompositeResult, *, org_id: str = "") -> CompositeResult:
         self._composites[comp.canvas_id] = comp
         return comp
 
     async def latest_composite(self, canvas_id: str, *, org_id: str = "") -> CompositeResult | None:
         return self._composites.get(canvas_id)
-
-
-class _OrgExecutor:
-    def __init__(self, store: _OrgStore) -> None:
-        self._store = store
-        self.cancel_raises = False
-        self.last_actor_principal_id: str | None = None
-
-    async def start_job(
-        self, *, canvas_id: str, layer_id: str, org_id: str = "", **kw: Any
-    ) -> GenerationJobRecord:
-        self.last_actor_principal_id = kw.get("actor_principal_id")
-        job = GenerationJobRecord(
-            id=f"job-{len(self._store._jobs) + 1}",
-            layer_id=layer_id,
-            canvas_id=canvas_id,
-            status=JobStatus.RUNNING,
-            org_id=org_id,
-        )
-        self._store._jobs[job.id] = job
-        return job
-
-    async def cancel_job(self, job_id: str, *, org_id: str = "") -> GenerationJobRecord:
-        if self.cancel_raises:
-            raise RuntimeError("cancel backend unavailable")
-        job = self._store._jobs[job_id]
-        job.status = JobStatus.CANCELLED
-        return job
-
-    async def accept_variant(
-        self, job_id: str, variant_index: int, *, org_id: str = ""
-    ) -> tuple[GenerationJobRecord, LayerRecord]:
-        job = self._store._jobs[job_id]
-        job.status = JobStatus.DONE
-        job.selected_index = variant_index
-        layer = next(lyr for lyr in self._store._layers.values() if lyr.id == job.layer_id)
-        layer.image_path = f"/accepted/{variant_index}.png"
-        return job, layer
 
 
 class _OrgCompositor:
@@ -193,7 +133,6 @@ class _OrgCompositor:
 class _Harness:
     def __init__(self) -> None:
         self.store = _OrgStore()
-        self.executor = _OrgExecutor(self.store)
         self.compositor = _OrgCompositor()
 
     def app(self) -> FastAPI:
@@ -201,7 +140,6 @@ class _Harness:
         app.include_router(
             _make_canvas_router(
                 store=self.store,  # type: ignore[arg-type]
-                executor=self.executor,  # type: ignore[arg-type]
                 compositor=self.compositor,  # type: ignore[arg-type]
             ),
             prefix="/api/canvas",
@@ -213,13 +151,6 @@ class _Harness:
 
     async def seed_layer(self, canvas: CanvasRecord) -> LayerRecord:
         return await self.store.add_layer(canvas.id, org_id=canvas.org_id, name="L1")
-
-    async def seed_job(self, canvas: CanvasRecord) -> tuple[LayerRecord, GenerationJobRecord]:
-        layer = await self.seed_layer(canvas)
-        job = await self.executor.start_job(
-            canvas_id=canvas.id, layer_id=layer.id, org_id=canvas.org_id
-        )
-        return layer, job
 
 
 @pytest.fixture
@@ -236,7 +167,7 @@ def harness(
         yield c, h
 
 
-async def test_generation_route_preserves_authenticated_actor(
+async def test_generation_route_is_retired(
     harness: tuple[TestClient, _Harness],
 ) -> None:
     client, h = harness
@@ -245,8 +176,7 @@ async def test_generation_route_preserves_authenticated_actor(
 
     response = client.post(f"/api/canvas/{canvas.id}/layers/{layer.id}/generate", json={})
 
-    assert response.status_code == 202, response.text
-    assert h.executor.last_actor_principal_id == "default"
+    assert response.status_code == 404, response.text
 
 
 async def test_get_canvas_returns_layers(harness: tuple[TestClient, _Harness]) -> None:
@@ -267,28 +197,14 @@ async def test_update_canvas_mainline(harness: tuple[TestClient, _Harness]) -> N
     assert r.json()["name"] == "Renamed"
 
 
-async def test_delete_canvas_archives_and_cancels_active_jobs(
+async def test_delete_canvas_archives_without_the_job_queue(
     harness: tuple[TestClient, _Harness],
 ) -> None:
     client, h = harness
     canvas = await h.seed_canvas()
-    _layer, _job = await h.seed_job(canvas)
     r = client.delete(f"/api/canvas/{canvas.id}")
     assert r.status_code == 200, r.text
     assert r.json()["archived"] is True
-    job = next(iter(h.store._jobs.values()))
-    assert job.status == JobStatus.CANCELLED
-
-
-async def test_delete_canvas_survives_cancel_backend_failure(
-    harness: tuple[TestClient, _Harness],
-) -> None:
-    client, h = harness
-    canvas = await h.seed_canvas()
-    await h.seed_job(canvas)
-    h.executor.cancel_raises = True
-    r = client.delete(f"/api/canvas/{canvas.id}")
-    assert r.status_code == 200, r.text
 
 
 async def test_update_layer_mainline(harness: tuple[TestClient, _Harness]) -> None:
@@ -320,43 +236,14 @@ async def test_reorder_layers_mainline(harness: tuple[TestClient, _Harness]) -> 
     assert r.json()[0]["z_index"] == 3
 
 
-async def test_list_layer_jobs_mainline(harness: tuple[TestClient, _Harness]) -> None:
+async def test_job_routes_are_retired(harness: tuple[TestClient, _Harness]) -> None:
     client, h = harness
     canvas = await h.seed_canvas()
-    _layer, _job = await h.seed_job(canvas)
-    layer_id = next(iter(h.store._jobs.values())).layer_id
-    r = client.get(f"/api/canvas/{canvas.id}/layers/{layer_id}/jobs")
-    assert r.status_code == 200, r.text
-    assert len(r.json()) == 1
-
-
-async def test_get_job_mainline(harness: tuple[TestClient, _Harness]) -> None:
-    client, h = harness
-    canvas = await h.seed_canvas()
-    _layer, job = await h.seed_job(canvas)
-    r = client.get(f"/api/canvas/jobs/{job.id}")
-    assert r.status_code == 200, r.text
-    assert r.json()["id"] == job.id
-
-
-async def test_cancel_job_mainline(harness: tuple[TestClient, _Harness]) -> None:
-    client, h = harness
-    canvas = await h.seed_canvas()
-    _layer, job = await h.seed_job(canvas)
-    r = client.delete(f"/api/canvas/jobs/{job.id}")
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == JobStatus.CANCELLED
-
-
-async def test_accept_variant_mainline(harness: tuple[TestClient, _Harness]) -> None:
-    client, h = harness
-    canvas = await h.seed_canvas()
-    _layer, job = await h.seed_job(canvas)
-    r = client.post(f"/api/canvas/jobs/{job.id}/accept/0")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["job"]["selected_index"] == 0
-    assert body["layer"]["image_path"] == "/accepted/0.png"
+    layer = await h.seed_layer(canvas)
+    assert client.get(f"/api/canvas/{canvas.id}/layers/{layer.id}/jobs").status_code == 404
+    assert client.get("/api/canvas/jobs/job-1").status_code == 404
+    assert client.delete("/api/canvas/jobs/job-1").status_code == 404
+    assert client.post("/api/canvas/jobs/job-1/accept/0").status_code == 404
 
 
 async def test_composite_canvas_mainline(harness: tuple[TestClient, _Harness]) -> None:
