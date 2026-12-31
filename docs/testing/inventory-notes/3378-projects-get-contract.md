@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +12
-  packages/maistro-server/tests: +18
+  packages/maistro-core/tests: +14
+  packages/maistro-server/tests: +20
 ---
 # 3378-projects-get-contract
 
@@ -21,4 +21,7 @@ same three transports, including a caller outside the Workspace.
 children, read the root, refuse a blank Workspace id, refuse a
 missing principal, and hide a store refusal. Membership listing
 requires the Workspace owner, refuses a contributor, and hides an
-outsider and a store refusal.
+outsider and a store refusal. `workspaces.get` returns the
+Workspace to a member, hides it from an outsider, and hides a
+store refusal. A Project operation with no Project store returns
+503.

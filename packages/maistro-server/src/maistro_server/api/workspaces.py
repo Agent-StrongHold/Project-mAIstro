@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from maistro.operations import OperationCall, execute_operation
 from maistro.workspaces import (
     Workspace,
     WorkspaceAccessDenied,
@@ -133,11 +134,18 @@ async def get_workspace(
     error rather than a 404 that would confirm the Workspace exists.
     """
     requester = authenticated_user_id(auth)
-    await require_workspace_membership(store, workspace_id, requester)
-    workspace = await authorized(store.get(workspace_id, principal_id=requester))
-    if workspace is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
-    return workspace
+    result = await execute_operation(
+        OperationCall(
+            name="workspaces.get",
+            version="1",
+            principal_id=requester,
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=store,
+    )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return Workspace.model_validate(result.body)
 
 
 @router.patch("/{workspace_id}", response_model=Workspace)

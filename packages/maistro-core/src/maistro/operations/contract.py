@@ -16,7 +16,14 @@ _PROJECTS_GET = ("projects.get", "1")
 _PROJECTS_CHILDREN = ("projects.children", "1")
 _PROJECTS_ROOT = ("projects.root", "1")
 _PROJECTS_MEMBERSHIPS = ("projects.memberships", "1")
-_OPERATIONS = {_PROJECTS_GET, _PROJECTS_CHILDREN, _PROJECTS_ROOT, _PROJECTS_MEMBERSHIPS}
+_WORKSPACES_GET = ("workspaces.get", "1")
+_OPERATIONS = {
+    _PROJECTS_GET,
+    _PROJECTS_CHILDREN,
+    _PROJECTS_ROOT,
+    _PROJECTS_MEMBERSHIPS,
+    _WORKSPACES_GET,
+}
 IDEMPOTENCY_LIMIT = 1024
 _idempotency: dict[tuple[str, str, str], tuple[str, OperationResult]] = {}
 
@@ -70,8 +77,10 @@ async def _projects_get(
     call: OperationCall,
     *,
     workspace_store: WorkspaceStore,
-    project_store: ProjectScopeStore,
+    project_store: ProjectScopeStore | None,
 ) -> OperationResult:
+    if project_store is None:
+        return OperationResult(503, {"detail": "No Project scope store is configured"})
     workspace_id = _text(call.payload, "workspace_id")
     project_id = _text(call.payload, "project_id")
     if workspace_id is None or project_id is None:
@@ -98,8 +107,10 @@ async def _projects_children(
     call: OperationCall,
     *,
     workspace_store: WorkspaceStore,
-    project_store: ProjectScopeStore,
+    project_store: ProjectScopeStore | None,
 ) -> OperationResult:
+    if project_store is None:
+        return OperationResult(503, {"detail": "No Project scope store is configured"})
     parent = await _projects_get(call, workspace_store=workspace_store, project_store=project_store)
     if parent.status != 200:
         return parent
@@ -134,12 +145,14 @@ async def _projects_root(
     call: OperationCall,
     *,
     workspace_store: WorkspaceStore,
-    project_store: ProjectScopeStore,
+    project_store: ProjectScopeStore | None,
 ) -> OperationResult:
     admitted = await _require_workspace_view(call, workspace_store)
     if isinstance(admitted, OperationResult):
         return admitted
     workspace_id, principal_id = admitted
+    if project_store is None:
+        return OperationResult(503, {"detail": "No Project scope store is configured"})
     try:
         project = await project_store.root_for_workspace(workspace_id, principal_id=principal_id)
     except (ProjectNotFound, ProjectScopeDenied):
@@ -188,12 +201,14 @@ async def _projects_memberships(
     call: OperationCall,
     *,
     workspace_store: WorkspaceStore,
-    project_store: ProjectScopeStore,
+    project_store: ProjectScopeStore | None,
 ) -> OperationResult:
     admitted = await _require_workspace_owner(call, workspace_store)
     if isinstance(admitted, OperationResult):
         return admitted
     workspace_id, project_id, principal_id = admitted
+    if project_store is None:
+        return OperationResult(503, {"detail": "No Project scope store is configured"})
     hidden = await _visible_project(
         project_store,
         workspace_id=workspace_id,
@@ -213,11 +228,32 @@ async def _projects_memberships(
     )
 
 
+async def _workspaces_get(
+    call: OperationCall,
+    *,
+    workspace_store: WorkspaceStore,
+    project_store: ProjectScopeStore | None,
+) -> OperationResult:
+    del project_store
+    admitted = await _require_workspace_view(call, workspace_store)
+    if isinstance(admitted, OperationResult):
+        return admitted
+    workspace_id, principal_id = admitted
+    try:
+        workspace = await workspace_store.get(workspace_id, principal_id=principal_id)
+    except WorkspaceAuthorizationDenied:
+        return OperationResult(404, {"detail": "Workspace not found"})
+    if workspace is None:
+        return OperationResult(404, {"detail": "Workspace not found"})
+    return OperationResult(200, workspace.model_dump(mode="json"))
+
+
 _HANDLERS = {
     "projects.get": _projects_get,
     "projects.children": _projects_children,
     "projects.root": _projects_root,
     "projects.memberships": _projects_memberships,
+    "workspaces.get": _workspaces_get,
 }
 
 
@@ -225,7 +261,7 @@ async def execute_operation(
     call: OperationCall,
     *,
     workspace_store: WorkspaceStore,
-    project_store: ProjectScopeStore,
+    project_store: ProjectScopeStore | None = None,
 ) -> OperationResult:
     """Run one operation. Transports translate the result; they do not re-decide it."""
     if (call.name, call.version) not in _OPERATIONS:

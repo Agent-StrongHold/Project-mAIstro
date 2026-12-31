@@ -7,7 +7,11 @@ import pytest
 from maistro.operations import OperationCall, execute_operation, reset_idempotency
 from maistro.projects.scope import ProjectNotFound, ProjectScopeDenied
 from maistro.projects.scope_store import InMemoryProjectScopeStore
-from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
+from maistro.workspaces import (
+    InMemoryWorkspaceStore,
+    WorkspaceAuthorizationDenied,
+    WorkspaceRole,
+)
 
 
 @pytest.fixture
@@ -450,3 +454,89 @@ async def test_memberships_hide_a_missing_project_and_a_store_refusal(
     assert refused_get.status == 404
     assert refused_list.status == 404
     assert refused_list.body == {"detail": "Project not found"}
+
+
+async def test_workspace_get_matches_membership_and_hides_an_outsider(stores) -> None:
+    workspaces, projects = stores
+    workspace = await workspaces.create(creator_user_id="alice", name="Alpha")
+    found = await execute_operation(
+        OperationCall(
+            name="workspaces.get",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace.workspace_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    hidden = await execute_operation(
+        OperationCall(
+            name="workspaces.get",
+            version="1",
+            principal_id="mallory",
+            payload={"workspace_id": workspace.workspace_id},
+        ),
+        workspace_store=workspaces,
+    )
+    missing = await execute_operation(
+        OperationCall(
+            name="workspaces.get",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": "missing"},
+        ),
+        workspace_store=workspaces,
+    )
+    blank = await execute_operation(
+        OperationCall(name="workspaces.get", version="1", principal_id="alice", payload={}),
+        workspace_store=workspaces,
+    )
+    unstored = [
+        await execute_operation(
+            OperationCall(
+                name=name,
+                version="1",
+                principal_id="alice",
+                payload={"workspace_id": workspace.workspace_id, "project_id": "project"},
+            ),
+            workspace_store=workspaces,
+        )
+        for name in (
+            "projects.get",
+            "projects.children",
+            "projects.root",
+            "projects.memberships",
+        )
+    ]
+    assert found.status == 200
+    assert found.body["name"] == "Alpha"
+    assert hidden.status == 404
+    assert hidden.body == {"detail": "Workspace not found"}
+    assert missing.status == 404
+    assert blank.status == 422
+    assert [result.status for result in unstored] == [503, 503, 503, 503]
+
+
+async def test_workspace_get_hides_a_store_refusal(stores, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspaces, _projects = stores
+    workspace = await workspaces.create(creator_user_id="alice", name="Alpha")
+
+    async def _refuse(*_args: object, **_kwargs: object) -> object:
+        raise WorkspaceAuthorizationDenied()
+
+    async def _missing(*_args: object, **_kwargs: object) -> object:
+        return None
+
+    call = OperationCall(
+        name="workspaces.get",
+        version="1",
+        principal_id="alice",
+        payload={"workspace_id": workspace.workspace_id},
+    )
+    monkeypatch.setattr(workspaces, "get", _refuse)
+    refused = await execute_operation(call, workspace_store=workspaces)
+    monkeypatch.setattr(workspaces, "get", _missing)
+    missing = await execute_operation(call, workspace_store=workspaces)
+    assert refused.status == 404
+    assert missing.status == 404
+    assert refused.body == {"detail": "Workspace not found"}
