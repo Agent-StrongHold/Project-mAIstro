@@ -98,13 +98,14 @@ async def execute_operation(
         principal = call.principal_id or ""
         recorded = (principal, call.name, call.idempotency_key)
         prior = _idempotency.get(recorded)
-        if prior is not None:
-            if prior[0] != fingerprint:
-                return OperationResult(
-                    409, {"detail": "Idempotency key reused with a different request"}
-                )
-            return prior[1]
+        if prior is not None and prior[0] != fingerprint:
+            return OperationResult(
+                409, {"detail": "Idempotency key reused with a different request"}
+            )
     result = await _projects_get(call, workspace_store=workspace_store, project_store=project_store)
     if recorded is not None:
+        prior = _idempotency.get(recorded)
+        if prior is not None and prior[0] == fingerprint and result.status == 200:
+            return prior[1]
         _idempotency[recorded] = (fingerprint, result)
     return result

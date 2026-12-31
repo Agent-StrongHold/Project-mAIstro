@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, status
@@ -19,6 +21,18 @@ router = APIRouter(tags=["operations"])
 _workspace_store: WorkspaceStore | None = None
 _project_store: ProjectScopeStore | None = None
 _principal_override: Callable[[], Principal | None] | None = None
+_cursor_lock = asyncio.Lock()
+_next_cursor: dict[str, int] = {}
+_log: dict[str, list[_LoggedReply]] = {}
+
+
+@dataclass(frozen=True)
+class _LoggedReply:
+    cursor: int
+    message_id: Any
+    call: OperationCall | None
+    status: int
+    body: dict[str, Any]
 
 
 def configure_operation_stores(
@@ -29,6 +43,9 @@ def configure_operation_stores(
     global _workspace_store, _project_store
     _workspace_store = workspace_store
     _project_store = project_store
+    if workspace_store is None or project_store is None:
+        _next_cursor.clear()
+        _log.clear()
 
 
 def _stores() -> tuple[WorkspaceStore, ProjectScopeStore] | None:
@@ -49,6 +66,7 @@ async def serve_operations(
     websocket: WebSocket,
     settings: Annotated[Settings, Depends(get_settings)],
     token: str | None = Query(None),
+    cursor: int | None = Query(None),
 ) -> None:
     """Serve operation calls on one WebSocket until the client leaves."""
     principal_id = await _principal_id(websocket, token, settings)
@@ -61,6 +79,8 @@ async def serve_operations(
         return
     await websocket.accept()
     workspace_store, project_store = stores
+    if cursor is not None:
+        await _replay(websocket, principal_id, cursor, workspace_store, project_store)
     while True:
         try:
             message = await websocket.receive_json()
@@ -68,8 +88,13 @@ async def serve_operations(
             return
         call = _call_from_message(message, principal_id)
         if isinstance(call, OperationResult):
-            await websocket.send_json(
-                {"id": _message_id(message), "status": call.status, "body": call.body}
+            await _send_logged(
+                websocket,
+                principal_id,
+                _message_id(message),
+                None,
+                call.status,
+                call.body,
             )
             continue
         result = await execute_operation(
@@ -77,9 +102,63 @@ async def serve_operations(
             workspace_store=workspace_store,
             project_store=project_store,
         )
-        await websocket.send_json(
-            {"id": _message_id(message), "status": result.status, "body": result.body}
+        await _send_logged(
+            websocket,
+            principal_id,
+            _message_id(message),
+            call,
+            result.status,
+            result.body,
         )
+
+
+async def _replay(
+    websocket: WebSocket,
+    principal_id: str,
+    cursor: int,
+    workspace_store: WorkspaceStore,
+    project_store: ProjectScopeStore,
+) -> None:
+    for entry in list(_log.get(principal_id, ())):
+        if entry.cursor <= cursor:
+            continue
+        status_code = entry.status
+        body = entry.body
+        if entry.call is not None:
+            fresh = await execute_operation(
+                entry.call,
+                workspace_store=workspace_store,
+                project_store=project_store,
+            )
+            status_code = fresh.status
+            body = fresh.body
+        await websocket.send_json(
+            {
+                "id": entry.message_id,
+                "cursor": entry.cursor,
+                "status": status_code,
+                "body": body,
+            }
+        )
+
+
+async def _send_logged(
+    websocket: WebSocket,
+    principal_id: str,
+    message_id: Any,
+    call: OperationCall | None,
+    status_code: int,
+    body: dict[str, Any],
+) -> None:
+    async with _cursor_lock:
+        cursor = _next_cursor.get(principal_id, 0) + 1
+        _next_cursor[principal_id] = cursor
+        _log.setdefault(principal_id, []).append(
+            _LoggedReply(cursor, message_id, call, status_code, body)
+        )
+    await websocket.send_json(
+        {"id": message_id, "cursor": cursor, "status": status_code, "body": body}
+    )
 
 
 def _message_id(message: Any) -> Any:

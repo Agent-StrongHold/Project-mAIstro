@@ -6,7 +6,7 @@ import pytest
 
 from maistro.operations import OperationCall, execute_operation, reset_idempotency
 from maistro.projects.scope_store import InMemoryProjectScopeStore
-from maistro.workspaces import InMemoryWorkspaceStore
+from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 
 
 @pytest.fixture
@@ -155,3 +155,22 @@ async def test_missing_and_foreign_workspace_projects_are_hidden(stores) -> None
     assert missing.body == {"detail": "Project not found"}
     assert crossed.status == 404
     assert crossed.body == {"detail": "Project not found"}
+
+
+async def test_idempotent_replay_rechecks_membership(stores) -> None:
+    workspaces, projects = stores
+    workspace_id, project_id = await _project(workspaces, projects)
+    await workspaces.set_membership(workspace_id, user_id="bob", role=WorkspaceRole.CONTRIBUTOR)
+    call = OperationCall(
+        name="projects.get",
+        version="1",
+        principal_id="bob",
+        payload={"workspace_id": workspace_id, "project_id": project_id},
+        idempotency_key="bob-read",
+    )
+    accepted = await execute_operation(call, workspace_store=workspaces, project_store=projects)
+    await workspaces.remove_membership(workspace_id, user_id="bob")
+    replay = await execute_operation(call, workspace_store=workspaces, project_store=projects)
+    assert accepted.status == 200
+    assert replay.status == 404
+    assert replay.body == {"detail": "Workspace not found"}

@@ -319,3 +319,92 @@ async def test_parallel_operation_sockets_keep_their_own_answers(api) -> None:
     assert first_reply["status"] == 200
     assert second_reply["id"] == "two"
     assert second_reply["status"] == 422
+
+
+async def test_reconnect_resumes_from_the_cursor_without_a_second_effect(api) -> None:
+    app, client, _workspaces, _projects = api
+    workspace_id, project_id, _name = await _owned_project(client, app)
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(
+            {
+                "id": "first",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+                "idempotency_key": "resume-1",
+            }
+        )
+        first = socket.receive_json()
+    assert first["status"] == 200
+    assert first["cursor"] == 1
+
+    with client.websocket_connect("/operations?cursor=0") as socket:
+        replay = socket.receive_json()
+        socket.send_json(
+            {
+                "id": "second",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+                "idempotency_key": "resume-2",
+            }
+        )
+        second = socket.receive_json()
+    assert replay["id"] == "first"
+    assert replay["cursor"] == 1
+    assert replay["status"] == 200
+    assert replay["body"]["project_id"] == project_id
+    assert second["id"] == "second"
+    assert second["cursor"] == 2
+    assert second["status"] == 200
+
+    with client.websocket_connect("/operations?cursor=2") as socket:
+        socket.send_json(
+            {
+                "id": "third",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+            }
+        )
+        third = socket.receive_json()
+    assert third["id"] == "third"
+    assert third["cursor"] == 3
+
+
+async def test_reconnect_after_membership_loss_does_not_replay_the_project(api) -> None:
+    app, client, workspaces, _projects = api
+    workspace_id, project_id, _name = await _owned_project(client, app)
+    await workspaces.set_membership(workspace_id, user_id="bob", role=WorkspaceRole.CONTRIBUTOR)
+    _as_user(app, "bob")
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(
+            {
+                "id": "seen",
+                "name": "projects.get",
+                "version": "1",
+                "payload": {"workspace_id": workspace_id, "project_id": project_id},
+                "idempotency_key": "bob-read",
+            }
+        )
+        assert socket.receive_json()["status"] == 200
+    await workspaces.remove_membership(workspace_id, user_id="bob")
+    with client.websocket_connect("/operations?cursor=0") as socket:
+        replay = socket.receive_json()
+    assert replay["status"] == 404
+    assert replay["body"] == {"detail": "Workspace not found"}
+    assert "project_id" not in replay["body"]
+
+
+async def test_reconnect_replays_a_refused_call(api) -> None:
+    app, client, _workspaces, _projects = api
+    await _owned_project(client, app)
+    with client.websocket_connect("/operations") as socket:
+        socket.send_json(["not", "an", "object"])
+        refused = socket.receive_json()
+    assert refused["status"] == 422
+    with client.websocket_connect("/operations?cursor=0") as socket:
+        replay = socket.receive_json()
+    assert replay["cursor"] == refused["cursor"]
+    assert replay["status"] == 422
+    assert replay["body"] == {"detail": "Operation call must be an object"}
