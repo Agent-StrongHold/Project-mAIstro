@@ -82,3 +82,127 @@ async def test_a_failed_fork_continuation_does_not_leave_an_open_child() -> None
     assert children == []
     parent = await container.run_store.get_run(parent_id)
     assert parent is not None and parent.status is RunStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_fork_recovery_is_a_noop_without_a_store_or_a_positive_limit() -> None:
+    container, _parent_id = await _completed_parent()
+    assert await container.recover_forked_graph_runs(limit=0) == 0
+    store = container.graph_run_store
+    container.graph_run_store = None
+    try:
+        assert await container.recover_forked_graph_runs() == 0
+    finally:
+        container.graph_run_store = store
+
+
+@pytest.mark.asyncio
+async def test_recovery_rebuilds_a_fork_whose_continuation_never_landed() -> None:
+    from datetime import UTC, datetime
+
+    from maistro.graph.durable_runs.time_travel import fork_provenance
+    from maistro.runs.sources import DURABLE_GRAPH_FORK_SOURCE
+
+    container, parent_id = await _completed_parent()
+    parent = await container.run_store.get_run(parent_id)
+    assert parent is not None
+    snapshot = await container.graph_run_store.load_state(parent_id, 1)
+    child = await container.run_store.create_run(
+        parent.graph.materialize(),
+        parent_run_id=parent_id,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+        provenance=fork_provenance(
+            parent=parent,
+            source_sequence=snapshot.sequence,
+            source_state_hash=snapshot.state_hash,
+            reason="replay the completed step",
+            forked_at=datetime.now(UTC),
+        ),
+        initial_status=RunStatus.QUEUED,
+    )
+    assert child.provenance.get("admission_source") == DURABLE_GRAPH_FORK_SOURCE
+    assert await container.graph_run_store.get(child.run_id) is None
+
+    await container.recover_forked_graph_runs()
+
+    repaired = await container.graph_run_store.get(child.run_id)
+    assert repaired is not None
+    settled = await container.run_store.get_run(child.run_id)
+    assert settled is not None
+    assert settled.status is RunStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_recovery_cancels_a_partial_fork_it_cannot_rebuild() -> None:
+    from maistro.runs.model import POST_TERMINAL_CHILD_PROVENANCE
+    from maistro.runs.sources import ADMISSION_SOURCE, DURABLE_GRAPH_FORK_SOURCE
+
+    container, parent_id = await _completed_parent()
+    parent = await container.run_store.get_run(parent_id)
+    assert parent is not None
+    # A completed parent accepts a child only when provenance names that
+    # parent. The post-terminal fact satisfies admission; repair still
+    # cancels because the fork fact itself never landed.
+    child = await container.run_store.create_run(
+        parent.graph.materialize(),
+        parent_run_id=parent_id,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+        provenance={
+            ADMISSION_SOURCE: DURABLE_GRAPH_FORK_SOURCE,
+            POST_TERMINAL_CHILD_PROVENANCE: {"parent_run_id": parent_id},
+        },
+        initial_status=RunStatus.QUEUED,
+    )
+
+    await container.recover_forked_graph_runs()
+
+    settled = await container.run_store.get_run(child.run_id)
+    assert settled is not None
+    assert settled.status is RunStatus.CANCELLED
+    assert settled.error == "fork admission did not finish"
+
+
+@pytest.mark.asyncio
+async def test_recovery_cancels_a_partial_fork_when_the_store_cannot_load_state() -> None:
+    from datetime import UTC, datetime
+
+    from maistro.graph.durable_runs.time_travel import fork_provenance
+
+    container, parent_id = await _completed_parent()
+    parent = await container.run_store.get_run(parent_id)
+    assert parent is not None
+    snapshot = await container.graph_run_store.load_state(parent_id, 1)
+    child = await container.run_store.create_run(
+        parent.graph.materialize(),
+        parent_run_id=parent_id,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+        provenance=fork_provenance(
+            parent=parent,
+            source_sequence=snapshot.sequence,
+            source_state_hash=snapshot.state_hash,
+            reason="replay the completed step",
+            forked_at=datetime.now(UTC),
+        ),
+        initial_status=RunStatus.QUEUED,
+    )
+    store = container.graph_run_store
+
+    class _NoLoad:
+        def __init__(self, inner: object) -> None:
+            self._inner = inner
+
+        async def get(self, run_id: str) -> object:
+            return await self._inner.get(run_id)  # type: ignore[attr-defined]
+
+        async def create(self, record: object) -> object:
+            return await self._inner.create(record)  # type: ignore[attr-defined]
+
+    container.graph_run_store = _NoLoad(store)
+    try:
+        await container.recover_forked_graph_runs()
+    finally:
+        container.graph_run_store = store
+
+    settled = await container.run_store.get_run(child.run_id)
+    assert settled is not None
+    assert settled.status is RunStatus.CANCELLED

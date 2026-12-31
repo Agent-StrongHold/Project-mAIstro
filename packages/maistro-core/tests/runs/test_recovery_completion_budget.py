@@ -152,7 +152,10 @@ async def test_no_op_page_does_not_spend_repair_budget(
     assert await container.recover_abandoned_attempts(limit=1) == 1
     assert (await store.get_run(run_id)).status is RunStatus.COMPLETED
     assert await store.get_run(prefix_id) == prefix
-    assert [call.kwargs for call in page_reads.await_args_list] == [
+    repair_pages = [
+        call.kwargs for call in page_reads.await_args_list if "admission_source" not in call.kwargs
+    ]
+    assert repair_pages == [
         {"limit": 1, "after": None},
         {"limit": 1, "after": run_cursor_key(prefix)},
     ]
