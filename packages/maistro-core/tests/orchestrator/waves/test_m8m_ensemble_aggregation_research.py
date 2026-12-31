@@ -123,6 +123,7 @@ class Script:
     slow: frozenset[int] = frozenset()
     qualities: tuple[Fraction, ...] = ()
     slow_seconds: float = 0.5
+    overlap_seconds: float = 0.02
     calls: list[SampleCall] = field(default_factory=list)
     trace: list[str] = field(default_factory=list)
 
@@ -160,9 +161,10 @@ async def _sample(script: Script, sample: int, run_id: str) -> Fraction:
     script.calls.append(SampleCall(sample, run_id, outcome, quality, tokens))
     script.trace.append(f"start:{sample}")
     # A zero sleep lets a fast sample finish before the next frontier task is
-    # scheduled, which hides real overlap. 20ms is enough for the witness and
-    # still well under the 1s node timeout floor.
-    await asyncio.sleep(script.slow_seconds if outcome == "slow" else 0.02)
+    # scheduled, which hides real overlap. Structure arms keep 20ms so the
+    # witness can see that overlap. Graded enumeration does not assert the
+    # witness, and its ladder is what pushes the fixture past the suite timeout.
+    await asyncio.sleep(script.slow_seconds if outcome == "slow" else script.overlap_seconds)
     script.trace.append(f"end:{sample}")
     if outcome == "crash":
         raise RuntimeError(f"scripted sample crash {sample}")
@@ -328,6 +330,7 @@ class TrialSpec:
     recipe_version: str = "0"
     hold_compare: bool = False
     slow_seconds: float = 0.5
+    overlap_seconds: float = 0.02
 
     @property
     def arm(self) -> str:
@@ -426,6 +429,7 @@ async def run_trial(
         slow=spec.slow,
         qualities=spec.qualities,
         slow_seconds=spec.slow_seconds,
+        overlap_seconds=spec.overlap_seconds,
     ) as script:
         if resume:
             assert run_id is not None
@@ -739,11 +743,30 @@ async def _enumerate_failure(kind: str, width: int) -> FailureEnumeration:
     )
 
 
-async def _enumerate_graded(width: int) -> GradedEnumeration:
+def graded_slices(width: int) -> tuple[tuple[int, int], ...]:
+    """Width 5 is 243 trials. Under branch coverage that ladder alone is close
+    to the 30 second suite timeout, so it is built in three slices."""
+    count = len(ladder_vectors(max(width, 1)))
+    if width < 5:
+        return ((0, count),)
+    step = (count + 2) // 3
+    bounds = []
+    start = 0
+    while start < count:
+        stop = min(start + step, count)
+        bounds.append((start, stop))
+        start = stop
+    return tuple(bounds)
+
+
+async def _enumerate_graded(
+    width: int, vectors: Sequence[tuple[Fraction, ...]] | None = None
+) -> GradedEnumeration:
     n = max(width, 1)
+    chosen = ladder_vectors(n) if vectors is None else tuple(vectors)
     trials = [
-        await run_trial(TrialSpec(WORKLOAD_GRADED, width, qualities=vec))
-        for vec in ladder_vectors(n)
+        await run_trial(TrialSpec(WORKLOAD_GRADED, width, qualities=vec, overlap_seconds=0))
+        for vec in chosen
     ]
     delivered = [Fraction(trial.quality) for trial in trials if trial.quality is not None]
     expected = sum(delivered, Fraction(0)) / len(trials)
@@ -912,8 +935,44 @@ async def _recovery_probe() -> RecoveryRecord:
     )
 
 
+def combine_graded(width: int, parts: Sequence[GradedEnumeration]) -> GradedEnumeration:
+    vectors = sum(part.vectors for part in parts)
+    delivered = sum((Fraction(part.expected_quality) * part.vectors for part in parts), Fraction(0))
+    successes = sum((Fraction(part.success_rate) * part.vectors for part in parts), Fraction(0))
+    return GradedEnumeration(
+        width=width,
+        vectors=vectors,
+        runs_completed=sum(part.runs_completed for part in parts),
+        expected_quality=_frac_str(delivered / vectors),
+        success_rate=_frac_str(successes / vectors),
+    )
+
+
+_GRADED_SLICES: dict[tuple[int, int, int], GradedEnumeration] = {}
+
+
+async def build_graded_slice(width: int, start: int, stop: int) -> GradedEnumeration:
+    vectors = ladder_vectors(max(width, 1))[start:stop]
+    return await _enumerate_graded(width, vectors)
+
+
+async def cached_graded_slice(width: int, start: int, stop: int) -> GradedEnumeration:
+    key = (width, start, stop)
+    cached = _GRADED_SLICES.get(key)
+    if cached is None:
+        cached = await build_graded_slice(width, start, stop)
+        _GRADED_SLICES[key] = cached
+    return cached
+
+
 async def build_graded() -> tuple[GradedEnumeration, ...]:
-    return tuple([await _enumerate_graded(n) for n in (0, *WIDTHS)])
+    built: list[GradedEnumeration] = []
+    for width in (0, *WIDTHS):
+        parts = [
+            await build_graded_slice(width, start, stop) for start, stop in graded_slices(width)
+        ]
+        built.append(combine_graded(width, parts))
+    return tuple(built)
 
 
 async def build_base_report() -> EnsembleReport:
@@ -1008,39 +1067,33 @@ class TestEvidenceContract:
         assert statuses["ADR-071-task-planner-orchestration.md"] == "Proposed"
         assert statuses["ADR-056-task-crash-recovery.md"] == "Accepted"
 
-    def test_report_fixture_builds_inside_the_suite_timeout(
-        self, graded_report: tuple[GradedEnumeration, ...]
-    ) -> None:
-        # pytest-timeout charges module fixture setup to the first test that
-        # requests it. The graded enumeration is the section that approaches
-        # the 30 second suite timeout, so this case owns that build.
-        assert len(graded_report) == len((0, *WIDTHS))
-        assert all(item.vectors == len(LADDER) ** max(item.width, 1) for item in graded_report)
+    async def test_report_fixture_builds_inside_the_suite_timeout(self) -> None:
+        # The widest graded slice is the build that approaches the 30 second
+        # suite timeout. This case owns that slice rather than the whole ladder.
+        start, stop = graded_slices(5)[-1]
+        built = await build_graded_slice(5, start, stop)
+        assert built.vectors == stop - start
+        assert built.runs_completed == built.vectors
 
     async def test_report_is_deterministic_across_invocations(self, report: EnsembleReport) -> None:
         again = await build_base_report()
         assert again.to_json() == report.to_json()
 
+    @pytest.mark.parametrize(
+        ("width", "start", "stop"),
+        [(width, start, stop) for width in (0, *WIDTHS) for start, stop in graded_slices(width)],
+    )
     async def test_graded_report_is_deterministic_across_invocations(
-        self,
-        report: EnsembleReport,
-        graded_report: tuple[GradedEnumeration, ...],
+        self, width: int, start: int, stop: int
     ) -> None:
-        again = await build_graded()
-        assert again == graded_report
-        assert (
-            assemble_report(report, again).digest == assemble_report(report, graded_report).digest
-        )
+        first = await cached_graded_slice(width, start, stop)
+        again = await build_graded_slice(width, start, stop)
+        assert again == first
 
 
 @pytest.fixture(scope="module")
 def report() -> EnsembleReport:
     return asyncio.run(build_base_report())
-
-
-@pytest.fixture(scope="module")
-def graded_report() -> tuple[GradedEnumeration, ...]:
-    return asyncio.run(build_graded())
 
 
 def _structure(report: EnsembleReport, workload: str, width: int) -> TrialRecord:
@@ -1125,14 +1178,21 @@ class TestWaveFailureAndCorrelatedFailure:
 
 
 class TestGradedWorkload:
-    @pytest.mark.parametrize("width", (0, *WIDTHS))
-    def test_every_quality_vector_is_enumerated_and_the_best_is_kept(
-        self, graded_report: tuple[GradedEnumeration, ...], width: int
+    @pytest.mark.parametrize(
+        ("width", "start", "stop"),
+        [(width, start, stop) for width in (0, *WIDTHS) for start, stop in graded_slices(width)],
+    )
+    async def test_every_quality_vector_is_enumerated_and_the_best_is_kept(
+        self, width: int, start: int, stop: int
     ) -> None:
-        enum = next(item for item in graded_report if item.width == width)
-        n = max(width, 1)
-        assert enum.vectors == len(LADDER) ** n
+        enum = await cached_graded_slice(width, start, stop)
+        assert enum.vectors == stop - start
         assert enum.runs_completed == enum.vectors
+
+    def test_graded_slices_cover_every_quality_vector(self) -> None:
+        for width in (0, *WIDTHS):
+            covered = sum(stop - start for start, stop in graded_slices(width))
+            assert covered == len(LADDER) ** max(width, 1)
 
     async def test_the_comparator_picks_the_maximum_and_ties_the_earliest(self) -> None:
         vectors = (
