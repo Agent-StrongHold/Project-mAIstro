@@ -401,28 +401,56 @@ async def subscribe_run(
     await _stream_run(websocket, run, run_id=run_id, owner_id=owner_id)
 
 
+async def _publish_run_snapshot(websocket: WebSocket, run: Run, last: str) -> str:
+    """Send the Run snapshot when it changed, and return the text last sent."""
+    payload = _run_summary(run).model_dump(mode="json")
+    encoded = str(payload)
+    if encoded != last:
+        await websocket.send_json(payload)
+        return encoded
+    return last
+
+
+async def _subscribe_client_event(
+    websocket: WebSocket,
+    receive_task: asyncio.Task[Any] | None,
+) -> tuple[asyncio.Task[Any] | None, str]:
+    """Wait for a client frame or the poll interval.
+
+    Returns the receive task to keep, plus ``timeout``, ``message``, or
+    ``disconnect``. A non-disconnect frame is ignored so the next loop can
+    keep waiting without treating the frame as a Run update.
+    """
+    if receive_task is None:
+        receive_task = asyncio.create_task(websocket.receive())
+    done, _pending = await asyncio.wait({receive_task}, timeout=_subscribe_interval_s)
+    if receive_task not in done:
+        return receive_task, "timeout"
+    message = receive_task.result()
+    if message.get("type") == "websocket.disconnect":
+        return None, "disconnect"
+    return None, "message"
+
+
+def _cancel_receive_task(receive_task: asyncio.Task[Any] | None) -> None:
+    if receive_task is not None and not receive_task.done():
+        receive_task.cancel()
+
+
 async def _stream_run(websocket: WebSocket, run: Run, *, run_id: str, owner_id: str) -> None:
     """Send Run snapshots until the Run ends, membership ends, or the client leaves."""
     last = ""
     receive_task: asyncio.Task[Any] | None = None
     try:
         while True:
-            payload = _run_summary(run).model_dump(mode="json")
-            encoded = str(payload)
-            if encoded != last:
-                await websocket.send_json(payload)
-                last = encoded
+            last = await _publish_run_snapshot(websocket, run, last)
             if run.status in TERMINAL_RUN_STATUSES:
                 await websocket.close()
                 return
-            if receive_task is None:
-                receive_task = asyncio.create_task(websocket.receive())
-            done, _pending = await asyncio.wait({receive_task}, timeout=_subscribe_interval_s)
-            if receive_task in done:
-                message = receive_task.result()
-                receive_task = None
-                if message.get("type") == "websocket.disconnect":
-                    return
+            receive_task, event = await _subscribe_client_event(websocket, receive_task)
+            if event == "disconnect":
+                return
+            if event == "message":
                 continue
             refreshed = await _refresh_subscribed_run(websocket, run_id, owner_id)
             if refreshed is None:
@@ -431,8 +459,7 @@ async def _stream_run(websocket: WebSocket, run: Run, *, run_id: str, owner_id: 
     except WebSocketDisconnect:
         return
     finally:
-        if receive_task is not None and not receive_task.done():
-            receive_task.cancel()
+        _cancel_receive_task(receive_task)
 
 
 async def _refresh_subscribed_run(websocket: WebSocket, run_id: str, owner_id: str) -> Run | None:
