@@ -222,7 +222,19 @@ async def test_malformed_provider_bodies_are_502(api: httpx.AsyncClient) -> None
         "/v1/canvas/eval",
         json={"description": "scene", "run_id": api.run_id, "model": "m"},  # type: ignore[attr-defined]
     )
-    assert {first.status_code, second.status_code, third.status_code, fourth.status_code} == {502}
+
+    canvas_quality.configure_canvas_quality_door(egress=FakeEgress("[81]"))
+    fifth = await api.post(
+        "/v1/canvas/eval",
+        json={"description": "scene", "run_id": api.run_id, "model": "m"},  # type: ignore[attr-defined]
+    )
+    assert {
+        first.status_code,
+        second.status_code,
+        third.status_code,
+        fourth.status_code,
+        fifth.status_code,
+    } == {502}
 
 
 async def test_hill_climb_history_without_scores_omits_best_score(

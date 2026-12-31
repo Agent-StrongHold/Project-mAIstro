@@ -134,7 +134,9 @@ def _parse_score(result: Any) -> dict[str, Any]:
     if not isinstance(content, str):
         raise ValueError("visual quality provider returned non-text message content")
     parsed = json.loads(content)
-    score = parsed.get("score") if isinstance(parsed, dict) else None
+    if not isinstance(parsed, dict):
+        raise ValueError("visual quality response must include an integer score from 0 to 100")
+    score = parsed.get("score")
     if type(score) is not int or score < 0 or score > 100:
         raise ValueError("visual quality response must include an integer score from 0 to 100")
     return parsed

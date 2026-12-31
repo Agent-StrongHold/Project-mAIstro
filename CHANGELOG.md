@@ -43,6 +43,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Canvas quality scoring returns a typed provider body (no linked issue: Hive capability checklist H-48).** A visual evaluation that is not a JSON object is refused as an invalid score, and the parser returns the decoded object.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
