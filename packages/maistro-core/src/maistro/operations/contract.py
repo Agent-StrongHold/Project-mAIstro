@@ -15,7 +15,8 @@ from maistro.workspaces.store import WorkspaceStore
 _PROJECTS_GET = ("projects.get", "1")
 _PROJECTS_CHILDREN = ("projects.children", "1")
 _PROJECTS_ROOT = ("projects.root", "1")
-_OPERATIONS = {_PROJECTS_GET, _PROJECTS_CHILDREN, _PROJECTS_ROOT}
+_PROJECTS_MEMBERSHIPS = ("projects.memberships", "1")
+_OPERATIONS = {_PROJECTS_GET, _PROJECTS_CHILDREN, _PROJECTS_ROOT, _PROJECTS_MEMBERSHIPS}
 IDEMPOTENCY_LIMIT = 1024
 _idempotency: dict[tuple[str, str, str], tuple[str, OperationResult]] = {}
 
@@ -146,10 +147,77 @@ async def _projects_root(
     return OperationResult(200, project.model_dump(mode="json"))
 
 
+async def _require_workspace_owner(
+    call: OperationCall, workspace_store: WorkspaceStore
+) -> tuple[str, str, str] | OperationResult:
+    workspace_id = _text(call.payload, "workspace_id")
+    project_id = _text(call.payload, "project_id")
+    if workspace_id is None or project_id is None:
+        return OperationResult(422, {"detail": "workspace_id and project_id are required"})
+    principal_id = call.principal_id
+    if principal_id is None or not principal_id.strip():
+        return OperationResult(401, {"detail": "Not authenticated"})
+    try:
+        await WorkspaceAuthorizer(workspace_store).require(
+            principal_id, workspace_id, WorkspaceAction.ADMINISTER
+        )
+    except WorkspaceAuthorizationDenied as exc:
+        if exc.membership is not None:
+            return OperationResult(403, {"detail": "Workspace owner permission required"})
+        return OperationResult(404, {"detail": "Workspace not found"})
+    return workspace_id, project_id, principal_id
+
+
+async def _visible_project(
+    project_store: ProjectScopeStore,
+    *,
+    workspace_id: str,
+    project_id: str,
+    principal_id: str,
+) -> OperationResult | None:
+    try:
+        project = await project_store.get(project_id, principal_id=principal_id)
+    except ProjectScopeDenied:
+        return OperationResult(404, {"detail": "Project not found"})
+    if project is None or project.workspace_id != workspace_id:
+        return OperationResult(404, {"detail": "Project not found"})
+    return None
+
+
+async def _projects_memberships(
+    call: OperationCall,
+    *,
+    workspace_store: WorkspaceStore,
+    project_store: ProjectScopeStore,
+) -> OperationResult:
+    admitted = await _require_workspace_owner(call, workspace_store)
+    if isinstance(admitted, OperationResult):
+        return admitted
+    workspace_id, project_id, principal_id = admitted
+    hidden = await _visible_project(
+        project_store,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        principal_id=principal_id,
+    )
+    if hidden is not None:
+        return hidden
+    try:
+        memberships = await project_store.memberships_for(
+            project_id, acting_principal_id=principal_id
+        )
+    except ProjectScopeDenied:
+        return OperationResult(404, {"detail": "Project not found"})
+    return OperationResult(
+        200, {"memberships": [item.model_dump(mode="json") for item in memberships]}
+    )
+
+
 _HANDLERS = {
     "projects.get": _projects_get,
     "projects.children": _projects_children,
     "projects.root": _projects_root,
+    "projects.memberships": _projects_memberships,
 }
 
 

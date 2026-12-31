@@ -349,3 +349,104 @@ async def test_root_and_children_hide_a_store_refusal(
     assert refused.body == {"detail": "Project not found"}
     assert missing.status == 404
     assert missing.body == {"detail": "Project not found"}
+
+
+async def test_owner_lists_memberships_and_a_contributor_is_refused(stores) -> None:
+    workspaces, projects = stores
+    workspace_id, _child_id = await _project(workspaces, projects)
+    root = await projects.root_for_workspace(workspace_id)
+    await workspaces.set_membership(workspace_id, user_id="bob", role=WorkspaceRole.CONTRIBUTOR)
+    payload = {"workspace_id": workspace_id, "project_id": root.project_id}
+    listed = await execute_operation(
+        OperationCall(
+            name="projects.memberships", version="1", principal_id="alice", payload=payload
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    refused = await execute_operation(
+        OperationCall(
+            name="projects.memberships", version="1", principal_id="bob", payload=payload
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    hidden = await execute_operation(
+        OperationCall(
+            name="projects.memberships", version="1", principal_id="mallory", payload=payload
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    blank = await execute_operation(
+        OperationCall(
+            name="projects.memberships",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    anonymous = await execute_operation(
+        OperationCall(name="projects.memberships", version="1", principal_id=None, payload=payload),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    assert listed.status == 200
+    assert "memberships" in listed.body
+    assert refused.status == 403
+    assert refused.body == {"detail": "Workspace owner permission required"}
+    assert hidden.status == 404
+    assert hidden.body == {"detail": "Workspace not found"}
+    assert blank.status == 422
+    assert anonymous.status == 401
+
+
+async def test_memberships_hide_a_missing_project_and_a_store_refusal(
+    stores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspaces, projects = stores
+    workspace_id, _child_id = await _project(workspaces, projects)
+    missing = await execute_operation(
+        OperationCall(
+            name="projects.memberships",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id, "project_id": "missing"},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+
+    async def _refuse(*_args: object, **_kwargs: object) -> object:
+        raise ProjectScopeDenied("hidden")
+
+    root = await projects.root_for_workspace(workspace_id)
+    monkeypatch.setattr(projects, "get", _refuse)
+    refused_get = await execute_operation(
+        OperationCall(
+            name="projects.memberships",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id, "project_id": root.project_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    monkeypatch.undo()
+    monkeypatch.setattr(projects, "memberships_for", _refuse)
+    refused_list = await execute_operation(
+        OperationCall(
+            name="projects.memberships",
+            version="1",
+            principal_id="alice",
+            payload={"workspace_id": workspace_id, "project_id": root.project_id},
+        ),
+        workspace_store=workspaces,
+        project_store=projects,
+    )
+    assert missing.status == 404
+    assert refused_get.status == 404
+    assert refused_list.status == 404
+    assert refused_list.body == {"detail": "Project not found"}

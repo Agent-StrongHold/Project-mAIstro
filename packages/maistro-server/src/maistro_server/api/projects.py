@@ -380,16 +380,19 @@ async def list_project_memberships(
     project_store: Annotated[ProjectScopeStore, Depends(get_project_scope_store)],
 ) -> list[ProjectMembership]:
     requester = user_id(auth)
-    await require_workspace_owner(workspace_store, workspace_id, requester)
-    await _require_project(
-        project_store,
-        workspace_id=workspace_id,
-        project_id=project_id,
-        principal_id=requester,
+    result = await execute_operation(
+        OperationCall(
+            name="projects.memberships",
+            version="1",
+            principal_id=requester,
+            payload={"workspace_id": workspace_id, "project_id": project_id},
+        ),
+        workspace_store=workspace_store,
+        project_store=project_store,
     )
-    return await _authorized_read(
-        project_store.memberships_for(project_id, acting_principal_id=requester)
-    )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return [ProjectMembership.model_validate(item) for item in result.body["memberships"]]
 
 
 @router.post(

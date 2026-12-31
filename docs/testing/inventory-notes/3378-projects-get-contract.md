@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +10
-  packages/maistro-server/tests: +16
+  packages/maistro-core/tests: +12
+  packages/maistro-server/tests: +18
 ---
 # 3378-projects-get-contract
 
@@ -19,4 +19,6 @@ idempotency record bounded. `projects.children` is checked on the
 same three transports, including a caller outside the Workspace.
 `projects.root` is checked the same way. The core cases also list
 children, read the root, refuse a blank Workspace id, refuse a
-missing principal, and hide a store refusal.
+missing principal, and hide a store refusal. Membership listing
+requires the Workspace owner, refuses a contributor, and hides an
+outsider and a store refusal.
