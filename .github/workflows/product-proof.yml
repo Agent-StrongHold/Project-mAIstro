@@ -32,7 +32,17 @@ jobs:
       - name: Restore locked repository environment
         run: uv sync --locked --extra dev
       - name: Run the attack portfolio
-        run: uv run python scripts/run-attack-portfolio.py
+        env:
+          LITELLM_API_BASE: ${{ secrets.LITELLM_API_BASE }}
+          LITELLM_API_KEY: ${{ secrets.LITELLM_API_KEY }}
+          LITELLM_PROXY_URL: ${{ secrets.LITELLM_PROXY_URL }}
+          LITELLM_PROXY_KEY: ${{ secrets.LITELLM_PROXY_KEY }}
+        run: |
+          if [ -n "${LITELLM_API_BASE}${LITELLM_PROXY_URL}" ] && [ -n "${LITELLM_API_KEY}${LITELLM_PROXY_KEY}" ]; then
+            uv run python scripts/run-attack-portfolio.py --require-generation
+          else
+            uv run python scripts/run-attack-portfolio.py
+          fi
 
   product-surface:
     name: product-surface

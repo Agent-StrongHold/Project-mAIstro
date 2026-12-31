@@ -48,8 +48,6 @@ where those surfaces exist.
 
 ## Non-goals
 
-- Wiring LLM generation in this slice. `--require-generation` exists and fails
-  closed when no generator ran; CI does not pass that flag yet.
 - Live DoS, fuzz, or chaos against a running stack.
 - Hive Conductor UI proof. Hive is a capability checklist only.
 - Adding these jobs to `branch-protection.json` as required checks.
@@ -70,7 +68,10 @@ by HTTP method and path. Evidence is a test file that invokes the surface
 not a pass. An unshipped surface is listed and is not a pass.
 
 `.github/workflows/product-proof.yml` runs both scripts on pull requests and
-merge-queue candidates. It is not a required check.
+merge-queue candidates. It is not a required check. When a LiteLLM gateway
+base URL and key are present, the portfolio job passes `--require-generation`
+and fails closed if the gateway produces no attacks. Without a gateway the
+seed and mutation catalog still runs.
 
 ## Acceptance criteria
 

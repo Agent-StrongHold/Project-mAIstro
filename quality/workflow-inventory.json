@@ -248,7 +248,7 @@
         "pull_request",
         "workflow_dispatch"
       ],
-      "rationale": "Advisory factory proof: mutates the attack-portfolio catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) against Warden and fails a shipped API/CLI/TUI surface with no driving test. Runs on pull requests and merge-queue candidates so the queue SHA is measured; not a required check, so a red report does not eject ALLGREEN (SPEC-123026-2ed6)."
+      "rationale": "Advisory factory proof: mutates the attack-portfolio catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) against Warden, requires novel LLM-generated attacks when a LiteLLM gateway is configured, and fails a shipped API/CLI/TUI surface with no driving test. Runs on pull requests and merge-queue candidates so the queue SHA is measured; not a required check, so a red report does not eject ALLGREEN (SPEC-123026-2ed6)."
     },
     {
       "id": "quality",
