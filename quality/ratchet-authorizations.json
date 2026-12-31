@@ -1365,6 +1365,46 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#3379",
       "reason": "This public store method is part of the M1 identity library extracted for #3379: canonical users, Agent sessions, and persistent Agent identity. Vulture reports it unused because the conversation loop that calls the store is not in this slice, and pydantic validators and enum members are reached by the model runtime rather than by a direct call the scan can see. The identity and session conformance suites exercise the behavior. This grant authorizes exactly this identity so the follow-up identity PR can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/memory/episodic/store.py::unused method 'claim_unowned'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3302",
+      "reason": "claim_unowned assigns an owner to an ownerless episodic record. Vulture reports it unused because the conversation loop that calls the store is not in this slice. The episodic ownership suites exercise the behavior. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/memory/episodic/store.py::unused method 'delete_contributions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3302",
+      "reason": "delete_contributions removes one principal's contributions from episodic memory. Vulture reports it unused because the conversation loop that calls the store is not in this slice. The episodic ownership suites exercise the behavior. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/persistence/pg_episodic.py::unused method 'claim_unowned'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3302",
+      "reason": "The PostgreSQL episodic store implements claim_unowned for the same ownership contract as the in-memory store. Vulture reports it unused because the conversation loop that calls the store is not in this slice. The durable conformance suite exercises the behavior. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/persistence/pg_episodic.py::unused method 'delete_contributions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3302",
+      "reason": "The PostgreSQL episodic store implements delete_contributions for the same ownership contract as the in-memory store. Vulture reports it unused because the conversation loop that calls the store is not in this slice. The durable conformance suite exercises the behavior. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/persistence/sqlite_episodic.py::unused method 'claim_unowned'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3302",
+      "reason": "The SQLite episodic store implements claim_unowned for the same ownership contract as the in-memory store. Vulture reports it unused because the conversation loop that calls the store is not in this slice. The durable conformance suite exercises the behavior. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/persistence/sqlite_episodic.py::unused method 'delete_contributions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3302",
+      "reason": "The SQLite episodic store implements delete_contributions for the same ownership contract as the in-memory store. Vulture reports it unused because the conversation loop that calls the store is not in this slice. The durable conformance suite exercises the behavior. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/protocols/memory.py::unused method 'claim_unowned'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3302",
+      "reason": "The episodic memory protocol declares claim_unowned. Vulture reports the protocol method unused because the conversation loop that calls the store is not in this slice. The ownership suites exercise the implementations. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-core/src/maistro/protocols/memory.py::unused method 'delete_contributions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3302",
+      "reason": "The episodic memory protocol declares delete_contributions. Vulture reports the protocol method unused because the conversation loop that calls the store is not in this slice. The ownership suites exercise the implementations. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
     }
   },
   "model-egress": {

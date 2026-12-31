@@ -29,6 +29,7 @@ def _limits(**changes: Any) -> dict[str, Any]:
         "memory_write": [],
         "approvals": [],
         "budget": None,
+        "model_budget_cents": None,
         "may_delegate": True,
         "expires_at": None,
     }
