@@ -24,6 +24,7 @@ from maistro_server.api import (
     backlog,
     backlog_history,
     campaigns,
+    goals,
     graph_hooks,
     model_access,
     projects,
@@ -46,6 +47,9 @@ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 router.include_router(projects.router)
 router.include_router(backlog.router)
 router.include_router(backlog_history.router)
+# Workspace Goal reads. The Goal store owns desired state and lifecycle;
+# these routes do not list or control Runs.
+router.include_router(goals.router)
 # Workspace work campaigns (#103): operator controls under
 # /{workspace_id}/campaigns. Included here because a campaign is scoped to
 # the Workspace its operators steer, so its routes share this prefix and its

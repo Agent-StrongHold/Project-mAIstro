@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Workspace Goal reads on `maistro-server` (no linked issue: Hive capability H-25).** A Workspace member can list Goals and open one Goal. The response carries desired state and lifecycle. It does not list or control Runs. A caller outside the Workspace, a Goal from another Workspace, and a missing Goal id are refused without disclosing a foreign Goal.
+
 ### Security
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
