@@ -540,3 +540,20 @@ async def test_workspace_get_hides_a_store_refusal(stores, monkeypatch: pytest.M
     assert refused.status == 404
     assert missing.status == 404
     assert refused.body == {"detail": "Workspace not found"}
+
+
+async def test_workspace_list_returns_only_the_callers_workspaces(stores) -> None:
+    workspaces, _projects = stores
+    owned = await workspaces.create(creator_user_id="alice", name="Alpha")
+    await workspaces.create(creator_user_id="mallory", name="Other")
+    listed = await execute_operation(
+        OperationCall(name="workspaces.list", version="1", principal_id="alice", payload={}),
+        workspace_store=workspaces,
+    )
+    anonymous = await execute_operation(
+        OperationCall(name="workspaces.list", version="1", principal_id=None, payload={}),
+        workspace_store=workspaces,
+    )
+    assert listed.status == 200
+    assert [item["workspace_id"] for item in listed.body["workspaces"]] == [owned.workspace_id]
+    assert anonymous.status == 401

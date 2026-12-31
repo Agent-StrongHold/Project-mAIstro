@@ -17,12 +17,14 @@ _PROJECTS_CHILDREN = ("projects.children", "1")
 _PROJECTS_ROOT = ("projects.root", "1")
 _PROJECTS_MEMBERSHIPS = ("projects.memberships", "1")
 _WORKSPACES_GET = ("workspaces.get", "1")
+_WORKSPACES_LIST = ("workspaces.list", "1")
 _OPERATIONS = {
     _PROJECTS_GET,
     _PROJECTS_CHILDREN,
     _PROJECTS_ROOT,
     _PROJECTS_MEMBERSHIPS,
     _WORKSPACES_GET,
+    _WORKSPACES_LIST,
 }
 IDEMPOTENCY_LIMIT = 1024
 _idempotency: dict[tuple[str, str, str], tuple[str, OperationResult]] = {}
@@ -248,12 +250,29 @@ async def _workspaces_get(
     return OperationResult(200, workspace.model_dump(mode="json"))
 
 
+async def _workspaces_list(
+    call: OperationCall,
+    *,
+    workspace_store: WorkspaceStore,
+    project_store: ProjectScopeStore | None,
+) -> OperationResult:
+    del project_store
+    principal_id = call.principal_id
+    if principal_id is None or not principal_id.strip():
+        return OperationResult(401, {"detail": "Not authenticated"})
+    workspaces = await workspace_store.list_for_user(principal_id)
+    return OperationResult(
+        200, {"workspaces": [item.model_dump(mode="json") for item in workspaces]}
+    )
+
+
 _HANDLERS = {
     "projects.get": _projects_get,
     "projects.children": _projects_children,
     "projects.root": _projects_root,
     "projects.memberships": _projects_memberships,
     "workspaces.get": _workspaces_get,
+    "workspaces.list": _workspaces_list,
 }
 
 

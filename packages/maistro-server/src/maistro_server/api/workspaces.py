@@ -119,7 +119,18 @@ async def list_workspaces(
     Scoped to the caller rather than filtered after the fact: membership is the
     read boundary, so a Workspace the caller cannot see is never fetched.
     """
-    return await store.list_for_user(authenticated_user_id(auth))
+    result = await execute_operation(
+        OperationCall(
+            name="workspaces.list",
+            version="1",
+            principal_id=authenticated_user_id(auth),
+            payload={},
+        ),
+        workspace_store=store,
+    )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return [Workspace.model_validate(item) for item in result.body["workspaces"]]
 
 
 @router.get("/{workspace_id}", response_model=Workspace)
