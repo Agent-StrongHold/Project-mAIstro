@@ -148,6 +148,7 @@ class ConductorAgent:
             content=outcome.sanitized_text,
             agent_name=CONDUCTOR_AGENT_NAME,
             intent_task_type=classified_task_type,
+            tool_calls=tuple(result.tool_calls),
         )
 
 

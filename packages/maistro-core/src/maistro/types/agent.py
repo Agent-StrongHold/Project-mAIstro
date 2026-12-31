@@ -115,6 +115,10 @@ class AgentResponse:
     #:
     #: Empty for the overwhelming majority of turns, which delegate to nobody.
     delegation_chain: tuple[str, ...] = ()
+    #: Model-requested tool calls this turn still has to select. The chat
+    #: entrypoint dispatches them after policy; an empty tuple means the
+    #: agent answered without asking for a tool (#3126).
+    tool_calls: tuple[dict[str, Any], ...] = ()
 
     @classmethod
     def blocked_response(cls, reason: str) -> AgentResponse:

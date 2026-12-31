@@ -10,6 +10,7 @@ The Conduit pipeline handles the actual request flow:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import uuid
@@ -33,6 +34,12 @@ from maistro.capabilities.effect_context import (
     release_default_effect_context,
 )
 from maistro.capabilities.invocation import InvocationStore as CapabilityInvocationStore
+from maistro.chat.tool_selection import (
+    ChatToolDispatcher,
+    chat_tool_calls,
+    chat_tool_request,
+    default_chat_tool_dispatcher,
+)
 from maistro.classifier.engine import ClassifierEngine
 from maistro.credentials.router import CredentialRouter
 from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
@@ -472,6 +479,10 @@ class Container:
     #: before, the seam adds context, it never gates a turn.
     working_memory: WorkspaceWorkingMemoryManager | None = None
     agents: dict[str, Agent] = field(default_factory=dict)
+    #: Chat tool selection (#3126). ``route_request`` reads this after the
+    #: agent returns, so a missing handler is refused before any credential
+    #: lookup. A hand-built Container gets the default policy table.
+    chat_tools: ChatToolDispatcher = field(default_factory=default_chat_tool_dispatcher)
     audit_log: AuditLog | None = None
     conduit: Any = None
     #: The SQLite connection, when that backend is selected.
@@ -966,11 +977,40 @@ class Container:
             await self._close_chat_run(run, error=error, cancelled=cancelled)
             raise
         else:
+            result = await self._dispatch_chat_tools(result, auth)
             await self._close_chat_run(run, result=chat_turn_outcome(result))
         # Additive. The OpenAI-compatible shape a caller parses is untouched;
         # `run_id` is the handle for anyone who wants to follow the turn
         # through the canonical spine.
         result["run_id"] = run.run_id
+        return result
+
+    async def _dispatch_chat_tools(self, result: dict[str, Any], auth: Any) -> dict[str, Any]:
+        """Select each model-requested chat tool after policy (#3126).
+
+        The answer the client reads includes each dispatch result. A missing
+        handler, an unknown name, and a policy refusal all return before the
+        credential resolver runs.
+        """
+        calls = chat_tool_calls(result)
+        if not calls:
+            return result
+        principal = str(getattr(auth, "user_id", "") or "")
+        rendered: list[str] = []
+        for call in calls:
+            name, args = chat_tool_request(call)
+            outcome = await self.chat_tools.dispatch(
+                name,
+                args,
+                principal=principal,
+                approved=False,
+            )
+            rendered.append(json.dumps(outcome, sort_keys=True))
+        message = result["choices"][0]["message"]
+        prior = message.get("content")
+        prefix = prior if isinstance(prior, str) and prior else ""
+        message["content"] = "\n".join(part for part in (prefix, *rendered) if part)
+        result["choices"][0]["finish_reason"] = "stop"
         return result
 
     async def _prepare_chat_dispatch(
