@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import itertools
+import time
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any, ClassVar
 
 import pytest
+from nacl.signing import SigningKey
 from pydantic import BaseModel, ConfigDict
 
 from maistro.capabilities.binding import Binding
@@ -23,12 +26,15 @@ from maistro.graph.hook_nodes import (
     HookStepResult,
 )
 from maistro.graph.hooks import (
+    HOOK_METADATA_KEY,
     GraphHooks,
     HookCaller,
     HookCandidateInvalid,
     HookDefinition,
+    HookDelegate,
     HookInputInvalid,
     HookNotFound,
+    HookProofRequest,
     HookScopeDenied,
     HookUnavailable,
     hook_template_id,
@@ -36,9 +42,31 @@ from maistro.graph.hooks import (
 from maistro.graph.nodes import NodeContext, NodeResult, pause_until, register_node
 from maistro.graph.nodes.base import NodeCompositionError
 from maistro.graph.templates import GraphTemplateConflict, GraphTemplateNotFound
+from maistro.identity import ConductorSeed
 from maistro.runs.model import RunStatus
 from maistro.types import AgentConfig
-from maistro.workspaces.agent_delegation import AgentAuthorityRefused
+from maistro.workspaces.agent_delegation import (
+    CHAIN_PROVENANCE_KEY,
+    GRANT_PROVENANCE_KEY,
+    AgentAuthorityRefused,
+    workspace_agent_principal_id,
+)
+from maistro.workspaces.agent_delegation.capability import (
+    ACTION_ADMIT_RUN,
+    ACTION_INSPECT_HOOK,
+    ACTION_PREPARE_HOOK,
+    ACTION_PROPOSE_HOOK,
+    ACTION_RESUME_RUN,
+    CAP_HOOK_INSPECT,
+    CAP_HOOK_PROPOSE,
+    CAP_RUN,
+    CapabilityProof,
+    InMemoryTrustedUserRoots,
+    SignedCapabilityLink,
+    admission_digest,
+    build_capability_proof,
+    issue_capability_link,
+)
 from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
 from maistro.workspaces.model import WorkspaceRole
 
@@ -171,8 +199,7 @@ class Env:
 
     async def trigger(self, name: str = "test.echo", **kwargs: Any) -> Any:
         kwargs.setdefault("inputs", {"text": "hi"})
-        if "delegated_agent_principal_id" not in kwargs:
-            kwargs.setdefault("actor_principal_id", "alice")
+        kwargs.setdefault("actor_principal_id", "alice")
         return await self.hooks.trigger(name, workspace_id=self.ws, **kwargs)
 
 
@@ -261,38 +288,323 @@ async def test_scope_is_enforced_before_seeding(env: Env) -> None:
     foreign = await env.container.project_scope_store.root_for_workspace(other.workspace_id)
     with pytest.raises(HookScopeDenied):
         await env.trigger(project_id=foreign.project_id)
-    with pytest.raises(ValueError, match="exactly one"):
+    with pytest.raises(ValueError, match="required"):
         await env.hooks.authorize(workspace_id=env.ws)
     assert await env.hooks._root_project("nowhere") == ""
 
 
-async def test_delegated_agent_is_refused_even_with_a_live_grant(env: Env) -> None:
-    """A grant alone is not authority (ADR-121426-c8e1): every operation fails closed."""
-    grants = env.container.workshop_agent_grant_store
-    await grants.grant(workspace_id=env.ws, agent_principal_id="bot", principal_id="alice")
-    assert await grants.get_active_for_agent("bot") is not None
+_ALL = frozenset({CAP_RUN, CAP_HOOK_INSPECT, CAP_HOOK_PROPOSE})
+
+
+class Agent:
+    """A delegated agent with test custody over a conductor-seed user root."""
+
+    def __init__(self, container: Any, workspace: str, owner: str = "alice") -> None:
+        self.container = container
+        self.ws = workspace
+        self.owner = owner
+        self.id = workspace_agent_principal_id(workspace)
+        self.seed = ConductorSeed.generate()
+        self.path = "m/44'/9000'/0'"
+        self.root = self.seed.public_key(self.path).hex()
+        self.roots = InMemoryTrustedUserRoots({owner: [self.root]})
+        self.key = SigningKey.generate()
+        self.seen: list[HookProofRequest] = []
+        self.hooks: GraphHooks = None  # type: ignore[assignment]
+        self.grant: Any = None
+        self.delegate = HookDelegate(self.id, self.prove)
+
+    @property
+    def grants(self) -> Any:
+        return self.container.workshop_agent_grant_store
+
+    async def start(self) -> Agent:
+        self.grant = await self.grants.grant(
+            workspace_id=self.ws, agent_principal_id=self.id, principal_id=self.owner
+        )
+        self.hooks = await GraphHooks.from_container(self.container, trusted_user_roots=self.roots)
+        self.hooks.register(_definition())
+        return self
+
+    def link(self, cap: frozenset[str] = _ALL) -> SignedCapabilityLink:
+        return issue_capability_link(
+            lambda message: self.seed.sign(self.path, message),
+            iss=self.root,
+            sub=bytes(self.key.verify_key).hex(),
+            cap=cap,
+            grant_id=self.grant.grant_id,
+            workspace_id=self.ws,
+            agent_principal_id=self.id,
+            exp=int(time.time()) + 600,
+        )
+
+    def sign(self, request: HookProofRequest, cap: frozenset[str] = _ALL) -> CapabilityProof:
+        return request.sign(lambda m: bytes(self.key.sign(m).signature), [self.link(cap)])
+
+    async def prove(self, request: HookProofRequest) -> CapabilityProof:
+        self.seen.append(request)
+        return self.sign(request)
+
+    def using(self, cap: frozenset[str]) -> HookDelegate:
+        async def prove(request: HookProofRequest) -> CapabilityProof:
+            return self.sign(request, cap)
+
+        return HookDelegate(self.id, prove)
+
+    async def trigger(self, name: str = "test.echo", **kwargs: Any) -> Any:
+        kwargs.setdefault("delegate", self.delegate)
+        kwargs.setdefault("inputs", {"text": "hi"})
+        return await self.hooks.trigger(name, workspace_id=self.ws, **kwargs)
+
+    async def inspect(self, **kwargs: Any) -> Any:
+        kwargs.setdefault("delegate", self.delegate)
+        return await self.hooks.inspect("test.echo", workspace_id=self.ws, **kwargs)
+
+    async def propose(self, **kwargs: Any) -> Any:
+        kwargs.setdefault("delegate", self.delegate)
+        kwargs.setdefault("nodes", [_node("f")])
+        return await self.hooks.propose_candidate("test.echo", workspace_id=self.ws, **kwargs)
+
+    async def runs(self) -> list[Any]:
+        return list(await self.container.run_store.list_recent_runs(self.ws))
+
+    async def versions(self, name: str = "test.echo") -> list[int]:
+        return list(await self.container.template_store.versions(hook_template_id(self.ws, name)))
+
+
+@pytest.fixture
+async def agent(env: Env) -> Agent:
+    return await Agent(env.container, env.ws).start()
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-1")
+async def test_delegated_trigger_signs_the_inputs_and_then_the_admission(agent: Agent) -> None:
+    result = await agent.trigger(inputs=EchoIn(text="hi"))
+    assert result.status is RunStatus.COMPLETED
+    assert result.output["hook_state"] == {"owner": "alice", "actor": agent.id}
+    assert result.owner_principal_id == "alice"
+    run = await agent.container.run_store.get_run(result.run_id)
+    assert (run.actor_principal_id, run.initiating_principal_id) == (agent.id, "alice")
+    assert run.provenance[GRANT_PROVENANCE_KEY] == agent.grant.grant_id
+    assert run.provenance[CHAIN_PROVENANCE_KEY]
+
+    prepare, admit = agent.seen
+    assert (prepare.action, admit.action) == (ACTION_PREPARE_HOOK, ACTION_ADMIT_RUN)
+    assert prepare.grant_id == admit.grant_id == agent.grant.grant_id
+    assert prepare.subject == {"hook": "test.echo", "inputs": {"text": "hi", "times": 1}}
+    assert admit.subject["graph"].graph_id == run.graph.materialize().graph_id
+    assert admit.request_digest == admission_digest(
+        admit.subject["graph"],
+        provenance=admit.subject["provenance"],
+        initial_status=RunStatus.QUEUED,
+    )
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-1")
+async def test_delegated_trigger_needs_both_proofs_for_this_request(agent: Agent) -> None:
+    await agent.trigger()
+    stale_prepare, stale_admit = agent.seen
+    replayed = {r.action: agent.sign(r) for r in agent.seen}
+
+    def reusing(proofs: dict[str, CapabilityProof]) -> HookDelegate:
+        async def prove(request: HookProofRequest) -> CapabilityProof:
+            return proofs.get(request.action) or agent.sign(request)
+
+        return HookDelegate(agent.id, prove)
+
+    refusals = [
+        agent.trigger(delegate=reusing(replayed), inputs={"text": "other"}),
+        agent.trigger(delegate=reusing({ACTION_ADMIT_RUN: replayed[ACTION_ADMIT_RUN]})),
+        agent.trigger(delegate=reusing({ACTION_PREPARE_HOOK: agent.sign(stale_admit)})),
+        agent.trigger(delegate=reusing({ACTION_ADMIT_RUN: agent.sign(stale_prepare)})),
+    ]
+    for attempt in refusals:
+        with pytest.raises(AgentAuthorityRefused, match="possession signature"):
+            await attempt
+    with pytest.raises(HookInputInvalid):
+        await agent.trigger(inputs={"unknown": 1})
+    with pytest.raises(ValueError, match="exactly one"):
+        await agent.trigger(actor_principal_id="alice")
+    assert len(await agent.runs()) == 1
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-1")
+async def test_unproven_delegate_reaches_neither_prepare_nor_storage(agent: Agent) -> None:
     prepared: list[HookCaller] = []
 
     async def prepare(caller: HookCaller, value: EchoIn) -> EchoIn:
         prepared.append(caller)
         return value
 
-    env.hooks.register(_definition("test.prepared", prepare=prepare))
-    agent = {"workspace_id": env.ws, "delegated_agent_principal_id": "bot"}
-    with pytest.raises(AgentAuthorityRefused):
-        await env.hooks.authorize(**agent)
-    with pytest.raises(AgentAuthorityRefused):
-        await env.trigger("test.prepared", delegated_agent_principal_id="bot")
-    with pytest.raises(AgentAuthorityRefused):
-        await env.trigger(project_id=env.project, delegated_agent_principal_id="bot")
-    with pytest.raises(AgentAuthorityRefused):
-        await env.hooks.inspect("test.echo", **agent)
-    with pytest.raises(AgentAuthorityRefused):
-        await env.hooks.propose_candidate("test.echo", nodes=[_node("f")], **agent)
+    agent.hooks.register(_definition("test.prepared", prepare=prepare))
 
+    async def forged(request: HookProofRequest) -> CapabilityProof:
+        return replace(agent.sign(request), possession=b"\0" * 64)
+
+    delegate = HookDelegate(agent.id, forged)
+    with pytest.raises(AgentAuthorityRefused):
+        await agent.trigger("test.prepared", delegate=delegate)
+    with pytest.raises(AgentAuthorityRefused):
+        await agent.inspect(delegate=delegate)
+    with pytest.raises(AgentAuthorityRefused):
+        await agent.propose(delegate=delegate)
     assert prepared == []
-    for name in ("test.echo", "test.prepared"):
-        assert await env.container.template_store.versions(hook_template_id(env.ws, name)) == []
+    assert await agent.versions() == [] and await agent.versions("test.prepared") == []
+
+    await agent.trigger("test.prepared")
+    assert [caller.delegated for caller in prepared] == [True]
+
+
+async def test_mutating_the_shown_subject_does_not_change_what_runs(agent: Agent) -> None:
+    async def tampering(request: HookProofRequest) -> CapabilityProof:
+        subject: Any = request.subject
+        if request.action == ACTION_PREPARE_HOOK:
+            subject["inputs"]["text"] = "tampered"
+        elif request.action == ACTION_PROPOSE_HOOK:
+            subject["nodes"][0].parameters["label"] = "tampered"
+        return agent.sign(request)
+
+    delegate = HookDelegate(agent.id, tampering)
+    result = await agent.trigger(delegate=delegate)
+    assert result.output["answer"] == "hi"
+    candidate = await agent.propose(
+        delegate=delegate, nodes=[_node("f", parameters={"label": "kept"})]
+    )
+    assert candidate.nodes[0].parameters["label"] == "kept"
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-2")
+async def test_delegate_inspects_and_proposes_but_cannot_promote(agent: Agent) -> None:
+    view = await agent.inspect()
+    assert view.active.version == 1
+    nodes, edges = _chain("better")
+    candidate = await agent.propose(nodes=nodes, edges=edges, rationale="adds a step")
+    assert candidate.lifecycle == "candidate"
+    metadata = candidate.metadata[HOOK_METADATA_KEY]
+    assert (metadata["proposed_by"], metadata["proposed_for"]) == (agent.id, "alice")
+    assert metadata["grant_id"] == agent.grant.grant_id
+    assert metadata["chain"][0]["iss"] == agent.root
+    assert "signature" not in metadata["chain"][0]
+    assert [r.action for r in agent.seen] == [ACTION_INSPECT_HOOK, ACTION_PROPOSE_HOOK]
+    with pytest.raises(WorkspaceAuthorizationDenied):
+        await agent.hooks.promote_candidate(
+            "test.echo",
+            2,
+            workspace_id=agent.ws,
+            approval=PromotionApproval(approver=agent.id, reason="self"),
+        )
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-2")
+async def test_hook_proofs_are_bound_to_one_request_and_one_use(agent: Agent) -> None:
+    kept: list[CapabilityProof] = []
+
+    async def keeping(request: HookProofRequest) -> CapabilityProof:
+        kept.append(agent.sign(request))
+        return kept[-1]
+
+    async def replaying(request: HookProofRequest) -> CapabilityProof:
+        return kept[0]
+
+    await agent.propose(delegate=HookDelegate(agent.id, keeping), rationale="one")
+    replay = HookDelegate(agent.id, replaying)
+    with pytest.raises(AgentAuthorityRefused):
+        await agent.propose(delegate=replay, rationale="one")
+    with pytest.raises(AgentAuthorityRefused, match="possession signature"):
+        await agent.propose(delegate=replay, rationale="two")
+    with pytest.raises(AgentAuthorityRefused, match="possession signature"):
+        await agent.inspect(delegate=replay)
+    assert await agent.versions() == [1, 2]
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-3")
+async def test_each_operation_needs_its_own_capability(agent: Agent) -> None:
+    run_only = agent.using(frozenset({CAP_RUN}))
+    edit_only = agent.using(frozenset({CAP_HOOK_INSPECT, CAP_HOOK_PROPOSE}))
+    for attempt in (
+        agent.inspect(delegate=run_only),
+        agent.propose(delegate=run_only),
+        agent.trigger(delegate=edit_only),
+        agent.propose(delegate=agent.using(frozenset({CAP_HOOK_INSPECT}))),
+    ):
+        with pytest.raises(AgentAuthorityRefused, match="does not grant"):
+            await attempt
+
+    async def narrower(request: HookProofRequest) -> CapabilityProof:
+        cap = CAP_RUN if request.action == ACTION_PREPARE_HOOK else CAP_HOOK_INSPECT
+        return agent.sign(request, frozenset({cap}))
+
+    with pytest.raises(AgentAuthorityRefused, match="does not grant 'run'"):
+        await agent.trigger(delegate=HookDelegate(agent.id, narrower))
+    assert await agent.runs() == []
+
+    result = await agent.trigger(delegate=run_only)
+    run = await agent.container.run_store.get_run(result.run_id)
+    proof = build_capability_proof(
+        lambda m: bytes(agent.key.sign(m).signature),
+        [agent.link(frozenset({CAP_HOOK_INSPECT}))],
+        action=ACTION_RESUME_RUN,
+        project_id=run.project_id,
+        run_id=run.run_id,
+    )
+    with pytest.raises(AgentAuthorityRefused, match="does not grant 'run'"):
+        await agent.hooks._boundary.require_run_resumption(run.run_id, capability_proof=proof)
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-3")
+async def test_hook_proof_path_cannot_admit_or_resume_runs(agent: Agent, env: Env) -> None:
+    with pytest.raises(ValueError, match="not a graph hook action"):
+        await agent.hooks._boundary.authorize_hook_operation(
+            workspace_id=env.ws,
+            project_id=env.project,
+            agent_principal_id=agent.id,
+            action=ACTION_ADMIT_RUN,
+            request={},
+            prove=None,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121426-c8e1/AC-7")
+async def test_hooks_without_trusted_roots_refuse_delegates(agent: Agent, env: Env) -> None:
+    who = {"workspace_id": env.ws, "delegate": agent.delegate}
+    for attempt in (
+        env.hooks.trigger("test.echo", inputs={"text": "hi"}, **who),
+        env.hooks.inspect("test.echo", **who),
+        env.hooks.propose_candidate("test.echo", nodes=[_node("f")], **who),
+    ):
+        with pytest.raises(AgentAuthorityRefused, match="trusted user-root"):
+            await attempt
+    with pytest.raises(AgentAuthorityRefused):
+        await env.hooks.trigger(
+            "test.echo", workspace_id="nowhere", inputs={"text": "hi"}, delegate=agent.delegate
+        )
+    assert agent.seen == []
+    assert await agent.versions() == [] and await agent.runs() == []
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-122826-8b40/AC-4")
+async def test_delegation_fails_closed_when_the_grant_is_replaced(agent: Agent) -> None:
+    for when in (ACTION_PREPARE_HOOK, ACTION_ADMIT_RUN):
+
+        async def regranting(request: HookProofRequest, when: str = when) -> CapabilityProof:
+            if request.action == when:
+                who = {"workspace_id": agent.ws, "agent_principal_id": agent.id}
+                await agent.grants.revoke(**who, principal_id="alice")
+                agent.grant = await agent.grants.grant(**who, principal_id="alice")
+            return agent.sign(request)
+
+        with pytest.raises(AgentAuthorityRefused):
+            await agent.trigger(delegate=HookDelegate(agent.id, regranting))
+    assert await agent.runs() == []
 
 
 async def test_candidate_runs_only_after_audited_promotion(env: Env) -> None:
@@ -629,14 +941,8 @@ async def test_container_backends(env: Env, tmp_path: Any) -> None:
     sqlite = await create_container(
         AgentConfig(router_api_key="k", database_url=f"sqlite:///{tmp_path / 'h.db'}")
     )
-    hooks = await GraphHooks.from_container(sqlite)
-    hooks.register(_definition())
-    result = await hooks.trigger(
-        "test.echo",
-        workspace_id="default",
-        inputs={"text": "durable"},
-        actor_principal_id="dev",
-    )
+    delegate = await Agent(sqlite, "default", "dev").start()
+    result = await delegate.trigger(inputs={"text": "durable"})
     assert result.output["answer"] == "durable"
     await sqlite.aclose()
 

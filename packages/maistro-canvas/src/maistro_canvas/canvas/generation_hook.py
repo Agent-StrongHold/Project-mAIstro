@@ -3,9 +3,8 @@
 Canvas chat and image generation run the same way as every other product
 effect: a hook trigger admits a canonical Run, and each model call crosses
 the governed Binding/Invocation boundary on that Run's NodeRun and Attempt.
-Callers trigger and improve these hooks through
-:class:`~maistro.graph.hooks.GraphHooks`, which refuses delegated Workshop
-Agent callers until hooks accept signed capability proofs.
+Callers, including the persistent Workshop Agent, trigger and improve these
+hooks through :class:`~maistro.graph.hooks.GraphHooks`.
 """
 
 from __future__ import annotations
@@ -40,7 +39,7 @@ from maistro.graph.hook_nodes import (
     HookStepOutput,
     HookStepResult,
 )
-from maistro.graph.hooks import GraphHooks, HookDefinition, HookResult
+from maistro.graph.hooks import GraphHooks, HookDefinition, HookDelegate, HookResult
 from maistro.graph.nodes import (
     NodeContext,
     ReplaySemantics,
@@ -429,7 +428,7 @@ async def trigger_generation(
     workspace_id: str,
     project_id: str | None = None,
     actor_principal_id: str | None = None,
-    delegated_agent_principal_id: str | None = None,
+    delegate: HookDelegate | None = None,
 ) -> HookResult:
     result = await hooks.trigger(
         name,
@@ -437,7 +436,7 @@ async def trigger_generation(
         project_id=project_id,
         inputs=inputs,
         actor_principal_id=actor_principal_id,
-        delegated_agent_principal_id=delegated_agent_principal_id,
+        delegate=delegate,
     )
     if result.status is not RunStatus.COMPLETED or result.output is None:
         raise GenerationHookFailed(result)

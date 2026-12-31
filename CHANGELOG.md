@@ -25,7 +25,13 @@ or placeholder-only section.
 
 ### Security
 
+- **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
+
 - **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
+
+### Dependencies
+
+- **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
 
 ### Fixed
 
@@ -39,7 +45,20 @@ or placeholder-only section.
 
 - **Chat says a provider needs to be connected (#3332).** A fresh install still starts without model access. The refusal now tells the caller to connect a provider. In M1 the setup path is the API: connect a provider and grant access.
 
+- **Editing a pull request body leaves the in-flight CI run alone (#3370).** The
+  edit still re-runs the closure guard. It no longer cancels `docker-build` and
+  the other specialized jobs that Integration Scope requires on that commit.
+
 ### Added
+
+- **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
+  trigger, inspect and propose hook graphs by supplying signed capability
+  proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
+  on `GraphHooks` and the Canvas hook helpers. Inspecting and proposing need
+  the new `hook.inspect` and `hook.propose` capabilities. Server-held chains
+  grant those capabilities, and a deployment with trusted user-root keys
+  configured admits the proofs. Missing key material still refuses them
+  (ADR-122826-8b40).
 
 - **Bounded retry of interrupted Runs (#3336).** A Run parked by crash
   recovery is retried a limited number of times when repeating it is safe.
@@ -59,7 +78,6 @@ or placeholder-only section.
   `/v1/agent-keys` and `/v1/workspaces/{id}/agent-access` expose public keys,
   rotation and a durable opt-out. Default-on access stays off until
   permission limits and the starting autonomy level are enforced.
-
 - **Workspace provider keys and live model discovery (no linked issue:
   follow-up to Workspace model access).** A Workspace owner can connect an
   OpenAI-compatible provider key, prove it against that provider's `/models`

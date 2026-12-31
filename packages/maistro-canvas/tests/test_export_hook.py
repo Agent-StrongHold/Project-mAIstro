@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import itertools
+import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -28,7 +29,6 @@ from maistro.graph.nodes import NodeContext
 from maistro.policy.types import Decision, PolicyVerdict
 from maistro.runs.model import RunStatus
 from maistro.types import AgentConfig
-from maistro.workspaces.agent_delegation import AgentAuthorityRefused
 from maistro_canvas.canvas.export_compositor import (
     ExportCompositor,
     LayerImageUnavailable,
@@ -115,7 +115,7 @@ class Env:
 
     async def export(self, canvas: CanvasRecord, **options: Any) -> Any:
         actor: dict[str, str] = {"actor_principal_id": "alice"}
-        for key in ("actor_principal_id", "delegated_agent_principal_id"):
+        for key in ("actor_principal_id",):
             if key in options:
                 actor = {key: options.pop(key)}
         return await self.hook.run_export(
@@ -244,12 +244,16 @@ async def test_ownership_and_delegation(env: Env) -> None:
         await env.export(archived)
 
     mine = env.store.add()
-    await env.container.workshop_agent_grant_store.grant(
-        workspace_id=env.ws, agent_principal_id="bot", principal_id="alice"
+    trusted, delegate = await _delegate(env.container, env.ws)
+    env.hook = CanvasExportHook(trusted, env.hook.runtime)
+    outcome = await env.hook.run_export(
+        {"canvas_id": mine.id}, workspace_id=env.ws, delegate=delegate
     )
-    with pytest.raises(AgentAuthorityRefused):
-        await env.export(mine, delegated_agent_principal_id="bot")
-    assert await env.hook.export_store.list_for_canvas(mine.id, org_id="alice") == []
+    assert outcome.version.org_id == "alice"
+    invocation = await env.container.capability_effects.invocation_store.get(
+        outcome.version.invocation_id
+    )
+    assert invocation.actor_id == "bot"
 
 
 async def test_one_step_approval_keeps_pixels_pinned_across_an_edit(env: Env) -> None:
@@ -629,3 +633,40 @@ async def test_invalid_step_parameters_are_refused(
         await env.container.template_store.versions(hook_template_id(env.ws, CANVAS_EXPORT_HOOK))
         == []
     )
+
+
+async def _delegate(container: Any, workspace: str) -> tuple[Any, Any]:
+    """Signed delegation over test custody; returns trusted hooks and the delegate."""
+    from nacl.signing import SigningKey
+
+    from maistro.graph.hooks import HookDelegate
+    from maistro.identity import ConductorSeed
+    from maistro.workspaces.agent_delegation.capability import (
+        CAP_RUN,
+        InMemoryTrustedUserRoots,
+        issue_capability_link,
+    )
+
+    seed, path, key = ConductorSeed.generate(), "m/44'/9000'/0'", SigningKey.generate()
+    root = seed.public_key(path).hex()
+    grant = await container.workshop_agent_grant_store.grant(
+        workspace_id=workspace, agent_principal_id="bot", principal_id="alice"
+    )
+    link = issue_capability_link(
+        lambda m: seed.sign(path, m),
+        iss=root,
+        sub=bytes(key.verify_key).hex(),
+        cap={CAP_RUN},
+        grant_id=grant.grant_id,
+        workspace_id=workspace,
+        agent_principal_id="bot",
+        exp=int(time.time()) + 600,
+    )
+
+    async def prove(request: Any) -> Any:
+        return request.sign(lambda m: bytes(key.sign(m).signature), [link])
+
+    trusted = await GraphHooks.from_container(
+        container, trusted_user_roots=InMemoryTrustedUserRoots({"alice": [root]})
+    )
+    return trusted, HookDelegate("bot", prove)

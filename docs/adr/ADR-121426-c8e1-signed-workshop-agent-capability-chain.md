@@ -40,6 +40,7 @@ ac-modules:
   AC-4: maistro.runs.store_boundary
   AC-5: maistro.runs.store_boundary
   AC-6: maistro_server.api.workshop_agent_grants
+  AC-7: maistro.graph.hooks
   AC-8: maistro.runs.store_boundary
   AC-9: maistro.workspaces.agent_delegation.custody
 layer: Governance
@@ -112,9 +113,9 @@ an admission proof. Without a `RunStoreBoundary` or a trusted-root resolver, con
 closed.
 
 **Graph hooks.** `maistro.graph.hooks.GraphHooks` builds the Graph and admission parameters
-inside a trigger call, so a caller cannot sign an admission proof for them in advance. Until
-hooks support signed proofs, every delegated hook operation (trigger, inspect and propose) is
-refused with `no agent authority`, even when a live grant exists.
+inside a trigger call, so a caller cannot sign an admission proof for them in advance.
+ADR-122826-8b40 defines how a delegate signs them. A hooks instance configured without
+trusted user roots still refuses every delegated operation, even when a live grant exists.
 
 **Grant API.** `POST /{workspace_id}/workshop-agent-grants` takes no agent id. The server issues
 the caller's persistent agent in that Workspace (#3372), identified as
@@ -135,6 +136,8 @@ ADR-092326-7ed7, which this amendment leaves in place.
 - [x] **AC-5**: Runtime recovery continues a delegated Run under its recorded chain, or under the
   current renewed chain of the same grant, while the grant is live, and refuses once the grant is not.
 - [x] **AC-6**: The grant API derives the agent from the Workspace and rejects a caller-chosen id.
+- [x] **AC-7**: Graph hooks configured without trusted user roots refuse every delegated
+  operation even when a live grant exists.
 - [x] **AC-8**: Admission under a stable agent ID requires the stored record behind it to be
   live and permit running.
 - [x] **AC-9**: A configured deployment resolves trusted user roots from server-held keys, renews

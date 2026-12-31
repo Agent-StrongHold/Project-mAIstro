@@ -330,6 +330,12 @@ class TestAgainstTheRealWorkflows:
                 offenders.append(path.name)
         assert offenders == [], f"unfiltered PR workflows without per-PR cancellation: {offenders}"
 
+    def test_ci_does_not_cancel_specialized_jobs_when_a_pull_request_body_is_edited(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+        cancel = str(doc["concurrency"]["cancel-in-progress"])
+        assert "github.event.action != 'edited'" in cancel
+        assert "merge_group" in cancel
+
 
 class TestTriggerSpellings:
     def test_the_sequence_form_is_a_pr_trigger(self, gate) -> None:
