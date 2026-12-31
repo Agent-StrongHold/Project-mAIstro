@@ -2492,3 +2492,50 @@ async def test_memory_backend_wires_the_in_memory_backlog_reference() -> None:
     container = await _container()
 
     assert isinstance(container.backlog_store, InMemoryBacklogItemStore)
+
+
+async def test_memory_backend_wires_subagent_definitions_into_the_resolver() -> None:
+    from maistro.graph.nodes.agent_subagent import AgentSubagentNode
+    from maistro.graph.subagents import InMemorySubagentDefinitions
+
+    container = await _container()
+    try:
+        assert isinstance(container.subagent_definitions, InMemorySubagentDefinitions)
+        node = container.node_resolver()(
+            "sub-1", {"nodes": [{"id": "sub-1", "kind": "agent.subagent"}]}
+        )
+        assert isinstance(node, AgentSubagentNode)
+        assert node._definitions is container.subagent_definitions
+        assert node._agents is container.workshop_agent_grant_store.agents
+    finally:
+        await container.aclose()
+
+
+async def test_sqlite_backend_keeps_a_subagent_definition_across_restart(tmp_path: Path) -> None:
+    from maistro.graph.subagents import SqliteSubagentDefinitions, SubagentDefinition
+
+    path = tmp_path / "subagents.db"
+    first = await _container(database_url=f"sqlite:///{path}")
+    try:
+        assert isinstance(first.subagent_definitions, SqliteSubagentDefinitions)
+        workspace = await first.workspace_store.create(creator_user_id="alice", name="W")
+        await first.subagent_definitions.put(
+            SubagentDefinition(
+                definition_id="researcher",
+                workspace_id=workspace.workspace_id,
+                instructions="Answer.",
+                model="gemini-3.1-flash-lite",
+                input_schema={"type": "object"},
+                output_schema={"type": "object"},
+            )
+        )
+    finally:
+        await first.aclose()
+
+    second = await _container(database_url=f"sqlite:///{path}")
+    try:
+        loaded = await second.subagent_definitions.get(workspace.workspace_id, "researcher")
+        assert loaded is not None
+        assert loaded.instructions == "Answer."
+    finally:
+        await second.aclose()

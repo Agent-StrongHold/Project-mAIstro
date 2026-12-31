@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Subagent graph node and Workspace definition API (#3382).** `agent.subagent` runs a bounded model-and-tool loop on one Attempt. Each model call and approved tool call is a governed Invocation. A tool outside the approved set, invalid input, spend beyond the Subagent budget, or output that breaks the contract fails the node. Definitions persist and are served at `/v1/workspaces/{workspace_id}/subagent-definitions`.
+
 ### Security
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.

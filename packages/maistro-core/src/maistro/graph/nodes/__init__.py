@@ -79,6 +79,13 @@ AUTHORITY_NAMES: Final[frozenset[str]] = frozenset(
         # Domain services for graph hook steps (#94). The Container owns the
         # table and the composition root fills it; steps fail closed without one.
         "hook_services",
+        # Reusable Subagent definitions and the task-agent authority record
+        # (#3382). The node refuses to run without both.
+        "subagent_definitions",
+        "delegated_agents",
+        # Governed tool handlers the Subagent node may call (#3382). Optional:
+        # a missing handler fails the tool call closed.
+        "subagent_tools",
     }
 )
 
@@ -259,6 +266,7 @@ def _import_node_modules() -> None:
     module_names = (
         "agent_delegate_remote",  # registers "agent.delegate_remote"
         "agent_spawn_harness",  # registers "agent.spawn_harness"
+        "agent_subagent",  # registers "agent.subagent"
         "agent_synth_dag",  # registers "agent.synth_dag"
         "airtable_poll",  # registers "airtable.poll"
         "compliance_block",  # registers "compliance.block"
