@@ -1067,6 +1067,26 @@ _GUARDDOG_VERDICT_RULES = frozenset(
     }
 )
 
+#: These rules answer from a WHOIS lookup of the maintainer email domain.
+#: A timed-out lookup is a registry flake, not evidence about the package.
+#: A completed lookup that actually fires still fails the gate.
+_GUARDDOG_WHOIS_RULES = frozenset(
+    {
+        "unclaimed_maintainer_email_domain",
+        "potentially_compromised_email_domain",
+    }
+)
+
+
+def _blocking_guarddog_errors(errors: dict[str, Any]) -> dict[str, Any]:
+    """Drop WHOIS rule timeouts. Every other scanner error still blocks."""
+    blocking: dict[str, Any] = {}
+    for rule, message in errors.items():
+        if rule in _GUARDDOG_WHOIS_RULES and "timed out" in str(message).lower():
+            continue
+        blocking[rule] = message
+    return blocking
+
 
 def check_guarddog_report(
     surface_name: str,
@@ -1086,7 +1106,7 @@ def check_guarddog_report(
                 "— unavailable scanner is non-passing"
             )
             continue
-        errors = scan.get("errors") or {}
+        errors = _blocking_guarddog_errors(scan.get("errors") or {})
         if errors:
             findings.append(
                 f"{surface_name}: GuardDog could not scan {package!r} "

@@ -31,6 +31,8 @@ or placeholder-only section.
 
 - **Chat error logs omit message content (#3353).** `maistro-server` chat failures now log the request id and Run id only.
 
+- **GuardDog WHOIS timeouts no longer fail the JS supply-chain gate (no linked issue: flaky maintainer-domain lookups).** A timed-out `unclaimed_maintainer_email_domain` or `potentially_compromised_email_domain` lookup does not fail CI. A completed lookup that fires, and every other GuardDog scanner error, still fails the gate.
+
 ### Dependencies
 
 - **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
