@@ -324,3 +324,81 @@ async def test_subscribe_to_a_missing_run_closes(wired, client: TestClient) -> N
         client.websocket_connect("/runs/no-such-run/subscribe"),
     ):
         pass
+
+
+async def test_invocation_reads_refuse_when_the_store_is_missing(wired, client: TestClient) -> None:
+    created = _submit(client)
+    runs_api.configure_invocation_store(None)
+    response = client.get(f"/runs/{created['run_id']}/invocations")
+    assert response.status_code == 503
+
+
+async def test_subscribe_refuses_when_authorization_or_the_run_wiring_is_missing(
+    wired, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = _submit(client)
+    run_id = created["run_id"]
+
+    async def _deny(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(runs_api, "_authorize_ws", _deny)
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(f"/runs/{run_id}/subscribe"),
+    ):
+        pass
+    monkeypatch.undo()
+
+    runs_api.configure_run_store(None)
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(f"/runs/{run_id}/subscribe"),
+    ):
+        pass
+    runs_api.configure_run_store(wired["runs"])
+
+    runs_api.configure_run_boundary(None)
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(f"/runs/{run_id}/subscribe"),
+    ):
+        pass
+
+
+async def test_subscribe_ignores_a_client_frame_and_skips_an_unchanged_snapshot(
+    wired, client: TestClient
+) -> None:
+    created = _submit(client)
+    run_id = created["run_id"]
+
+    class _CountingBoundary:
+        def __init__(self, inner: RunStoreBoundary) -> None:
+            self._inner = inner
+            self.calls = 0
+
+        async def require_run(self, run_id: str, *, principal_id: str) -> Any:
+            self.calls += 1
+            return await self._inner.require_run(run_id, principal_id=principal_id)
+
+    boundary = _CountingBoundary(runs_api.get_run_boundary())  # type: ignore[arg-type]
+    runs_api.configure_run_boundary(boundary)  # type: ignore[arg-type]
+
+    with client.websocket_connect(f"/runs/{run_id}/subscribe") as socket:
+        first = socket.receive_json()
+        assert first["status"] == "queued"
+        socket.send_text("ping")
+        await asyncio.sleep(0.05)
+        assert boundary.calls >= 2
+
+
+async def test_subscribe_closes_when_the_boundary_disappears_during_the_stream(
+    wired, client: TestClient
+) -> None:
+    created = _submit(client)
+    run_id = created["run_id"]
+    with client.websocket_connect(f"/runs/{run_id}/subscribe") as socket:
+        assert socket.receive_json()["run_id"] == run_id
+        runs_api.configure_run_boundary(None)
+        with pytest.raises(WebSocketDisconnect):
+            socket.receive_json()

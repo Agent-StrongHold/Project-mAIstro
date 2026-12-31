@@ -185,6 +185,14 @@ class _FakePgInvocationPool:
             allowed = set(args)
             matches = [row for row in self._rows.values() if row["status"] in allowed]
             return [_Row(payload=row["payload"], scope_kind=row["scope_kind"]) for row in matches]
+        # list_for_run binds only the run id. list_effect queries also start
+        # with WHERE run_id=$1 and the same ORDER BY, so the match must reject
+        # any extra predicate or those history reads return the whole run.
+        normalized = " ".join(query.split())
+        if normalized.endswith("WHERE run_id=$1 ORDER BY created_at ASC, invocation_id ASC"):
+            matches = [row for row in self._rows.values() if row["run_id"] == args[0]]
+            matches.sort(key=lambda row: (row["created_at"], row["invocation_id"]))
+            return [_Row(payload=row["payload"], scope_kind=row["scope_kind"]) for row in matches]
         if "effect_scope=$2" in query:
             run_id, scope_value, binding_id, effect_key = args
             scope_field = "effect_scope"
@@ -791,3 +799,24 @@ async def test_pg_invocation_store_mutation_contracts() -> None:
         "inv-running-lt",
         "inv-created-stale",
     }
+
+
+async def test_pg_invocation_store_list_for_run_returns_only_that_run_in_order() -> None:
+    pool = _FakePgInvocationPool()
+    store = PgInvocationStore(pool)
+    later = datetime(2026, 6, 1, 12, 0, 1, tzinfo=UTC)
+    earlier = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+    await store.create(_invocation(invocation_id="inv-b", effect_key="write:b", created_at=later))
+    await store.create(_invocation(invocation_id="inv-a", effect_key="write:a", created_at=earlier))
+    await store.create(
+        _invocation(
+            invocation_id="inv-other",
+            run_id="run-other",
+            node_run_id="node-other",
+            effect_key="write:other",
+        )
+    )
+
+    listed = await store.list_for_run("run-1")
+    assert [item.invocation_id for item in listed] == ["inv-a", "inv-b"]
+    assert await store.list_for_run("run-missing") == []
