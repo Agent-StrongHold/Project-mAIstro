@@ -1,23 +1,23 @@
 name: Product proof
 
-# Advisory proving gate. These jobs report on pull requests so the factory can
-# see attack-portfolio and product-surface misses before they become required
-# checks. They are intentionally absent from branch-protection.json and from
-# merge_group: ALLGREEN queue grouping would eject a candidate if this workflow
-# failed, and that is not allowed until Warden spaced-mutation gaps close,
-# exploit/chaos boundaries exist, Workshop UI ships, and LLM generation is
-# wired. Do not add this name to required checks in this change.
+# Advisory proving gate. These jobs report on pull requests and merge-queue
+# candidates so the factory can see attack-portfolio and product-surface
+# misses. They are intentionally absent from branch-protection.json: GitHub's
+# merge queue waits on required checks only, so a red advisory report does not
+# eject the group. Do not add this name to required checks in this change.
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: product-proof-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: product-proof-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
   attack-portfolio:

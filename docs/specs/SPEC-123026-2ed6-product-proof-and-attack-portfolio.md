@@ -43,8 +43,8 @@ where those surfaces exist.
 - Fail a new bypass. Record a known miss in the catalog instead of hiding it.
 - Fail a shipped API, CLI, or TUI surface that no test drives.
 - Record Workshop UI as unshipped until `packages/maistro-workshop` exists.
-- Run the proof on pull requests without making it a develop-required check
-  until the recorded misses close.
+- Run the proof on pull requests and merge-queue candidates without making
+  it a develop-required check until the recorded misses close.
 
 ## Non-goals
 
@@ -52,7 +52,7 @@ where those surfaces exist.
   closed when no generator ran; CI does not pass that flag yet.
 - Live DoS, fuzz, or chaos against a running stack.
 - Hive Conductor UI proof. Hive is a capability checklist only.
-- Adding these jobs to `branch-protection.json` or the merge queue.
+- Adding these jobs to `branch-protection.json` as required checks.
 
 ## Decision
 
@@ -67,8 +67,8 @@ commands, TUI entry points, and composed maistro-server routes. Evidence is a
 test file that drives the surface. An unshipped surface is listed and is not
 a pass.
 
-`.github/workflows/product-proof.yml` runs both scripts on pull requests. It
-is not a required check and does not run on merge_group.
+`.github/workflows/product-proof.yml` runs both scripts on pull requests and
+merge-queue candidates. It is not a required check.
 
 ## Acceptance criteria
 

@@ -244,10 +244,11 @@
       "file": ".github/workflows/product-proof.yml",
       "disposition": "ACTIVE",
       "triggers": [
+        "merge_group",
         "pull_request",
         "workflow_dispatch"
       ],
-      "rationale": "Advisory factory proof: mutates the attack-portfolio catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) against Warden and fails a shipped API/CLI/TUI surface with no driving test. Pull-request and dispatch only on purpose — not merge_group and not a required check — until recorded Warden misses close, exploit/chaos boundaries exist, Workshop UI ships, and LLM generation is wired (SPEC-123026-2ed6)."
+      "rationale": "Advisory factory proof: mutates the attack-portfolio catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) against Warden and fails a shipped API/CLI/TUI surface with no driving test. Runs on pull requests and merge-queue candidates so the queue SHA is measured; not a required check, so a red report does not eject ALLGREEN (SPEC-123026-2ed6)."
     },
     {
       "id": "quality",
