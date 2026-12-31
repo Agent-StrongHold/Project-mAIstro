@@ -3672,6 +3672,16 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/canvas_quality.py",
+      "method": "POST",
+      "route": "/eval",
+      "handler": "evaluate_canvas_visual",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-48: scores one description through the governed model egress of a visible Run",
+      "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation"
     }
   ],
   "frontend_surfaces": [

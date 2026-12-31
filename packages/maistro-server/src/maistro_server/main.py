@@ -57,6 +57,7 @@ from maistro_server.api import (
     agent_authority,
     agent_custody,
     canvas,
+    canvas_quality,
     catalog,
     chat_completions,
     decisions,
@@ -387,6 +388,20 @@ def _provider_data_dir() -> Path:
     """Durable directory for provider keys and connection records."""
     configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _attach_canvas_quality_door(container: Any) -> None:
+    """Bind visual evaluation to the governed evaluator egress when present."""
+    evaluator = container.run_evaluator
+    if evaluator is None:
+        canvas_quality.configure_canvas_quality_door()
+        return
+    canvas_quality.configure_canvas_quality_door(
+        egress=canvas_quality.GovernedCanvasEgress(
+            evaluator._egress,
+            evaluator._bindings.select,
+        )
+    )
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
@@ -888,6 +903,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
     model_access.configure_model_access(access)
+    _attach_canvas_quality_door(container)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -1022,6 +1038,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspaces.configure_workspace_store(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        canvas_quality.configure_canvas_quality_door()
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1237,6 +1254,9 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    canvas_quality.get_canvas_dag,
+    canvas_quality.evaluate_canvas_visual,
+    canvas_quality.get_canvas_hill_climb_status,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
@@ -1253,6 +1273,7 @@ app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
 app.include_router(decisions.router, prefix=API_V1_PREFIX)
+app.include_router(canvas_quality.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)
@@ -1276,5 +1297,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(canvas_quality.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.

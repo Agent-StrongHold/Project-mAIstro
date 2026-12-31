@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Canvas DAG, visual evaluation, and hill-climb status on maistro-server (no linked issue: Hive capability checklist H-48).** `GET /v1/canvas/dag` returns the pipeline stages without a pinned model catalog. `POST /v1/canvas/eval` scores a description only through the governed egress of a Run the caller can see. A missing egress, Run store, or provider is 503, and an invalid provider score is 502. Hill-climb status leaves the best score absent until a pass is recorded.
+
 ### Security
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
