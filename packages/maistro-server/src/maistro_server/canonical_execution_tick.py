@@ -1,0 +1,188 @@
+"""Tick canonical execution and recovery for this process (#3381).
+
+``maistro-core`` exposes admitted-Run consumption, parked-Run wakeup, stranded
+chat compensation, and durable Graph recovery as bounded, idempotent,
+operator-scheduled ticks and never starts them (ADR-019). Hive Conductor is
+the process that currently calls them. This cadence is the same caller on
+``maistro-server``, so queued Runs start, elapsed waits resume, and crashed
+Graphs recover with Hive absent.
+
+The cadence owns no lifecycle of its own. The Container's Run, Attempt lease
+and fence decide what each tick may do. One failing half does not silence the
+others.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import inspect
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from maistro.graph.durable_runs import (
+    ScanContinuation,
+    recover_queued_graph_runs,
+    resume_due_graph_runs,
+)
+from maistro.runs.model import Run
+from maistro.runs.recovery_events import CanonicalRecoveryEventSink
+
+logger = logging.getLogger("maistro_server.canonical_execution_tick")
+
+_INTERVAL_S = 10.0
+_STOP_TIMEOUT_S = 5.0
+_LIMIT = 100
+_task: asyncio.Task[None] | None = None
+_stopping: asyncio.Event | None = None
+_scans: dict[tuple[str, int], ScanContinuation[tuple[str, str]]] = {}
+
+
+def _scan(seam: str, store: Any) -> ScanContinuation[tuple[str, str]]:
+    return _scans.setdefault((seam, id(store)), ScanContinuation())
+
+
+def _graph_traversal(run: Run) -> bool:
+    """Multi-node Graphs and durable-graph Runs. Single-node consumer Runs stay with the admitted-Run tick."""
+    if run.provenance.get("admission_source") == "hive_legacy_dag":
+        return False
+    nodes = run.graph.materialize().nodes
+    return len(nodes) > 1 or run.provenance.get("executor") == "durable_graph"
+
+
+def _recovery_events(container: Any) -> CanonicalRecoveryEventSink | None:
+    publisher = getattr(container, "canonical_event_publisher", None)
+    run_store = getattr(container, "run_store", None)
+    if publisher is None or run_store is None:
+        return None
+    return CanonicalRecoveryEventSink(run_store, publisher)
+
+
+async def _call(method: Any, *, limit: int) -> int:
+    if method is None:
+        return 0
+    result = method(limit=limit)
+    if not inspect.isawaitable(result):
+        return 0
+    settled = await result
+    return int(settled or 0)
+
+
+async def _recover_graphs(container: Any, *, limit: int) -> int:
+    store = getattr(container, "graph_run_store", None)
+    run_store = getattr(container, "run_store", None)
+    resolver = getattr(container, "node_resolver", None)
+    if store is None or run_store is None or resolver is None:
+        return 0
+
+    def _resolver(_run: Run) -> Any:
+        return resolver()
+
+    events = _recovery_events(container)
+    recovered = await recover_queued_graph_runs(
+        store=store,
+        run_store=run_store,
+        node_resolver_factory=_resolver,
+        eligible=_graph_traversal,
+        events=events,
+        limit=limit,
+        scan=_scan("recover_queued_graph_runs", run_store),
+    )
+    resumed = await resume_due_graph_runs(
+        store=store,
+        run_store=run_store,
+        node_resolver_factory=_resolver,
+        eligible=_graph_traversal,
+        events=events,
+        limit=limit,
+        scan=_scan("resume_due_graph_runs", store),
+    )
+    return recovered + resumed
+
+
+def _halves(container: Any, *, limit: int) -> tuple[tuple[str, Callable[[], Awaitable[int]]], ...]:
+    return (
+        (
+            "admitted_runs",
+            lambda: _call(getattr(container, "execute_admitted_runs", None), limit=limit),
+        ),
+        ("parked_runs", lambda: _call(getattr(container, "resume_parked_runs", None), limit=limit)),
+        (
+            "stranded_chat_admissions",
+            lambda: _call(
+                getattr(container, "recover_stranded_chat_admissions", None), limit=limit
+            ),
+        ),
+        ("graph_runs", lambda: _recover_graphs(container, limit=limit)),
+    )
+
+
+async def tick_canonical_execution(container: Any, *, limit: int = _LIMIT) -> int:
+    """Run each execution half once. A failing half is logged and the rest continue."""
+    settled = 0
+    for name, half in _halves(container, limit=limit):
+        try:
+            settled += await half()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("canonical_execution_%s_tick_failed", name)
+    return settled
+
+
+async def _run(container: Any, stopping: asyncio.Event) -> None:
+    while not stopping.is_set():
+        await tick_canonical_execution(container)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stopping.wait(), timeout=_INTERVAL_S)
+
+
+def start_canonical_execution_tick(container: Any) -> bool:
+    """Start one process-local cadence. Idempotent. True when it is live."""
+    global _task, _stopping
+    if _task is not None and not _task.done():
+        return True
+    _stopping = asyncio.Event()
+    _task = asyncio.create_task(_run(container, _stopping), name="maistro-canonical-execution-tick")
+    return not _task.done()
+
+
+async def stop_canonical_execution_tick() -> None:
+    """Wake the cadence and join it; cancel a tick that exceeds the deadline."""
+    global _task, _stopping
+    task, stopping = _task, _stopping
+    if task is None:
+        return
+
+    def clear_join_state() -> None:
+        global _task, _stopping
+        if _task is task:
+            _task = _stopping = None
+
+    if task.done():
+        clear_join_state()
+        return
+    if stopping is not None:
+        stopping.set()
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout=_STOP_TIMEOUT_S)
+    except asyncio.CancelledError:
+        if task.cancelled():
+            clear_join_state()
+        else:
+            raise
+    except TimeoutError:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        clear_join_state()
+    else:
+        clear_join_state()
+
+
+__all__ = [
+    "start_canonical_execution_tick",
+    "stop_canonical_execution_tick",
+    "tick_canonical_execution",
+]

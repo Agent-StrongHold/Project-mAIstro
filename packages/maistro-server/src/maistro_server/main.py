@@ -86,6 +86,10 @@ from maistro_server.api.chat_completions import RUN_ID_HEADER
 from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHeadersMiddleware
 from maistro_server.api.rate_limit import RateLimitMiddleware
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
+from maistro_server.canonical_execution_tick import (
+    start_canonical_execution_tick,
+    stop_canonical_execution_tick,
+)
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
 from maistro_server.durable_event_tick import (
     start_durable_event_tick,
@@ -733,6 +737,21 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _require_canonical_execution_tick(container: Any) -> None:
+    """Start the execution cadence or refuse to serve (#3381).
+
+    Nothing on this process started queued Runs, woke elapsed waits, or
+    recovered crashed Graphs. Those ticks are replica-safe and idempotent; a
+    cadence that failed to register would leave that work inert with Hive
+    absent, so startup fails instead.
+    """
+    if not start_canonical_execution_tick(container):
+        raise RuntimeError(
+            "canonical execution tick failed to start; queued Runs and due "
+            "waits would stay inert without Hive Conductor (#3381)"
+        )
+
+
 def _require_durable_event_tick(container: Any) -> None:
     """Start the durable-event cadence or refuse to serve (#3334).
 
@@ -961,6 +980,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # canonical Event whose bridge append failed never reached the durable log
     # and trigger dispatch never ran. The tick is replica-safe and idempotent.
     _require_durable_event_tick(container)
+    _require_canonical_execution_tick(container)
     # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
     # shipped server process owns a live claim/lease/reap loop over the same
     # durable generation_jobs queue the Canvas surfaces write to, so admitted
@@ -989,6 +1009,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
         await stop_durable_event_tick()
+        await stop_canonical_execution_tick()
         await _teardown_phase("decision_refit_stop", decisions.stop_decisions)
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded
