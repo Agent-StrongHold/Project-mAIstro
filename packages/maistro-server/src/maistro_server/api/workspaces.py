@@ -29,6 +29,7 @@ from maistro_server.api import (
     projects,
     self_improvement,
     workshop_agent_grants,
+    workspace_run_metrics,
 )
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
@@ -59,6 +60,8 @@ router.include_router(campaigns.router)
 router.include_router(workshop_agent_grants.router)
 # Graph hooks (#94) under /{workspace_id}/hooks.
 router.include_router(graph_hooks.router)
+# Node latency and token reads derived from canonical Attempts (H-30).
+router.include_router(workspace_run_metrics.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
 
