@@ -180,6 +180,116 @@ async def test_unconfirmed_write_returns_503(
     assert failed.status_code == 503
 
 
+async def test_unconfigured_or_unreadable_store_answers_503(
+    api: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    setup_checklist.configure_setup_checklist_door(None)
+    offline = await api.get("/v1/setup-checklist")
+    assert offline.status_code == 503
+
+    path = tmp_path / "broken.json"
+    path.write_text("{", encoding="utf-8")
+    setup_checklist.configure_setup_checklist_door(path)
+    unreadable = await api.get("/v1/setup-checklist")
+    assert unreadable.status_code == 503
+
+
+async def test_store_decode_refuses_unreadable_shapes() -> None:
+    with pytest.raises(ValueError, match="not an object"):
+        setup_checklist._decode(["nope"])
+    with pytest.raises(ValueError, match="schema version"):
+        setup_checklist._decode({"schema_version": 99, "dismissals": {}})
+    with pytest.raises(ValueError, match="dismissals are not an object"):
+        setup_checklist._decode({"schema_version": 1, "dismissals": []})
+    with pytest.raises(ValueError, match="row is not readable"):
+        setup_checklist._decode({"schema_version": 1, "dismissals": {"alice": "nope"}})
+    with pytest.raises(ValueError, match="stamp is not readable"):
+        setup_checklist._decode(
+            {"schema_version": 1, "dismissals": {"alice": {"join_workspace": 1}}}
+        )
+    with pytest.raises(ValueError, match="row is not readable"):
+        setup_checklist._decode({"schema_version": 1, "dismissals": {1: {}}})
+
+
+async def test_naive_dismissal_stamp_and_partial_expiry(
+    api: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "setup-checklist.json"
+    live = datetime.now(UTC).replace(tzinfo=None).isoformat()
+    stale = (datetime.now(UTC) - timedelta(days=8)).replace(tzinfo=None).isoformat()
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "dismissals": {
+                    "alice": {
+                        "join_workspace": live,
+                        "connect_provider": stale,
+                    }
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    setup_checklist.configure_setup_checklist_door(path)
+    listed = (await api.get("/v1/setup-checklist")).json()
+    join = next(item for item in listed["items"] if item["id"] == "join_workspace")
+    provider = next(item for item in listed["items"] if item["id"] == "connect_provider")
+    assert join["status"] == "dismissed"
+    assert provider["status"] == "incomplete"
+
+
+async def test_persist_refuses_a_missing_record_and_a_mismatched_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "setup-checklist.json"
+    setup_checklist.configure_setup_checklist_door(path)
+    setup_checklist._RECORD = None
+    with pytest.raises(OSError, match="record is missing"):
+        setup_checklist._persist()
+
+    setup_checklist._RECORD = setup_checklist._empty_record()
+    monkeypatch.setattr(setup_checklist.json, "loads", lambda _text: {"other": True})
+    with pytest.raises(OSError, match="read-back"):
+        setup_checklist._persist()
+
+
+async def test_lock_failure_and_expiry_write_failure_answer_503(
+    api: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocked = tmp_path / "not-a-dir"
+    blocked.write_text("x", encoding="utf-8")
+    setup_checklist.configure_setup_checklist_door(blocked / "setup-checklist.json")
+    locked = await api.get("/v1/setup-checklist")
+    assert locked.status_code == 503
+
+    path = tmp_path / "setup-checklist.json"
+    stale = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    path.write_text(
+        json.dumps({"schema_version": 1, "dismissals": {"alice": {"join_workspace": stale}}})
+        + "\n",
+        encoding="utf-8",
+    )
+    setup_checklist.configure_setup_checklist_door(path)
+
+    def boom() -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(setup_checklist, "_persist", boom)
+    expired = await api.get("/v1/setup-checklist")
+    assert expired.status_code == 503
+
+
+async def test_missing_model_access_still_lists_remaining_steps(
+    api: httpx.AsyncClient,
+) -> None:
+    model_access.configure_model_access(None)
+    listed = (await api.get("/v1/setup-checklist")).json()
+    assert "grant_model_access" in _ids(listed)
+    assert "connect_provider" in _ids(listed)
+
+
 async def test_runtime_helpers_bind_and_release_the_door(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -187,10 +297,23 @@ async def test_runtime_helpers_bind_and_release_the_door(
 
     monkeypatch.setenv("MAISTRO_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(server_main, "_gateway_credential", lambda _settings: "")
-    server_main._attach_setup_checklist_door(server_main.get_settings())
+    server_main._attach_provider_connections(None, server_main.get_settings())
     assert tmp_path / "setup-checklist.json" == setup_checklist._STATE_PATH
     assert setup_checklist._GATEWAY_READY is False
     server_main._release_setup_checklist_door()
+    assert setup_checklist._STATE_PATH is None
+
+
+async def test_lifespan_releases_the_checklist_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maistro_server.main import app, lifespan
+
+    monkeypatch.setenv("MAISTRO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
+    monkeypatch.setenv("REQUIRE_AUTH", "false")
+    async with lifespan(app):
+        assert tmp_path / "setup-checklist.json" == setup_checklist._STATE_PATH
     assert setup_checklist._STATE_PATH is None
 
 

@@ -219,11 +219,8 @@ def _owner_row(record: dict[str, Any], owner: str) -> dict[str, str]:
     return {}
 
 
-def _parse_stamp(stamp: str) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(stamp)
-    except ValueError:
-        return None
+def _parse_stamp(stamp: str) -> datetime:
+    parsed = datetime.fromisoformat(stamp)
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=UTC)
     return parsed
@@ -234,7 +231,7 @@ def _live_dismissals(owner: str, now: datetime) -> dict[str, datetime]:
     expired: list[str] = []
     for item_id, stamp in _owner_row(_current(), owner).items():
         parsed = _parse_stamp(stamp)
-        if parsed is None or parsed + timedelta(days=DISMISS_TTL_DAYS) <= now:
+        if parsed + timedelta(days=DISMISS_TTL_DAYS) <= now:
             expired.append(item_id)
             continue
         live[item_id] = parsed
