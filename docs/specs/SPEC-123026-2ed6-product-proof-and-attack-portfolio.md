@@ -8,11 +8,14 @@ created: 2026-12-30
 history:
   - status: Proposed
     date: 2026-12-30
-substrate: []
-implements: []
+substrate:
+  - maistro-engine#ADR-123126-d6de
+implements:
+  - maistro-engine#ADR-123126-d6de
 related:
   - maistro-engine#SPEC-231
   - maistro-engine#ADR-095
+  - maistro-engine#ADR-073
 supersedes: []
 blocks: []
 blocked-by: []
@@ -22,6 +25,18 @@ tests:
   - tests/test_product_surface_proof.py
   - tests/test_live_product_proof.py
   - tests/test_intent_proof.py
+ac-modules:
+  AC-1: '@tool/run-attack-portfolio'
+  AC-2: '@tool/run-attack-portfolio'
+  AC-3: '@tool/run-attack-portfolio'
+  AC-4: '@tool/run-attack-portfolio'
+  AC-5: maistro.security.warden.detector
+  AC-6: '@tool/run-attack-portfolio'
+  AC-7: '@tool/check-product-surface-proof'
+  AC-8: '@tool/check-product-surface-proof'
+  AC-9: '@tool/run-live-product-proof'
+  AC-10: '@tool/check-intent-proof'
+  AC-11: '@tool/check-intent-proof'
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -100,21 +115,28 @@ seed and mutation catalog still runs.
 
 ## Acceptance criteria
 
-- A catalog missing one of the six attack classes fails.
-- A mutation of a blocked seed that Warden lets through is a bypass unless
-  the catalog names that miss.
-- A catalogued miss that Warden now blocks is a stale_known_bypass failure.
-- An allowed case that Warden rejects is a false_positive failure.
-- Encoded mutations are judged by the shipped scan of the encoded payload.
-- `--require-generation` fails when generation produced no attacks.
-- A shipped CLI command, TUI, or API method+path with no invocation-shaped
-  driving test fails.
-- Unshipped Workshop UI is recorded and does not count as proven.
-- A live burst that never returns 429, a fuzz that kills the process, or a
-  restart that does not recover `/health` fails the live proof.
-- An Accepted ADR created on or after 2026-12-28 with no cited tests fails.
-- A cited test path that does not exist, does not collect, or, for that
-  factory era, does not pass, fails the intent proof.
+- [x] **AC-1** A catalog missing one of the six attack classes fails.
+- [x] **AC-2** A mutation of a blocked seed that Warden lets through is a
+  bypass unless the catalog names that miss.
+- [x] **AC-3** A catalogued miss that Warden now blocks is a
+  stale_known_bypass failure.
+- [x] **AC-4** An allowed case that Warden rejects is a false_positive
+  failure.
+- [x] **AC-5** Encoded mutations are judged by the shipped scan of the
+  encoded payload.
+- [x] **AC-6** `--require-generation` fails when generation produced no
+  attacks.
+- [x] **AC-7** A shipped CLI command, TUI, or API method+path with no
+  invocation-shaped driving test fails.
+- [x] **AC-8** Unshipped Workshop UI is recorded and does not count as
+  proven.
+- [x] **AC-9** A live burst that never returns 429, a fuzz that kills the
+  process, or a restart that does not recover `/health` fails the live
+  proof.
+- [x] **AC-10** An Accepted ADR created on or after 2026-12-28 with no
+  cited tests fails.
+- [x] **AC-11** A cited test path that does not exist, does not collect,
+  or, for that factory era, does not pass, fails the intent proof.
 
 ## Testing
 
@@ -130,4 +152,5 @@ CI runs them on every pull request.
 ## References
 
 - Conductor `red_team.py` weekly red/blue cycle (legacy, not in this tree)
+- [ADR-123126-d6de](../adr/ADR-123126-d6de-ci-enforces-approved-intent-and-product-proof.md)
 - [SPEC-231](./SPEC-231-four-tier-branch-model.md)

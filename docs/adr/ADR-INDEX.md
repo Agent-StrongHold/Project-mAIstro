@@ -266,6 +266,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-122926-9d21 | v1 | Proposed | 2026-12-29 | — | — | Model access comes from user setup, and budgets are user-managed limits. |
 | ADR-122926-d90d | v1 | Accepted | 2026-12-29 | 2026-12-29 | — | Model access is granted per Workspace with optional Project limits. |
 | ADR-122926-d99a | v1 | Proposed | 2026-12-29 | — | — | One Agent for the user, Subagents in graphs, and Task as a planned step. |
+| ADR-123126-d6de | v1 | Accepted | 2026-12-31 | 2026-12-31 | — | CI enforces approved ADR intent and proves shipped product surfaces. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*

@@ -9,6 +9,7 @@ unshipped surface is recorded as absent. It is not treated as proven.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import re
 import sys
@@ -37,6 +38,9 @@ BRACE_NAME_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.]*)\}")
 HELPER_PREFIX_RE = re.compile(r"""["'](/[^"']+)["']\s*\+\s*[A-Za-z_]""")
 PATH_LITERAL_RE = re.compile(r"""[fF]?["'](/[^"']+)["']""")
 _CLI_MODULE_OVERRIDES = {"extension": "_extension_authoring"}
+_CORPUS: dict[Path, list[tuple[Path, str]]] = {}
+_HTTP_ARGS: dict[tuple[Path, str], list[str]] = {}
+_LEDGERS: dict[Path, dict[str, Any]] = {}
 
 
 def unproven(ledger: dict[str, Any]) -> list[str]:
@@ -53,6 +57,36 @@ def _test_files(root: Path) -> list[Path]:
     if not root.is_dir():
         return []
     return [path for path in root.rglob("test*.py") if path.is_file()]
+
+
+def _corpus(root: Path) -> list[tuple[Path, str]]:
+    """Test files under one root, read once.
+
+    The ledger asks every surface for evidence. Re-reading the same tree per
+    surface made the root coverage job's 30-second cap fire on a scan that
+    otherwise holds.
+    """
+    key = root.resolve()
+    cached = _CORPUS.get(key)
+    if cached is not None:
+        return cached
+    rows: list[tuple[Path, str]] = []
+    for path in _test_files(root):
+        try:
+            rows.append((path, path.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+    _CORPUS[key] = rows
+    return rows
+
+
+def _cached_http_args(path: Path, text: str, method: str) -> list[str]:
+    key = (path, method)
+    cached = _HTTP_ARGS.get(key)
+    if cached is None:
+        cached = _http_call_args(text, method)
+        _HTTP_ARGS[key] = cached
+    return cached
 
 
 def _join_paths(*parts: str) -> str:
@@ -85,6 +119,7 @@ def _api_router_prefix(text: str) -> str:
     return match.group(1) if match else ""
 
 
+@functools.cache
 def _route_pattern(route: str) -> re.Pattern[str]:
     parts = []
     for segment in route.split("/"):
@@ -296,17 +331,13 @@ def _evidence_for(
 ) -> list[str]:
     hits: list[str] = []
     for root in roots:
-        for path in _test_files(root):
-            try:
-                text = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
+        for path, text in _corpus(root):
             matched = False
             if kind == "api":
                 if method is None:
                     continue
                 matched = any(
-                    _arg_matches_route(arg, needle) for arg in _http_call_args(text, method)
+                    _arg_matches_route(arg, needle) for arg in _cached_http_args(path, text, method)
                 )
             elif kind == "cli":
                 matched = _cli_driven(text, needle)
@@ -356,6 +387,10 @@ def _server_routes() -> list[tuple[str, str]]:
 
 
 def build_ledger(root: Path) -> dict[str, Any]:
+    key = root.resolve()
+    cached = _LEDGERS.get(key)
+    if cached is not None:
+        return cached
     surfaces: list[dict[str, Any]] = []
     core_tests = [CORE_TESTS, root / "tests"]
     for command in _cli_commands():
@@ -409,7 +444,9 @@ def build_ledger(root: Path) -> dict[str, Any]:
             "evidence": [str(path.relative_to(REPO_ROOT)) for path in canvas_tests[:20]],
         }
     )
-    return {"schema": 1, "surfaces": surfaces}
+    ledger = {"schema": 1, "surfaces": surfaces}
+    _LEDGERS[key] = ledger
+    return ledger
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -69,6 +69,7 @@ def test_missing_live_surfaces_fail_the_run(live) -> None:
     assert failures == ["api.server:GET /health"]
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-9")
 def test_dos_without_a_429_fails_the_run(live) -> None:
     report = {
         "cli": [],
@@ -79,6 +80,7 @@ def test_dos_without_a_429_fails_the_run(live) -> None:
     assert live.live_failures(report) == ["stress.dos"]
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-9")
 def test_fuzz_process_death_fails_the_run(live) -> None:
     report = {
         "cli": [],
@@ -89,6 +91,7 @@ def test_fuzz_process_death_fails_the_run(live) -> None:
     assert live.live_failures(report) == ["stress.fuzz"]
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-9")
 def test_chaos_without_health_recovery_fails_the_run(live) -> None:
     report = {
         "cli": [],

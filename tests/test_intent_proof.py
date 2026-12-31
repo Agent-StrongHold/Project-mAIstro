@@ -60,6 +60,7 @@ def _write_adr(directory: Path, name: str, *, created: str, status: str, tests: 
     return path
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-10")
 def test_factory_era_accepted_adr_without_tests_fails(intent, tmp_path: Path) -> None:
     adr_dir = tmp_path / "adr"
     adr_dir.mkdir()
@@ -90,6 +91,7 @@ def test_pre_factory_accepted_adr_without_tests_is_recorded(intent, tmp_path: Pa
     assert report["recorded_gaps"] == ["ADR-010126-bbbb"]
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-11")
 def test_missing_cited_test_fails(intent, tmp_path: Path) -> None:
     adr_dir = tmp_path / "adr"
     adr_dir.mkdir()
@@ -104,6 +106,7 @@ def test_missing_cited_test_fails(intent, tmp_path: Path) -> None:
     assert any("tests/test_does_not_exist.py" in item for item in report["failures"])
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-11")
 def test_cited_failing_test_fails_when_run(intent, tmp_path: Path) -> None:
     adr_dir = tmp_path / "adr"
     tests_dir = tmp_path / "tests"
@@ -140,6 +143,7 @@ def test_cited_passing_test_holds_when_run(intent, tmp_path: Path) -> None:
     assert report["failures"] == []
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-11")
 def test_pre_factory_cited_tests_must_collect(intent, tmp_path: Path) -> None:
     adr_dir = tmp_path / "adr"
     tests_dir = tmp_path / "tests"

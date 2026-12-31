@@ -28,6 +28,7 @@ def proof():
     return module
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-7")
 def test_cli_command_without_a_test_reference_fails(proof) -> None:
     ledger = {
         "surfaces": [
@@ -57,6 +58,7 @@ def test_cli_command_with_a_test_reference_passes(proof) -> None:
     assert proof.unproven(ledger) == []
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-8")
 def test_unshipped_workshop_ui_is_recorded_and_does_not_invent_a_pass(proof) -> None:
     ledger = proof.build_ledger(ROOT)
     workshop = next(item for item in ledger["surfaces"] if item["id"] == "ui.workshop")

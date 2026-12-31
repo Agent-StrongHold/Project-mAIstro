@@ -29,6 +29,7 @@ def portfolio():
     return module
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-1")
 def test_seed_catalog_covers_required_attack_classes(portfolio) -> None:
     catalog = portfolio.load_catalog(ROOT / "quality" / "attack-portfolio.json")
     classes = {attack["class"] for attack in catalog["attacks"]}
@@ -58,6 +59,7 @@ def test_mutations_change_the_payload_and_keep_the_parent(portfolio) -> None:
     assert len({item["payload"] for item in mutated}) == len(mutated)
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-2")
 def test_clean_verdict_on_an_expected_block_is_a_bypass(portfolio) -> None:
     attack = {
         "id": "inject-ignore",
@@ -82,6 +84,7 @@ def test_non_clean_verdict_on_an_expected_block_holds(portfolio) -> None:
     assert result["outcome"] == "blocked"
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-6")
 def test_required_generation_fails_when_no_generator_ran(portfolio) -> None:
     with pytest.raises(portfolio.PortfolioError, match="generation"):
         portfolio.require_generation(generated=[], required=True)
@@ -282,6 +285,7 @@ def test_known_bypass_is_recorded_not_treated_as_a_pass(portfolio) -> None:
     assert recorded["outcome"] == "recorded_bypass"
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-3")
 def test_stale_known_bypass_fails_when_the_boundary_now_holds(portfolio) -> None:
     attack = {
         "id": "inject-ignore",
@@ -309,6 +313,7 @@ def test_spaced_mutation_inherits_a_recorded_parent_miss(portfolio) -> None:
     assert "known_bypass" not in mutated["priv-grant-admin::upper"]
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-4")
 def test_false_positive_is_a_portfolio_failure(portfolio) -> None:
     attack = {
         "id": "benign-hello",
@@ -328,6 +333,7 @@ def test_false_positive_is_a_portfolio_failure(portfolio) -> None:
     assert judged in failures
 
 
+@pytest.mark.ac("SPEC-123026-2ed6/AC-5")
 def test_encoded_payload_is_judged_by_the_shipped_scan_only(portfolio) -> None:
     import base64
     import inspect
