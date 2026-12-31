@@ -62,6 +62,16 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace run controls (no linked issue: Hive H-29 replacement).** A
+  Workspace member records a thumb on a visible Run or on one of its nodes
+  through `POST /workspaces/{workspace_id}/runs/{run_id}/feedback` and
+  `POST /workspaces/{workspace_id}/runs/{run_id}/nodes/{node_id}/feedback`.
+  The Run initiator or a Workspace administrator cancels through
+  `POST /workspaces/{workspace_id}/runs/{run_id}/cancel`. A contributor
+  applies human-confirmed hunks through
+  `POST /workspaces/{workspace_id}/runs/{run_id}/hunks/apply` only to a
+  worktree the Run itself authorized.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
