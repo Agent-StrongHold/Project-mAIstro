@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **The audit log can be read, exported, retained, and appended on maistro-server (no linked issue: Hive capability checklist H-44).** Administrators can page, export, and read retention bounds from the canonical audit store. An append is stamped with the caller and is refused when the store does not return the row. Settings-boundary rows are read from that same store.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

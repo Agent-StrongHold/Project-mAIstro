@@ -3672,6 +3672,16 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/audit.py",
+      "method": "POST",
+      "route": "",
+      "handler": "append_audit_entry",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "appends one audit row stamped with the authenticated principal and acknowledges it only after the canonical store returns that row",
+      "effect_owner": "maistro.protocols.memory.AuditLog"
     }
   ],
   "frontend_surfaces": [
