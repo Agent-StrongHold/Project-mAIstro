@@ -100,7 +100,7 @@ class CanonicalEventStoreSink:
         return await self.store.append(event)
 
 
-def _recovery_event_id(event: RecoveryDispositionEvent) -> str:
+def recovery_event_id(event: RecoveryDispositionEvent) -> str:
     """Return one stable canonical identity for a replayed recovery fact.
 
     Recovery is deliberately at-least-once: process-loss reconciliation may
@@ -135,7 +135,7 @@ class CanonicalRecoveryEventSink:
             raise ValueError(f"recovery event references unknown Run {event.run_id!r}")
         envelope = EventEnvelope(
             type=RECOVERY_EVENT_TYPE,
-            event_id=_recovery_event_id(event),
+            event_id=recovery_event_id(event),
             workspace_id=run.workspace_id,
             project_id=run.project_id,
             run_id=run.run_id,
@@ -191,4 +191,10 @@ __all__ = [
     "RecoveryEventSink",
     "disposition_of",
     "recovery_event",
+    "recovery_event_id",
 ]
+
+
+#: Existing callers and tests import the private name. The identity rule is
+#: the public function; this alias keeps those imports on the same digest.
+_recovery_event_id = recovery_event_id

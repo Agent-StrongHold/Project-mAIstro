@@ -180,12 +180,22 @@ async def test_recovery_inspection_measurements(
             repairs = await container.recover_abandoned_attempts(limit=1)
         assert repairs == 1
         assert interleavings == int(peer_first)
-        assert [page[2] for page in first_pages] == [[run_id] for run_id in [*prefix, target_id]]
-        assert [page[1] for page in first_pages] == [
+        running_pages = [page for page in first_pages if page[0] == (RunStatus.RUNNING,)]
+        parked_pages = [page for page in first_pages if page[0] != (RunStatus.RUNNING,)]
+        assert [page[2] for page in running_pages] == [[run_id] for run_id in [*prefix, target_id]]
+        assert [page[1] for page in running_pages] == [
             {"limit": 1, "after": None},
             *[{"limit": 1, "after": run_cursor_key(run)} for run in candidates[:-1]],
         ]
-        assert all(page[0] == (RunStatus.RUNNING,) for page in first_pages)
+        assert [page[0] for page in parked_pages] == [
+            (RunStatus.WAITING,),
+            (RunStatus.PAUSED,),
+        ]
+        assert [page[1] for page in parked_pages] == [
+            {"limit": 1, "offset": 0},
+            {"limit": 1, "offset": 0},
+        ]
+        assert all(page[2] == [] for page in parked_pages)
         assert first["list_by_status.rows"] == prefix_pages + 1
         assert first["list_node_runs.rows"] >= prefix_pages * nodes + 1
         assert first["list_attempts.rows"] >= prefix_pages * nodes * attempts + 1
@@ -197,7 +207,14 @@ async def test_recovery_inspection_measurements(
         with monkeypatch.context() as measured_patch:
             repeated, repeated_pages = _count_reads(store, measured_patch)
             assert await container.recover_abandoned_attempts(limit=1) == 0
-        assert [page[2] for page in repeated_pages] == [[run_id] for run_id in prefix] + [[]]
+        repeated_running = [page for page in repeated_pages if page[0] == (RunStatus.RUNNING,)]
+        repeated_parked = [page for page in repeated_pages if page[0] != (RunStatus.RUNNING,)]
+        assert [page[2] for page in repeated_running] == [[run_id] for run_id in prefix] + [[]]
+        assert [page[0] for page in repeated_parked] == [
+            (RunStatus.WAITING,),
+            (RunStatus.PAUSED,),
+        ]
+        assert all(page[2] == [] for page in repeated_parked)
         assert repeated["list_by_status.rows"] == prefix_pages
         # Even zero repairs reread accepted nodes and complete Attempt histories.
         assert repeated["list_node_runs.rows"] >= prefix_pages * nodes

@@ -43,6 +43,7 @@ from maistro.events.publisher import CANONICAL_EVENT_METADATA
 from maistro.graph import Graph, Node
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
+from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.recovery_events import (
     RECOVERY_EVENT_TYPE,
     CanonicalRecoveryEventSink,
@@ -451,3 +452,127 @@ async def test_an_interrupted_reclaim_replay_announces_the_canonical_disposition
     assert envelope.payload["disposition"] == "recovered_and_parked"
     # The canonical append came first; the legacy projection is its downstream.
     assert [event.event_id for event in spy.events] == [expected_id]
+
+
+@pytest.mark.ac("ADR-082826-08f0/AC-7")
+async def test_a_crash_after_parking_still_announces_the_recovery_event() -> None:
+    """A park that commits before the event is replayed by the next recovery tick.
+
+    Parking moves the Run out of RUNNING. The replay half used to scan only
+    RUNNING Runs, so a crash between the park commit and the announcement left
+    the disposition durable and the recovery event absent forever (#3347).
+    """
+    container = await _container()
+    spy = _BusSpy()
+    container.event_bus.subscribe(spy)
+    run_id, node_run_id, attempt_id, after = await _expired_running_attempt(container, _WORKSPACE)
+
+    reclaimed = await container.run_store.reclaim_expired_attempts(now=after)
+    assert [item.attempt_id for item in reclaimed] == [attempt_id]
+    parked_node, parked_run = await container.run_store.apply_recovered_attempt_disposition(
+        attempt_id
+    )
+    assert parked_node.status is RunStatus.WAITING
+    assert parked_run.status is RunStatus.WAITING
+    assert (await container.run_store.get_run(run_id)).status is RunStatus.WAITING
+
+    settled = await container.run_store.get_attempt(attempt_id)
+    assert settled is not None
+    fact = _announced_fact(settled, parked_node)
+    expected_id = _recovery_event_id(fact)
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    assert await store.get(expected_id) is None
+    assert spy.events == []
+
+    await container.recover_abandoned_attempts(now=after)
+
+    envelope = await store.get(expected_id)
+    assert envelope is not None
+    assert envelope.sequence == 1
+    assert envelope.run_id == run_id
+    assert envelope.node_run_id == node_run_id
+    assert envelope.attempt_id == attempt_id
+    assert envelope.payload["disposition"] == "recovered_and_parked"
+    assert [event.event_id for event in spy.events] == [expected_id]
+
+    await container.recover_abandoned_attempts(now=after)
+    stream = await store.list_stream(f"workspace:{_WORKSPACE}")
+    assert [event.event_id for event in stream] == [expected_id]
+    assert [event.event_id for event in spy.events] == [expected_id]
+
+
+@pytest.mark.ac("ADR-082826-08f0/AC-7")
+async def test_a_healed_append_failure_is_announced_by_the_next_recovery_tick() -> None:
+    """Once the canonical store heals, the ordinary tick republishes the parked fact."""
+    container = await _container()
+    spy = _BusSpy()
+    container.event_bus.subscribe(spy)
+    run_id, node_run_id, attempt_id, after = await _expired_running_attempt(container, _WORKSPACE)
+    failing = _FailingThenHealedStore(container.canonical_event_publisher.store)
+    container.canonical_event_publisher._store = failing
+
+    with pytest.raises(RuntimeError, match="canonical event store unavailable"):
+        await container.recover_abandoned_attempts(now=after)
+
+    parked = await container.run_store.get_node_run(node_run_id)
+    settled = await container.run_store.get_attempt(attempt_id)
+    assert parked is not None and parked.status is RunStatus.WAITING
+    assert settled is not None
+    fact = _announced_fact(settled, parked)
+    expected_id = _recovery_event_id(fact)
+    assert await failing.get(expected_id) is None
+
+    failing.healed = True
+    await container.recover_abandoned_attempts(now=after)
+
+    envelope = await failing.get(expected_id)
+    assert envelope is not None
+    assert envelope.run_id == run_id
+    assert envelope.attempt_id == attempt_id
+    assert envelope.payload["disposition"] == "recovered_and_parked"
+    stream = await failing.list_stream(f"workspace:{_WORKSPACE}")
+    assert [event.event_id for event in stream] == [expected_id]
+    assert [event.event_id for event in spy.events] == [expected_id]
+
+
+@pytest.mark.ac("ADR-082826-08f0/AC-7")
+async def test_a_failed_attempt_parked_without_its_event_is_announced_by_the_next_tick() -> None:
+    """The same park-then-announce window exists for a failed Attempt (#3347)."""
+    container = await _container()
+    run_id, node_run_id, attempt_id, _after = await _expired_running_attempt(container, _WORKSPACE)
+    attempt = await container.run_store.get_attempt(attempt_id)
+    assert attempt is not None and attempt.execution_lease is not None
+    await container.run_store.transition_attempt(
+        attempt_id,
+        AttemptStatus.RUNNING,
+        fencing_token=attempt.execution_lease.fencing_token,
+    )
+    failed = await container.run_store.transition_attempt(
+        attempt_id,
+        AttemptStatus.FAILED,
+        error="worker exited",
+        fencing_token=attempt.execution_lease.fencing_token,
+    )
+    await AttemptLifecycleReconciler(container.run_store).reconcile(failed)
+
+    parked = await container.run_store.get_node_run(node_run_id)
+    parked_run = await container.run_store.get_run(run_id)
+    assert parked is not None and parked.status is RunStatus.WAITING
+    assert parked_run is not None and parked_run.status is RunStatus.WAITING
+    fact = recovery_event(
+        attempt=failed,
+        node_run=parked,
+        cancellation=CancellationCause.RECOVERED,
+        source="maistro.container.recover_abandoned_attempts",
+    )
+    expected_id = _recovery_event_id(fact)
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    assert await store.get(expected_id) is None
+
+    await container.recover_abandoned_attempts()
+
+    envelope = await store.get(expected_id)
+    assert envelope is not None
+    assert envelope.payload["disposition"] == "parked"
+    assert envelope.payload["attempt_status"] == AttemptStatus.FAILED.value
+    assert envelope.attempt_id == attempt_id
