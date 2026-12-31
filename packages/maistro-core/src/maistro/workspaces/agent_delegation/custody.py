@@ -388,7 +388,10 @@ class DelegationCustody:
     ) -> tuple[SignedCapabilityLink, ...]:
         user = await self._current_required("user", grant.granted_by, rows)
         agent = await self._current_required("agent", grant.agent_principal_id, rows)
-        from maistro.workspaces.agent_delegation.capability import CAP_RUN, issue_capability_link
+        from maistro.workspaces.agent_delegation.capability import (
+            ROOT_CAPABILITIES,
+            issue_capability_link,
+        )
 
         user_private = self._decrypt(user.encrypted_private)
         exp = now + CHAIN_TTL_SECONDS
@@ -396,7 +399,7 @@ class DelegationCustody:
             lambda message: _sign(user_private, message),
             iss=user.public_key,
             sub=agent.public_key,
-            cap={CAP_RUN},
+            cap=ROOT_CAPABILITIES,
             grant_id=grant.grant_id,
             workspace_id=grant.workspace_id,
             agent_principal_id=grant.agent_principal_id,
