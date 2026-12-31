@@ -3672,6 +3672,56 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/settings.py",
+      "method": "PUT",
+      "route": "",
+      "handler": "put_settings",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces durable settings and acknowledges only the record the store reads back",
+      "effect_owner": "MAISTRO_DATA_DIR/settings.json"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/settings.py",
+      "method": "PATCH",
+      "route": "",
+      "handler": "patch_settings",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "changes the named settings fields and leaves the rest of the durable record unchanged",
+      "effect_owner": "MAISTRO_DATA_DIR/settings.json"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/settings.py",
+      "method": "PUT",
+      "route": "/volatile",
+      "handler": "put_volatile_settings",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "sets non-durable preview overrides without writing the durable record",
+      "effect_owner": "in-process settings preview overlay"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/settings.py",
+      "method": "DELETE",
+      "route": "/volatile",
+      "handler": "delete_volatile_settings",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears the non-durable preview overrides",
+      "effect_owner": "in-process settings preview overlay"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/settings.py",
+      "method": "POST",
+      "route": "/reload",
+      "handler": "reload_settings",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "re-reads the durable settings file and returns the record; an unreadable store is 503",
+      "effect_owner": "MAISTRO_DATA_DIR/settings.json"
     }
   ],
   "frontend_surfaces": [

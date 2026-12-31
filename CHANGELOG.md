@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Settings can be read and updated on maistro-server (no linked issue: Hive capability checklist H-43).** Authenticated callers can read durable settings, features, and preview overrides. Admin writes are acknowledged only after the store reads the same record back. A write that is not confirmed is 503. Preview overrides stay off the durable record. Reload re-reads the file and refuses an unreadable store.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

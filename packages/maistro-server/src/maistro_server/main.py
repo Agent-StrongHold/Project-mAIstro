@@ -75,6 +75,7 @@ from maistro_server.api import (
     workspaces,
     ws,
 )
+from maistro_server.api import settings as settings_api
 from maistro_server.api.auth import (
     API_KEY_ENTRY_DOC,
     CSRF_HEADER_NAME,
@@ -387,6 +388,11 @@ def _provider_data_dir() -> Path:
     """Durable directory for provider keys and connection records."""
     configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _attach_settings_door() -> None:
+    """Bind the durable settings file under the deployment data directory."""
+    settings_api.configure_settings_door(_provider_data_dir() / "settings.json")
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
@@ -887,6 +893,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
+    _attach_settings_door()
     model_access.configure_model_access(access)
     # External interaction gateway: scoped non-member access (#2719).
     #
@@ -1022,6 +1029,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspaces.configure_workspace_store(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        settings_api.configure_settings_door(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1237,6 +1245,15 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    settings_api.get_settings,
+    settings_api.get_settings_record,
+    settings_api.put_settings,
+    settings_api.patch_settings,
+    settings_api.settings_features,
+    settings_api.get_volatile_settings,
+    settings_api.put_volatile_settings,
+    settings_api.delete_volatile_settings,
+    settings_api.reload_settings,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
@@ -1249,6 +1266,7 @@ app.include_router(catalog.router, prefix=API_V1_PREFIX)
 # `/v1/v1/chat/completions` and `/v1/v1/models` (#3360).
 app.include_router(chat_completions.router)
 app.include_router(models.router)
+app.include_router(settings_api.router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
@@ -1273,6 +1291,7 @@ app.include_router(canvas.router)
 app.include_router(tasks.router)
 app.include_router(runs.router)
 app.include_router(workspaces.router)
+app.include_router(settings_api.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
