@@ -1113,18 +1113,20 @@ app.add_middleware(
         # above, so preflighting this header grants nobody a bypass.
         CSRF_HEADER_NAME,
         # The external interaction surface (#2719): a non-member's only
-        # credentials are the invite token in the query string plus these two
-        # headers, and the settle route *refuses* without `X-External-Request`.
-        # Leaving either out of the allow-list makes every browser client dead
-        # on arrival — a preflight carrying a disallowed header is a 400
-        # "Disallowed CORS headers" that never reaches the handler, so the
-        # external party cannot even view its assigned interaction. Naming the
-        # constants rather than repeating literals keeps the allow-list bound to
-        # the header the routes actually parse; pinned by
+        # credentials are the invite token in `X-Interaction-Invitation` plus
+        # the identity header, and the settle route *refuses* without
+        # `X-External-Request`. Leaving any of them out of the allow-list
+        # makes every browser client dead on arrival — a preflight carrying a
+        # disallowed header is a 400 "Disallowed CORS headers" that never
+        # reaches the handler, so the external party cannot even view its
+        # assigned interaction. Naming the constants rather than repeating
+        # literals keeps the allow-list bound to the header the routes
+        # actually parse; pinned by
         # TestCorsBoundary::test_external_headers_are_on_the_cors_allow_list and
         # the live preflight in test_a_browsers_settle_preflight_is_answered.
         interactions.EXTERNAL_IDENTITY_HEADER,
         interactions.EXTERNAL_CSRF_HEADER,
+        interactions.EXTERNAL_INVITATION_HEADER,
     ],
     # Response headers a browser client may actually read. Without this the
     # header is sent and then hidden: `response.headers` in browser JS only

@@ -27,6 +27,7 @@ from maistro.workspaces import InMemoryWorkspaceStore
 from maistro_server.api.interactions import (
     EXTERNAL_CSRF_HEADER,
     EXTERNAL_IDENTITY_HEADER,
+    EXTERNAL_INVITATION_HEADER,
     configure_gateway,
     router,
 )
@@ -88,8 +89,10 @@ class TestExternalView:
         """An authorized external party sees only their assigned interaction."""
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": active_invite.token},
-            headers={"X-External-Identity": "external@example.com"},
+            headers={
+                "X-External-Identity": "external@example.com",
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
+            },
         )
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
@@ -101,8 +104,10 @@ class TestExternalView:
         """A non-existent token returns 404 — no existence oracle."""
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": "forged-token-value"},
-            headers={"X-External-Identity": "external@example.com"},
+            headers={
+                "X-External-Identity": "external@example.com",
+                EXTERNAL_INVITATION_HEADER: "forged-token-value",
+            },
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -112,15 +117,19 @@ class TestExternalView:
         """A valid token with wrong identity returns the same 404."""
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": active_invite.token},
-            headers={"X-External-Identity": "attacker@example.com"},
+            headers={
+                "X-External-Identity": "attacker@example.com",
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
+            },
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
         # Same error message as forged token — no information leakage
         forged_response = client.get(
             "/v1/interactions/external/view",
-            params={"token": "nonexistent"},
-            headers={"X-External-Identity": "external@example.com"},
+            headers={
+                "X-External-Identity": "external@example.com",
+                EXTERNAL_INVITATION_HEADER: "nonexistent",
+            },
         )
         assert response.json()["detail"] == forged_response.json()["detail"]
 
@@ -130,7 +139,7 @@ class TestExternalView:
         """Requests without X-External-Identity are rejected."""
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": active_invite.token},
+            headers={EXTERNAL_INVITATION_HEADER: active_invite.token},
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
@@ -140,8 +149,10 @@ class TestExternalView:
         """Token leakage prevention: the token never appears in view responses."""
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": active_invite.token},
-            headers={"X-External-Identity": "external@example.com"},
+            headers={
+                "X-External-Identity": "external@example.com",
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
+            },
         )
         assert response.status_code == status.HTTP_200_OK
         body = response.text
@@ -152,8 +163,7 @@ class TestExternalView:
         """An empty token string is rejected."""
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": ""},
-            headers={"X-External-Identity": "external@example.com"},
+            headers={"X-External-Identity": "external@example.com", EXTERNAL_INVITATION_HEADER: ""},
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -170,8 +180,10 @@ class TestExternalView:
         asyncio.run(gateway._store.revoke(active_invite.invite_id))
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": active_invite.token},
-            headers={"X-External-Identity": "external@example.com"},
+            headers={
+                "X-External-Identity": "external@example.com",
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
+            },
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -192,10 +204,32 @@ class TestExternalView:
         invite = asyncio.run(gateway._store.create(invite))
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": invite.token},
-            headers={"X-External-Identity": "external@example.com"},
+            headers={
+                "X-External-Identity": "external@example.com",
+                EXTERNAL_INVITATION_HEADER: invite.token,
+            },
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_query_token_does_not_authenticate_view(
+        self, client: TestClient, active_invite: InteractionInvite
+    ) -> None:
+        """A token in the URL is not a credential, even when the value is real."""
+        leaked = client.get(
+            "/v1/interactions/external/view",
+            params={"token": active_invite.token},
+            headers={"X-External-Identity": "external@example.com"},
+        )
+        assert leaked.status_code == status.HTTP_404_NOT_FOUND
+        accepted = client.get(
+            "/v1/interactions/external/view",
+            params={"token": "ignored"},
+            headers={
+                "X-External-Identity": "external@example.com",
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
+            },
+        )
+        assert accepted.status_code == status.HTTP_200_OK
 
 
 # -----------------------------------------------------------------------
@@ -212,9 +246,9 @@ class TestExternalSettle:
         """A valid token with CSRF header and matching payload succeeds."""
         response = client.post(
             "/v1/interactions/external/settle",
-            params={"token": active_invite.token},
             json={"data": {"approved": True}},
             headers={
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
                 "X-External-Identity": "external@example.com",
                 EXTERNAL_CSRF_HEADER: "1",
             },
@@ -231,9 +265,9 @@ class TestExternalSettle:
         """CSRF defense: settle without the custom header is rejected."""
         response = client.post(
             "/v1/interactions/external/settle",
-            params={"token": active_invite.token},
             json={"data": {"approved": True}},
             headers={
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
                 "X-External-Identity": "external@example.com",
                 # No EXTERNAL_CSRF_HEADER — this is the attack vector
             },
@@ -247,9 +281,9 @@ class TestExternalSettle:
         """Settlement with wrong identity fails closed."""
         response = client.post(
             "/v1/interactions/external/settle",
-            params={"token": active_invite.token},
             json={"data": {"approved": True}},
             headers={
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
                 "X-External-Identity": "attacker@example.com",
                 EXTERNAL_CSRF_HEADER: "1",
             },
@@ -262,9 +296,9 @@ class TestExternalSettle:
         """Settlement without identity header is rejected."""
         response = client.post(
             "/v1/interactions/external/settle",
-            params={"token": active_invite.token},
             json={"data": {"approved": True}},
             headers={
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
                 EXTERNAL_CSRF_HEADER: "1",
             },
         )
@@ -277,11 +311,11 @@ class TestExternalSettle:
         headers = {
             "X-External-Identity": "external@example.com",
             EXTERNAL_CSRF_HEADER: "1",
+            EXTERNAL_INVITATION_HEADER: active_invite.token,
         }
         # First settlement succeeds
         first = client.post(
             "/v1/interactions/external/settle",
-            params={"token": active_invite.token},
             json={"data": {"approved": True}},
             headers=headers,
         )
@@ -290,7 +324,6 @@ class TestExternalSettle:
         # Second settlement fails
         second = client.post(
             "/v1/interactions/external/settle",
-            params={"token": active_invite.token},
             json={"data": {"approved": True}},
             headers=headers,
         )
@@ -300,9 +333,9 @@ class TestExternalSettle:
         """Settlement with a forged token returns 404."""
         response = client.post(
             "/v1/interactions/external/settle",
-            params={"token": "forged-token"},
             json={"data": {"approved": True}},
             headers={
+                EXTERNAL_INVITATION_HEADER: "forged-token",
                 "X-External-Identity": "external@example.com",
                 EXTERNAL_CSRF_HEADER: "1",
             },
@@ -315,6 +348,22 @@ class TestExternalSettle:
         """Token leakage: the settlement response never carries the token."""
         response = client.post(
             "/v1/interactions/external/settle",
+            json={"data": {"approved": True}},
+            headers={
+                EXTERNAL_INVITATION_HEADER: active_invite.token,
+                "X-External-Identity": "external@example.com",
+                EXTERNAL_CSRF_HEADER: "1",
+            },
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        assert active_invite.token not in response.text
+
+    def test_query_token_does_not_authenticate_settle(
+        self, client: TestClient, active_invite: InteractionInvite
+    ) -> None:
+        """Settlement ignores a token placed in the query string."""
+        response = client.post(
+            "/v1/interactions/external/settle",
             params={"token": active_invite.token},
             json={"data": {"approved": True}},
             headers={
@@ -322,8 +371,7 @@ class TestExternalSettle:
                 EXTERNAL_CSRF_HEADER: "1",
             },
         )
-        assert response.status_code == status.HTTP_201_CREATED
-        assert active_invite.token not in response.text
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 # -----------------------------------------------------------------------
@@ -342,8 +390,7 @@ class TestGatewayNotConfigured:
 
         response = client.get(
             "/v1/interactions/external/view",
-            params={"token": "any"},
-            headers={"X-External-Identity": "any"},
+            headers={"X-External-Identity": "any", EXTERNAL_INVITATION_HEADER: "any"},
         )
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
@@ -435,8 +482,7 @@ class TestMemberRoutes:
         # The minted credential works, and only for its own interaction.
         viewed = client.get(
             "/v1/interactions/external/view",
-            params={"token": token},
-            headers={"X-External-Identity": "ext@example.com"},
+            headers={"X-External-Identity": "ext@example.com", EXTERNAL_INVITATION_HEADER: token},
         )
         assert viewed.status_code == 200
         assert viewed.json()["interaction_id"] == "int-1"
@@ -458,14 +504,19 @@ class TestMemberRoutes:
         for response in (
             client.get(
                 "/v1/interactions/external/view",
-                params={"token": created["token"]},
-                headers={"X-External-Identity": "ext@example.com"},
+                headers={
+                    "X-External-Identity": "ext@example.com",
+                    EXTERNAL_INVITATION_HEADER: created["token"],
+                },
             ),
             client.post(
                 "/v1/interactions/external/settle",
-                params={"token": created["token"]},
                 json={"data": {"ok": True}},
-                headers={"X-External-Identity": "ext@example.com", EXTERNAL_CSRF_HEADER: "1"},
+                headers={
+                    "X-External-Identity": "ext@example.com",
+                    EXTERNAL_CSRF_HEADER: "1",
+                    EXTERNAL_INVITATION_HEADER: created["token"],
+                },
             ),
             client.get(f"/v1/workspaces/{ids['ws_a']}/invites"),
         ):
@@ -488,8 +539,10 @@ class TestMemberRoutes:
 
         viewed = client.get(
             "/v1/interactions/external/view",
-            params={"token": created["token"]},
-            headers={"X-External-Identity": "ext@example.com"},
+            headers={
+                "X-External-Identity": "ext@example.com",
+                EXTERNAL_INVITATION_HEADER: created["token"],
+            },
         )
         assert viewed.status_code == 200
         assert viewed.json()["interaction_id"] == "int-naive"
@@ -525,8 +578,10 @@ class TestMemberRoutes:
 
         viewed = client.get(
             "/v1/interactions/external/view",
-            params={"token": created["token"]},
-            headers={"X-External-Identity": "ext@example.com"},
+            headers={
+                "X-External-Identity": "ext@example.com",
+                EXTERNAL_INVITATION_HEADER: created["token"],
+            },
         )
         assert viewed.status_code == 404
 
@@ -551,8 +606,10 @@ class TestMemberRoutes:
         ids["as"]("alice")
         still_open = client.get(
             "/v1/interactions/external/view",
-            params={"token": created["token"]},
-            headers={"X-External-Identity": "ext@example.com"},
+            headers={
+                "X-External-Identity": "ext@example.com",
+                EXTERNAL_INVITATION_HEADER: created["token"],
+            },
         )
         assert still_open.status_code == 200
 
@@ -607,8 +664,10 @@ class TestExternalRateLimiting:
             codes = [
                 client.get(
                     "/v1/interactions/external/view",
-                    params={"token": f"forged-{i}"},
-                    headers={"X-External-Identity": "spray@example.com"},
+                    headers={
+                        "X-External-Identity": "spray@example.com",
+                        EXTERNAL_INVITATION_HEADER: f"forged-{i}",
+                    },
                 ).status_code
                 for i in range(6)
             ]
@@ -721,18 +780,24 @@ class TestRouteRegistration:
         }
         assert ("x-external-request", "header") in params
         assert ("x-external-identity", "header") in params
+        assert ("x-interaction-invitation", "header") in params
+        assert ("token", "query") not in params
 
     def test_external_view_declares_no_session_surface(self, schema: dict) -> None:
         """No cookie parameter, so no ambient credential to fix or plant.
 
-        The external view authenticates with a query token and one identity
-        header. Anything else in its parameter list — a cookie, an
-        authorization scheme — would mean the gateway had grown a session,
-        which AC-4 forbids.
+        The external view authenticates with the invitation header and one
+        identity header. A query token would put the credential in the URL.
+        Anything else in its parameter list — a cookie, an authorization
+        scheme — would mean the gateway had grown a session, which AC-4
+        forbids.
         """
         get = schema["paths"]["/v1/interactions/external/view"]["get"]
         params = {(p["name"].lower(), p["in"]) for p in get.get("parameters", [])}
-        assert params == {("token", "query"), ("x-external-identity", "header")}
+        assert params == {
+            ("x-external-identity", "header"),
+            ("x-interaction-invitation", "header"),
+        }
         assert not get.get("security"), "external view acquired an auth scheme"
 
 
@@ -742,7 +807,7 @@ class TestSettlementAuditTrail:
     ``InteractionSettlement.token_hash`` exists so a settlement can be tied
     back to its credential after the credential is gone. That only holds if
     every copy the server makes carries the digest, which includes the log
-    line: a settlement audit that reproduced the query-string token would move
+    line: a settlement audit that reproduced the invitation header would move
     the credential out of the request and into every shipper the deployment
     runs, and out of the reach of the hash-only rule.
     """
@@ -759,9 +824,9 @@ class TestSettlementAuditTrail:
         with caplog.at_level(logging.INFO, logger="maistro_server.api.interactions"):
             response = client.post(
                 "/v1/interactions/external/settle",
-                params={"token": active_invite.token},
                 json={"data": {"approved": True}},
                 headers={
+                    EXTERNAL_INVITATION_HEADER: active_invite.token,
                     "X-External-Identity": "external@example.com",
                     EXTERNAL_CSRF_HEADER: "1",
                 },
@@ -790,7 +855,7 @@ class TestCorsBoundary:
     Every other test in this file mounts the router on a bare app, with no
     middleware — which is exactly the configuration that cannot see a CORS
     omission. The external party in #2719 is a browser: its only credentials
-    are the token in the query string plus these two headers, and the settle
+    are the invitation header plus the identity and CSRF headers, and the settle
     route refuses without ``X-External-Request``. A header missing from the
     production allow-list turns the preflight into a 400 "Disallowed CORS
     headers" that never reaches the handler, so the surface would be mounted,
@@ -812,6 +877,7 @@ class TestCorsBoundary:
         allow_headers = set(cors.kwargs["allow_headers"])
         assert EXTERNAL_IDENTITY_HEADER in allow_headers
         assert EXTERNAL_CSRF_HEADER in allow_headers
+        assert EXTERNAL_INVITATION_HEADER in allow_headers
 
     def test_a_browsers_settle_preflight_is_answered(self) -> None:
         """The claim is the response, not the list the app was handed.
@@ -837,7 +903,8 @@ class TestCorsBoundary:
                 "Origin": origins[0],
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": (
-                    f"{EXTERNAL_IDENTITY_HEADER.lower()}, {EXTERNAL_CSRF_HEADER.lower()}"
+                    f"{EXTERNAL_IDENTITY_HEADER.lower()}, {EXTERNAL_CSRF_HEADER.lower()}, "
+                    f"{EXTERNAL_INVITATION_HEADER.lower()}"
                 ),
             },
         )
@@ -848,3 +915,4 @@ class TestCorsBoundary:
         }
         assert EXTERNAL_IDENTITY_HEADER.lower() in allowed
         assert EXTERNAL_CSRF_HEADER.lower() in allowed
+        assert EXTERNAL_INVITATION_HEADER.lower() in allowed
