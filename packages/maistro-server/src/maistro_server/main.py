@@ -68,6 +68,7 @@ from maistro_server.api import (
     models,
     runs,
     self_improvement,
+    setup_checklist,
     strikes,
     tasks,
     user_model,
@@ -389,8 +390,22 @@ def _provider_data_dir() -> Path:
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
 
 
+def _attach_setup_checklist_door(settings: Settings) -> None:
+    """Bind durable checklist dismissals and the deployment gateway signal."""
+    setup_checklist.configure_setup_checklist_door(
+        _provider_data_dir() / "setup-checklist.json",
+        gateway_ready=bool(_gateway_credential(settings).strip()),
+    )
+
+
+def _release_setup_checklist_door() -> None:
+    """Drop the checklist door with the rest of the runtime."""
+    setup_checklist.configure_setup_checklist_door(None)
+
+
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
     """Open the encrypted provider store and bind it to Workspace model access."""
+    _attach_setup_checklist_door(settings)
     if access is None:
         return
     from maistro.capabilities.provider_connection import WorkspaceProviderConnections
@@ -1022,6 +1037,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspaces.configure_workspace_store(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        _release_setup_checklist_door()
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1237,7 +1253,11 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    setup_checklist.get_setup_checklist,
+    setup_checklist.dismiss_setup_checklist_item,
+    setup_checklist.undismiss_setup_checklist_item,
 )
+app.include_router(setup_checklist.router, prefix=API_V1_PREFIX)
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
 app.include_router(agent_custody.router, prefix=API_V1_PREFIX)

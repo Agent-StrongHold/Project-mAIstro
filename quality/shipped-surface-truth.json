@@ -3672,6 +3672,26 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/setup_checklist.py",
+      "method": "POST",
+      "route": "/{item_id}/dismiss",
+      "handler": "dismiss_setup_checklist_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "H-05: records a seven-day dismissal of one remaining setup step for the caller",
+      "effect_owner": "durable setup-checklist dismissal file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/setup_checklist.py",
+      "method": "POST",
+      "route": "/{item_id}/undismiss",
+      "handler": "undismiss_setup_checklist_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "H-05: clears the caller's dismissal so the incomplete setup step is visible again",
+      "effect_owner": "durable setup-checklist dismissal file under MAISTRO_DATA_DIR"
     }
   ],
   "frontend_surfaces": [

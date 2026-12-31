@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Setup checklist shows remaining model-setup steps (no linked issue: Hive H-05).** `GET /v1/setup-checklist` lists whether the caller still needs a Workspace, a connected provider, or a model-access grant. Completions come from live state. A dismissal lasts seven days. Hive PAT, interview, and fleet items are not part of this catalog.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
