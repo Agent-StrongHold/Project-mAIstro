@@ -1,13 +1,12 @@
-import type { MusicVideoProject } from "./projectModel";
-import type { MusicVideoToolId } from "./tools";
+import type { MusicVideoProject } from "./musicVideoProject";
 
-/** Whether a tool has real project content to show (R32: otherwise one blank Ask). */
-export function toolHasContent(
-  toolId: MusicVideoToolId,
+/** Whether a catalog widget has real project content (R32: otherwise one blank Ask). */
+export function widgetHasContent(
+  widgetId: string,
   project: MusicVideoProject,
 ): boolean {
-  switch (toolId) {
-    case "compositor":
+  switch (widgetId) {
+    case "canvas-compositor":
       return project.composition.length > 0 || project.assets.length > 0;
     case "inspiration":
       return project.assets.some((a) => a.kind === "still" && Boolean(a.url));
@@ -15,23 +14,27 @@ export function toolHasContent(
       return project.script.trim().length > 0;
     case "lyrics":
       return project.lyrics.trim().length > 0 || project.sections.length > 0;
-    case "song_gen":
+    case "song-gen":
       return project.assets.some((a) => a.kind === "song" || a.kind === "audio");
-    case "shot_list":
+    case "shot-list":
       return project.shots.length > 0;
-    case "clip_gen":
+    case "clip-gen":
       return project.assets.some((a) => a.kind === "clip" && Boolean(a.url));
     case "storyboard":
-      return project.assets.some((a) => a.kind === "still" && a.sourceToolId === "storyboard");
-    case "look_board":
+      return project.assets.some(
+        (a) => a.kind === "still" && a.sourceToolId === "storyboard",
+      );
+    case "look-board":
       return project.assets.some((a) => a.kind === "look" && Boolean(a.url));
-    case "lip_sync":
-      return project.assets.some((a) => a.kind === "clip" && a.meta.lipSync === "aligned");
-    case "beat_markers":
+    case "lip-sync":
+      return project.assets.some(
+        (a) => a.kind === "clip" && a.meta.lipSync === "aligned",
+      );
+    case "beat-markers":
       return project.sections.length > 0;
-    case "render_queue":
+    case "render-queue":
       return false;
-    case "cost_tracker":
+    case "cost-tracker":
       return project.spend.length > 0;
     default:
       return false;

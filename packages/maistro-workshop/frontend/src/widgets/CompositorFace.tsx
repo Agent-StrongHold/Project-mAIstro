@@ -1,6 +1,6 @@
-import { EmptyAsk } from "../../primitives";
-import type { MusicVideoProject, ProjectAsset } from "./projectModel";
-import { compositorShelfAssets } from "./projectModel";
+import { EmptyAsk } from "../primitives";
+import type { MusicVideoProject, ProjectAsset } from "./musicVideoProject";
+import { compositorShelfAssets } from "./musicVideoProject";
 
 type Props = {
   readonly project: MusicVideoProject;
@@ -9,8 +9,7 @@ type Props = {
 };
 
 /**
- * Primary surface: stage + shared asset shelf (always visible).
- * Empty stage → one Ask (R32). Shelf lists real assets only — never canned.
+ * Canvas compositor widget face: stage + shared asset shelf (always visible).
  */
 export function CompositorFace({ project, onAskFill, onSendToStage }: Props) {
   const shelf = compositorShelfAssets(project);

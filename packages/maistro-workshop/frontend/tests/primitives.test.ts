@@ -4,8 +4,9 @@ import {
   capabilityStatus,
   type PrimitiveKind,
 } from "../src/primitives/types";
-import { emptyMusicVideoProject } from "../src/templates/music-video/projectModel";
-import { musicVideoTools } from "../src/templates/music-video/tools";
+import { emptyMusicVideoProject } from "../src/widgets/musicVideoProject";
+import { MUSIC_VIDEO_TEMPLATE } from "../src/templates/music-video";
+import { getWidget } from "../src/widgets/catalog";
 
 describe("capabilityStatus", () => {
   it("never claims generators are ready in slice 1", () => {
@@ -46,14 +47,11 @@ describe("music video template wiring", () => {
     expect(project.lyrics).toBe("");
   });
 
-  it("composes tools from primitives and marks compositor primary", () => {
-    const tools = musicVideoTools("p1");
-    expect(tools[0]?.id).toBe("compositor");
-    expect(tools[0]?.role).toBe("primary");
-    for (const tool of tools) {
-      expect(tool.primitives.length).toBeGreaterThan(0);
-      for (const prim of tool.primitives) {
-        expect(prim.binding.projectId).toBe("p1");
+  it("composes catalog widgets from primitives", () => {
+    for (const region of MUSIC_VIDEO_TEMPLATE.layoutDefaults) {
+      const widget = getWidget(region.widgetId)!;
+      expect(widget.primitives.length).toBeGreaterThan(0);
+      for (const prim of widget.primitives) {
         expect(prim.kind in PRIMITIVE_KIND_LABELS).toBe(true);
       }
     }

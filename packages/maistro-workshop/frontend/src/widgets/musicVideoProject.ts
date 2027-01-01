@@ -1,8 +1,8 @@
 /**
- * Music video project model — compositor-first.
+ * Music video project data — compositor-first.
  *
- * Supporting tools create ProjectAssets; the Canvas compositor consumes them
- * via a shared asset shelf/bin (drag or send-to-compositor). No canned content.
+ * Supporting widgets publish ProjectAssets; the Canvas compositor consumes them
+ * via a shared asset shelf. No canned content.
  */
 
 export type AssetKind =
@@ -16,14 +16,11 @@ export type AssetKind =
   | "clip"
   | "audio";
 
-/** Unified asset any supporting tool can publish for the compositor. */
 export type ProjectAsset = {
   readonly id: string;
   readonly kind: AssetKind;
   readonly label: string;
-  /** Media URL when the asset has bytes; null until generated/uploaded. */
   readonly url: string | null;
-  /** Tool that created/owns this asset. */
   readonly sourceToolId: string;
   readonly meta: Readonly<Record<string, string>>;
 };
@@ -51,7 +48,6 @@ export type SpendEvent = {
   readonly amountCents: number;
 };
 
-/** One placed item on the compositor timeline / stage. */
 export type CompositorPlacement = {
   readonly id: string;
   readonly assetId: string;
@@ -63,7 +59,6 @@ export type CompositorPlacement = {
 export type MusicVideoProject = {
   readonly id: string;
   readonly title: string;
-  /** Shared shelf — compositor and tools both read/write here. */
   readonly assets: readonly ProjectAsset[];
   readonly sections: readonly SongSection[];
   readonly shots: readonly Shot[];
@@ -71,11 +66,9 @@ export type MusicVideoProject = {
   readonly script: string;
   readonly lyrics: string;
   readonly songPrompt: string;
-  /** What the compositor is currently composing from the shelf. */
   readonly composition: readonly CompositorPlacement[];
 };
 
-/** Empty project — no canned demo content (R32). */
 export function emptyMusicVideoProject(
   id = "music-video-demo",
   title = "Music video",
@@ -94,16 +87,8 @@ export function emptyMusicVideoProject(
   };
 }
 
-/** Assets the compositor can place (media-bearing or structural). */
 export function compositorShelfAssets(
   project: MusicVideoProject,
 ): readonly ProjectAsset[] {
   return project.assets;
-}
-
-export function assetsByKind(
-  project: MusicVideoProject,
-  kind: AssetKind,
-): readonly ProjectAsset[] {
-  return project.assets.filter((a) => a.kind === kind);
 }

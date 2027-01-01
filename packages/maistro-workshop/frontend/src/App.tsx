@@ -1,5 +1,6 @@
-import { MusicVideoPage } from "./templates/music-video/MusicVideoPage";
+import { WorkshopHost } from "./host/WorkshopHost";
 
+/** One host renders whichever template the route/data names. */
 export function App() {
-  return <MusicVideoPage />;
+  return <WorkshopHost templateId="music-video" />;
 }

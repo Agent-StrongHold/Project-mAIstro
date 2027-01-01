@@ -1,0 +1,70 @@
+import type { PrimitiveKind, GeneratorCapability } from "../primitives/types";
+import type { ToolLayout } from "../state/types";
+
+/** Core widget ids: `^[a-z][a-z0-9_.-]{0,63}$` (maistro.workshop.model). */
+export const WIDGET_ID_RE = /^[a-z][a-z0-9_.-]{0,63}$/;
+
+/** Runtime-minted instance ids: `wi-…` (WidgetInstance). */
+export const INSTANCE_ID_RE = /^wi-[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+
+export type PrimitiveBinding = {
+  readonly id: string;
+  readonly kind: PrimitiveKind;
+  readonly label: string;
+  readonly path: string;
+};
+
+/**
+ * Catalog entry for a reusable widget. Templates name widget ids;
+ * they never embed a page implementation.
+ */
+export type WidgetDefinition = {
+  readonly widgetId: string;
+  readonly title: string;
+  readonly purpose: string;
+  readonly version: string;
+  readonly host: "project";
+  readonly primitives: readonly PrimitiveBinding[];
+  readonly publishes: readonly string[];
+  readonly generator?: GeneratorCapability;
+  readonly acceptsUpload?: boolean;
+};
+
+export type TemplateRegion = {
+  readonly widgetId: string;
+  readonly position: number;
+  readonly pinned: boolean;
+  readonly layout: ToolLayout;
+  readonly role?: "primary" | "support";
+};
+
+export type Worksurface = {
+  readonly id: string;
+  readonly title: string;
+  readonly widgets: readonly string[];
+};
+
+/** Versioned pattern envelope — layout defaults, not a page. */
+export type WorkspaceTemplate = {
+  readonly templateId: string;
+  readonly name: string;
+  readonly version: string;
+  readonly primaryWidgetId: string | null;
+  readonly worksurfaces: readonly Worksurface[];
+  readonly layoutDefaults: readonly TemplateRegion[];
+};
+
+export type MaterializedInstance = {
+  readonly id: string;
+  readonly widgetId: string;
+  readonly pinned: boolean;
+  readonly moving: boolean;
+  readonly layout: ToolLayout;
+  readonly role: "primary" | "support";
+  readonly primitives: readonly {
+    readonly id: string;
+    readonly kind: PrimitiveKind;
+    readonly label: string;
+    readonly binding: { readonly projectId: string; readonly path: string };
+  }[];
+};
