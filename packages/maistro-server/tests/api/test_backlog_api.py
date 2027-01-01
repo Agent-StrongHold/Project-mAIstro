@@ -13,7 +13,11 @@ from maistro.identity import Principal
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.workspaces import InMemoryWorkspaceStore, WorkspaceRole
 from maistro.workspaces.backlog import InMemoryBacklogItemStore
-from maistro.workspaces.backlog_history import InMemoryBacklogHistoryStore
+from maistro.workspaces.backlog_history import (
+    BacklogHistoryEvent,
+    BacklogHistoryEventKind,
+    InMemoryBacklogHistoryStore,
+)
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
 from maistro_server.api.route_table import iter_effective_routes
@@ -668,6 +672,73 @@ async def test_block_fails_closed_without_a_history_store(api) -> None:
         api.client.get(f"/workspaces/{workspace_id}/backlog/{item['item_id']}").json()["status"]
         == "proposed"
     )
+
+
+async def test_block_verbs_cover_stale_reblock_and_missing_history(api) -> None:
+    workspace_id, project_id = await _workspace(api)
+    _as_user(api.app, "contributor")
+    item = _create(api, workspace_id, project_id)
+    url = f"/workspaces/{workspace_id}/backlog/{item['item_id']}"
+
+    stale_block = api.client.post(f"{url}/block", json={"expected_version": 9, "reason": "late"})
+    assert stale_block.status_code == 409
+    assert api.client.get(url).json()["status"] == "proposed"
+
+    blocked = api.client.post(f"{url}/block", json={"expected_version": 1, "reason": "first hold"})
+    assert blocked.status_code == 200, blocked.text
+    again = api.client.post(
+        f"{url}/block",
+        json={"expected_version": blocked.json()["version"], "reason": "still waiting"},
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "blocked"
+    reasons = api.client.get(f"{url}/history", params={"kind": "blocker_recorded"}).json()
+    assert [event["blocker_reason"] for event in reasons] == ["first hold", "still waiting"]
+
+    stale_unblock = api.client.post(f"{url}/unblock", json={"expected_version": 1})
+    assert stale_unblock.status_code == 409
+    assert api.client.get(url).json()["status"] == "blocked"
+
+    parked = _create(api, workspace_id, project_id, title="No trail")
+    parked_url = f"/workspaces/{workspace_id}/backlog/{parked['item_id']}"
+    store = api.app.state.container.backlog_store
+    await store.update(parked["item_id"], expected_version=1, changes={"status": "blocked"})
+    history = api.app.state.container.backlog_history_store
+    await history.append(
+        BacklogHistoryEvent(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            item_id=parked["item_id"],
+            kind=BacklogHistoryEventKind.STATUS_MOVED,
+            from_status="proposed",
+            to_status="accepted",
+        )
+    )
+    await history.append(
+        BacklogHistoryEvent(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            item_id=parked["item_id"],
+            kind=BacklogHistoryEventKind.STATUS_MOVED,
+            from_status="not-a-status",
+            to_status="blocked",
+        )
+    )
+    restored = api.client.post(f"{parked_url}/unblock", json={"expected_version": 2})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["status"] == "proposed"
+
+    claimed = _create(api, workspace_id, project_id, title="Held")
+    held = _claim(api, workspace_id, claimed["item_id"])
+    refused = api.client.post(
+        f"/workspaces/{workspace_id}/backlog/{claimed['item_id']}/decompose",
+        json={"expected_version": held["version"], "children": [{"title": "child"}]},
+    )
+    assert refused.status_code == 409
+    children = api.client.get(
+        f"/workspaces/{workspace_id}/backlog/{claimed['item_id']}/children"
+    ).json()
+    assert children == []
 
 
 async def test_backlog_verbs_hide_foreign_items(api) -> None:

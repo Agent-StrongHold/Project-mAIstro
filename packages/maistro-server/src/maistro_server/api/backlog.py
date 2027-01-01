@@ -397,14 +397,12 @@ async def _status_before_block(
         kind=BacklogHistoryEventKind.STATUS_MOVED,
     )
     for event in reversed(events):
-        if event.to_status == BacklogItemStatus.BLOCKED.value and event.from_status:
-            try:
-                restored = BacklogItemStatus(event.from_status)
-            except ValueError:
-                break
-            if restored is not BacklogItemStatus.BLOCKED:
-                return restored
-            break
+        if event.to_status != BacklogItemStatus.BLOCKED.value or not event.from_status:
+            continue
+        try:
+            return BacklogItemStatus(event.from_status)
+        except ValueError:
+            continue
     return BacklogItemStatus.PROPOSED
 
 
@@ -641,31 +639,12 @@ async def decompose_backlog_item(
 ) -> DecomposeResult | JSONResponse:
     await _require_contributor(workspace_store, workspace_id, auth)
     parent = await _require_item(store, workspace_id, item_id)
-    if parent.version != body.expected_version:
-        return _conflict_response(_Conflict(parent))
     titles = [child.title.strip() for child in body.children]
     if not titles or any(not title for title in titles):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Decomposition needs at least one titled child",
         )
-    created: list[BacklogItem] = []
-    with _store_errors():
-        for child, title in zip(body.children, titles, strict=True):
-            created.append(
-                await store.create(
-                    BacklogItem(
-                        workspace_id=workspace_id,
-                        project_id=parent.project_id,
-                        title=title,
-                        description=child.description,
-                        priority=parent.priority,
-                        source=parent.source,
-                        autonomy_mode=parent.autonomy_mode,
-                        parent_item_id=parent.item_id,
-                    )
-                )
-            )
     bumped = await _update_item(
         store,
         item_id,
@@ -675,6 +654,23 @@ async def decompose_backlog_item(
     )
     if isinstance(bumped, JSONResponse):
         return bumped
+    created: list[BacklogItem] = []
+    with _store_errors():
+        for child, title in zip(body.children, titles, strict=True):
+            created.append(
+                await store.create(
+                    BacklogItem(
+                        workspace_id=workspace_id,
+                        project_id=bumped.project_id,
+                        title=title,
+                        description=child.description,
+                        priority=bumped.priority,
+                        source=bumped.source,
+                        autonomy_mode=bumped.autonomy_mode,
+                        parent_item_id=bumped.item_id,
+                    )
+                )
+            )
     await recording.decomposition_recorded(
         history,
         _subject(bumped),
