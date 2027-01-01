@@ -224,14 +224,17 @@ export function WidgetFace({
   const catalogIds = new Set(
     getWidget(widgetId)?.primitives.map((p) => p.id) ?? primitives.map((p) => p.id),
   );
-  const userAdded = primitives.some((spec) => !catalogIds.has(spec.id));
+  const fromCatalog = (spec: PrimitiveRef) =>
+    catalogIds.has(spec.id) ||
+    [...catalogIds].some((id) => spec.id.includes(id));
+  const userAdded = primitives.some((spec) => !fromCatalog(spec));
   if (!widgetHasContent(widgetId, project) && !userAdded) {
     return <EmptyAsk onAsk={onAskFill} />;
   }
 
   const visible = primitives.filter(
     (spec) =>
-      primitiveHasData(spec, widgetId, project) || !catalogIds.has(spec.id),
+      primitiveHasData(spec, widgetId, project) || !fromCatalog(spec),
   );
 
   if (visible.length === 0) {

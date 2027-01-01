@@ -247,6 +247,39 @@ h1 {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transition: left 0.4s ease, top 0.4s ease, width 0.4s ease, height 0.4s ease;
+}
+
+.tool-shell.dragging,
+.tool-shell.moving {
+  transition: none;
+}
+
+.canvas.zoom-in,
+.canvas.zoom-out {
+  animation: workshop-zoom 0.4s ease;
+}
+
+@keyframes workshop-zoom {
+  from {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-shell {
+    transition: none;
+  }
+
+  .canvas.zoom-in,
+  .canvas.zoom-out {
+    animation: none;
+  }
 }
 
 .tool-shell.pinned {

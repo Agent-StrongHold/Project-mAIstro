@@ -8,6 +8,7 @@ type Props = {
   readonly pinned: boolean;
   readonly editing: boolean;
   readonly moving: boolean;
+  readonly dragging: boolean;
   readonly zoomed: boolean;
   readonly suggestion: boolean;
   readonly mark: ContextMark;
@@ -41,6 +42,7 @@ export function ToolShell({
   pinned,
   editing,
   moving,
+  dragging,
   zoomed,
   suggestion,
   mark,
@@ -67,7 +69,7 @@ export function ToolShell({
     mark === "plus" ? " mark-plus" : mark === "minus" ? " mark-minus" : "";
   return (
     <article
-      className={`tool-shell${pinned ? " pinned" : ""}${editing ? " editing" : ""}${moving ? " moving" : ""}${zoomed ? " zoomed" : ""}${suggestion ? " suggestion" : ""}${markClass}`}
+      className={`tool-shell${pinned ? " pinned" : ""}${editing ? " editing" : ""}${moving ? " moving" : ""}${dragging ? " dragging" : ""}${zoomed ? " zoomed" : ""}${suggestion ? " suggestion" : ""}${markClass}`}
       style={{ left: layout.x, top: layout.y, width: layout.w, height: layout.h }}
       data-tool-name={name}
       onClick={linkEditing ? onLinkPick : undefined}

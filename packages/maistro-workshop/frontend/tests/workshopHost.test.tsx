@@ -9,6 +9,7 @@ import { getWidget } from "../src/widgets/catalog";
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
 });
 
 describe("template system", () => {

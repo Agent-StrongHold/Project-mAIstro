@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import workshopCss from "../src/styles.css?raw";
 import { WorkshopHost } from "../src/host/WorkshopHost";
 import { layoutUnpinned } from "../src/host/layout";
 import { suggestWidgets } from "../src/host/findWidgets";
@@ -10,6 +11,9 @@ import { WIDGET_CATALOG } from "../src/widgets/catalog";
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 function widget(title: string): HTMLElement {
@@ -254,6 +258,16 @@ describe("Suggestions wait for Pin / Not this (R31)", () => {
     expect(document.querySelector(".suggestion")).toBeNull();
   });
 
+  it("shows one Ask on a widget placed from the catalog", () => {
+    render(<WorkshopHost templateId="blank" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
+    sendBar("lyrics");
+    fireEvent.click(screen.getByRole("button", { name: /Place Lyrics planner/i }));
+    expect(
+      within(widget("Lyrics planner")).getAllByText("Ask Agent to fill this"),
+    ).toHaveLength(1);
+  });
+
   it("places an exact-name find as a dashed proposal until Pin", () => {
     render(<WorkshopHost templateId="blank" />);
     fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
@@ -318,13 +332,135 @@ describe("Edit Done and primitive collection", () => {
 
 describe("Saved widget combo is a viewport page (R16)", () => {
   it("saves the current combo and opens it from a small named zoomlink", () => {
+    vi.useFakeTimers();
     render(<WorkshopHost templateId="music-video" />);
     fireEvent.click(screen.getByRole("button", { name: "Save this page" }));
     const zoomlink = screen.getByRole("button", { name: /Open Music video \/ Cut/i });
     expect(zoomlink.className).toMatch(/zoomlink/);
     fireEvent.click(zoomlink);
+    expect(document.querySelector(".canvas.zoom-in")).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
     expect(document.querySelector(".canvas.saved-page")).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
     expect(document.querySelector(".canvas.saved-page")).toBeNull();
+  });
+
+  it("jumps straight to the saved page when the OS asks for reduced motion", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(screen.getByRole("button", { name: "Save this page" }));
+    fireEvent.click(screen.getByRole("button", { name: /Open Music video \/ Cut/i }));
+    expect(document.querySelector(".canvas.zoom-in")).toBeNull();
+    expect(document.querySelector(".canvas.saved-page")).toBeTruthy();
+  });
+
+  it("zooms back out when the browser goes Back", () => {
+    vi.useFakeTimers();
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(screen.getByRole("button", { name: "Save this page" }));
+    fireEvent.click(screen.getByRole("button", { name: /Open Music video \/ Cut/i }));
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(document.querySelector(".canvas.saved-page")).toBeTruthy();
+    fireEvent.popState(window);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(document.querySelector(".canvas.saved-page")).toBeNull();
+    expect(screen.getByText("Lyrics planner")).toBeTruthy();
+  });
+});
+
+describe("Ignored on-page suggestions (R41)", () => {
+  function showLyricsSuggestion() {
+    render(<WorkshopHost templateId="blank" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
+    sendBar("Lyrics planner");
+    expect(document.querySelector(".suggestion")).toBeTruthy();
+  }
+
+  function revisitBlank() {
+    fireEvent(window, new Event("pagehide"));
+    cleanup();
+    render(<WorkshopHost templateId="blank" />);
+  }
+
+  it("keeps the dashed proposal through four ignored visits", () => {
+    showLyricsSuggestion();
+    for (let visit = 0; visit < 4; visit += 1) revisitBlank();
+    expect(document.querySelector(".suggestion")).toBeTruthy();
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("places the suggestion on the fifth ignored visit and offers Undo", () => {
+    showLyricsSuggestion();
+    for (let visit = 0; visit < 5; visit += 1) revisitBlank();
+    expect(document.querySelector(".suggestion")).toBeNull();
+    expect(screen.getByText("Lyrics planner")).toBeTruthy();
+    expect(
+      screen.getByText(/Accepted earlier suggestion after 5 visits: place Lyrics planner/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.queryByText("Lyrics planner")).toBeNull();
+  });
+
+  it("does not place the suggestion after Not this", () => {
+    showLyricsSuggestion();
+    const proposal = document.querySelector(".suggestion") as HTMLElement;
+    fireEvent.click(within(proposal).getByRole("button", { name: "Not this" }));
+    for (let visit = 0; visit < 5; visit += 1) revisitBlank();
+    expect(screen.queryByText("Lyrics planner")).toBeNull();
+    expect(document.querySelector(".suggestion")).toBeNull();
+  });
+
+  it("never auto-accepts a bottom-bar recommendation", () => {
+    render(<WorkshopHost templateId="blank" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
+    sendBar("lyrics");
+    expect(screen.getByRole("button", { name: /Place Lyrics planner/i })).toBeTruthy();
+    expect(document.querySelector(".suggestion")).toBeNull();
+    for (let visit = 0; visit < 5; visit += 1) revisitBlank();
+    expect(screen.queryByText("Lyrics planner")).toBeNull();
+  });
+});
+
+describe("Page layout survives a reload", () => {
+  it("restores moved widgets, filled text, and saved pages", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(
+      within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
+    );
+    sendBar("Night drive, keep the chorus short");
+    fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Pin here" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save this page" }));
+    cleanup();
+    render(<WorkshopHost templateId="music-video" />);
+    expect(screen.getByDisplayValue("Night drive, keep the chorus short")).toBeTruthy();
+    expect(
+      within(widget("Lyrics planner")).getByRole("button", { name: "Unpin" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Open Music video \/ Cut/i }),
+    ).toBeTruthy();
+  });
+});
+
+describe("Agent layout motion", () => {
+  it("moves widgets in under half a second and jumps when motion is reduced", () => {
+    const css = workshopCss;
+    expect(css).toMatch(/\.tool-shell\s*\{[^}]*transition:\s*left 0\.4s/s);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce[\s\S]*\.tool-shell\s*\{[\s\S]*transition:\s*none/);
   });
 });
