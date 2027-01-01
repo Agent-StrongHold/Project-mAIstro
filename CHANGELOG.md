@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Workshop Music video slice 1 (Refs #3225, Refs #3220).** New `packages/maistro-workshop` UI host with a shared TypeScript primitives kit and a Music video template page. Tools use settled chrome (Pin / Move / Edit / Dismiss, bottom-bar interview, empty + ask Agent, last-change Undo, edit shows dashed primitive slots). Missing generators report an honest can’t-run state instead of fake output.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
