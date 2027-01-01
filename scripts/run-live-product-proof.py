@@ -801,7 +801,10 @@ def live_request_headers(
         return headers
     if not authenticated:
         return headers
-    admin = credential == "admin" or (credential is None and trimmed.startswith("/admin/"))
+    admin = credential == "admin" or (
+        credential is None
+        and (trimmed.startswith("/admin/") or trimmed.startswith("/system-workers"))
+    )
     raw = (
         (os.environ.get("ADMIN_API_KEYS") or _LIVE_ADMIN_KEYS)
         if admin

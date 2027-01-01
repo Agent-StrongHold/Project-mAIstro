@@ -57,6 +57,8 @@ or placeholder-only section.
 
 - **Product-proof scripts meet the per-file diff-coverage floor (no linked issue: Coverage gate on #3424).** The root coverage producer now executes the intent-proof, attack-portfolio, and live-proof paths the gate scores, and the Warden heuristic suite covers nested base64 decode and a non-decodable run. The four files that failed the 90% changed-line floor are exercised by those tests.
 
+- **Live product proof calls System worker routes with the admin key (no linked issue: live-product-proof after #3381).** Those operator routes refuse a user key with 403, and live proof treats 403 as a denied surface. The driver now sends the admin key to `/v1/system-workers`, the same way it already does for `/admin/` routes.
+
 - **Canvas asset listing uses the wired AssetInstance store (no linked issue: live API proof on #3424).** `GET /v2/canvas/assets` answered 501 because `maistro-server` never set `canvas_asset_registry`. Startup now adapts the AssetInstance store onto that seam, so the route lists registered definitions.
 
 - **Operator YAML can arm strike tracking (no linked issue: admin recovery routes exist).** `maistro-server` now copies `security.strike_tracking_enabled` from `maistro.yaml`. The shipped default stays off. Admin unlock, enable, and remove routes recover a lockout once an operator arms the ladder.

@@ -1025,6 +1025,8 @@ def test_live_request_sends_the_matching_credential(live) -> None:
     assert headers["X-Service-Key"]
     admin = live.live_request_headers("POST", "/v1/admin/strikes/proof/unlock")
     assert admin["Authorization"].startswith("Bearer ")
+    workers = live.live_request_headers("GET", "/v1/system-workers")
+    assert workers["Authorization"] == admin["Authorization"]
     user = live.live_request_headers("GET", "/v1/tasks")
     assert user["Authorization"].startswith("Bearer ")
     assert admin["Authorization"] != user["Authorization"]
