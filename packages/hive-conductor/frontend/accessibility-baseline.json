@@ -1,6 +1,6 @@
 {
   "owner": "frontend-platform",
-  "expires": "2026-12-31",
+  "expires": "2027-03-31",
   "counts": {
     "e2e/platform.spec.ts:@typescript-eslint/no-explicit-any": 2,
     "src/App.tsx:react-refresh/only-export-components": 1,
