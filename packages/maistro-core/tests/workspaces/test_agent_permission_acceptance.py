@@ -132,6 +132,7 @@ async def _invoke(
         resolver=resolver,
         executor=executor,
         actor_id=agent_id,
+        user_requested=True,
     )
     return result, called
 
@@ -187,11 +188,13 @@ async def test_split_deletion_still_asks_for_each_part() -> None:
         agent.agent_id,
         effect_key="data.delete",
         request={"action": "data.delete", "target": "row-1"},
+        user_requested=True,
     )
     second = await scene.gate.decide(
         agent.agent_id,
         effect_key="data.delete",
         request={"action": "data.delete", "target": "row-2"},
+        user_requested=True,
     )
     assert first.outcome == "ask"
     assert second.outcome == "ask"
@@ -230,6 +233,7 @@ async def test_money_spend_is_held_on_the_quota_reservation(tmp_path: Path) -> N
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 200, "currency": "USD"},
         scope="run-reserve",
+        user_requested=True,
     )
     assert first.outcome == "allow"
     assert first.reservation_id
@@ -244,6 +248,7 @@ async def test_money_spend_is_held_on_the_quota_reservation(tmp_path: Path) -> N
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
         scope="run-reserve",
+        user_requested=True,
     )
     assert second.outcome == "ask"
 
@@ -260,6 +265,7 @@ async def test_concurrent_holds_cannot_oversubscribe_an_agent_budget(tmp_path: P
             effect_key="pay",
             request={"action": "spend.money", "amount_minor": 300, "currency": "USD"},
             scope=scope,
+            user_requested=True,
         )
         return decision.outcome
 
@@ -319,6 +325,7 @@ async def test_an_agent_hold_does_not_become_an_invocation_admission_policy(
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
         scope="run-admit",
+        user_requested=True,
     )
     assert held.outcome == "allow"
     bound = _bound(scene)
@@ -373,6 +380,7 @@ async def test_completed_model_usage_reduces_the_quota_budget(tmp_path: Path) ->
         executor=executor,
         usage_from=usage_from,
         actor_id=agent.agent_id,
+        user_requested=True,
     )
     assert await scene.gate.remaining_model_cents(agent.agent_id) == 10
     exhausted = await scene.gate.decide(
@@ -380,6 +388,7 @@ async def test_completed_model_usage_reduces_the_quota_budget(tmp_path: Path) ->
         effect_key="chat",
         request={"action": "spend.model", "model_cost_cents": 20},
         capability="model.chat",
+        user_requested=True,
     )
     assert exhausted.outcome == "refuse"
 
@@ -394,6 +403,7 @@ async def test_narrowing_a_budget_keeps_the_spend_already_recorded(tmp_path: Pat
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
         scope="run-narrow",
+        user_requested=True,
     )
     assert first.outcome == "allow"
     await scene.gate.record(
@@ -410,6 +420,7 @@ async def test_narrowing_a_budget_keeps_the_spend_already_recorded(tmp_path: Pat
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
         scope="run-narrow-2",
+        user_requested=True,
     )
     assert later.outcome == "ask"
 
@@ -430,6 +441,7 @@ async def test_a_child_hold_counts_against_the_parent_ceiling(tmp_path: Path) ->
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 200, "currency": "USD"},
         scope="run-child",
+        user_requested=True,
     )
     assert spent.outcome == "allow"
     await scene.gate.record(
@@ -440,6 +452,7 @@ async def test_a_child_hold_counts_against_the_parent_ceiling(tmp_path: Path) ->
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 350, "currency": "USD"},
         scope="run-parent",
+        user_requested=True,
     )
     assert parent_later.outcome == "ask"
 
@@ -517,6 +530,7 @@ async def test_a_denied_policy_releases_the_agent_hold(tmp_path: Path) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
         scope="run-after-deny",
+        user_requested=True,
     )
     assert later.outcome == "allow"
 
@@ -532,6 +546,7 @@ async def test_quota_hold_branches_cover_replay_charge_and_release(tmp_path: Pat
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
         hold_key="run-replay-hold",
+        user_requested=True,
     )
     assert first.outcome == "allow" and first.reservation_id
     replay = await scene.gate.decide(
@@ -539,6 +554,7 @@ async def test_quota_hold_branches_cover_replay_charge_and_release(tmp_path: Pat
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 100, "currency": "USD"},
         hold_key="run-replay-hold",
+        user_requested=True,
     )
     assert replay.reservation_id == first.reservation_id
 
@@ -547,6 +563,7 @@ async def test_quota_hold_branches_cover_replay_charge_and_release(tmp_path: Pat
         effect_key="chat",
         request={"action": "spend.model", "model_cost_cents": 10},
         hold_key="run-model-hold",
+        user_requested=True,
     )
     assert model.outcome == "allow" and model.reservation_id
     model_replay = await scene.gate.decide(
@@ -554,6 +571,7 @@ async def test_quota_hold_branches_cover_replay_charge_and_release(tmp_path: Pat
         effect_key="chat",
         request={"action": "spend.model", "model_cost_cents": 10},
         hold_key="run-model-hold",
+        user_requested=True,
     )
     assert model_replay.reservation_id == model.reservation_id
 
@@ -599,6 +617,7 @@ async def test_quota_hold_branches_cover_replay_charge_and_release(tmp_path: Pat
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
         hold_key="run-over",
+        user_requested=True,
     )
     assert refused.outcome == "ask"
 
@@ -613,6 +632,7 @@ async def test_quota_hold_branches_cover_replay_charge_and_release(tmp_path: Pat
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 50, "currency": "USD"},
         hold_key="run-raced",
+        user_requested=True,
     )
     assert raced.outcome == "ask"
     model_raced = await scene.gate.decide(
@@ -620,6 +640,7 @@ async def test_quota_hold_branches_cover_replay_charge_and_release(tmp_path: Pat
         effect_key="chat",
         request={"action": "spend.model", "model_cost_cents": 5},
         hold_key="run-model-raced",
+        user_requested=True,
     )
     assert model_raced.outcome == "refuse"
     quota.hold = original_hold  # type: ignore[method-assign]
@@ -663,6 +684,7 @@ async def test_failed_invocation_releases_the_hold_and_a_gate_without_release_is
             resolver=resolver,
             executor=boom,
             actor_id=agent.agent_id,
+            user_requested=True,
         )
     balance = await quota.balance(scene.gate.money_budget_id(agent.agent_id, "USD"))
     assert balance.held == 0
@@ -686,6 +708,7 @@ async def test_failed_invocation_releases_the_hold_and_a_gate_without_release_is
         resolver=resolver,
         executor=ok,
         actor_id=agent.agent_id,
+        user_requested=True,
     )
     from maistro.capabilities.invocation import InvocationStatus
 

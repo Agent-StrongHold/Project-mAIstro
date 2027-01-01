@@ -389,6 +389,7 @@ class GovernedInvocationExecutionService:
         capability: str,
         scope: str,
         hold_key: str = "",
+        user_requested: bool = False,
     ) -> Any:
         if self._agent_gate is None or not actor_id:
             return None
@@ -403,6 +404,7 @@ class GovernedInvocationExecutionService:
             capability=capability,
             scope=scope,
             hold_key=hold_key,
+            user_requested=user_requested,
         )
 
     async def _release_agent_hold(self, decision: Any) -> None:
@@ -595,6 +597,7 @@ class GovernedInvocationExecutionService:
         usage_from: UsageExtractor | None = None,
         expected_effect: ExpectedEffectEvidence | None = None,
         actor_id: str = "",
+        user_requested: bool = False,
     ) -> Invocation:
         effect_scope = self._normalize_scope(
             scope_kind=scope_kind,
@@ -618,6 +621,7 @@ class GovernedInvocationExecutionService:
             capability=binding.capability,
             scope=run_id,
             hold_key=f"{effect_scope or node_run_id or run_id}:{effect_key}",
+            user_requested=user_requested,
         )
         try:
             policy_event = await self._authorize_after_agent_gate(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -61,11 +62,13 @@ class MemoryBlobs:
     def __init__(self) -> None:
         self.blobs: dict[str, bytes] = {}
         self.meta: dict[str, dict[str, str]] = {}
+        self.next_ref: str | None = None
 
     async def store_blob(
         self, data: bytes, *, format: str, metadata: dict[str, Any] | None = None
     ) -> str:
-        ref = str(uuid.uuid4())
+        ref = self.next_ref or str(uuid.uuid4())
+        self.next_ref = None
         self.blobs[ref] = data
         self.meta[ref] = dict(metadata or {})
         del format
@@ -212,17 +215,45 @@ async def test_chat_runs_on_a_canonical_invocation(env: Env) -> None:
     assert env.gateway.requests[0].url.path.endswith("/chat/completions")
 
 
+def _assert_image_result_keeps_references_only(result: object) -> None:
+    """The Invocation row stores blob references, never the gateway payload."""
+    assert isinstance(result, dict)
+    images = result.get("images")
+    assert isinstance(images, list) and images
+    encoded = base64.b64encode(_PNG).decode()
+    assert encoded not in json.dumps(result, sort_keys=True)
+    for image in images:
+        assert isinstance(image, dict)
+        assert "b64" not in image
+        assert "b64_json" not in image
+        assert image.get("ref")
+
+
 async def test_image_stores_bytes_and_records_a_reference(env: Env) -> None:
+    # A blob reference is a UUID. Its hex can contain the letters b64, so the
+    # payload check has to look at stored fields rather than the rendered row.
+    env.blobs.next_ref = "canvas-blob-8b64"
     result = await env.image()
     assert result.output is not None
     refs = result.output["blob_refs"]
-    assert len(refs) == 1
+    assert refs == ["canvas-blob-8b64"]
     assert await env.blobs.get(refs[0]) == _PNG
     invocation = await env.container.capability_effects.invocation_store.get(
         result.output["invocation_id"]
     )
     assert "images" in invocation.result
-    assert "b64" not in str(invocation.result)
+    _assert_image_result_keeps_references_only(invocation.result)
+    with pytest.raises(AssertionError):
+        _assert_image_result_keeps_references_only(
+            {
+                "images": [
+                    {
+                        "ref": "canvas-blob-8b64",
+                        "b64_json": base64.b64encode(_PNG).decode(),
+                    }
+                ]
+            }
+        )
     assert canvas_image_binding_id(env.ws, env.project) == invocation.binding.binding_id
     data_url = await first_image_data_url(env.blobs, refs)
     assert data_url is not None and data_url.startswith("data:image/png;base64,")
