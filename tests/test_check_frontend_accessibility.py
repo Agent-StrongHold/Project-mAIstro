@@ -48,7 +48,7 @@ def _write_valid_frontend(root: Path) -> Path:
         ":focus-visible { outline: 2px solid; }\n"
     )
     (frontend / "accessibility-baseline.json").write_text(
-        json.dumps({"owner": "frontend-platform", "expires": "2026-12-31"})
+        json.dumps({"owner": "frontend-platform", "expires": "2027-03-31"})
     )
     return frontend
 
@@ -75,7 +75,7 @@ def test_check_frontend_reports_each_violation_class(
     assert "missing --a11y-target: 44px" in text
     assert "missing :focus-visible" in text
     assert "owner must be frontend-platform" in text
-    assert "expiry must be 2026-12-31" in text
+    assert "expiry must be 2027-03-31" in text
     assert "text below 12px" in text
     assert "raw HTML sink outside reviewed wrapper" in text
 
@@ -118,13 +118,14 @@ def run_lint_ratchet(
     warning_count: int,
     severity: int = 1,
     update: bool = False,
+    now: str = "2026-11-01T00:00:00Z",
 ) -> subprocess.CompletedProcess[str]:
     """Exercise the real CLI with controlled ESLint output and a fixed clock."""
     node = shutil.which("node")
     assert node is not None, "Frontend ratchet tests require Node.js"
     baseline = {
         "owner": "frontend-platform",
-        "expires": "2026-12-31",
+        "expires": "2027-03-31",
         "counts": {"src/fixture.tsx:jsx-a11y/alt-text": baseline_count} if baseline_count else {},
     }
     (tmp_path / "accessibility-baseline.json").write_text(json.dumps(baseline))
@@ -152,7 +153,7 @@ def run_lint_ratchet(
     clock.write_text(
         "const RealDate = Date;\n"
         "global.Date = class extends RealDate {\n"
-        '  constructor(...args) { super(...(args.length ? args : ["2026-11-01T00:00:00Z"])); }\n'
+        f'  constructor(...args) {{ super(...(args.length ? args : ["{now}"])); }}\n'
         "};\n"
     )
     return subprocess.run(
@@ -190,12 +191,23 @@ def test_explicit_update_records_the_reduced_debt(tmp_path: Path, warning_count:
     expected = {"src/fixture.tsx:jsx-a11y/alt-text": warning_count} if warning_count else {}
     assert baseline["counts"] == expected
     assert baseline["owner"] == "frontend-platform"
-    assert baseline["expires"] == "2026-12-31"
+    assert baseline["expires"] == "2027-03-31"
 
 
 def test_unchanged_warning_debt_passes(tmp_path: Path) -> None:
     result = run_lint_ratchet(tmp_path, baseline_count=2, warning_count=2)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_baseline_fails_after_its_expiry(tmp_path: Path) -> None:
+    result = run_lint_ratchet(
+        tmp_path,
+        baseline_count=2,
+        warning_count=2,
+        now="2027-04-01T00:00:00Z",
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "expired on 2027-03-31" in result.stderr
 
 
 @pytest.mark.parametrize("baseline_count", [0, 1])

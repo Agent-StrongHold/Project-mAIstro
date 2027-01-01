@@ -263,6 +263,7 @@ def test_record_must_agree_with_its_id() -> None:
         ({"budget": Budget(amount_minor=1, currency="EUR")}, "budget"),
         ({"expires_at": None}, "expires_at"),
         ({"expires_at": _in(3)}, "expires_at"),
+        ({"autonomy_level": 1}, "autonomy_level"),
     ],
 )
 def test_each_limit_is_bounded_by_the_parent(change: dict[str, Any], field: str) -> None:
