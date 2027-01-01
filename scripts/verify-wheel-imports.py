@@ -136,6 +136,7 @@ CORE_PUBLIC_SURFACE = [
     "maistro.security",
     "maistro.sessions",
     "maistro.skills",
+    "maistro.system_workers",
     "maistro.testing",
     "maistro.types",
     "maistro.users",
