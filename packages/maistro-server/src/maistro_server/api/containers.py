@@ -159,8 +159,8 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
     def __init__(self, path: str, timeout: float = _DOCKER_TIMEOUT_S) -> None:
         """Bind the Unix socket path. The HTTP host name is unused."""
         # The hostname is a placeholder for the Unix-socket transport. It is
-        # not a TCP dial. DevSkim: ignore DS162092 until 2027-12-31
-        super().__init__("localhost", timeout=timeout)
+        # not a TCP dial.
+        super().__init__("localhost", timeout=timeout)  # DevSkim: ignore DS162092 until 2027-12-31
         self._unix_path = path
 
     def connect(self) -> None:
