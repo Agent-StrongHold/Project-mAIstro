@@ -45,8 +45,8 @@ def check_frontend(frontend: Path) -> list[str]:
     data = json.loads(baseline.read_text(encoding="utf-8"))
     if data.get("owner") != "frontend-platform":
         failures.append(f"{baseline.relative_to(ROOT)}: owner must be frontend-platform")
-    if data.get("expires") != "2026-12-31":
-        failures.append(f"{baseline.relative_to(ROOT)}: expiry must be 2026-12-31")
+    if data.get("expires") != "2027-03-31":
+        failures.append(f"{baseline.relative_to(ROOT)}: expiry must be 2027-03-31")
 
     # The one reviewed HTML sink: the #768 trust boundary. Every sink form in
     # this module sanitizes through sanitizeVisualArtifactMarkup and documents
