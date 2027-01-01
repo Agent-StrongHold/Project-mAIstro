@@ -558,7 +558,13 @@ class GraphHooks:
         return _Authority(caller, grant, delegate, tuple(chain))
 
     async def _admit(
-        self, authority: _Authority, name: str, graph: Graph, provenance: dict[str, Any]
+        self,
+        authority: _Authority,
+        name: str,
+        graph: Graph,
+        provenance: dict[str, Any],
+        *,
+        user_requested: bool,
     ) -> str:
         caller, grant, delegate = authority.caller, authority.grant, authority.delegate
         if grant is None or delegate is None:
@@ -599,6 +605,7 @@ class GraphHooks:
             cached_grant=grant,
             provenance=provenance,
             initial_status=RunStatus.QUEUED,
+            user_requested=user_requested,
         )
         return run.run_id
 
@@ -619,11 +626,13 @@ class GraphHooks:
         project_id: str | None = None,
         actor_principal_id: str | None = None,
         delegate: HookDelegate | None = None,
+        user_requested: bool = False,
     ) -> HookResult:
         """Run the hook's active graph as a canonical Run.
 
         A delegate signs twice: once for these inputs before they are
         prepared, and once for the exact Graph and admission parameters.
+        ``user_requested`` is host context. Hook inputs cannot set it.
         """
         definition = self.definition(name)
         raw = inputs.model_dump() if isinstance(inputs, BaseModel) else dict(inputs)
@@ -653,7 +662,9 @@ class GraphHooks:
             HOOK_PROVENANCE_KEY: name,
             "graph_hook_template_version": template.version,
         }
-        run_id = await self._admit(authority, name, graph, provenance)
+        run_id = await self._admit(
+            authority, name, graph, provenance, user_requested=user_requested
+        )
         record = await run_durable_graph(
             graph,
             store=self._graph_runs,
