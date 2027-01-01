@@ -317,6 +317,88 @@ async def test_lifespan_binds_the_mission_store(
         workspace_missions.configure_workspace_missions(None)
 
 
+async def test_default_priority_and_missing_mission(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    created = await api.client.post(_url(api), json={"name": "Plain"})
+    assert created.status_code == 201
+    assert created.json()["priority"] == "medium"
+    missing = await api.client.get(_url(api, "/no-such-run"))
+    assert missing.status_code == 404
+
+
+async def test_completed_progress_and_clear_status_filter(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    created = await _create(api)
+    await api.container.run_store.create_node_run(created["run_id"], node_id="mission")
+    await api.container.run_store.transition_run(created["run_id"], RunStatus.RUNNING)
+    opened = await api.client.get(_url(api, f"/{created['id']}"))
+    assert opened.status_code == 200
+    assert opened.json()["started_at"] is not None
+    assert opened.json()["progress"] == 0.0
+    await api.container.run_store.transition_run(
+        created["run_id"], RunStatus.COMPLETED, result={"ok": True}
+    )
+    done = await api.client.get(_url(api, f"/{created['id']}"))
+    assert done.json()["progress"] == 1.0
+    skipped = await api.client.post(_url(api, "/clear"), json={"status": "failed"})
+    assert skipped.json() == {"removed": 0}
+    cleared = await api.client.post(_url(api, "/clear"), json={"status": "completed"})
+    assert cleared.json() == {"removed": 1}
+    again = await api.client.post(_url(api, "/clear"), json={"status": "completed"})
+    assert again.json() == {"removed": 0}
+
+
+async def test_run_from_another_workspace_is_missing_here(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    created = await _create(api)
+    other = await api.container.workspace_store.create(creator_user_id="owner", name="Other")
+    foreign = await api.client.get(f"/workspaces/{other.workspace_id}/missions/{created['id']}")
+    assert foreign.status_code == 404
+
+
+async def test_malformed_store_shapes_answer_503(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    shapes = (
+        [],
+        {"hidden": [], "guidance": {}},
+        {"hidden": {api.workspace_id: [""]}, "guidance": {}},
+        {"hidden": {}, "guidance": []},
+        {"hidden": {}, "guidance": {"k": "nope"}},
+        {"hidden": {}, "guidance": {"k": ["nope"]}},
+        {"hidden": {}, "guidance": {"k": [{"text": "x"}]}},
+    )
+    for shape in shapes:
+        api.store_path.write_text(json.dumps(shape), encoding="utf-8")
+        broken = await api.client.get(_url(api))
+        assert broken.status_code == 503, shape
+
+
+async def test_missing_run_wiring_answers_503(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    api.app.state.container = SimpleNamespace()
+    listed = await api.client.get(_url(api))
+    assert listed.status_code == 503
+    created = await api.client.post(_url(api), json={"name": "Beds"})
+    assert created.status_code == 503
+
+
+async def test_lock_failure_answers_503(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    lock_path = api.store_path.with_suffix(api.store_path.suffix + ".lock")
+    lock_path.mkdir()
+    broken = await api.client.get(_url(api))
+    assert broken.status_code == 503
+
+
+def test_write_readback_mismatch_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "missions.json"
+    monkeypatch.setattr(
+        workspace_missions, "_read_store", lambda _path: {"hidden": {}, "guidance": {}}
+    )
+    with pytest.raises(OSError, match="did not read back"):
+        workspace_missions._write_store(path, {"hidden": {"w": ["r"]}, "guidance": {}})
+
+
 async def test_foreign_graph_is_not_listed_as_this_workspace_mission(
     api: SimpleNamespace,
 ) -> None:
