@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Workshop Music video slice 1 — compositor-first template data (Refs #3225, Refs #3220).** New `packages/maistro-workshop` UI: shared primitives, a widget catalog, and one `WorkshopHost` that renders `WorkspaceTemplate` layout defaults. Music video is data (which widgets, size, where), not a one-off page. Canvas compositor is the primary stage with a shared asset shelf; every other tool is a supporting asset creator. Settled chrome: Pin / Move / Edit / Dismiss, bottom-bar interview, empty + one Ask, last-change Undo, edit shows dashed primitive slots. Failures and generator unavailability stay in the bar, never on tool faces.
+- **Workshop Music video slice 1 — compositor-first template data (Refs #3225, Refs #3220).** New `packages/maistro-workshop` UI with shared primitives and a catalog of reusable widgets. Music video is template data: which widgets to place, and each one’s size and position. One Workshop screen reads that data and draws the canvas. Canvas compositor is the main stage with an asset shelf; every other tool creates assets for that shelf. Settled chrome: Pin / Move / Edit / Dismiss, bottom-bar interview, empty + one Ask, last-change Undo, edit shows dashed primitive slots. Failures and generator unavailability stay in the bar, never on tool faces.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability

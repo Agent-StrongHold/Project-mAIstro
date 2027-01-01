@@ -6,12 +6,12 @@ mAIstro's Workshop UI. New build under epic [#3220](https://github.com/Agent-Str
 
 - `frontend/` — Vite + React + TypeScript SPA
 - `frontend/src/primitives/` — shared embeddable UI primitives (typed I/O bound to project data)
-- `frontend/src/widgets/` — reusable widget catalog + faces (not pages)
-- `frontend/src/templates/` — template **data** (`WorkspaceTemplate` layout defaults: which widgets, size, where)
-- `frontend/src/host/` — one `WorkshopHost` that materializes a template and renders it
+- `frontend/src/widgets/` — reusable widgets (lyrics planner, compositor, and so on). These are tools you put on a canvas, not pages.
+- `frontend/src/templates/` — template data: which widgets a project starts with, and each widget’s size and position.
+- `frontend/src/host/WorkshopHost.tsx` — the one Workshop screen. It reads a template and draws those widgets on the canvas.
 - `src/maistro_workshop/` — Python package stub (uv workspace member)
 
-Do not add a bespoke `*Page.tsx` per template. A new template is a data record that names catalog widgets and layout defaults.
+Do not add a separate React page for each template. A new template is more of that data: which widgets, what size, where.
 
 ## Dev
 
