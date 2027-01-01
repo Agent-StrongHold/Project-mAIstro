@@ -458,6 +458,7 @@ async def _admit(
         graph=graph,
         admission=admission,
     )
+    admission.setdefault("user_requested", True)
     return await boundary.create_run(
         graph,
         delegated_agent_principal_id=grant.agent_principal_id,
@@ -734,6 +735,7 @@ class TestWorkshopAgentDelegationConformance:
             await boundary.create_run(
                 _graph(ws_a.workspace_id, proj_a.project_id),
                 delegated_agent_principal_id=agent_unknown,
+                user_requested=True,
             )
         assert absent_exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws_a.workspace_id) == []
@@ -744,12 +746,14 @@ class TestWorkshopAgentDelegationConformance:
                 await boundary.create_run(
                     _graph(ws_a.workspace_id, proj_a.project_id),
                     delegated_agent_principal_id=bad_agent,
+                    user_requested=True,
                 )
             assert blank_exc.value.status == "no agent authority"
         with pytest.raises(AgentAuthorityRefused) as no_store_exc:
             await harness.boundary(grant_store=None).create_run(
                 _graph(ws_a.workspace_id, proj_a.project_id),
                 delegated_agent_principal_id=agent_live,
+                user_requested=True,
             )
         assert no_store_exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws_a.workspace_id) == []
@@ -764,6 +768,7 @@ class TestWorkshopAgentDelegationConformance:
             await boundary.create_run(
                 _graph(ws_b.workspace_id, proj_b.project_id),
                 delegated_agent_principal_id=agent_live,
+                user_requested=True,
             )
         assert foreign_exc.value.status == "agent authority foreign workspace"
         assert await harness.runs.list_recent_runs(ws_b.workspace_id) == []
@@ -791,6 +796,7 @@ class TestWorkshopAgentDelegationConformance:
                 _graph(ws_a.workspace_id, proj_a.project_id),
                 delegated_agent_principal_id=agent_live,
                 cached_grant=stale_cached,
+                user_requested=True,
             )
         assert stale_exc.value.status == "no agent authority"
 
@@ -799,6 +805,7 @@ class TestWorkshopAgentDelegationConformance:
             await boundary.create_run(
                 _graph(ws_a.workspace_id, proj_a.project_id),
                 delegated_agent_principal_id=agent_live,
+                user_requested=True,
             )
         assert revoked_exc.value.status == absent_exc.value.status == "no agent authority"
         assert str(revoked_exc.value) == str(absent_exc.value)
@@ -835,6 +842,7 @@ class TestWorkshopAgentDelegationConformance:
                 _graph(ws_a.workspace_id, proj_a.project_id),
                 delegated_agent_principal_id=agent_live,
                 cached_grant=stale_cached,
+                user_requested=True,
             )
         assert stale_regrant_exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws_a.workspace_id) == []
@@ -1079,6 +1087,7 @@ class TestWorkshopAgentDelegationConformance:
             await boundary.create_run(
                 _graph(ws.workspace_id, proj.project_id),
                 delegated_agent_principal_id=agent,
+                user_requested=True,
             )
         assert exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
@@ -1159,6 +1168,7 @@ class TestWorkshopAgentDelegationConformance:
                 await boundary.create_run(
                     _graph(ws.workspace_id, proj.project_id),
                     delegated_agent_principal_id=service_id,
+                    user_requested=True,
                 )
             assert exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
@@ -1190,6 +1200,7 @@ class TestWorkshopAgentDelegationConformance:
                 graph,
                 actor_principal_id=owner,
                 delegated_agent_principal_id="agent-1",
+                user_requested=True,
             )
         with pytest.raises(ValueError, match="cannot be combined"):
             await boundary.create_run(
@@ -1200,6 +1211,7 @@ class TestWorkshopAgentDelegationConformance:
                     authenticated_principal=Principal(id=owner, kind="human"),
                 ),
                 delegated_agent_principal_id="agent-1",
+                user_requested=True,
             )
         with pytest.raises(RunNotVisible):
             await boundary.require_run_resumption("missing-run-id")
@@ -1501,6 +1513,7 @@ class TestSignedCapabilityChain:
         run = await admitted.create_run(
             _graph(ws.workspace_id, proj.project_id),
             delegated_agent_principal_id=agent,
+            user_requested=True,
         )
         assert run.actor_principal_id == agent
 
@@ -1509,6 +1522,7 @@ class TestSignedCapabilityChain:
             await boundary.create_run(
                 _graph(ws.workspace_id, proj.project_id),
                 delegated_agent_principal_id=agent,
+                user_requested=True,
             )
         assert exc.value.status == "no agent authority"
         assert len(await harness.runs.list_recent_runs(ws.workspace_id)) == 1
@@ -1537,6 +1551,7 @@ class TestSignedCapabilityChain:
                 graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=proof,
+                user_requested=True,
             )
         assert exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
@@ -1565,6 +1580,7 @@ class TestSignedCapabilityChain:
                 graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=forged,
+                user_requested=True,
             )
         assert exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
@@ -1596,6 +1612,7 @@ class TestSignedCapabilityChain:
                 graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=expired,
+                user_requested=True,
             )
         assert exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
@@ -1631,6 +1648,7 @@ class TestSignedCapabilityChain:
                 graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=broad,
+                user_requested=True,
             )
         assert exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
@@ -1666,6 +1684,7 @@ class TestSignedCapabilityChain:
                 graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=foreign_ws_proof,
+                user_requested=True,
             )
         assert foreign_exc.value.status == "no agent authority"
 
@@ -1678,6 +1697,7 @@ class TestSignedCapabilityChain:
                 graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=other_agent_proof,
+                user_requested=True,
             )
         assert other_exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
@@ -1710,6 +1730,7 @@ class TestSignedCapabilityChain:
                 graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=stale,
+                user_requested=True,
             )
         assert stale_exc.value.status == "no agent authority"
 
@@ -1726,6 +1747,7 @@ class TestSignedCapabilityChain:
                 graph,
                 delegated_agent_principal_id=agent,
                 capability_proof=future,
+                user_requested=True,
             )
         assert future_exc.value.status == "no agent authority"
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
@@ -1761,6 +1783,7 @@ class TestSignedCapabilityChain:
                 capability_proof=await custody.proof(
                     owner, agent, ws.workspace_id, proj.project_id, graph=graph, chain=old_chain
                 ),
+                user_requested=True,
             )
         assert await harness.runs.list_recent_runs(ws.workspace_id) == []
         run = await _admit(boundary, custody, second, graph)
@@ -1795,7 +1818,10 @@ class TestSignedCapabilityChain:
         other_graph = _graph(ws.workspace_id, proj.project_id, node_type="other")
         with pytest.raises(AgentAuthorityRefused, match="possession signature"):
             await boundary.create_run(
-                other_graph, delegated_agent_principal_id=agent, capability_proof=proof
+                other_graph,
+                delegated_agent_principal_id=agent,
+                capability_proof=proof,
+                user_requested=True,
             )
         with pytest.raises(AgentAuthorityRefused, match="possession signature"):
             await boundary.create_run(
@@ -1803,13 +1829,22 @@ class TestSignedCapabilityChain:
                 delegated_agent_principal_id=agent,
                 capability_proof=proof,
                 provenance={"changed": True},
+                user_requested=True,
             )
 
         run = await boundary.create_run(
-            graph, delegated_agent_principal_id=agent, capability_proof=proof
+            graph,
+            delegated_agent_principal_id=agent,
+            capability_proof=proof,
+            user_requested=True,
         )
         with pytest.raises(AgentAuthorityRefused, match="already used"):
-            await peer.create_run(graph, delegated_agent_principal_id=agent, capability_proof=proof)
+            await peer.create_run(
+                graph,
+                delegated_agent_principal_id=agent,
+                capability_proof=proof,
+                user_requested=True,
+            )
         assert len(await harness.runs.list_recent_runs(ws.workspace_id)) == 1
 
         resume = await custody.proof(
