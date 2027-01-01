@@ -2,22 +2,20 @@ import { useCallback, useMemo, useState } from "react";
 import { AgentBar } from "../../chrome/AgentBar";
 import { ToolShell } from "../../chrome/ToolShell";
 import {
-  AttributeForm,
   EmptyAsk,
   ImageGrid,
-  ImagePreview,
   ItemList,
   LongText,
   MediaTransport,
-  PromptField,
   SpendTable,
   Timeline,
-  Upload,
   capabilityStatus,
   type PrimitiveSpec,
 } from "../../primitives";
 import type { BarAction, BarMessage, UndoEntry } from "../../state/types";
+import { CompositorFace } from "./CompositorFace";
 import { emptyMusicVideoProject } from "./projectModel";
+import { toolHasContent } from "./toolContent";
 import {
   musicVideoTools,
   type MusicVideoToolDef,
@@ -29,6 +27,7 @@ type ToolRuntime = {
   readonly pinned: boolean;
   readonly moving: boolean;
   readonly primitives: PrimitiveSpec[];
+  readonly layout: MusicVideoToolDef["layout"];
 };
 
 function initialRuntime(projectId: string): ToolRuntime[] {
@@ -37,11 +36,12 @@ function initialRuntime(projectId: string): ToolRuntime[] {
     pinned: false,
     moving: false,
     primitives: [...def.primitives],
+    layout: def.layout,
   }));
 }
 
 export function MusicVideoPage() {
-  const [project] = useState(() => emptyMusicVideoProject());
+  const [project, setProject] = useState(() => emptyMusicVideoProject());
   const [tools, setTools] = useState<ToolRuntime[]>(() =>
     initialRuntime(project.id),
   );
@@ -54,6 +54,7 @@ export function MusicVideoPage() {
       : null;
   }, []);
   const [editingId, setEditingId] = useState<MusicVideoToolId | null>(initialEdit);
+  const [pendingFillId, setPendingFillId] = useState<MusicVideoToolId | null>(null);
   const [bar, setBar] = useState<BarMessage | null>(() =>
     initialEdit
       ? {
@@ -69,12 +70,10 @@ export function MusicVideoPage() {
       : {
           id: "welcome",
           actor: "Agent",
-          text: "Music video page is ready. Tools start empty — ask me to fill one, or press Edit to change a tool’s primitives.",
+          text: "Canvas compositor is the main stage. Supporting tools create assets for its shelf — ask me to fill one.",
         },
   );
   const [undo, setUndo] = useState<UndoEntry | null>(null);
-  const [songPromptDraft, setSongPromptDraft] = useState("");
-  const [clipPromptDraft, setClipPromptDraft] = useState("");
 
   const pushUndo = useCallback((entry: UndoEntry) => {
     setUndo(entry);
@@ -84,25 +83,44 @@ export function MusicVideoPage() {
     setBar(msg);
   }, []);
 
+  /** R33/R34: fill interview in the bar. Unavailable backends only after the user tries. */
   const askFill = useCallback(
     (tool: MusicVideoToolDef) => {
-      if (tool.generator) {
-        const status = capabilityStatus(tool.generator);
-        if (status.state === "unavailable") {
-          setBarMessage({
-            id: `cap-${tool.id}`,
-            actor: "System",
-            text: status.reason,
-            actions: [{ id: "ack", label: "OK" }],
-          });
-          return;
-        }
-      }
+      setPendingFillId(tool.id);
+      const generatorActions =
+        tool.generator != null
+          ? [
+              {
+                id: `try-gen:${tool.generator}`,
+                label:
+                  tool.generator === "song_gen"
+                    ? "Generate song"
+                    : tool.generator === "clip_gen"
+                      ? "Generate clip"
+                      : tool.generator === "lip_sync"
+                        ? "Run lip-sync"
+                        : tool.generator === "render_export"
+                          ? "Start render"
+                          : "Run generator",
+                kind: "primary" as const,
+              },
+            ]
+          : [];
+      const uploadAction =
+        tool.id === "inspiration"
+          ? [{ id: "try-upload", label: "Upload into project", kind: "primary" as const }]
+          : [];
+      const sendHint =
+        tool.role === "support"
+          ? " Assets you create land on the compositor’s shelf."
+          : "";
       setBarMessage({
         id: `fill-${tool.id}`,
         actor: "Agent",
-        text: `Filling ${tool.name}. What should go in it?`,
+        text: `Filling ${tool.name}.${sendHint} What should go in it?`,
         actions: [
+          ...generatorActions,
+          ...uploadAction,
           { id: "from-page", label: "Pull from this page" },
           { id: "describe", label: "I’ll describe it" },
           { id: "cancel", label: "Cancel" },
@@ -114,15 +132,50 @@ export function MusicVideoPage() {
 
   const onBarAction = useCallback(
     (action: BarAction) => {
-      if (action.id === "ack" || action.id === "cancel" || action.id === "keep") {
+      if (
+        action.id === "ack" ||
+        action.id === "cancel" ||
+        action.id === "keep" ||
+        action.id === "done"
+      ) {
+        setPendingFillId(null);
         setBarMessage(null);
         return;
       }
+      if (action.id === "try-upload") {
+        setBarMessage({
+          id: "upload-unavailable",
+          actor: "System",
+          text: "Can't run this yet — upload into the project isn’t wired.",
+          actions: [{ id: "ack", label: "OK" }],
+        });
+        return;
+      }
+      if (action.id.startsWith("try-gen:")) {
+        const cap = action.id.slice("try-gen:".length) as
+          | "song_gen"
+          | "clip_gen"
+          | "image_gen"
+          | "lip_sync"
+          | "render_export";
+        const status = capabilityStatus(cap);
+        setBarMessage({
+          id: `cap-${cap}`,
+          actor: "System",
+          text:
+            status.state === "unavailable"
+              ? status.reason
+              : "Generator is ready.",
+          actions: [{ id: "ack", label: "OK" }],
+        });
+        return;
+      }
       if (action.id === "from-page" || action.id === "describe") {
+        void pendingFillId;
         setBarMessage({
           id: "fill-followup",
           actor: "Agent",
-          text: "Got it — I’ll interview one question at a time once project data bindings are wired. Nothing was invented on the page.",
+          text: "Got it — I’ll interview one question at a time. Nothing was invented on the page.",
           actions: [{ id: "ack", label: "OK" }],
         });
         return;
@@ -160,7 +213,7 @@ export function MusicVideoPage() {
         });
       }
     },
-    [editingId, tools, project.id, pushUndo, setBarMessage],
+    [editingId, tools, project.id, pushUndo, setBarMessage, pendingFillId],
   );
 
   const onUndo = useCallback(() => {
@@ -174,114 +227,124 @@ export function MusicVideoPage() {
     });
   }, [undo, setBarMessage]);
 
+  const sendAssetToStage = useCallback(
+    (assetId: string) => {
+      const prev = project;
+      const asset = project.assets.find((a) => a.id === assetId);
+      if (!asset) return;
+      setProject({
+        ...project,
+        composition: [
+          ...project.composition,
+          {
+            id: `place-${assetId}-${project.composition.length + 1}`,
+            assetId,
+            track: 0,
+            startMs: 0,
+            endMs: 4000,
+          },
+        ],
+      });
+      pushUndo({
+        label: `Sent ${asset.label} to stage`,
+        restore: () => setProject(prev),
+      });
+      setBarMessage({
+        id: "sent-stage",
+        actor: "System",
+        text: `${asset.label} on the stage · Undo`,
+      });
+    },
+    [project, pushUndo, setBarMessage],
+  );
+
   const visibleTools = useMemo(() => tools, [tools]);
 
+  /** Faces show real content only; empty → one Ask (R32). Failures stay in the bar (R35). */
   function renderBody(tool: ToolRuntime) {
     const { def } = tool;
     const ask = () => askFill(def);
+
+    if (def.id === "compositor") {
+      return (
+        <CompositorFace
+          project={project}
+          onAskFill={ask}
+          onSendToStage={sendAssetToStage}
+        />
+      );
+    }
+
+    if (!toolHasContent(def.id, project)) {
+      return <EmptyAsk onAsk={ask} />;
+    }
+
     switch (def.id) {
       case "inspiration":
         return (
-          <div className="stack">
-            <ImageGrid urls={project.refs.filter((r) => r.url).map((r) => r.url!)} onAskFill={ask} />
-            <Upload disabledReason="Upload into project isn’t wired yet." />
-          </div>
+          <ImageGrid
+            urls={project.assets
+              .filter((a) => a.kind === "still" && a.url)
+              .map((a) => a.url!)}
+            onAskFill={ask}
+          />
         );
       case "script":
         return <LongText value={project.script} onAskFill={ask} />;
       case "lyrics":
         return (
           <div className="stack">
-            <LongText value={project.lyrics} onAskFill={ask} />
-            <ItemList
-              rows={project.sections.map((s) => ({
-                id: s.id,
-                label: s.label,
-                detail: s.kind,
-              }))}
-              onAskFill={ask}
-            />
+            {project.lyrics.trim() ? (
+              <LongText value={project.lyrics} onAskFill={ask} />
+            ) : null}
+            {project.sections.length > 0 ? (
+              <ItemList
+                rows={project.sections.map((s) => ({
+                  id: s.id,
+                  label: s.label,
+                  detail: s.kind,
+                }))}
+                onAskFill={ask}
+              />
+            ) : null}
           </div>
         );
-      case "song_gen": {
-        const status = capabilityStatus("song_gen");
-        const reason =
-          status.state === "unavailable" ? status.reason : undefined;
-        return (
-          <div className="stack">
-            <PromptField
-              value={songPromptDraft}
-              onChange={setSongPromptDraft}
-              onSubmit={() => askFill(def)}
-              submitLabel="Generate song"
-              disabledReason={reason}
-            />
-            <AttributeForm fields={[]} onAskFill={ask} />
-            <MediaTransport disabledReason={reason} />
-          </div>
-        );
-      }
+      case "song_gen":
+        return <MediaTransport label="Song on shelf" />;
       case "shot_list":
         return (
-          <div className="stack">
-            <ItemList
-              rows={project.shots.map((s) => ({ id: s.id, label: s.label }))}
-              onAskFill={ask}
-            />
-            <ImagePreview src={null} onAskFill={ask} />
-          </div>
+          <ItemList
+            rows={project.shots.map((s) => ({ id: s.id, label: s.label }))}
+            onAskFill={ask}
+          />
         );
-      case "clip_gen": {
-        const status = capabilityStatus("clip_gen");
-        const reason =
-          status.state === "unavailable" ? status.reason : undefined;
-        return (
-          <div className="stack">
-            <PromptField
-              value={clipPromptDraft}
-              onChange={setClipPromptDraft}
-              onSubmit={() => askFill(def)}
-              submitLabel="Generate clip"
-              disabledReason={reason}
-            />
-            <MediaTransport disabledReason={reason} />
-          </div>
-        );
-      }
-      case "compositor":
-        return (
-          <div className="stack">
-            <ImagePreview src={null} onAskFill={ask} />
-            <Timeline markers={[]} onAskFill={ask} />
-          </div>
-        );
+      case "clip_gen":
+        return <MediaTransport label="Clip on shelf" />;
       case "storyboard":
-        return <ImageGrid urls={[]} onAskFill={ask} />;
+        return (
+          <ImageGrid
+            urls={project.assets
+              .filter(
+                (a) =>
+                  a.kind === "still" &&
+                  a.sourceToolId === "storyboard" &&
+                  a.url,
+              )
+              .map((a) => a.url!)}
+            onAskFill={ask}
+          />
+        );
       case "look_board":
         return (
-          <div className="stack">
-            <ImageGrid urls={[]} onAskFill={ask} />
-            <AttributeForm fields={[]} onAskFill={ask} />
-          </div>
+          <ImageGrid
+            urls={project.assets
+              .filter((a) => a.kind === "look" && a.url)
+              .map((a) => a.url!)}
+            onAskFill={ask}
+          />
         );
-      case "lip_sync": {
-        const status = capabilityStatus("lip_sync");
-        const reason =
-          status.state === "unavailable" ? status.reason : undefined;
-        return (
-          <div className="stack">
-            <MediaTransport disabledReason={reason} />
-            <Timeline markers={[]} onAskFill={ask} />
-            {reason ? (
-              <button type="button" className="btn agent" onClick={() => askFill(def)}>
-                Ask about lip-sync
-              </button>
-            ) : (
-              <EmptyAsk onAsk={ask} />
-            )}
-          </div>
-        );
-      }
+      case "lip_sync":
+        return <MediaTransport label="Aligned clip on shelf" />;
       case "beat_markers":
         return (
           <Timeline
@@ -294,17 +357,8 @@ export function MusicVideoPage() {
             onAskFill={ask}
           />
         );
-      case "render_queue": {
-        const status = capabilityStatus("render_export");
-        return (
-          <div className="stack">
-            <ItemList rows={[]} onAskFill={ask} />
-            {status.state === "unavailable" ? (
-              <p className="hint unavailable">{status.reason}</p>
-            ) : null}
-          </div>
-        );
-      }
+      case "render_queue":
+        return <EmptyAsk onAsk={ask} />;
       case "cost_tracker":
         return <SpendTable rows={project.spend} onAskFill={ask} />;
       default:
@@ -348,7 +402,9 @@ export function MusicVideoPage() {
       <main className="wrap">
         <div className="head">
           <div>
-            <div className="kicker">Template · Music video</div>
+            <div className="kicker">
+              Template · Music video — compositor is the main stage
+            </div>
             <h1>Cut</h1>
           </div>
           <button type="button" className="btn pri">
@@ -364,7 +420,7 @@ export function MusicVideoPage() {
               pinned={tool.pinned}
               editing={editingId === tool.def.id}
               moving={tool.moving}
-              layout={tool.def.layout}
+              layout={tool.layout}
               primitives={tool.primitives}
               onPinToggle={() => {
                 const prev = tools;
@@ -395,7 +451,9 @@ export function MusicVideoPage() {
                 });
               }}
               onEdit={() => {
-                setEditingId((cur) => (cur === tool.def.id ? null : tool.def.id));
+                setEditingId((cur) =>
+                  cur === tool.def.id ? null : tool.def.id,
+                );
                 if (editingId !== tool.def.id) {
                   setBarMessage({
                     id: `edit-${tool.def.id}`,
@@ -404,7 +462,10 @@ export function MusicVideoPage() {
                     actions: [
                       { id: "add-prim:item_list", label: "Add item list" },
                       { id: "add-prim:long_text", label: "Add long text" },
-                      { id: "add-prim:image_preview", label: "Add image preview" },
+                      {
+                        id: "add-prim:image_preview",
+                        label: "Add image preview",
+                      },
                       { id: "cancel", label: "Done" },
                     ],
                   });
@@ -413,8 +474,19 @@ export function MusicVideoPage() {
                 }
               }}
               onDismiss={() => {
+                if (tool.def.role === "primary") {
+                  setBarMessage({
+                    id: "no-dismiss-primary",
+                    actor: "System",
+                    text: "Canvas compositor is the main stage — keep it on the page.",
+                    actions: [{ id: "ack", label: "OK" }],
+                  });
+                  return;
+                }
                 const prev = tools;
-                setTools((list) => list.filter((t) => t.def.id !== tool.def.id));
+                setTools((list) =>
+                  list.filter((t) => t.def.id !== tool.def.id),
+                );
                 if (editingId === tool.def.id) setEditingId(null);
                 pushUndo({
                   label: `${tool.def.name} removed`,
@@ -439,7 +511,10 @@ export function MusicVideoPage() {
                 setTools((list) =>
                   list.map((t) =>
                     t.def.id === tool.def.id
-                      ? { ...t, primitives: t.primitives.filter((p) => p.id !== id) }
+                      ? {
+                          ...t,
+                          primitives: t.primitives.filter((p) => p.id !== id),
+                        }
                       : t,
                   ),
                 );

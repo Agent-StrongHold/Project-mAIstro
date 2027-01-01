@@ -9,7 +9,13 @@ import { musicVideoTools } from "../src/templates/music-video/tools";
 
 describe("capabilityStatus", () => {
   it("never claims generators are ready in slice 1", () => {
-    for (const cap of ["song_gen", "clip_gen", "image_gen", "lip_sync", "render_export"] as const) {
+    for (const cap of [
+      "song_gen",
+      "clip_gen",
+      "image_gen",
+      "lip_sync",
+      "render_export",
+    ] as const) {
       const status = capabilityStatus(cap);
       expect(status.state).toBe("unavailable");
       if (status.state === "unavailable") {
@@ -30,23 +36,20 @@ describe("primitive catalog labels", () => {
 });
 
 describe("music video template wiring", () => {
-  it("starts with an empty project (no canned content)", () => {
+  it("starts with an empty project and empty asset shelf (no canned content)", () => {
     const project = emptyMusicVideoProject();
+    expect(project.assets).toEqual([]);
+    expect(project.composition).toEqual([]);
     expect(project.sections).toEqual([]);
     expect(project.shots).toEqual([]);
-    expect(project.refs).toEqual([]);
-    expect(project.clips).toEqual([]);
-    expect(project.spend).toEqual([]);
     expect(project.script).toBe("");
     expect(project.lyrics).toBe("");
   });
 
-  it("composes every tool from at least one primitive binding", () => {
+  it("composes tools from primitives and marks compositor primary", () => {
     const tools = musicVideoTools("p1");
-    expect(tools.map((t) => t.id)).toContain("lyrics");
-    expect(tools.map((t) => t.id)).toContain("song_gen");
-    expect(tools.map((t) => t.id)).toContain("beat_markers");
-    expect(tools.map((t) => t.id)).toContain("cost_tracker");
+    expect(tools[0]?.id).toBe("compositor");
+    expect(tools[0]?.role).toBe("primary");
     for (const tool of tools) {
       expect(tool.primitives.length).toBeGreaterThan(0);
       for (const prim of tool.primitives) {

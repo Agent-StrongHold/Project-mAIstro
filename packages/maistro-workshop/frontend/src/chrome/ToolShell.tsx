@@ -43,10 +43,7 @@ export function ToolShell({
       data-tool-name={name}
     >
       <header className="tool-hd">
-        <div>
-          <b>{name}</b>
-          <div className="kicker">Tool · {purpose}</div>
-        </div>
+        <b title={purpose}>{name}</b>
         <div className="acts">
           <button type="button" className={`btn${pinned ? " pin" : ""}`} onClick={onPinToggle}>
             {pinned ? "Unpin" : "Pin here"}
@@ -60,6 +57,9 @@ export function ToolShell({
           <button type="button" className="btn" onClick={onDismiss}>
             Dismiss
           </button>
+        </div>
+        <div className="kicker" title={purpose}>
+          Tool · {purpose}
         </div>
       </header>
       <div className="tool-bd">
