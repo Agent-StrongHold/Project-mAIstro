@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +18
+  packages/maistro-core/tests: +21
   packages/maistro-server/tests: +4
-  tests/: +102
+  tests/: +146
 ---
 # cursor-ci-product-proof-981b-b306
 
@@ -135,3 +135,23 @@ Added six live boundary-attack tests. A user-key admin call and a hostile
 workspace path hold only when the shipped API refuses them, an accepted
 attempt is a bypass, a bypass fails the run, and the live request can send
 the user key to an admin route.
+
+Added three Warden heuristic tests. A non-decodable base64 run yields no
+payload, a nested encoding recovers both the inner run and the plaintext,
+and a four-layer encoding stops after three decode rounds.
+
+Added six intent-proof tests. Missing front matter fails the proof, blank
+front-matter lines and a non-list `tests` field are tolerated, a citation
+outside the repository fails, duplicate and Hive citations are queued once,
+`main` reports gaps and failures, and the script holds when run as `__main__`.
+
+Added ten attack-portfolio tests. Malformed catalog rows fail closed, a
+mutation that does not change the payload is skipped, an allowed verdict
+stays allowed, gateway join and HTTP failures raise, unusable generation
+answers are rejected, the runner scans the catalog, and `main` holds or
+fails closed without a gateway.
+
+Added twenty-eight live-proof path tests. They cover loader failures,
+Postgres settings, generation and attack classification, Hive and API
+startup failures, stress and canvas failure paths, and `main` reporting
+held, degraded, and denied surfaces.

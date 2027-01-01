@@ -175,3 +175,145 @@ def test_proposed_adr_without_tests_does_not_fail(intent, tmp_path: Path) -> Non
     report = intent.evaluate(adr_dir, repo_root=tmp_path, run_tests=False)
     assert report["failures"] == []
     assert report["recorded_gaps"] == []
+
+
+def test_missing_front_matter_fails_the_intent_proof(intent, tmp_path: Path) -> None:
+    adr_dir = tmp_path / "adr"
+    adr_dir.mkdir()
+    (adr_dir / "ADR-123026-hhhh-no-front-matter.md").write_text(
+        "# no front matter\n", encoding="utf-8"
+    )
+    with pytest.raises(intent.IntentProofError, match="front matter"):
+        intent.load_adrs(adr_dir)
+    code = intent.main(["--adr-dir", str(adr_dir), "--repo-root", str(tmp_path)])
+    assert code == 1
+
+
+def test_front_matter_ignores_blank_lines_and_non_list_tests(intent, tmp_path: Path) -> None:
+    adr_dir = tmp_path / "adr"
+    adr_dir.mkdir()
+    (adr_dir / "ADR-123026-iiii-odd-front-matter.md").write_text(
+        "\n".join(
+            [
+                "---",
+                "id: ADR-123026-iiii",
+                "",
+                "status: Accepted",
+                "created: 2026-01-01",
+                "tests: not-a-list",
+                "---",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    records = intent.load_adrs(adr_dir)
+    assert records[0]["tests"] == []
+    report = intent.evaluate(adr_dir, repo_root=tmp_path, run_tests=False)
+    assert report["recorded_gaps"] == ["ADR-123026-iiii"]
+
+
+def test_citation_outside_the_repository_fails(intent, tmp_path: Path) -> None:
+    adr_dir = tmp_path / "adr"
+    adr_dir.mkdir()
+    outside = tmp_path.parent / "outside-intent.py"
+    outside.write_text("def test_outside() -> None:\n    assert True\n", encoding="utf-8")
+    _write_adr(
+        adr_dir,
+        "ADR-123026-jjjj-outside.md",
+        created="2026-12-30",
+        status="Accepted",
+        tests=[str(outside)],
+    )
+    report = intent.evaluate(adr_dir, repo_root=tmp_path, run_tests=False)
+    assert any("outside the repository" in item for item in report["failures"])
+
+
+def test_duplicate_and_hive_citations_are_queued_once(intent, tmp_path: Path) -> None:
+    adr_dir = tmp_path / "adr"
+    tests_dir = tmp_path / "tests"
+    hive_dir = tmp_path / "packages" / "hive-conductor"
+    adr_dir.mkdir()
+    tests_dir.mkdir()
+    hive_dir.mkdir(parents=True)
+    passing = tests_dir / "test_intent_fixture.py"
+    passing.write_text("def test_intent_fixture() -> None:\n    assert True\n", encoding="utf-8")
+    hive_test = hive_dir / "test_hive_citation.py"
+    hive_test.write_text("def test_hive_citation() -> None:\n    assert True\n", encoding="utf-8")
+    _write_adr(
+        adr_dir,
+        "ADR-123026-kkkk-first.md",
+        created="2026-12-30",
+        status="Accepted",
+        tests=["tests/test_intent_fixture.py", "packages/hive-conductor/test_hive_citation.py"],
+    )
+    _write_adr(
+        adr_dir,
+        "ADR-123026-llll-second.md",
+        created="2026-12-30",
+        status="Accepted",
+        tests=["tests/test_intent_fixture.py"],
+    )
+    report = intent.evaluate(adr_dir, repo_root=tmp_path, run_tests=True)
+    assert report["failures"] == []
+    assert report["ran"] == ["tests/test_intent_fixture.py"]
+    assert report["skipped_runs"] == ["packages/hive-conductor/test_hive_citation.py"]
+
+
+def test_main_reports_gaps_skips_and_failures(
+    intent, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    adr_dir = tmp_path / "adr"
+    hive_dir = tmp_path / "packages" / "hive-conductor"
+    adr_dir.mkdir()
+    hive_dir.mkdir(parents=True)
+    hive_test = hive_dir / "test_hive_citation.py"
+    hive_test.write_text("def test_hive_citation() -> None:\n    assert True\n", encoding="utf-8")
+    _write_adr(
+        adr_dir,
+        "ADR-010126-mmmm-legacy.md",
+        created="2026-01-01",
+        status="Accepted",
+        tests=[],
+    )
+    _write_adr(
+        adr_dir,
+        "ADR-123026-nnnn-hive.md",
+        created="2026-12-30",
+        status="Accepted",
+        tests=["packages/hive-conductor/test_hive_citation.py"],
+    )
+    code = intent.main(["--adr-dir", str(adr_dir), "--repo-root", str(tmp_path), "--run-tests"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "ADR-010126-mmmm" in captured.out
+    assert "packages/hive-conductor/test_hive_citation.py" in captured.out
+    assert "intent proof held" in captured.out
+
+    _write_adr(
+        adr_dir,
+        "ADR-123026-oooo-missing.md",
+        created="2026-12-30",
+        status="Accepted",
+        tests=[],
+    )
+    code = intent.main(["--adr-dir", str(adr_dir), "--repo-root", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "intent proof failed" in captured.err
+
+
+def test_intent_proof_script_runs_as_main() -> None:
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 0
+    assert "intent proof held" in proc.stdout

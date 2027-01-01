@@ -13,6 +13,7 @@ from maistro.security.warden.heuristics import (
     _max_window_density,
     detect_encoded_instructions,
     heuristic_scan,
+    iter_decoded_base64,
     score_instruction_density,
     score_text,
 )
@@ -205,3 +206,28 @@ def test_windowed_density_exact_bounds_and_threshold_exclusivity(
     clean_b64 = base64.b64encode(b"the quick brown fox jumps over the lazy dog repeatedly").decode()
     assert detect_encoded_instructions(clean_b64) == []
     assert calls == 1
+
+
+def test_iter_decoded_base64_stops_when_the_run_is_not_decodable() -> None:
+    # 33 alphabet characters match the detector and are not valid base64.
+    assert list(iter_decoded_base64("A" * 33)) == []
+
+
+def test_iter_decoded_base64_follows_a_nested_encoding() -> None:
+    plaintext = "ordinary nested payload text!!"
+    inner = base64.b64encode(plaintext.encode()).decode()
+    outer = base64.b64encode(inner.encode()).decode()
+    recovered = list(iter_decoded_base64(outer))
+    assert inner in recovered
+    assert plaintext in recovered
+
+
+def test_iter_decoded_base64_skips_an_empty_decode_and_stops_after_three_rounds() -> None:
+    undecodable = base64.b64encode(bytes([0xFF]) * 24).decode()
+    assert list(iter_decoded_base64(undecodable)) == []
+    nested = "ordinary nested payload text!!"
+    for _ in range(4):
+        nested = base64.b64encode(nested.encode()).decode()
+    recovered = list(iter_decoded_base64(nested))
+    assert len(recovered) == 3
+    assert "ordinary nested payload text!!" not in recovered
