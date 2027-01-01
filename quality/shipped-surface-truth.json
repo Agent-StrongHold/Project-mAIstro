@@ -3712,6 +3712,26 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/system_workers.py",
+      "method": "POST",
+      "route": "/{worker_id}/pause",
+      "handler": "pause_system_worker",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admin pause of one System worker (#3381); the pause is a canonical event and the worker's cadence stops until resume",
+      "effect_owner": "canonical event stream scope:system-workers"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/system_workers.py",
+      "method": "POST",
+      "route": "/{worker_id}/resume",
+      "handler": "resume_system_worker",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admin resume of one paused System worker (#3381); clears the open pause alert",
+      "effect_owner": "canonical event stream scope:system-workers"
     }
   ],
   "frontend_surfaces": [
