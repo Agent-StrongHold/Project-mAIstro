@@ -16,6 +16,9 @@ from maistro.container import create_container
 from maistro.graph.definitions import Graph, Node
 from maistro.identity import Principal
 from maistro.runs.model import RunStatus
+from maistro.runs.task_kinds import DELEGATE_NODE_KIND
+from maistro.tasks.admission import TASK_QUEUE_SOURCE
+from maistro.tasks.queue import configure_task_queue, reset_task_queue
 from maistro.types import AgentConfig
 from maistro.workspaces import WorkspaceRole
 from maistro_server.api import workspace_missions
@@ -44,6 +47,11 @@ async def api(tmp_path: Path) -> AsyncIterator[SimpleNamespace]:
     app.include_router(workspace_api.router)
     workspace_api.configure_workspace_store(container.workspace_store)
     workspace_missions.configure_workspace_missions(tmp_path / "missions.json")
+    configure_task_queue(
+        admitter=container.task_admitter,
+        idempotency_store=container.task_idempotency,
+        acceptance_policy=container.task_acceptance_policy,
+    )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
         try:
             yield SimpleNamespace(
@@ -57,6 +65,7 @@ async def api(tmp_path: Path) -> AsyncIterator[SimpleNamespace]:
             app.dependency_overrides.clear()
             workspace_api.configure_workspace_store(None)
             workspace_missions.configure_workspace_missions(None)
+            reset_task_queue()
             await container.aclose()
 
 
@@ -72,6 +81,12 @@ async def _create(api: SimpleNamespace, name: str = "Beds") -> dict[str, Any]:
     body = response.json()
     assert isinstance(body, dict)
     return body
+
+
+async def _node_id(api: SimpleNamespace, run_id: str) -> str:
+    stored = await api.container.run_store.get_run(run_id)
+    assert stored is not None
+    return stored.graph.materialize().nodes[0].node_id
 
 
 def test_production_server_mounts_workspace_mission_routes() -> None:
@@ -126,7 +141,8 @@ async def test_create_admits_a_run_and_the_mission_id_is_the_run_id(api: SimpleN
     stored = await api.container.run_store.get_run(created["run_id"])
     assert stored is not None
     assert stored.workspace_id == api.workspace_id
-    assert stored.provenance["admission_source"] == "workspace-mission"
+    assert stored.provenance["admission_source"] == TASK_QUEUE_SOURCE
+    assert stored.graph.materialize().nodes[0].node_type == DELEGATE_NODE_KIND
 
     listed = await api.client.get(_url(api))
     assert listed.status_code == 200
@@ -144,12 +160,13 @@ async def test_create_admits_a_run_and_the_mission_id_is_the_run_id(api: SimpleN
 async def test_steps_come_from_node_runs_and_name_no_agent(api: SimpleNamespace) -> None:
     _as_user(api.app, "owner")
     created = await _create(api)
-    await api.container.run_store.create_node_run(created["run_id"], node_id="mission")
+    node_id = await _node_id(api, created["run_id"])
+    await api.container.run_store.create_node_run(created["run_id"], node_id=node_id)
     steps = await api.client.get(_url(api, f"/{created['id']}/steps"))
     assert steps.status_code == 200
     body = steps.json()
     assert len(body) == 1
-    assert body[0]["name"] == "mission"
+    assert body[0]["name"] == node_id
     assert body[0]["agent_id"] is None
     assert body[0]["mission_id"] == created["run_id"]
 
@@ -329,7 +346,9 @@ async def test_default_priority_and_missing_mission(api: SimpleNamespace) -> Non
 async def test_completed_progress_and_clear_status_filter(api: SimpleNamespace) -> None:
     _as_user(api.app, "owner")
     created = await _create(api)
-    await api.container.run_store.create_node_run(created["run_id"], node_id="mission")
+    await api.container.run_store.create_node_run(
+        created["run_id"], node_id=await _node_id(api, created["run_id"])
+    )
     await api.container.run_store.transition_run(created["run_id"], RunStatus.RUNNING)
     opened = await api.client.get(_url(api, f"/{created['id']}"))
     assert opened.status_code == 200
@@ -418,3 +437,51 @@ async def test_foreign_graph_is_not_listed_as_this_workspace_mission(
     listed = await api.client.get(_url(api))
     assert listed.status_code == 200
     assert foreign.run_id not in [row["id"] for row in listed.json()]
+
+
+async def test_create_refuses_when_the_store_breaks_after_startup(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    before = await api.container.run_store.list_recent_runs(api.workspace_id, limit=100)
+    api.store_path.write_text("{", encoding="utf-8")
+    refused = await api.client.post(_url(api), json={"name": "Beds"})
+    assert refused.status_code == 503
+    after = await api.container.run_store.list_recent_runs(api.workspace_id, limit=100)
+    assert [run.run_id for run in after] == [run.run_id for run in before]
+
+
+async def test_full_run_ceiling_answers_429(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    for index in range(8):
+        await _create(api, name=f"Slot {index}")
+    blocked = await api.client.post(_url(api), json={"name": "Overflow"})
+    assert blocked.status_code == 429
+    assert blocked.headers["retry-after"]
+
+
+async def _finish(api: SimpleNamespace, run_id: str) -> None:
+    await api.container.run_store.transition_run(run_id, RunStatus.RUNNING)
+    await api.container.run_store.transition_run(run_id, RunStatus.COMPLETED, result={"ok": True})
+
+
+async def test_list_and_clear_walk_past_a_hidden_page(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    older = await _create(api, name="Older")
+    await _finish(api, older["run_id"])
+    hidden_ids: list[str] = []
+    for index in range(100):
+        created = await _create(api, name=f"Hidden {index}")
+        await _finish(api, created["run_id"])
+        hidden_ids.append(created["run_id"])
+    api.store_path.write_text(
+        json.dumps({"hidden": {api.workspace_id: hidden_ids}, "guidance": {}}) + "\n",
+        encoding="utf-8",
+    )
+    listed = await api.client.get(_url(api))
+    assert listed.status_code == 200
+    assert [row["id"] for row in listed.json()] == [older["run_id"]]
+    cleared = await api.client.post(_url(api, "/clear"), json={"status": "completed"})
+    assert cleared.status_code == 200
+    assert cleared.json() == {"removed": 1}
+    stored = await api.container.run_store.get_run(older["run_id"])
+    assert stored is not None
+    assert stored.status is RunStatus.COMPLETED

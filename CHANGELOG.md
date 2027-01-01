@@ -62,7 +62,7 @@ or placeholder-only section.
 
 ### Added
 
-- **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
+- **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability

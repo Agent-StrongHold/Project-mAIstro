@@ -6,8 +6,9 @@ because the Run owns the lifecycle. Clear and delete hide a terminal Run
 from the queue and leave the Run in place. Guidance is recorded and starts
 no work.
 
-The Hive ``/v1/tasks`` path is not copied. Queue hide and guidance records
-persist under ``MAISTRO_DATA_DIR``. A storage failure is 503. An outsider
+The Hive ``/v1/tasks`` path is not copied. Create admits through the task
+queue so the TaskRunner owns the Run. Queue hide, guidance, and the display
+name persist under ``MAISTRO_DATA_DIR``. A storage failure is 503. An outsider
 gets the same 404 a missing Workspace gets.
 """
 
@@ -18,6 +19,7 @@ import json
 import logging
 import os
 import threading
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -27,11 +29,14 @@ from typing import Annotated, Any, cast
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from maistro.graph.definitions import Graph, Node
-from maistro.projects import ProjectNotFound
+from maistro.runs.chat_refusal import CHAT_TURN_RETRY_AFTER_S
+from maistro.runs.concurrency import RunConcurrencyExceeded
 from maistro.runs.model import TERMINAL_RUN_STATUSES, NodeRun, Run, RunStatus
 from maistro.runs.scoped_reads import RunNotVisible, ScopedRunReader
-from maistro.runs.store_boundary import RunStoreBoundary
+from maistro.security.task_policy import TaskPolicyDenied
+from maistro.tasks.idempotency import InvalidIdempotencyKey
+from maistro.tasks.models import TaskCreate
+from maistro.tasks.queue import get_task_queue
 from maistro.workspaces import WorkspaceStore
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
@@ -160,7 +165,7 @@ def _unlock_exclusive(handle: Any) -> None:
 
 
 def _empty_store() -> dict[str, Any]:
-    return {"hidden": {}, "guidance": {}}
+    return {"hidden": {}, "guidance": {}, "missions": {}}
 
 
 def _string_lists(raw: object, label: str) -> dict[str, list[str]]:
@@ -203,6 +208,34 @@ def _guidance_bucket(raw: object) -> dict[str, list[dict[str, str]]]:
     return parsed
 
 
+def _mission_record(item: object) -> dict[str, str]:
+    if not isinstance(item, dict):
+        raise ValueError("mission store mission entry is invalid")
+    name = item.get("name")
+    description = item.get("description")
+    priority = item.get("priority")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("mission store mission entry is invalid")
+    if not isinstance(description, str) or not isinstance(priority, str):
+        raise ValueError("mission store mission entry is invalid")
+    if priority not in _PRIORITIES:
+        raise ValueError("mission store mission entry is invalid")
+    return {"name": name, "description": description, "priority": priority}
+
+
+def _mission_bucket(raw: object) -> dict[str, dict[str, str]]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("mission store missions is not an object")
+    parsed: dict[str, dict[str, str]] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError("mission store mission entry is invalid")
+        parsed[key] = _mission_record(value)
+    return parsed
+
+
 def _read_store(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return _empty_store()
@@ -212,6 +245,7 @@ def _read_store(path: Path) -> dict[str, Any]:
     return {
         "hidden": _string_lists(payload.get("hidden"), "hidden"),
         "guidance": _guidance_bucket(payload.get("guidance")),
+        "missions": _mission_bucket(payload.get("missions")),
     }
 
 
@@ -283,16 +317,15 @@ def _reader(request: Request) -> ScopedRunReader:
     return cast(ScopedRunReader, reader)
 
 
-def _boundary(container: Any) -> RunStoreBoundary:
-    run_store = getattr(container, "run_store", None)
-    workspaces = getattr(container, "workspace_store", None)
-    projects = getattr(container, "project_scope_store", None)
-    if run_store is None or workspaces is None or projects is None:
+def _run_store(request: Request) -> Any:
+    container = _container(request)
+    run_store = None if container is None else getattr(container, "run_store", None)
+    if run_store is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="No Run store is configured",
         )
-    return RunStoreBoundary(run_store, workspaces, projects)
+    return run_store
 
 
 def _hidden_ids(store: dict[str, Any], workspace_id: str) -> set[str]:
@@ -300,7 +333,16 @@ def _hidden_ids(store: dict[str, Any], workspace_id: str) -> set[str]:
     return set(hidden)
 
 
-def _priority_of(run: Run) -> str:
+def _stored_mission(records: dict[str, Any], run_id: str) -> dict[str, str] | None:
+    raw = records["missions"].get(run_id)
+    if not isinstance(raw, dict):
+        return None
+    return raw
+
+
+def _priority_of(run: Run, record: dict[str, str] | None) -> str:
+    if record is not None:
+        return record["priority"]
     raw = run.provenance.get("mission_priority")
     if isinstance(raw, str) and raw in _PRIORITIES:
         return raw
@@ -316,15 +358,19 @@ def _progress(run: Run, steps: list[NodeRun]) -> float:
     return done / len(steps)
 
 
-def _mission_view(run: Run, steps: list[NodeRun]) -> dict[str, Any]:
+def _mission_view(
+    run: Run, steps: list[NodeRun], record: dict[str, str] | None = None
+) -> dict[str, Any]:
     graph = run.graph.materialize()
+    name = graph.name if record is None else record["name"]
+    description = graph.description if record is None else record["description"]
     return {
         "id": run.run_id,
         "run_id": run.run_id,
-        "name": graph.name,
-        "description": graph.description,
+        "name": name,
+        "description": description,
         "status": run.status.value,
-        "priority": _priority_of(run),
+        "priority": _priority_of(run, record),
         "progress": _progress(run, steps),
         "created_at": run.created_at.isoformat(),
         "updated_at": run.updated_at.isoformat(),
@@ -378,6 +424,70 @@ def _hide(store: dict[str, Any], workspace_id: str, run_id: str) -> None:
         hidden.append(run_id)
 
 
+async def _workspace_runs(request: Request, *, workspace_id: str, principal_id: str) -> list[Run]:
+    """Page the store until it ends. A short visible page is not the end."""
+    reader = _reader(request)
+    run_store = _run_store(request)
+    collected: list[Run] = []
+    offset = 0
+    while True:
+        page = await run_store.list_recent_runs(workspace_id, limit=_LIST_LIMIT, offset=offset)
+        if not page:
+            break
+        visible = await reader.get_runs([run.run_id for run in page], principal_id=principal_id)
+        for run in page:
+            found = visible.get(run.run_id)
+            if found is not None and found.workspace_id == workspace_id:
+                collected.append(found)
+        if len(page) < _LIST_LIMIT:
+            break
+        offset += len(page)
+    return collected
+
+
+def _backpressure(exc: RunConcurrencyExceeded) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"too many active runs for this {exc.scope}; retry shortly",
+        headers={"Retry-After": str(CHAT_TURN_RETRY_AFTER_S)},
+    )
+
+
+async def _admit_mission(
+    request: Request, *, workspace_id: str, principal_id: str, body: CreateMissionBody
+) -> Run:
+    _reader(request)
+    run_store = _run_store(request)
+    description = body.description.strip() or body.name.strip()
+    try:
+        task = await get_task_queue().submit(
+            TaskCreate(description=description),
+            user_id=principal_id,
+            workspace_id=workspace_id,
+            idempotency_key=uuid.uuid4().hex,
+        )
+    except InvalidIdempotencyKey as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except TaskPolicyDenied as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except RunConcurrencyExceeded as exc:
+        raise _backpressure(exc) from exc
+    if not task.run_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No Run was admitted",
+        )
+    run = await run_store.get_run(task.run_id)
+    if run is None or run.workspace_id != workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No Run was admitted",
+        )
+    return cast(Run, run)
+
+
 @router.get("")  # noqa: V103
 async def list_workspace_missions(
     workspace_id: str,
@@ -389,21 +499,23 @@ async def list_workspace_missions(
     principal = user_id(auth)
     await require_workspace_membership(store, workspace_id, principal)
     reader = _reader(request)
-    try:
-        runs = await reader.list_recent_runs(
-            workspace_id, principal_id=principal, limit=_LIST_LIMIT
-        )
-    except RunNotVisible:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
-        ) from None
+    runs = await _workspace_runs(request, workspace_id=workspace_id, principal_id=principal)
     with _locked_store() as (_path, records):
         hidden = _hidden_ids(records, workspace_id)
+        missions = dict(records["missions"])
     views: list[dict[str, Any]] = []
     for run in runs:
         if run.run_id in hidden:
             continue
-        views.append(_mission_view(run, await _steps(reader, run, principal)))
+        views.append(
+            _mission_view(
+                run,
+                await _steps(reader, run, principal),
+                _stored_mission({"missions": missions}, run.run_id),
+            )
+        )
+        if len(views) == _LIST_LIMIT:
+            break
     return views
 
 
@@ -423,39 +535,20 @@ async def create_workspace_mission(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="priority must be low, medium, or high",
         )
-    _require_store()
-    container = _container(request)
-    if container is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No Run store is configured",
-        )
-    projects = getattr(container, "project_scope_store", None)
-    if projects is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No Run store is configured",
-        )
-    try:
-        root = await projects.root_for_workspace(workspace_id)
-    except ProjectNotFound:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
-        ) from None
-    graph = Graph(
-        workspace_id=workspace_id,
-        project_id=root.project_id,
-        name=body.name.strip(),
-        description=body.description,
-        nodes=[Node(node_id="mission", node_type="agent", name=body.name.strip())],
+    with _locked_store():
+        pass
+    run = await _admit_mission(
+        request, workspace_id=workspace_id, principal_id=principal, body=body
     )
-    run = await _boundary(container).create_run(
-        graph,
-        actor_principal_id=principal,
-        provenance={"admission_source": "workspace-mission", "mission_priority": body.priority},
-        initial_status=RunStatus.QUEUED,
-    )
-    return _mission_view(run, [])
+    record = {
+        "name": body.name.strip(),
+        "description": body.description,
+        "priority": body.priority,
+    }
+    with _locked_store() as (path, records):
+        records["missions"][run.run_id] = record
+        _save(path, records)
+    return _mission_view(run, [], record)
 
 
 @router.post("/clear")  # noqa: V103
@@ -469,15 +562,7 @@ async def clear_workspace_missions(
     """Hide terminal Runs from the queue. The Runs themselves stay."""
     principal = user_id(auth)
     await require_workspace_membership(store, workspace_id, principal)
-    reader = _reader(request)
-    try:
-        runs = await reader.list_recent_runs(
-            workspace_id, principal_id=principal, limit=_LIST_LIMIT
-        )
-    except RunNotVisible:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
-        ) from None
+    runs = await _workspace_runs(request, workspace_id=workspace_id, principal_id=principal)
     wanted = None if body.status is None else body.status.strip()
     removed = 0
     with _locked_store() as (path, records):
@@ -509,7 +594,9 @@ async def get_workspace_mission(
     run = await _visible_run(
         reader, workspace_id=workspace_id, mission_id=mission_id, principal_id=principal
     )
-    return _mission_view(run, await _steps(reader, run, principal))
+    with _locked_store() as (_path, records):
+        record = _stored_mission(records, run.run_id)
+    return _mission_view(run, await _steps(reader, run, principal), record)
 
 
 @router.get("/{mission_id}/steps")  # noqa: V103
