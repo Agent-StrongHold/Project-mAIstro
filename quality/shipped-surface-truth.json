@@ -3682,6 +3682,16 @@
       "production_enabled": true,
       "reason": "H-61: accepts a bounded telemetry batch; ingest stays off unless RUM_INGEST_ENABLED=true, and a valid batch is acknowledged with 202 and discarded while ingest is off",
       "effect_owner": "in-memory bounded rum ring"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/rum.py",
+      "method": "POST",
+      "route": "/rum-contract",
+      "handler": "_contract",
+      "disposition": "local-only",
+      "production_enabled": true,
+      "reason": "OpenAPI rendering aid for the ingest contract: ingest reads its body manually, so this scratch-app route renders the batch schemas through FastAPI itself",
+      "truth_contract": "never mounted on any served app and never routable at runtime; exists only inside the throwaway FastAPI app that renders the ingest schemas; no store access, no durable effect"
     }
   ],
   "frontend_surfaces": [
