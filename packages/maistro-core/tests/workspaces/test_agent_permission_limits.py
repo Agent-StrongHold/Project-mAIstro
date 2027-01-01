@@ -135,6 +135,7 @@ async def test_money_within_budget_proceeds_and_missing_budget_asks(scene: Scene
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 200, "currency": "USD"},
         scope="run-1",
+        user_requested=True,
     )
     assert inside.outcome == "allow"
     await scene.gate.record(inside, agent_id=agent.agent_id, invocation_id="inv-1", scope="run-1")
@@ -143,6 +144,7 @@ async def test_money_within_budget_proceeds_and_missing_budget_asks(scene: Scene
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
         scope="run-1",
+        user_requested=True,
     )
     assert split.outcome == "ask"
     bare = await scene.agent(budget=None)
@@ -160,6 +162,7 @@ async def test_model_spend_is_unlimited_until_a_budget_is_set(scene: Scene) -> N
         agent.agent_id,
         effect_key="model",
         request={"action": "spend.model", "model_cost_cents": 900},
+        user_requested=True,
     )
     assert open_spend.outcome == "allow"
     capped = await scene.agent(model_budget_cents=100)
@@ -168,6 +171,7 @@ async def test_model_spend_is_unlimited_until_a_budget_is_set(scene: Scene) -> N
         effect_key="model",
         request={"action": "spend.model", "model_cost_cents": 40},
         scope="run-2",
+        user_requested=True,
     )
     assert over.outcome == "allow"
     await scene.gate.record(over, agent_id=capped.agent_id, invocation_id="inv-2", scope="run-2")
@@ -192,6 +196,7 @@ async def test_narrowing_stops_the_next_effect(scene: Scene) -> None:
         agent.agent_id,
         effect_key="write",
         request={"action": "tool.invoke", "tool": "git", "resource": "repo/a"},
+        user_requested=True,
     )
     assert allowed.outcome == "allow"
     narrowed = await scene.agents.update(
@@ -221,6 +226,7 @@ async def test_child_spend_draws_from_the_parent_budget(scene: Scene) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 300, "currency": "USD"},
         scope="run-3",
+        user_requested=True,
     )
     await scene.gate.record(first, agent_id=parent.agent_id, invocation_id="inv-3", scope="run-3")
     child_spend = await scene.gate.decide(
@@ -228,6 +234,7 @@ async def test_child_spend_draws_from_the_parent_budget(scene: Scene) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 250, "currency": "USD"},
         scope="run-3",
+        user_requested=True,
     )
     assert first.outcome == "allow"
     assert child_spend.outcome == "ask"
@@ -301,6 +308,7 @@ async def test_budget_counts_spend_from_earlier_runs(scene: Scene) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 400, "currency": "USD"},
         scope="run-a",
+        user_requested=True,
     )
     await scene.gate.record(first, agent_id=agent.agent_id, invocation_id="inv-a", scope="run-a")
     second = await scene.gate.decide(
@@ -308,6 +316,7 @@ async def test_budget_counts_spend_from_earlier_runs(scene: Scene) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 200, "currency": "USD"},
         scope="run-b",
+        user_requested=True,
     )
     assert first.outcome == "allow"
     assert second.outcome == "ask"
@@ -328,6 +337,7 @@ async def test_approved_over_budget_spend_is_recorded(scene: Scene) -> None:
         effect_key="pay",
         request={"action": "spend.money", "amount_minor": 1, "currency": "USD"},
         scope="run-d",
+        user_requested=True,
     )
     assert later.outcome == "ask"
 
@@ -351,6 +361,7 @@ async def test_model_chat_request_uses_the_model_budget(scene: Scene) -> None:
         effect_key="chat",
         request=request,
         capability="model.chat",
+        user_requested=True,
     )
     assert open_call.outcome == "allow"
     assert open_call.reason != "model cost is unmeasured"
@@ -417,6 +428,7 @@ async def test_completed_model_usage_is_charged(scene: Scene) -> None:
         executor=executor,
         usage_from=usage_from,
         actor_id=agent.agent_id,
+        user_requested=True,
     )
     exhausted = await scene.gate.decide(
         agent.agent_id,
@@ -626,6 +638,7 @@ async def test_unmeasured_model_usage_consumes_the_remaining_budget(scene: Scene
         resolver=resolver,
         executor=executor,
         actor_id=agent.agent_id,
+        user_requested=True,
     )
     assert await scene.gate.remaining_model_cents(agent.agent_id) == 0
 
@@ -657,6 +670,7 @@ async def test_unmeasured_model_usage_consumes_the_remaining_budget(scene: Scene
         executor=executor,
         usage_from=usage_from,
         actor_id=zero.agent_id,
+        user_requested=True,
     )
     assert await other.gate.remaining_model_cents(zero.agent_id) == 30
     await measured._record_agent_spend(
