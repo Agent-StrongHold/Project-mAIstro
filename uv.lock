@@ -27,6 +27,7 @@ members = [
     "maistro-rsi",
     "maistro-server",
     "maistro-turing",
+    "maistro-workshop",
     "maistro-workspace",
     "reference-greeter",
 ]
@@ -3641,6 +3642,11 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.9,<1" },
 ]
 provides-extras = ["dev"]
+
+[[package]]
+name = "maistro-workshop"
+version = "0.1.0"
+source = { editable = "packages/maistro-workshop" }
 
 [[package]]
 name = "maistro-workspace"
