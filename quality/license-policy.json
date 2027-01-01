@@ -146,6 +146,13 @@
       "reviewed_on": "2026-02-01"
     },
     {
+      "identity": "pkg:npm/maistro-workshop-ui@0.1.0",
+      "license": "Apache-2.0",
+      "reason": "This private frontend is first-party source in this Apache-2.0 repository.",
+      "owner": "Engineering and Legal",
+      "reviewed_on": "2027-01-01"
+    },
+    {
       "identity": "pkg:pypi/aiosqlite@*",
       "license": "MIT",
       "reason": "Wheel METADATA carries no machine-readable license field; the reviewed classifier evidence (OSI Approved :: MIT License) from the installed distribution supplies it.",

@@ -120,6 +120,11 @@ SURFACES: dict[str, Surface] = {
         shipped=False,
         description="Playwright end-to-end tooling; never shipped, still inventoried and audited",
     ),
+    "packages/maistro-workshop/frontend": Surface(
+        directory="packages/maistro-workshop/frontend",
+        shipped=True,
+        description="Workshop UI, the product screen that reads template data and draws widgets",
+    ),
 }
 
 
@@ -548,6 +553,7 @@ INSTALL_SCRIPT_EXCEPTIONS: dict[str, Exception] = {
 APPROVED_LICENSES = frozenset(
     {
         "MIT",
+        "MIT-0",
         "Apache-2.0",
         "ISC",
         "BSD-2-Clause",

@@ -70,6 +70,18 @@ updates:
         update-types:
           - "patch"
   - package-ecosystem: npm
+    directory: /packages/maistro-workshop/frontend
+    schedule:
+      interval: weekly
+      day: sunday
+    open-pull-requests-limit: 5
+    groups:
+      security-and-patch:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types:
+          - "patch"
+  - package-ecosystem: npm
     directory: /packages/hive-conductor/tests/e2e
     schedule:
       interval: weekly

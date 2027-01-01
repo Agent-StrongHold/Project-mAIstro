@@ -179,6 +179,7 @@ RECIPES: dict[str, Recipe] = {
     # stdlib-only and its conftest works under the root --import-mode=importlib
     # config without sys.path rescue.
     "packages/maistro-ext-harness/tests": Recipe(args=[]),
+    "packages/maistro-workshop/tests": Recipe(args=[]),
     # formal/ ships its own pytest config whose `addopts = "-v --tb=short"`
     # arithmetically cancels the CLI `-q` (net verbosity 0), so a plain
     # collection prints the tree format instead of node-ID lines. Clearing

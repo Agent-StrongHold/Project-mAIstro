@@ -118,6 +118,10 @@ dev = [
     # tooling — product code does not import it, and the namespace policy
     # keeps extension imports pointed at the SDK root only.
     "maistro-ext-harness",
+    # Workshop's Python package is installed so its suite collects from the
+    # root env. The product UI is the Vite app; this membership stub has no
+    # process entry point yet.
+    "maistro-workshop",
     # A real in-process S3 server for the archive conformance suite
     # (ADR-082226-f436). Not a boto3 patch: the tests go over HTTP, because
     # #122 found six PostgreSQL defects that client-level mocking could not see.
@@ -376,6 +380,7 @@ src = [
     "packages/maistro-design/src",
     "packages/maistro-ext-sdk/src",
     "packages/maistro-ext-harness/src",
+    "packages/maistro-workshop/src",
 ]
 
 [tool.ruff.lint]
@@ -430,6 +435,7 @@ testpaths = [
     # by contract — the SDK imports no maistro module — so it rides the same
     # default run.
     "packages/maistro-ext-sdk/tests",
+    "packages/maistro-workshop/tests",
     # The Conductor app's own suite (#267). Absent until now, which meant
     # `scripts/check-ac-state.py::configured_test_roots()` -- which reads this
     # list -- never scanned it, so a `@pytest.mark.ac` marker in the product
@@ -467,6 +473,7 @@ pythonpath = [
     "packages/maistro-rsi/src",
     "packages/maistro-evolve/src",
     "packages/maistro-ext-sdk/src",
+    "packages/maistro-workshop/src",
     ".",
 ]
 
@@ -634,3 +641,4 @@ gallery-renderer-pack = { workspace = true }
 # above). Developer tooling with a stdlib-only runtime — see
 # packages/maistro-ext-harness/README.md for the boundary it keeps.
 maistro-ext-harness = { workspace = true }
+maistro-workshop = { workspace = true }

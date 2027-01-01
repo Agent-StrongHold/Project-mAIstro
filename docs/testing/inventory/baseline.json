@@ -19,6 +19,7 @@
     "extensions/reference-gallery/packages/gallery-model-adapter/tests": 11,
     "extensions/reference-gallery/packages/gallery-renderer-pack/tests": 6,
     "packages/maistro-ext-harness/tests": 273,
+    "packages/maistro-workshop/tests": 0,
     "formal/": 672,
     "packages/hive-conductor/backend/tests": 5668,
     "packages/hive-conductor/tests/e2e": 28
