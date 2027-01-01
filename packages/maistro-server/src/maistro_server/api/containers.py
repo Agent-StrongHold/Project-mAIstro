@@ -52,23 +52,41 @@ _RUNTIME: ContainerRuntime | None = None
 class ContainerRuntime(Protocol):
     """Host container operations the door can call."""
 
-    def socket_present(self) -> bool: ...
+    def socket_present(self) -> bool:
+        """Return whether the Docker socket exists."""
+        ...
 
-    def list_containers(self) -> list[dict[str, Any]]: ...
+    def list_containers(self) -> list[dict[str, Any]]:
+        """Return every host container the daemon reports."""
+        ...
 
-    def inspect(self, container_id: str) -> dict[str, Any]: ...
+    def inspect(self, container_id: str) -> dict[str, Any]:
+        """Return the daemon inspect document for one container."""
+        ...
 
-    def stats(self, container_id: str) -> dict[str, Any]: ...
+    def stats(self, container_id: str) -> dict[str, Any]:
+        """Return one stats sample, or an empty mapping when stats fail."""
+        ...
 
-    def read_logs(self, container_id: str, tail: int) -> str: ...
+    def read_logs(self, container_id: str, tail: int) -> str:
+        """Return a bounded log tail for one container."""
+        ...
 
-    def start(self, container_id: str) -> None: ...
+    def start(self, container_id: str) -> None:
+        """Start one container."""
+        ...
 
-    def stop(self, container_id: str) -> None: ...
+    def stop(self, container_id: str) -> None:
+        """Stop one container."""
+        ...
 
-    def restart(self, container_id: str) -> None: ...
+    def restart(self, container_id: str) -> None:
+        """Restart one container."""
+        ...
 
-    def delete(self, container_id: str) -> None: ...
+    def delete(self, container_id: str) -> None:
+        """Delete one container."""
+        ...
 
 
 class ContainerView(BaseModel):
@@ -130,6 +148,7 @@ class DockerSocketError(Exception):
     """The Docker socket answered with a failure status."""
 
     def __init__(self, status_code: int) -> None:
+        """Record the daemon status that the door maps to HTTP."""
         super().__init__(status_code)
         self.status_code = status_code
 
@@ -138,10 +157,14 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
     """HTTP over the Docker Unix socket. Redirects are not followed."""
 
     def __init__(self, path: str, timeout: float = _DOCKER_TIMEOUT_S) -> None:
+        """Bind the Unix socket path. The HTTP host name is unused."""
+        # The hostname is a placeholder for the Unix-socket transport. It is
+        # not a TCP dial. DevSkim: ignore DS162092 until 2027-12-31
         super().__init__("localhost", timeout=timeout)
         self._unix_path = path
 
     def connect(self) -> None:
+        """Open the Unix socket instead of a TCP connection."""
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(self.timeout)
         sock.connect(self._unix_path)
@@ -152,24 +175,31 @@ class DockerSocketRuntime:
     """Talk to the local Docker Engine API over ``DOCKER_SOCKET``."""
 
     def __init__(self, socket_path: str | None = None) -> None:
+        """Use ``socket_path``, else ``DOCKER_SOCKET``, else the default socket."""
+        # Trusted administrator container management, not sandbox code.
+        # nosemgrep: maistro-mounted-docker-socket -- trusted admin container management, not sandbox code
         self._socket_path = socket_path or os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
 
     def socket_present(self) -> bool:
+        """Return whether the configured socket path exists."""
         return os.path.exists(self._socket_path)
 
     def list_containers(self) -> list[dict[str, Any]]:
+        """List containers, including stopped ones."""
         payload = self._json("GET", "/containers/json?all=true")
         if not isinstance(payload, list):
             raise DockerSocketError(502)
         return [row for row in payload if isinstance(row, dict)]
 
     def inspect(self, container_id: str) -> dict[str, Any]:
+        """Inspect one validated container id."""
         payload = self._json("GET", f"/containers/{container_id}/json")
         if not isinstance(payload, dict):
             raise DockerSocketError(502)
         return payload
 
     def stats(self, container_id: str) -> dict[str, Any]:
+        """Read one stats sample. A failed sample returns an empty mapping."""
         try:
             payload = self._json("GET", f"/containers/{container_id}/stats?stream=false")
         except (DockerSocketError, OSError, TimeoutError):
@@ -177,6 +207,7 @@ class DockerSocketRuntime:
         return payload if isinstance(payload, dict) else {}
 
     def read_logs(self, container_id: str, tail: int) -> str:
+        """Read stdout and stderr for the requested tail."""
         raw = self._request(
             "GET",
             f"/containers/{container_id}/logs?stdout=true&stderr=true&tail={tail}",
@@ -184,9 +215,11 @@ class DockerSocketRuntime:
         return _decode_logs(raw)
 
     def start(self, container_id: str) -> None:
+        """Start the container. Already-started answers count as success."""
         self._request("POST", f"/containers/{container_id}/start", ok={204, 304})
 
     def stop(self, container_id: str) -> None:
+        """Stop the container, waiting out the shutdown grace."""
         self._request(
             "POST",
             f"/containers/{container_id}/stop",
@@ -195,6 +228,7 @@ class DockerSocketRuntime:
         )
 
     def restart(self, container_id: str) -> None:
+        """Restart the container, waiting out the shutdown grace."""
         self._request(
             "POST",
             f"/containers/{container_id}/restart",
@@ -203,9 +237,11 @@ class DockerSocketRuntime:
         )
 
     def delete(self, container_id: str) -> None:
+        """Force-delete the container."""
         self._request("DELETE", f"/containers/{container_id}?force=true", ok={204})
 
     def _json(self, method: str, path: str) -> Any:
+        """Decode a JSON daemon response."""
         raw = self._request(method, path)
         if not raw:
             return None
@@ -221,6 +257,7 @@ class DockerSocketRuntime:
         ok: set[int] | None = None,
         timeout: float = _DOCKER_TIMEOUT_S,
     ) -> bytes:
+        """Call the daemon and refuse any status outside ``ok``."""
         accepted = ok or {200}
         connection = _UnixHTTPConnection(self._socket_path, timeout=timeout)
         try:
@@ -241,10 +278,12 @@ def configure_container_door(runtime: ContainerRuntime | None) -> None:
 
 
 def _runtime() -> ContainerRuntime:
+    """Return the test runtime, or the Docker socket runtime."""
     return _RUNTIME if _RUNTIME is not None else DockerSocketRuntime()
 
 
 def _require_admin(auth: Principal | None) -> Principal:
+    """Refuse a missing principal and any caller who is not an administrator."""
     if auth is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="auth required")
     if not auth.is_admin:
@@ -256,17 +295,20 @@ def _require_admin(auth: Principal | None) -> Principal:
 
 
 def _validate_container_id(container_id: str) -> str:
+    """Return a container id that is safe to place in a daemon URL."""
     if not _CONTAINER_ID_RE.match(container_id):
         raise HTTPException(status_code=400, detail="Invalid container id")
     return container_id
 
 
 def _require_socket(runtime: ContainerRuntime) -> None:
+    """Refuse the call when the Docker socket is absent."""
     if not runtime.socket_present():
         raise HTTPException(status_code=503, detail="Docker socket not available")
 
 
 def _parse_created(raw: dict[str, Any]) -> datetime:
+    """Parse the daemon creation time, or use the current time."""
     created = raw.get("Created", "")
     if isinstance(created, (int, float)):
         return datetime.fromtimestamp(created, UTC)
@@ -279,6 +321,7 @@ def _parse_created(raw: dict[str, Any]) -> datetime:
 
 
 def _parse_started_at(raw: dict[str, Any]) -> datetime | None:
+    """Parse the start time, or return None when the container never started."""
     state = raw.get("State")
     value = state.get("StartedAt") if isinstance(state, dict) else raw.get("StartedAt")
     if not isinstance(value, str) or not value or value == "0001-01-01T00:00:00Z":
@@ -290,6 +333,7 @@ def _parse_started_at(raw: dict[str, Any]) -> datetime | None:
 
 
 def _list_port_rows(listed: list[Any]) -> list[dict[str, Any]]:
+    """Map the list endpoint's top-level ``Ports`` array."""
     published: list[dict[str, Any]] = []
     for item in listed:
         if not isinstance(item, dict):
@@ -302,6 +346,7 @@ def _list_port_rows(listed: list[Any]) -> list[dict[str, Any]]:
 
 
 def _inspect_port_rows(bindings: dict[str, Any]) -> list[dict[str, Any]]:
+    """Map inspect ``NetworkSettings.Ports`` bindings."""
     published: list[dict[str, Any]] = []
     for key, hosts in bindings.items():
         private = str(key).split("/", 1)[0]
@@ -324,6 +369,7 @@ def _inspect_port_rows(bindings: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _published_port_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return published ports from either the list shape or the inspect shape."""
     listed = raw.get("Ports")
     if isinstance(listed, list):
         return _list_port_rows(listed)
@@ -335,6 +381,7 @@ def _published_port_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _parse_state(raw: dict[str, Any]) -> str:
+    """Collapse the daemon state into running, restarting, or stopped."""
     state = raw.get("State", "unknown")
     if isinstance(state, dict):
         state = state.get("Status", "unknown")
@@ -346,6 +393,7 @@ def _parse_state(raw: dict[str, Any]) -> str:
 
 
 def _cpu_percent(stats: dict[str, Any]) -> float:
+    """Return CPU usage percent from one stats sample."""
     cpu = stats.get("cpu_stats", {})
     previous = stats.get("precpu_stats", {})
     if not isinstance(cpu, dict) or not isinstance(previous, dict):
@@ -362,6 +410,7 @@ def _cpu_percent(stats: dict[str, Any]) -> float:
 
 
 def _network_mb(stats: dict[str, Any]) -> tuple[float, float]:
+    """Return received and transmitted megabytes from one stats sample."""
     networks = stats.get("networks", {})
     rx = tx = 0.0
     if not isinstance(networks, dict):
@@ -374,6 +423,7 @@ def _network_mb(stats: dict[str, Any]) -> tuple[float, float]:
 
 
 def _extract_stats(stats: dict[str, Any] | None) -> tuple[float, float, float, float, float]:
+    """Return CPU, memory, limit, receive, and transmit counters."""
     if not stats:
         return 0.0, 0.0, 0.0, 0.0, 0.0
     memory = stats.get("memory_stats", {})
@@ -390,6 +440,7 @@ def _extract_stats(stats: dict[str, Any] | None) -> tuple[float, float, float, f
 
 
 def _container_name(raw: dict[str, Any], container_id: str) -> str:
+    """Return the container name without a leading slash."""
     names = raw.get("Names", [])
     if isinstance(names, list) and names:
         return str(names[0]).lstrip("/") or container_id
@@ -397,6 +448,7 @@ def _container_name(raw: dict[str, Any], container_id: str) -> str:
 
 
 def _container_labels(raw: dict[str, Any]) -> dict[str, str]:
+    """Return labels from the list row or the inspect config."""
     labels = raw.get("Labels")
     if not isinstance(labels, dict):
         config = raw.get("Config")
@@ -407,6 +459,7 @@ def _container_labels(raw: dict[str, Any]) -> dict[str, str]:
 
 
 def _container_image(raw: dict[str, Any]) -> str:
+    """Return the image name from the list row or the inspect config."""
     if raw.get("Image"):
         return str(raw["Image"])
     config = raw.get("Config")
@@ -416,6 +469,7 @@ def _container_image(raw: dict[str, Any]) -> str:
 
 
 def _map_container(raw: dict[str, Any], stats: dict[str, Any] | None = None) -> ContainerView:
+    """Project a daemon row and optional stats into the API view."""
     container_id = str(raw.get("Id", ""))[:12]
     cpu, memory, limit, rx, tx = _extract_stats(stats)
     return ContainerView(
@@ -436,6 +490,7 @@ def _map_container(raw: dict[str, Any], stats: dict[str, Any] | None = None) -> 
 
 
 def _decode_logs(payload: bytes) -> str:
+    """Decode Docker multiplexed log frames, or plain text when unframed."""
     if len(payload) < 8 or payload[0] not in (0, 1, 2):
         return payload.decode("utf-8", "replace")
     chunks: list[bytes] = []
@@ -451,12 +506,14 @@ def _decode_logs(payload: bytes) -> str:
 
 
 def _docker_failure(exc: Exception) -> HTTPException:
+    """Map a missing container to 404 and every other daemon failure to 503."""
     if isinstance(exc, DockerSocketError) and exc.status_code == 404:
         return HTTPException(status_code=404, detail="container not found")
     return HTTPException(status_code=503, detail="Docker API error")
 
 
 async def _call(select: Callable[[ContainerRuntime], Callable[..., Any]], *args: Any) -> Any:
+    """Run one runtime call off the event loop after the socket check."""
     runtime = _runtime()
     _require_socket(runtime)
     try:

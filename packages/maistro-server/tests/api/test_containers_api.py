@@ -41,9 +41,7 @@ class FakeRuntime:
             "Created": "2024-01-01T00:00:00Z",
             "State": {"Status": "running", "StartedAt": "2024-06-01T12:00:00Z"},
             "Config": {"Image": "nginx:latest", "Labels": {"role": "web"}},
-            "NetworkSettings": {
-                "Ports": {"80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8080"}]}
-            },
+            "NetworkSettings": {"Ports": {"80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8080"}]}},
         }
         self.log_text = "ready\n"
         self.fail: Exception | None = None
