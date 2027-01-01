@@ -14,7 +14,7 @@ claim state, with no second source of truth.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated, Any, Self
@@ -406,6 +406,37 @@ async def _status_before_block(
     return BacklogItemStatus.PROPOSED
 
 
+async def _history_or_restore(
+    store: BacklogItemStore,
+    item_id: str,
+    *,
+    updated: BacklogItem,
+    previous_status: BacklogItemStatus,
+    fence_token: int | None,
+    write: Callable[[], Awaitable[None]],
+) -> None:
+    """Keep the item's status aligned with the history that must accompany it.
+
+    The item store and the history journal commit separately. If the journal
+    write fails after the status change, restore the prior status so a later
+    unblock cannot invent a status the failed request never recorded.
+    """
+    try:
+        await write()
+    except Exception:
+        await _update_item(
+            store,
+            item_id,
+            expected_version=updated.version,
+            changes={"status": previous_status},
+            fence_token=fence_token,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Backlog history could not be recorded",
+        ) from None
+
+
 @router.get("", response_model=list[BacklogItem])  # noqa: V103
 async def list_backlog_items(
     workspace_id: str,
@@ -561,20 +592,31 @@ async def block_backlog_item(
         return updated
     subject = _subject(updated)
     actor = user_id(auth)
-    if current.status is not BacklogItemStatus.BLOCKED:
-        await recording.status_moved(
+
+    async def _record_block() -> None:
+        if current.status is not BacklogItemStatus.BLOCKED:
+            await recording.status_moved(
+                history,
+                subject,
+                from_status=current.status.value,
+                to_status=BacklogItemStatus.BLOCKED.value,
+                reason=reason,
+                actor_principal_id=actor,
+            )
+        await recording.blocker_recorded(
             history,
             subject,
-            from_status=current.status.value,
-            to_status=BacklogItemStatus.BLOCKED.value,
-            reason=reason,
+            blocker_reason=reason,
             actor_principal_id=actor,
         )
-    await recording.blocker_recorded(
-        history,
-        subject,
-        blocker_reason=reason,
-        actor_principal_id=actor,
+
+    await _history_or_restore(
+        store,
+        item_id,
+        updated=updated,
+        previous_status=current.status,
+        fence_token=body.fence_token,
+        write=_record_block,
     )
     return updated
 
@@ -612,14 +654,25 @@ async def unblock_backlog_item(
         return updated
     subject = _subject(updated)
     actor = user_id(auth)
-    await recording.status_moved(
-        history,
-        subject,
-        from_status=BacklogItemStatus.BLOCKED.value,
-        to_status=restored.value,
-        actor_principal_id=actor,
+
+    async def _record_unblock() -> None:
+        await recording.status_moved(
+            history,
+            subject,
+            from_status=BacklogItemStatus.BLOCKED.value,
+            to_status=restored.value,
+            actor_principal_id=actor,
+        )
+        await recording.blocker_cleared(history, subject, actor_principal_id=actor)
+
+    await _history_or_restore(
+        store,
+        item_id,
+        updated=updated,
+        previous_status=BacklogItemStatus.BLOCKED,
+        fence_token=body.fence_token,
+        write=_record_unblock,
     )
-    await recording.blocker_cleared(history, subject, actor_principal_id=actor)
     return updated
 
 
@@ -667,6 +720,8 @@ async def decompose_backlog_item(
                         priority=bumped.priority,
                         source=bumped.source,
                         autonomy_mode=bumped.autonomy_mode,
+                        allowed_scope=list(bumped.allowed_scope),
+                        protected_scope=list(bumped.protected_scope),
                         parent_item_id=bumped.item_id,
                     )
                 )

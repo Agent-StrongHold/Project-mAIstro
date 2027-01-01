@@ -763,3 +763,88 @@ async def test_backlog_verbs_hide_foreign_items(api) -> None:
         ).status_code
         == 404
     )
+
+
+class _HistoryFailsAfter(InMemoryBacklogHistoryStore):
+    def __init__(self, succeed: int) -> None:
+        super().__init__()
+        self._left = succeed
+
+    async def append(self, event: BacklogHistoryEvent) -> BacklogHistoryEvent:
+        if self._left <= 0:
+            raise RuntimeError("history write failed")
+        self._left -= 1
+        return await super().append(event)
+
+
+async def test_decompose_keeps_the_parent_scope_on_each_child(api) -> None:
+    workspace_id, project_id = await _workspace(api)
+    _as_user(api.app, "contributor")
+    parent = _create(
+        api,
+        workspace_id,
+        project_id,
+        allowed_scope=["packages/"],
+        protected_scope=["deploy/"],
+    )
+    split = api.client.post(
+        f"/workspaces/{workspace_id}/backlog/{parent['item_id']}/decompose",
+        json={"expected_version": 1, "children": [{"title": "Cut the door"}]},
+    )
+    assert split.status_code == 200, split.text
+    child = split.json()["children"][0]
+    assert child["allowed_scope"] == ["packages/"]
+    assert child["protected_scope"] == ["deploy/"]
+
+    protected = api.client.post(
+        f"/workspaces/{workspace_id}/backlog/{child['item_id']}/claim",
+        json={"agent_id": "agent-7", "scope": ["deploy/prod.yml"]},
+    )
+    assert protected.status_code == 409
+    assert "protected scope" in protected.json()["detail"]
+    outside = api.client.post(
+        f"/workspaces/{workspace_id}/backlog/{child['item_id']}/claim",
+        json={"agent_id": "agent-7", "scope": ["frontend/app.ts"]},
+    )
+    assert outside.status_code == 409
+    assert "allowed scope" in outside.json()["detail"]
+    claimed = _claim(
+        api,
+        workspace_id,
+        child["item_id"],
+        agent_id="agent-7",
+        scope=["packages/maistro-core/src/x.py"],
+    )
+    assert claimed["claimant_agent_id"] == "agent-7"
+
+
+async def test_block_restores_status_when_history_cannot_be_recorded(api) -> None:
+    workspace_id, project_id = await _workspace(api)
+    _as_user(api.app, "contributor")
+    item = _create(api, workspace_id, project_id)
+    url = f"/workspaces/{workspace_id}/backlog/{item['item_id']}"
+    api.app.state.container.backlog_history_store = _HistoryFailsAfter(succeed=1)
+
+    blocked = api.client.post(f"{url}/block", json={"expected_version": 1, "reason": "waiting"})
+    assert blocked.status_code == 503
+    current = api.client.get(url).json()
+    assert current["status"] == "proposed"
+    assert current["version"] > item["version"]
+
+    api.app.state.container.backlog_history_store = InMemoryBacklogHistoryStore()
+    retried = api.client.post(
+        f"{url}/block",
+        json={"expected_version": current["version"], "reason": "waiting on review"},
+    )
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "blocked"
+    history = api.client.get(f"{url}/history", params={"kind": "blocker_recorded"})
+    assert [event["blocker_reason"] for event in history.json()] == ["waiting on review"]
+
+    api.app.state.container.backlog_history_store = _HistoryFailsAfter(succeed=0)
+    cleared = api.client.post(
+        f"{url}/unblock", json={"expected_version": retried.json()["version"]}
+    )
+    assert cleared.status_code == 503
+    held = api.client.get(url).json()
+    assert held["status"] == "blocked"
