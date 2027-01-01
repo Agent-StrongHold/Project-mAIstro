@@ -24,6 +24,8 @@ When documents disagree, resolve in this order:
 
 [architecture/OWNER-DECISIONS.md](architecture/OWNER-DECISIONS.md) records dated owner decisions. Where an older record disagrees with a decision, the decision takes precedence until that record is updated.
 
+[architecture/M1-INVARIANT-AUDIT.md](architecture/M1-INVARIANT-AUDIT.md) is the first M1 invariant pass. It maps required invariants to open work and is not closeout evidence.
+
 Historical snapshots ([DECISION-BACKLOG.md](adr/DECISION-BACKLOG.md), folded slugs in [testing/inventory/baseline.json](testing/inventory/baseline.json)) are audit trails, not current truth. New per-change suite deltas still land as one note under [testing/inventory-notes/](testing/inventory-notes/).
 
 ## Folder guide
