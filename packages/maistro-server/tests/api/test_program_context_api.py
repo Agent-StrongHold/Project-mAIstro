@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -294,6 +295,26 @@ async def test_a_store_that_breaks_after_startup_is_503(api: SimpleNamespace) ->
     api.store_path.write_text("{", encoding="utf-8")
     broken = await api.client.get(_url(api, "/context"))
     assert broken.status_code == 503
+
+
+async def test_a_malformed_saved_record_is_503(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    opened = await api.client.get(_url(api, "/context"))
+    assert opened.status_code == 200
+    key = f"{api.workspace_id}\nowner"
+    api.store_path.write_text(
+        json.dumps({"contexts": {key: {"user_id": "owner", "goals": 123}}, "briefs": {}}),
+        encoding="utf-8",
+    )
+    broken = await api.client.get(_url(api, "/context"))
+    assert broken.status_code == 503
+
+    api.store_path.write_text(
+        json.dumps({"contexts": {}, "briefs": {key: {"opening": 1}}}),
+        encoding="utf-8",
+    )
+    brief = await api.client.get(_url(api, "/brief"))
+    assert brief.status_code == 503
 
 
 async def test_lifespan_binds_the_program_store(

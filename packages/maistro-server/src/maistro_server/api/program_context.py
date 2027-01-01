@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from maistro.agents.brief_interview import (
@@ -268,13 +268,23 @@ def _save(
         ) from exc
 
 
+def _validated(model: type[BaseModel], raw: dict[str, Any]) -> Any:
+    try:
+        return model.model_validate(raw)
+    except ValidationError as exc:
+        raise _store_unavailable(exc) from exc
+
+
 def _load_context(
     store: dict[str, dict[str, dict[str, Any]]], workspace_id: str, owner: str
 ) -> ProgramContext:
     raw = store["contexts"].get(_record_key(workspace_id, owner))
     if raw is None:
         return ProgramContext.empty(owner, project_id=workspace_id)
-    return ProgramContext.model_validate(raw)
+    loaded = _validated(ProgramContext, raw)
+    if not isinstance(loaded, ProgramContext):
+        raise _store_unavailable(TypeError("program context record is not a ProgramContext"))
+    return loaded
 
 
 def _interview_view(ctx: ProgramContext) -> dict[str, Any]:
@@ -327,7 +337,9 @@ def _load_brief(
     raw = store["briefs"].get(_record_key(workspace_id, owner))
     if raw is None:
         return None
-    state = BriefInterview.model_validate(raw)
+    state = _validated(BriefInterview, raw)
+    if not isinstance(state, BriefInterview):
+        raise _store_unavailable(TypeError("brief record is not a BriefInterview"))
     if state.dropped:
         return None
     return state
