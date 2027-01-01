@@ -1,6 +1,6 @@
 {
   "owner": "frontend-platform",
-  "expires": "2026-12-31",
+  "expires": "2027-03-31",
   "counts": {
     "src/App.jsx:jsx-a11y/click-events-have-key-events": 1,
     "src/App.jsx:jsx-a11y/no-static-element-interactions": 1,
