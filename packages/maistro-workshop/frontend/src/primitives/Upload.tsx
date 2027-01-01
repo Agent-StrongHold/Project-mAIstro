@@ -1,18 +1,14 @@
 type Props = {
   readonly label?: string;
-  readonly disabledReason?: string;
+  readonly onUpload?: () => void;
 };
 
-export function Upload({
-  label = "Upload into project",
-  disabledReason,
-}: Props) {
+export function Upload({ label = "Upload", onUpload }: Props) {
   return (
     <div className="primitive-upload">
-      <button type="button" className="btn" disabled={Boolean(disabledReason)} title={disabledReason}>
+      <button type="button" className="btn" onClick={onUpload}>
         {label}
       </button>
-      {disabledReason ? <p className="hint unavailable">{disabledReason}</p> : null}
     </div>
   );
 }

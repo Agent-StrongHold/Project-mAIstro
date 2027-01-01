@@ -14,8 +14,9 @@ export function widgetHasContent(
       return project.script.trim().length > 0;
     case "lyrics":
       return (
+        project.lyricParts.some((part) => part.text.trim().length > 0) ||
+        project.lyricOrder.length > 0 ||
         project.lyrics.trim().length > 0 ||
-        project.sections.length > 0 ||
         Boolean(project.notes[widgetId]?.trim())
       );
     case "song-gen":

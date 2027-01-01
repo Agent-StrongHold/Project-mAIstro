@@ -45,6 +45,8 @@ describe("music video template wiring", () => {
     expect(project.shots).toEqual([]);
     expect(project.script).toBe("");
     expect(project.lyrics).toBe("");
+    expect(project.lyricParts).toEqual([]);
+    expect(project.lyricOrder).toEqual([]);
     expect(project.notes).toEqual({});
   });
 

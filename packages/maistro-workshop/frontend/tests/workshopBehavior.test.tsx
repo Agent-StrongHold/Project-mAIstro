@@ -282,6 +282,97 @@ describe("Suggestions wait for Pin / Not this (R31)", () => {
   });
 });
 
+describe("Lyrics planner structure", () => {
+  it("starts with no required chorus, bridge, or hook, and can set order and repeats", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    const lyrics = widget("Lyrics planner");
+    expect(within(lyrics).queryByLabelText("Chorus")).toBeNull();
+    expect(within(lyrics).queryByLabelText("Bridge")).toBeNull();
+    expect(within(lyrics).queryByLabelText("Hook")).toBeNull();
+    expect(within(lyrics).getByRole("button", { name: "Add part" })).toBeTruthy();
+    expect(within(lyrics).getByLabelText("Order")).toBeTruthy();
+
+    fireEvent.change(within(lyrics).getByLabelText("New part kind"), {
+      target: { value: "verse" },
+    });
+    fireEvent.click(within(lyrics).getByRole("button", { name: "Add part" }));
+    fireEvent.change(within(lyrics).getByLabelText("New part kind"), {
+      target: { value: "chorus" },
+    });
+    fireEvent.click(within(lyrics).getByRole("button", { name: "Add part" }));
+
+    const partTexts = within(lyrics).getAllByLabelText(/part text/i);
+    fireEvent.change(partTexts[0]!, { target: { value: "Headlights on the empty road" } });
+    fireEvent.change(partTexts[1]!, { target: { value: "Keep the chorus short" } });
+
+    fireEvent.click(within(lyrics).getByRole("button", { name: "Repeat Chorus" }));
+    const order = within(lyrics).getByLabelText("Order");
+    expect(within(order).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Verse"),
+      expect.stringContaining("Chorus"),
+      expect.stringContaining("Chorus"),
+    ]);
+    fireEvent.click(within(order).getAllByRole("button", { name: "Move up" })[2]!);
+    expect(within(order).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Verse"),
+      expect.stringContaining("Chorus"),
+      expect.stringContaining("Chorus"),
+    ]);
+    fireEvent.click(within(order).getAllByRole("button", { name: "Move down" })[0]!);
+    expect(within(order).getAllByRole("listitem")[0]!.textContent).toMatch(/Chorus/);
+  });
+});
+
+describe("Empty widgets show their own controls", () => {
+  it("shows different controls on empty widgets instead of the same blank Ask face", () => {
+    render(<WorkshopHost templateId="music-video" />);
+
+    const lyrics = widget("Lyrics planner");
+    expect(within(lyrics).getByLabelText("Parts")).toBeTruthy();
+    expect(within(lyrics).getByLabelText("Order")).toBeTruthy();
+    expect(within(lyrics).getByRole("button", { name: "Add part" })).toBeTruthy();
+    expect(within(lyrics).getAllByText("Ask Agent to fill this")).toHaveLength(1);
+
+    const song = widget("Song gen");
+    expect(within(song).getByLabelText("Prompt")).toBeTruthy();
+    expect(within(song).getByLabelText("Style")).toBeTruthy();
+    expect(within(song).getByRole("button", { name: "Play" })).toBeTruthy();
+
+    const beats = widget("Beat & section markers");
+    expect(within(beats).getByLabelText("Sections & beats")).toBeTruthy();
+    expect(beats.querySelector(".primitive-timeline")).toBeTruthy();
+
+    const inspiration = widget("Inspiration context");
+    expect(within(inspiration).getByRole("button", { name: "Browse" })).toBeTruthy();
+    expect(within(inspiration).getByRole("button", { name: "Upload" })).toBeTruthy();
+
+    const compositor = widget("Canvas compositor");
+    expect(within(compositor).getByLabelText("Stage")).toBeTruthy();
+    expect(within(compositor).getByLabelText("Edit timeline")).toBeTruthy();
+    expect(within(compositor).getByText("Asset shelf")).toBeTruthy();
+
+    expect(screen.queryByText("Night drive")).toBeNull();
+    expect(within(lyrics).queryByLabelText(/part text/i)).toBeNull();
+  });
+
+  it("lets the user type into an empty text field and keeps that text", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    const lyrics = widget("Lyrics planner");
+    fireEvent.click(within(lyrics).getByRole("button", { name: "Add part" }));
+    fireEvent.change(within(lyrics).getByLabelText("Verse part text"), {
+      target: { value: "Night drive, keep the chorus short" },
+    });
+    expect(screen.getByDisplayValue("Night drive, keep the chorus short")).toBeTruthy();
+  });
+
+  it("says upload cannot run yet in the bar, not on the widget", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(within(widget("Inspiration context")).getByRole("button", { name: "Upload" }));
+    expect(screen.getByText(/can't run this yet/i)).toBeTruthy();
+    expect(within(widget("Inspiration context")).queryByText(/can't run this yet/i)).toBeNull();
+  });
+});
+
 describe("Edit Done and primitive collection", () => {
   it("leaves Edit mode when Done is pressed in the bar", () => {
     render(<WorkshopHost templateId="music-video" />);
@@ -303,7 +394,7 @@ describe("Edit Done and primitive collection", () => {
     expect(screen.getByDisplayValue("Night drive, keep the chorus short")).toBeTruthy();
     fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Edit" }));
     const lyricsSlot = screen
-      .getByText("Lyrics")
+      .getByText("Parts")
       .closest(".dashed-slot") as HTMLElement;
     fireEvent.click(within(lyricsSlot).getByRole("button", { name: "Remove" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -324,9 +415,7 @@ describe("Edit Done and primitive collection", () => {
         "Night drive, keep the chorus short",
       ),
     ).toBeTruthy();
-    expect(
-      within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
-    ).toBeTruthy();
+    expect(within(widget("Lyrics planner")).getByLabelText("item list")).toBeTruthy();
   });
 });
 

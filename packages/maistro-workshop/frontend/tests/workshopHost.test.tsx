@@ -83,7 +83,7 @@ describe("WorkshopHost", () => {
     render(<App />);
     const shelf = screen.getByTestId("asset-shelf");
     expect(within(shelf).getByText("Asset shelf")).toBeTruthy();
-    expect(within(shelf).getByText(/Empty bin/i)).toBeTruthy();
+    expect(within(shelf).getByText(/No rows yet/i)).toBeTruthy();
   });
 
   it("shows exactly one Ask Agent per empty widget including compositor (R32)", () => {

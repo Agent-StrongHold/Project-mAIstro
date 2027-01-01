@@ -1,38 +1,37 @@
 type Props = {
+  readonly label: string;
   readonly value: string;
   readonly onChange: (next: string) => void;
   readonly onSubmit: () => void;
   readonly submitLabel?: string;
-  readonly disabledReason?: string;
 };
 
 export function PromptField({
+  label,
   value,
   onChange,
   onSubmit,
   submitLabel = "Run",
-  disabledReason,
 }: Props) {
-  const blocked = Boolean(disabledReason);
   return (
     <div className="primitive-prompt">
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Describe what to generate…"
-        aria-label="Prompt"
-      />
+      <label className="primitive-field">
+        <span>{label}</span>
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={label}
+        />
+      </label>
       <button
         type="button"
         className="btn pri"
-        disabled={blocked || !value.trim()}
-        title={disabledReason}
+        disabled={!value.trim()}
         onClick={onSubmit}
       >
         {submitLabel}
       </button>
-      {blocked ? <p className="hint unavailable">{disabledReason}</p> : null}
     </div>
   );
 }

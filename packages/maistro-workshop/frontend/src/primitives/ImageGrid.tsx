@@ -1,19 +1,19 @@
-import { EmptyAsk } from "./EmptyAsk";
-
 type Props = {
+  readonly label: string;
   readonly urls: readonly string[];
-  readonly onAskFill: () => void;
 };
 
-export function ImageGrid({ urls, onAskFill }: Props) {
-  if (urls.length === 0) {
-    return <EmptyAsk onAsk={onAskFill} label="No references yet." />;
-  }
+export function ImageGrid({ label, urls }: Props) {
   return (
-    <div className="primitive-image-grid">
-      {urls.map((url) => (
-        <img key={url} src={url} alt="" />
-      ))}
+    <div className="primitive-field">
+      <span>{label}</span>
+      <div className="primitive-image-grid" aria-label={label}>
+        {urls.length === 0 ? (
+          <p className="hint">No images yet.</p>
+        ) : (
+          urls.map((url) => <img key={url} src={url} alt="" />)
+        )}
+      </div>
     </div>
   );
 }

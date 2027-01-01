@@ -1,18 +1,16 @@
-import { EmptyAsk } from "./EmptyAsk";
-
 type Props = {
+  readonly label: string;
   readonly src: string | null;
   readonly alt?: string;
-  readonly onAskFill: () => void;
 };
 
-export function ImagePreview({ src, alt = "Preview", onAskFill }: Props) {
-  if (!src) {
-    return <EmptyAsk onAsk={onAskFill} label="No image yet." />;
-  }
+export function ImagePreview({ label, src, alt = "Preview" }: Props) {
   return (
-    <figure className="primitive-image-preview">
-      <img src={src} alt={alt} />
-    </figure>
+    <div className="primitive-field">
+      <span>{label}</span>
+      <figure className="primitive-image-preview" aria-label={label}>
+        {src ? <img src={src} alt={alt} /> : <div className="preview-empty" />}
+      </figure>
+    </div>
   );
 }

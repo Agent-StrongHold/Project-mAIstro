@@ -1347,6 +1347,32 @@ export function WorkshopHost({ templateId }: Props) {
                   project={project}
                   onAskFill={() => askFill(inst.id)}
                   onSendToStage={sendAssetToStage}
+                  onProject={setProject}
+                  onTextChange={(path, value) => {
+                    setProject((current) => {
+                      if (path === "lyrics" || path.startsWith("lyrics")) {
+                        return { ...current, lyrics: value };
+                      }
+                      if (path === "script" || path.startsWith("script")) {
+                        return { ...current, script: value };
+                      }
+                      if (path === "songPrompt") {
+                        return { ...current, songPrompt: value };
+                      }
+                      return {
+                        ...current,
+                        notes: { ...current.notes, [path]: value },
+                      };
+                    });
+                  }}
+                  onUnavailable={(reason) => {
+                    setBar({
+                      id: "cannot-run",
+                      actor: "System",
+                      text: reason,
+                      actions: [{ id: "ack", label: "OK" }],
+                    });
+                  }}
                 />
               </ToolShell>
             );

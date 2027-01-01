@@ -1,17 +1,20 @@
-import { EmptyAsk } from "../primitives";
+import { EmptyAsk, ImagePreview, ItemList, Timeline } from "../primitives";
 import type { MusicVideoProject, ProjectAsset } from "./musicVideoProject";
 import { compositorShelfAssets } from "./musicVideoProject";
+import { widgetHasContent } from "./toolContent";
 
 type Props = {
   readonly project: MusicVideoProject;
   readonly onAskFill: () => void;
   readonly onSendToStage?: (assetId: string) => void;
   readonly showStage?: boolean;
+  readonly showTimeline?: boolean;
   readonly showShelf?: boolean;
+  readonly showRegion?: boolean;
 };
 
 /**
- * Canvas compositor widget face: stage + shared asset shelf.
+ * Canvas compositor widget face: stage, timeline, region, and asset shelf.
  * Edit can hide a part by removing its primitive.
  */
 export function CompositorFace({
@@ -19,20 +22,21 @@ export function CompositorFace({
   onAskFill,
   onSendToStage,
   showStage = true,
+  showTimeline = true,
   showShelf = true,
+  showRegion = true,
 }: Props) {
   const shelf = compositorShelfAssets(project);
+  const stageUrl =
+    project.assets.find((asset) => asset.url && project.composition.some((p) => p.assetId === asset.id))
+      ?.url ?? null;
 
   return (
     <div className="compositor-face">
       {showStage ? (
         <div className="compositor-stage" data-testid="compositor-stage">
-          {project.composition.length === 0 ? (
-            <EmptyAsk
-              onAsk={onAskFill}
-              label="Nothing on the stage yet. Supporting tools create assets for this shelf."
-            />
-          ) : (
+          <ImagePreview label="Stage" src={stageUrl} />
+          {project.composition.length > 0 ? (
             <ul className="composition-list">
               {project.composition.map((p) => {
                 const asset = shelf.find((a) => a.id === p.assetId);
@@ -47,29 +51,46 @@ export function CompositorFace({
                 );
               })}
             </ul>
-          )}
+          ) : null}
         </div>
       ) : null}
+      {showTimeline ? (
+        <Timeline
+          label="Edit timeline"
+          markers={project.composition.map((p) => ({
+            id: p.id,
+            label: shelf.find((a) => a.id === p.assetId)?.label ?? p.assetId,
+            startMs: p.startMs,
+            endMs: p.endMs,
+          }))}
+        />
+      ) : null}
+      {showRegion ? <ImagePreview label="Region / crop" src={null} /> : null}
       {showShelf ? (
         <div className="asset-shelf" data-testid="asset-shelf">
-          <div className="shelf-label">Asset shelf</div>
-          {shelf.length === 0 ? (
-            <p className="hint">Empty bin — fill a supporting tool; assets land here.</p>
-          ) : (
-            <ul className="shelf-list">
-              {shelf.map((asset) => (
-                <ShelfItem
-                  key={asset.id}
-                  asset={asset}
-                  onSend={() => onSendToStage?.(asset.id)}
-                />
-              ))}
-            </ul>
-          )}
+          <ItemList
+            label="Asset shelf"
+            rows={shelf.map((asset) => ({
+              id: asset.id,
+              label: asset.label,
+              detail: asset.kind,
+            }))}
+          />
+          {shelf.map((asset) => (
+            <ShelfItem
+              key={asset.id}
+              asset={asset}
+              onSend={() => onSendToStage?.(asset.id)}
+            />
+          ))}
         </div>
-      ) : showStage ? null : (
-        <EmptyAsk onAsk={onAskFill} />
-      )}
+      ) : null}
+      {!widgetHasContent("canvas-compositor", project) ? (
+        <EmptyAsk
+          onAsk={onAskFill}
+          label="Nothing on the stage yet. Supporting tools create assets for this shelf."
+        />
+      ) : null}
     </div>
   );
 }
@@ -82,7 +103,7 @@ function ShelfItem({
   readonly onSend: () => void;
 }) {
   return (
-    <li className="shelf-item">
+    <div className="shelf-item">
       <div>
         <div className="lab">{asset.label}</div>
         <div className="meta">
@@ -92,6 +113,6 @@ function ShelfItem({
       <button type="button" className="btn" onClick={onSend}>
         Send to stage
       </button>
-    </li>
+    </div>
   );
 }

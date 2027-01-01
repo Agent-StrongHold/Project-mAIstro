@@ -13,3 +13,5 @@ export { MediaTransport } from "./MediaTransport";
 export { FilePicker } from "./FilePicker";
 export { Upload } from "./Upload";
 export { DashedPrimitiveSlot } from "./DashedPrimitiveSlot";
+export { ProgressRow } from "./ProgressRow";
+export { ActionButtons } from "./ActionButtons";

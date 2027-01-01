@@ -1,31 +1,27 @@
-import { EmptyAsk } from "./EmptyAsk";
-
 type Props = {
+  readonly label: string;
   readonly value: string;
   readonly placeholder?: string;
-  readonly onAskFill: () => void;
   readonly onChange?: (next: string) => void;
-  readonly readOnly?: boolean;
 };
 
 export function LongText({
+  label,
   value,
-  placeholder = "Empty",
-  onAskFill,
+  placeholder = "",
   onChange,
-  readOnly = false,
 }: Props) {
-  if (!value.trim()) {
-    return <EmptyAsk onAsk={onAskFill} />;
-  }
   return (
-    <textarea
-      className="primitive-long-text"
-      value={value}
-      placeholder={placeholder}
-      readOnly={readOnly}
-      onChange={(e) => onChange?.(e.target.value)}
-      rows={6}
-    />
+    <label className="primitive-field">
+      <span>{label}</span>
+      <textarea
+        className="primitive-long-text"
+        aria-label={label}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange?.(e.target.value)}
+        rows={4}
+      />
+    </label>
   );
 }

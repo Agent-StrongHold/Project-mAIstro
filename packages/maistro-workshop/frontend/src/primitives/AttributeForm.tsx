@@ -1,23 +1,21 @@
 import type { AttributeField } from "./types";
-import { EmptyAsk } from "./EmptyAsk";
 
 type Props = {
+  readonly label: string;
   readonly fields: readonly AttributeField[];
-  readonly onAskFill: () => void;
   readonly onChange?: (key: string, value: string) => void;
 };
 
-export function AttributeForm({ fields, onAskFill, onChange }: Props) {
-  if (fields.length === 0) {
-    return <EmptyAsk onAsk={onAskFill} />;
-  }
+export function AttributeForm({ label, fields, onChange }: Props) {
   return (
-    <div className="primitive-attr-form">
+    <div className="primitive-attr-form" aria-label={label}>
+      <span>{label}</span>
       {fields.map((field) => (
         <label key={field.key} className="attr-row">
           <span>{field.label}</span>
           <input
             type="text"
+            aria-label={field.label}
             value={field.value}
             onChange={(e) => onChange?.(field.key, e.target.value)}
           />

@@ -33,12 +33,12 @@ export const WIDGET_CATALOG: readonly WidgetDefinition[] = [
   {
     widgetId: "lyrics",
     title: "Lyrics planner",
-    purpose: "Hooks, chorus, verse, bridge → lyric assets",
+    purpose: "Song parts, their words, and the order those parts repeat",
     version: "0.1.0",
     host: "project",
     primitives: [
-      { id: "lyrics-text", kind: "long_text", label: "Lyrics", path: "lyrics" },
-      { id: "lyrics-sections", kind: "item_list", label: "Sections", path: "sections" },
+      { id: "lyrics-parts", kind: "item_list", label: "Parts", path: "lyrics.parts" },
+      { id: "lyrics-order", kind: "item_list", label: "Order", path: "lyrics.order" },
     ],
     publishes: ["lyric_block", "section"],
   },
@@ -101,6 +101,7 @@ export const WIDGET_CATALOG: readonly WidgetDefinition[] = [
     host: "project",
     primitives: [
       { id: "insp-grid", kind: "image_grid", label: "Reference board", path: "assets" },
+      { id: "insp-browse", kind: "file_picker", label: "Browse", path: "assets" },
       { id: "insp-upload", kind: "upload", label: "Upload", path: "assets" },
     ],
     publishes: ["still"],
@@ -115,6 +116,7 @@ export const WIDGET_CATALOG: readonly WidgetDefinition[] = [
     primitives: [
       { id: "sb-frames", kind: "image_grid", label: "Frames", path: "storyboard.frames" },
       { id: "sb-list", kind: "item_list", label: "Frame order", path: "storyboard" },
+      { id: "sb-browse", kind: "file_picker", label: "Browse", path: "storyboard.frames" },
     ],
     publishes: ["still"],
   },
@@ -127,6 +129,7 @@ export const WIDGET_CATALOG: readonly WidgetDefinition[] = [
     primitives: [
       { id: "shots-list", kind: "item_list", label: "Shots", path: "shots" },
       { id: "shot-ref", kind: "image_preview", label: "Shot reference", path: "shots.ref" },
+      { id: "shot-browse", kind: "file_picker", label: "Browse", path: "shots.ref" },
     ],
     publishes: ["shot", "still"],
   },
@@ -139,6 +142,7 @@ export const WIDGET_CATALOG: readonly WidgetDefinition[] = [
     primitives: [
       { id: "look-grid", kind: "image_grid", label: "Looks", path: "refs.looks" },
       { id: "look-attrs", kind: "attribute_form", label: "Look attributes", path: "looks" },
+      { id: "look-browse", kind: "file_picker", label: "Browse", path: "refs.looks" },
     ],
     publishes: ["look"],
   },

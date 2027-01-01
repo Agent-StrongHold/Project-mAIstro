@@ -1,19 +1,18 @@
 type Props = {
   readonly label?: string;
-  readonly disabledReason?: string;
+  readonly onPlay?: () => void;
 };
 
 export function MediaTransport({
   label = "00:00 / 00:00",
-  disabledReason,
+  onPlay,
 }: Props) {
   return (
     <div className="primitive-transport">
-      <button type="button" className="btn" disabled={Boolean(disabledReason)} title={disabledReason}>
+      <button type="button" className="btn" onClick={onPlay}>
         Play
       </button>
       <span>{label}</span>
-      {disabledReason ? <p className="hint unavailable">{disabledReason}</p> : null}
     </div>
   );
 }

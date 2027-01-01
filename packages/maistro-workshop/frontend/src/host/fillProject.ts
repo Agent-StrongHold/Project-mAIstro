@@ -1,4 +1,9 @@
-import type { MusicVideoProject, Shot } from "../widgets/musicVideoProject";
+import {
+  nextLyricId,
+  withLyricText,
+  type MusicVideoProject,
+  type Shot,
+} from "../widgets/musicVideoProject";
 
 /** Put the user's words into the project. Never invent extra content. */
 export function applyUserFill(
@@ -9,7 +14,27 @@ export function applyUserFill(
   const trimmed = text.trim();
   if (!trimmed) return project;
   if (widgetId === "lyrics") {
-    return { ...project, lyrics: trimmed };
+    const id = nextLyricId(
+      "lyric-part",
+      project.lyricParts.map((part) => part.id),
+    );
+    return withLyricText({
+      ...project,
+      lyricParts: [
+        ...project.lyricParts,
+        { id, kind: "other", label: "Lyrics", text: trimmed },
+      ],
+      lyricOrder: [
+        ...project.lyricOrder,
+        {
+          id: nextLyricId(
+            "lyric-cue",
+            project.lyricOrder.map((cue) => cue.id),
+          ),
+          partId: id,
+        },
+      ],
+    });
   }
   if (widgetId === "script") {
     return { ...project, script: trimmed };

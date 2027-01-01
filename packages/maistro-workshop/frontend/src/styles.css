@@ -224,8 +224,8 @@ h1 {
 
 .canvas {
   position: relative;
-  min-height: 1100px;
-  height: 1100px;
+  min-height: 1560px;
+  height: 1560px;
   width: 1260px;
   max-width: 100%;
   border-radius: 16px;
@@ -449,10 +449,44 @@ h1 {
   font-size: 12px;
 }
 
+.primitive-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.primitive-item-list,
+.spend-scroll,
+.primitive-image-grid,
+.primitive-timeline {
+  max-height: 120px;
+  overflow: auto;
+}
+
 .primitive-item-list {
   list-style: none;
   margin: 0;
   padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 6px;
+  background: #fff;
+}
+
+.timeline-track,
+.progress-track,
+.preview-empty {
+  min-height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.primitive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .list-row {
@@ -723,4 +757,47 @@ h1 {
 .hint {
   margin: 0;
   color: var(--muted);
+}
+
+.lyrics-planner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lyrics-add,
+.lyrics-part-hd,
+.lyrics-order li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.lyrics-add label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lyrics-parts,
+.lyrics-order {
+  list-style: none;
+  margin: 0;
+  padding: 4px 6px;
+  overflow: visible;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.lyrics-parts li + li,
+.lyrics-order li + li {
+  margin-top: 8px;
+}
+
+.lyrics-order-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }

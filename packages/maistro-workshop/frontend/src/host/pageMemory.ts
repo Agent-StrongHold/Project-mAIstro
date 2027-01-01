@@ -1,5 +1,8 @@
 import type { ContextLink, MaterializedInstance, WidgetDefinition } from "../templates/types";
-import type { MusicVideoProject } from "../widgets/musicVideoProject";
+import {
+  normalizeMusicVideoProject,
+  type MusicVideoProject,
+} from "../widgets/musicVideoProject";
 
 export type PendingSuggestion = {
   readonly widgetId: string;
@@ -38,7 +41,7 @@ export function loadPageMemory(templateId: string): PageMemory | null {
     const parsed = JSON.parse(raw) as PageMemory;
     if (!parsed || !Array.isArray(parsed.instances) || !parsed.project) return null;
     return {
-      project: parsed.project,
+      project: normalizeMusicVideoProject(parsed.project),
       instances: parsed.instances.map((row) => ({ ...row, moving: false })),
       customWidgets: Array.isArray(parsed.customWidgets) ? parsed.customWidgets : [],
       links: Array.isArray(parsed.links) ? parsed.links : [],
