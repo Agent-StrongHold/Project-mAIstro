@@ -69,6 +69,10 @@ _no_sweep_alerting = False
 async def tick_abandoned_attempt_recovery(container: Any, *, limit: int = _LIMIT) -> int:
     """Run one reclaim sweep; log failures so the next tick can retry."""
     global _last_successful_sweep_monotonic, _consecutive_sweep_failures
+    from maistro_server.api.system_workers import worker_may_run
+
+    if not await worker_may_run("recovery", "recover_abandoned_attempts"):
+        return 0
     recover = getattr(container, "recover_abandoned_attempts", None)
     if recover is None:
         return 0
