@@ -225,12 +225,14 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
         ).create_run(
             _graph(workspace_id, root.project_id),
             delegated_agent_principal_id=agent,
+            user_requested=True,
         )
 
     graph = _graph(workspace_id, root.project_id)
     run = await boundary.create_run(
         graph,
         delegated_agent_principal_id=agent,
+        user_requested=True,
     )
     # The Run's actor is the agent, not the human who granted it.
     assert run.actor_principal_id == agent
@@ -261,6 +263,7 @@ async def test_grant_then_delegated_admission_as_agent_then_revoke_denies_everyt
         await boundary.create_run(
             graph,
             delegated_agent_principal_id=agent,
+            user_requested=True,
         )
     # Resumption of the already-admitted Run is refused too — with or
     # without a valid fresh chain, because the grant is gone; the Run itself
@@ -291,6 +294,7 @@ async def test_missing_authority_fail_closed_without_a_grant_store(api) -> None:
         await boundary.create_run(
             _graph(workspace_id, root.project_id),
             delegated_agent_principal_id=agent,
+            user_requested=True,
         )
 
 
