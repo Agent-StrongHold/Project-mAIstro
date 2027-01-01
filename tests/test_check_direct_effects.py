@@ -536,3 +536,25 @@ async def scrape(url):
     ]
     failures = gate.audit({}, {site.id: site for site in sites})
     assert any(message.startswith("NEW ") for message in failures), failures
+
+
+def test_hive_model_and_polling_sites_are_retired_at_cutover() -> None:
+    """ADR-122926-89d3: Hive direct model and polling calls are retired, not patched."""
+    inventory = json.loads(
+        (
+            Path(__file__).resolve().parents[1] / "quality" / "direct-effect-call-sites.json"
+        ).read_text()
+    )
+    hive = [
+        site
+        for site in inventory["sites"].values()
+        if site["path"].startswith("packages/hive-conductor/")
+        and site["category"] in {"MODEL_EFFECT", "PM_POLLING_EFFECT"}
+    ]
+    assert hive
+    assert {site["disposition"] for site in hive} == {"RETIRE"}
+    assert all("ADR-122926-89d3" in site["rationale"] for site in hive)
+    builders = inventory["sites"][
+        "packages/maistro-core/src/maistro/builders/responses_callable.py::LiteLLMCallable._post_with_pacing::MODEL_EFFECT:openai-compatible-http#1"
+    ]
+    assert builders["disposition"] == "MIGRATE_TO_GOVERNED_INVOCATION"
