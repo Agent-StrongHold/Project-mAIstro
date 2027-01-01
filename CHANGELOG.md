@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace backlog reorder, block, unblock, and decompose (no linked issue: Hive capability checklist H-22).** A contributor can reorder an item, block it only with a recorded reason, unblock it back to the prior status, and decompose it into child items. A patch or create cannot enter blocked without that reason. The Hive `/v1/backlog` path is not copied.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
