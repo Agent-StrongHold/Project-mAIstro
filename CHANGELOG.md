@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace branding policy on maistro-server (no linked issue: Hive H-07).** A member can read the resolved branding policy, and an owner can declare a posture. The mode decides the platform mark, and a restricted surface never promotes. Persona templates, themes, and tool bindings are not part of this door.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

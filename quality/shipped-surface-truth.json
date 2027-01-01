@@ -3672,6 +3672,16 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_branding.py",
+      "method": "PUT",
+      "route": "",
+      "handler": "declare_workspace_branding",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores one validated branding posture and returns the resolved policy",
+      "effect_owner": "branding file under MAISTRO_DATA_DIR"
     }
   ],
   "frontend_surfaces": [
