@@ -98,15 +98,14 @@ class MultiStrategyExpander:
         for i, strategy in enumerate(self.strategies[:max_waves]):
             context = copy.deepcopy(task.context)
             context["reasoning_strategy"] = strategy
-            wave = Wave(
-                id=f"wave_{i}",
-                agent_ids=[f"agent_{strategy}"],
-                context=context,
-                timeout_ms=self._timeout_ms,
+            waves.append(
+                Wave(
+                    id=f"wave_{i}",
+                    agent_ids=[f"agent_{strategy}"],
+                    context=context,
+                    timeout_ms=self._timeout_ms,
+                )
             )
-            if not wave.agent_ids:
-                raise WaveEnsembleError(f"wave {wave.id} names no agent")
-            waves.append(wave)
         return waves
 
 
