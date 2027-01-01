@@ -268,6 +268,54 @@ describe("Suggestions wait for Pin / Not this (R31)", () => {
   });
 });
 
+describe("Edit Done and primitive collection", () => {
+  it("leaves Edit mode when Done is pressed in the bar", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(within(widget("Cost tracker")).getByRole("button", { name: "Edit" }));
+    expect(screen.getByText("+ Add a primitive")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByText("+ Add a primitive")).toBeNull();
+    expect(
+      within(widget("Cost tracker")).getByText("Ask Agent to fill this"),
+    ).toBeTruthy();
+  });
+
+  it("hides a removed primitive after leaving Edit", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(
+      within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
+    );
+    sendBar("Night drive, keep the chorus short");
+    expect(screen.getByDisplayValue("Night drive, keep the chorus short")).toBeTruthy();
+    fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Edit" }));
+    const lyricsSlot = screen
+      .getByText("Lyrics")
+      .closest(".dashed-slot") as HTMLElement;
+    fireEvent.click(within(lyricsSlot).getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByDisplayValue("Night drive, keep the chorus short")).toBeNull();
+  });
+
+  it("shows an added primitive after leaving Edit", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(
+      within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
+    );
+    sendBar("Night drive, keep the chorus short");
+    fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(
+      within(widget("Lyrics planner")).getByDisplayValue(
+        "Night drive, keep the chorus short",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
+    ).toBeTruthy();
+  });
+});
+
 describe("Saved widget combo is a viewport page (R16)", () => {
   it("saves the current combo and opens it from a small named zoomlink", () => {
     render(<WorkshopHost templateId="music-video" />);

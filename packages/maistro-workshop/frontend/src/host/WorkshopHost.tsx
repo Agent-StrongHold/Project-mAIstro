@@ -85,6 +85,22 @@ function nextInstanceId(templateId: string, widgetId: string, count: number): st
   return `wi-${templateId}-${widgetId}-${count}`;
 }
 
+const EDIT_ACTIONS: readonly BarAction[] = [
+  { id: "add-prim:item_list", label: "Add item list" },
+  { id: "add-prim:long_text", label: "Add long text" },
+  { id: "add-prim:image_preview", label: "Add image preview" },
+  { id: "done-edit", label: "Done" },
+];
+
+function editBar(widgetId: string, text: string): BarMessage {
+  return {
+    id: `edit-${widgetId}`,
+    actor: "Agent",
+    text,
+    actions: [...EDIT_ACTIONS],
+  };
+}
+
 /**
  * One Workshop screen. It reads template data (which widgets, size, where)
  * and draws those widgets on the canvas.
@@ -121,11 +137,7 @@ export function WorkshopHost({ templateId }: Props) {
           id: `edit-${initialEdit}`,
           actor: "Agent",
           text: `Editing ${requireWidget(initialEdit).title}. Primitives show on the tool — tell me what to add or change.`,
-          actions: [
-            { id: "add-prim:item_list", label: "Add item list" },
-            { id: "add-prim:long_text", label: "Add long text" },
-            { id: "cancel", label: "Done" },
-          ],
+          actions: [...EDIT_ACTIONS],
         }
       : template.layoutDefaults.length === 0
         ? {
@@ -509,6 +521,7 @@ export function WorkshopHost({ templateId }: Props) {
           id: "configured",
           actor: "System",
           text: `Bound to ${text} · Undo`,
+          actions: editingId ? [...EDIT_ACTIONS] : undefined,
         });
       }
     },
@@ -516,6 +529,7 @@ export function WorkshopHost({ templateId }: Props) {
       applyFillText,
       catalog,
       customWidgets,
+      editingId,
       instances,
       interview,
       project.id,
@@ -553,6 +567,12 @@ export function WorkshopHost({ templateId }: Props) {
         placeWidget(action.id.slice("place:".length), false);
         return;
       }
+      if (action.id === "done-edit") {
+        setEditingId(null);
+        setInterview({ kind: "idle" });
+        setBar(null);
+        return;
+      }
       if (
         action.id === "ack" ||
         action.id === "cancel" ||
@@ -560,7 +580,16 @@ export function WorkshopHost({ templateId }: Props) {
         action.id === "done"
       ) {
         setInterview({ kind: "idle" });
-        setBar(null);
+        if (editingId) {
+          setBar(
+            editBar(
+              editingId,
+              `Editing ${lookup(editingId).title}. Primitives show on the tool — tell me what to add or change.`,
+            ),
+          );
+        } else {
+          setBar(null);
+        }
         return;
       }
       if (action.id === "try-upload") {
@@ -643,6 +672,7 @@ export function WorkshopHost({ templateId }: Props) {
           id: "prim-added",
           actor: "System",
           text: `Added ${kind.replace(/_/g, " ")} · Undo`,
+          actions: [...EDIT_ACTIONS],
         });
       }
     },
@@ -650,6 +680,7 @@ export function WorkshopHost({ templateId }: Props) {
       applyFillText,
       editingId,
       instances,
+      lookup,
       placeWidget,
       project,
       pushUndo,
@@ -993,20 +1024,12 @@ export function WorkshopHost({ templateId }: Props) {
                     cur === inst.widgetId ? null : inst.widgetId,
                   );
                   if (editingId !== inst.widgetId) {
-                    setBar({
-                      id: `edit-${inst.widgetId}`,
-                      actor: "Agent",
-                      text: `Editing ${def.title}. Primitives show on the tool — tell me what to add or change.`,
-                      actions: [
-                        { id: "add-prim:item_list", label: "Add item list" },
-                        { id: "add-prim:long_text", label: "Add long text" },
-                        {
-                          id: "add-prim:image_preview",
-                          label: "Add image preview",
-                        },
-                        { id: "cancel", label: "Done" },
-                      ],
-                    });
+                    setBar(
+                      editBar(
+                        inst.widgetId,
+                        `Editing ${def.title}. Primitives show on the tool — tell me what to add or change.`,
+                      ),
+                    );
                   } else {
                     setBar(null);
                   }
@@ -1067,6 +1090,7 @@ export function WorkshopHost({ templateId }: Props) {
                     id: "rm-prim",
                     actor: "System",
                     text: "Primitive removed · Undo",
+                    actions: [...EDIT_ACTIONS],
                   });
                 }}
                 onAddPrimitive={() => {
@@ -1119,6 +1143,7 @@ export function WorkshopHost({ templateId }: Props) {
               >
                 <WidgetFace
                   widgetId={inst.widgetId}
+                  primitives={inst.primitives}
                   project={project}
                   onAskFill={() => askFill(inst.id)}
                   onSendToStage={sendAssetToStage}
