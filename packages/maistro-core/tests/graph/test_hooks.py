@@ -354,6 +354,7 @@ class Agent:
     async def trigger(self, name: str = "test.echo", **kwargs: Any) -> Any:
         kwargs.setdefault("delegate", self.delegate)
         kwargs.setdefault("inputs", {"text": "hi"})
+        kwargs.setdefault("user_requested", True)
         return await self.hooks.trigger(name, workspace_id=self.ws, **kwargs)
 
     async def inspect(self, **kwargs: Any) -> Any:
@@ -935,6 +936,40 @@ async def test_preflight_refuses_uncomposable_nodes(env: Env) -> None:
     env.hooks._resolver = refuse
     with pytest.raises(NodeCompositionError):
         await env.trigger()
+
+
+@pytest.mark.contract("behavioral")
+async def test_a_delegated_graph_start_requires_the_user_to_ask(env: Env) -> None:
+    record = await env.container.workshop_agent_grant_store.agents.ensure_persistent(
+        "alice", env.ws
+    )
+    agent = Agent(env.container, env.ws)
+    agent.id = record.agent_id
+    agent.delegate = HookDelegate(agent.id, agent.prove)
+    await agent.start()
+    with pytest.raises(HookInputInvalid, match="user_requested"):
+        await agent.hooks.trigger(
+            "test.echo",
+            workspace_id=env.ws,
+            inputs={"text": "hi", "user_requested": True},
+            delegate=agent.delegate,
+            user_requested=True,
+        )
+    with pytest.raises(AgentAuthorityRefused, match="user to ask"):
+        await agent.hooks.trigger(
+            "test.echo",
+            workspace_id=env.ws,
+            inputs={"text": "hi"},
+            delegate=agent.delegate,
+        )
+    asked = await agent.hooks.trigger(
+        "test.echo",
+        workspace_id=env.ws,
+        inputs={"text": "hi"},
+        delegate=agent.delegate,
+        user_requested=True,
+    )
+    assert asked.status is RunStatus.COMPLETED
 
 
 async def test_container_backends(env: Env, tmp_path: Any) -> None:
