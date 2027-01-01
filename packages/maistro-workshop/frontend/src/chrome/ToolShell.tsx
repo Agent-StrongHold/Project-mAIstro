@@ -10,6 +10,7 @@ type Props = {
   readonly moving: boolean;
   readonly dragging: boolean;
   readonly zoomed: boolean;
+  readonly minimal: boolean;
   readonly suggestion: boolean;
   readonly mark: ContextMark;
   readonly linkEditing: boolean;
@@ -23,7 +24,12 @@ type Props = {
   readonly onConfigurePrimitive: (id: string) => void;
   readonly onRemovePrimitive: (id: string) => void;
   readonly onAddPrimitive: () => void;
+  readonly instanceId: string;
+  readonly active: boolean;
   readonly onZoom: () => void;
+  readonly onSelect: () => void;
+  readonly onShrink: () => void;
+  readonly onExpand: () => void;
   readonly onHeaderPointerDown: (
     event: PointerEvent<HTMLElement> | MouseEvent<HTMLElement>,
   ) => void;
@@ -44,6 +50,7 @@ export function ToolShell({
   moving,
   dragging,
   zoomed,
+  minimal,
   suggestion,
   mark,
   linkEditing,
@@ -57,7 +64,12 @@ export function ToolShell({
   onConfigurePrimitive,
   onRemovePrimitive,
   onAddPrimitive,
+  instanceId,
+  active,
   onZoom,
+  onSelect,
+  onShrink,
+  onExpand,
   onHeaderPointerDown,
   onResizePointerDown,
   onLinkPick,
@@ -69,10 +81,18 @@ export function ToolShell({
     mark === "plus" ? " mark-plus" : mark === "minus" ? " mark-minus" : "";
   return (
     <article
-      className={`tool-shell${pinned ? " pinned" : ""}${editing ? " editing" : ""}${moving ? " moving" : ""}${dragging ? " dragging" : ""}${zoomed ? " zoomed" : ""}${suggestion ? " suggestion" : ""}${markClass}`}
+      className={`tool-shell${pinned ? " pinned" : ""}${editing ? " editing" : ""}${moving ? " moving" : ""}${dragging ? " dragging" : ""}${zoomed ? " zoomed" : ""}${minimal ? " minimal" : ""}${active ? " active" : ""}${suggestion ? " suggestion" : ""}${markClass}`}
       style={{ left: layout.x, top: layout.y, width: layout.w, height: layout.h }}
       data-tool-name={name}
-      onClick={linkEditing ? onLinkPick : undefined}
+      data-instance-id={instanceId}
+      onClick={(event) => {
+        if (linkEditing) {
+          onLinkPick();
+          return;
+        }
+        if ((event.target as HTMLElement).closest("button")) return;
+        onSelect();
+      }}
     >
       <header
         className="tool-hd"
@@ -117,6 +137,32 @@ export function ToolShell({
               </button>
               <button type="button" className="btn" onClick={onDismiss}>
                 Dismiss
+              </button>
+            </>
+          )}
+          {suggestion || pinned ? null : (
+            <>
+              <button
+                type="button"
+                className="btn size-btn"
+                aria-label="Shrink"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onShrink();
+                }}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="btn size-btn"
+                aria-label="Grow"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onExpand();
+                }}
+              >
+                +
               </button>
             </>
           )}

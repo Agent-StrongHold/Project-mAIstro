@@ -42,7 +42,12 @@ export function loadPageMemory(templateId: string): PageMemory | null {
     if (!parsed || !Array.isArray(parsed.instances) || !parsed.project) return null;
     return {
       project: normalizeMusicVideoProject(parsed.project),
-      instances: parsed.instances.map((row) => ({ ...row, moving: false })),
+      instances: parsed.instances.map((row) => ({
+        ...row,
+        moving: false,
+        shrunk: row.shrunk === true,
+        restoreLayout: row.restoreLayout ?? null,
+      })),
       customWidgets: Array.isArray(parsed.customWidgets) ? parsed.customWidgets : [],
       links: Array.isArray(parsed.links) ? parsed.links : [],
       savedPages: Array.isArray(parsed.savedPages) ? parsed.savedPages : [],

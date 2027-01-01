@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,7 +27,7 @@ import { WidgetFace } from "../widgets/WidgetFace";
 import { pageHasReusableFill } from "../widgets/toolContent";
 import { applyUserFill, reusablePageText } from "./fillProject";
 import { exactTitleMatch, suggestWidgets } from "./findWidgets";
-import { clampLayout, layoutUnpinned, placeKeepingRoom, zoomedLayout } from "./layout";
+import { canvasHeightFor, clampLayout, clearRoomAround, expandedLayout, fitLayout, layoutUnpinned, placeKeepingRoom, shrunkLayout, zoomedLayout } from "./layout";
 import { materializeTemplate } from "./materialize";
 import {
   loadPageMemory,
@@ -199,6 +200,7 @@ export function WorkshopHost({ templateId }: Props) {
   }, [instances]);
   const [editingId, setEditingId] = useState<string | null>(initialEdit);
   const [zoomedId, setZoomedId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [linkEditing, setLinkEditing] = useState(false);
   const [links, setLinks] = useState<ContextLink[]>(() => [...(restored?.links ?? [])]);
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
@@ -362,6 +364,106 @@ export function WorkshopHost({ templateId }: Props) {
     setUndo(entry);
   }, []);
 
+  const resizeWidget = useCallback(
+    (instanceId: string, mode: "shrink" | "grow", actor: "Agent" | "System") => {
+      const inst = instances.find((row) => row.id === instanceId);
+      if (!inst) return;
+      const title = lookup(inst.widgetId).title;
+      if (inst.pinned) {
+        setBar({
+          id: `size-pinned-${inst.id}`,
+          actor: "System",
+          text: `${title} is pinned and stays the same size.`,
+        });
+        return;
+      }
+      if (mode === "shrink" && inst.shrunk) return;
+      const prev = instances;
+      setInstances((list) => {
+        const resized = list.map((row) => {
+          if (row.id !== inst.id) return row;
+          if (mode === "shrink") {
+            return {
+              ...row,
+              shrunk: true,
+              restoreLayout: row.layout,
+              layout: shrunkLayout(row.layout),
+            };
+          }
+          if (row.shrunk && row.restoreLayout) {
+            return {
+              ...row,
+              shrunk: false,
+              layout: row.restoreLayout,
+              restoreLayout: null,
+            };
+          }
+          return {
+            ...row,
+            shrunk: false,
+            restoreLayout: row.layout,
+            layout: expandedLayout(),
+          };
+        });
+        const restored = Boolean(inst.shrunk && inst.restoreLayout);
+        return mode === "grow" && restored
+          ? clearRoomAround(resized, inst.id)
+          : resized;
+      });
+      pushUndo({
+        label: mode === "shrink" ? `Shrank ${title}` : `Grew ${title}`,
+        restore: () => setInstances(prev),
+      });
+      setBar({
+        id: `size-${mode}-${inst.id}`,
+        actor,
+        text: `${title} ${mode === "shrink" ? "shrunk" : "grew"} · Undo`,
+      });
+    },
+    [instances, lookup, pushUndo],
+  );
+
+  const selectWidget = useCallback(
+    (instanceId: string) => {
+      setActiveId(instanceId);
+      const inst = instances.find((row) => row.id === instanceId);
+      if (!inst || inst.pinned) return;
+      if (inst.shrunk) resizeWidget(instanceId, "grow", "System");
+    },
+    [instances, resizeWidget],
+  );
+
+  useLayoutEffect(() => {
+    if (!activeId) return;
+    const inst = instances.find((row) => row.id === activeId);
+    if (!inst || inst.pinned || inst.shrunk) return;
+    const shell = document.querySelector(
+      `article[data-instance-id="${inst.id}"]`,
+    );
+    const body = shell?.querySelector(".tool-bd");
+    const head = shell?.querySelector(".tool-hd");
+    if (!(body instanceof HTMLElement) || !(head instanceof HTMLElement)) return;
+    if (body.scrollHeight === 0 && body.clientHeight === 0) return;
+    const neededH = head.offsetHeight + body.scrollHeight + 8;
+    const neededW = Math.max(inst.layout.w, body.scrollWidth + 16);
+    if (neededH <= inst.layout.h && neededW <= inst.layout.w) return;
+    const next = fitLayout(inst.layout, neededW, neededH);
+    if (
+      next.w === inst.layout.w &&
+      next.h === inst.layout.h &&
+      next.x === inst.layout.x &&
+      next.y === inst.layout.y
+    ) {
+      return;
+    }
+    setInstances((list) =>
+      clearRoomAround(
+        list.map((row) => (row.id === inst.id ? { ...row, layout: next } : row)),
+        inst.id,
+      ),
+    );
+  }, [activeId, instances]);
+
   const startFind = useCallback(() => {
     setInterview({ kind: "find" });
     setSuggestion(null);
@@ -522,6 +624,25 @@ export function WorkshopHost({ templateId }: Props) {
 
   const onSend = useCallback(
     (text: string) => {
+      if (interview.kind === "idle") {
+        const sized = /^(shrink|grow)\s+(.+)$/i.exec(text.trim());
+        if (sized) {
+          const want = sized[2]!.trim().toLowerCase();
+          const inst = instances.find(
+            (row) => lookup(row.widgetId).title.toLowerCase() === want,
+          );
+          if (!inst) {
+            setBar({
+              id: "size-missing",
+              actor: "Agent",
+              text: "I can’t find that widget on this page.",
+            });
+            return;
+          }
+          resizeWidget(inst.id, sized[1]!.toLowerCase() === "shrink" ? "shrink" : "grow", "Agent");
+          return;
+        }
+      }
       if (interview.kind === "find" || (interview.kind === "idle" && instances.length === 0)) {
         const exact = exactTitleMatch(text, catalog);
         if (exact) {
@@ -723,6 +844,7 @@ export function WorkshopHost({ templateId }: Props) {
       interview,
       project.id,
       pushUndo,
+      resizeWidget,
       template.templateId,
     ],
   );
@@ -1147,6 +1269,7 @@ export function WorkshopHost({ templateId }: Props) {
         <div
           className={`canvas${openSaved ? " saved-page" : ""}${zoomMotion === "in" ? " zoom-in" : ""}${zoomMotion === "out" ? " zoom-out" : ""}`}
           data-testid="workshop-canvas"
+          style={{ height: canvasHeightFor(instances) }}
         >
           <ContextLinks
             links={links}
@@ -1179,6 +1302,9 @@ export function WorkshopHost({ templateId }: Props) {
                 moving={inst.moving}
                 dragging={dragging}
                 zoomed={zoomedId === inst.id}
+                minimal={Boolean(inst.shrunk) && zoomedId !== inst.id}
+                instanceId={inst.id}
+                active={activeId === inst.id}
                 suggestion={false}
                 mark={inst.mark}
                 linkEditing={linkEditing}
@@ -1307,6 +1433,9 @@ export function WorkshopHost({ templateId }: Props) {
                   });
                 }}
                 onZoom={() => setZoomedId(inst.id)}
+                onSelect={() => selectWidget(inst.id)}
+                onShrink={() => resizeWidget(inst.id, "shrink", "System")}
+                onExpand={() => resizeWidget(inst.id, "grow", "System")}
                 onHeaderPointerDown={(event) => startDrag(event, inst.id, "move")}
                 onResizePointerDown={(event) => {
                   event.stopPropagation();

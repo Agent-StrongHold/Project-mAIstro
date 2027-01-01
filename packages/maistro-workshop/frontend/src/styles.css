@@ -225,7 +225,7 @@ h1 {
 .canvas {
   position: relative;
   min-height: 1560px;
-  height: 1560px;
+  height: auto;
   width: 1260px;
   max-width: 100%;
   border-radius: 16px;
@@ -253,6 +253,17 @@ h1 {
 .tool-shell.dragging,
 .tool-shell.moving {
   transition: none;
+}
+
+.tool-shell.minimal .tool-bd,
+.tool-shell.minimal .kicker,
+.tool-shell.minimal .resize-handle,
+.tool-shell.minimal .acts .btn:not(.size-btn) {
+  display: none;
+}
+
+.tool-shell.minimal .tool-hd {
+  height: 100%;
 }
 
 .canvas.zoom-in,

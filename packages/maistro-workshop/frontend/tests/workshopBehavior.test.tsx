@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import workshopCss from "../src/styles.css?raw";
 import { WorkshopHost } from "../src/host/WorkshopHost";
-import { layoutUnpinned } from "../src/host/layout";
+import { clearRoomAround, fitLayout, layoutUnpinned } from "../src/host/layout";
 import { suggestWidgets } from "../src/host/findWidgets";
 import { BLANK_TEMPLATE } from "../src/templates/blank";
 import { MUSIC_VIDEO_TEMPLATE } from "../src/templates/music-video";
@@ -216,6 +216,119 @@ describe("Edit interviews in the bar (R44/R45)", () => {
     fireEvent.click(within(widget("Cost tracker")).getByRole("button", { name: "Edit" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Configure" })[0]!);
     expect(screen.getByText(/which project data/i)).toBeTruthy();
+  });
+});
+
+function box(title: string): { x: number; y: number; w: number; h: number } {
+  const style = widget(title).getAttribute("style") ?? "";
+  const x = Number(/left:\s*(\d+)px/.exec(style)?.[1] ?? 0);
+  const y = Number(/top:\s*(\d+)px/.exec(style)?.[1] ?? 0);
+  const w = Number(/width:\s*(\d+)px/.exec(style)?.[1] ?? 0);
+  const h = Number(/height:\s*(\d+)px/.exec(style)?.[1] ?? 0);
+  return { x, y, w, h };
+}
+
+function overlaps(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number },
+): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+describe("Dynamic widgets shrink and grow", () => {
+  it("lets unpinned widgets shrink and grow, and leaves pinned widgets the same size", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    const lyrics = widget("Lyrics planner");
+    expect(within(lyrics).getByRole("button", { name: "Shrink" }).textContent).toBe("−");
+    expect(within(lyrics).getByRole("button", { name: "Grow" }).textContent).toBe("+");
+
+    const lyricsBefore = box("Lyrics planner");
+    const songBefore = box("Song gen");
+    const costBefore = box("Cost tracker");
+
+    fireEvent.click(within(lyrics).getByRole("button", { name: "Pin here" }));
+    expect(within(widget("Lyrics planner")).queryByRole("button", { name: "Shrink" })).toBeNull();
+    expect(within(widget("Lyrics planner")).queryByRole("button", { name: "Grow" })).toBeNull();
+    sendBar("shrink Lyrics planner");
+    expect(box("Lyrics planner")).toEqual(lyricsBefore);
+    expect(screen.getByText(/pinned and stays the same size/i)).toBeTruthy();
+
+    fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Unpin" }));
+    fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Shrink" }));
+    expect(widget("Lyrics planner").className).toMatch(/minimal/);
+    expect(box("Lyrics planner").h).toBeLessThanOrEqual(72);
+    expect(widget("Lyrics planner").className).not.toMatch(/pinned/);
+    expect(box("Song gen")).toEqual(songBefore);
+    expect(box("Cost tracker")).toEqual(costBefore);
+
+    fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Grow" }));
+    expect(widget("Lyrics planner").className).not.toMatch(/minimal/);
+    expect(box("Lyrics planner")).toEqual(lyricsBefore);
+
+    sendBar("grow Lyrics planner");
+    const lyricsOpen = box("Lyrics planner");
+    expect(lyricsOpen.w).toBeGreaterThan(lyricsBefore.w);
+    expect(lyricsOpen.h).toBeGreaterThan(lyricsBefore.h);
+    expect(box("Song gen")).toEqual(songBefore);
+    expect(within(widget("Lyrics planner")).getByRole("button", { name: "Add part" })).toBeTruthy();
+
+    sendBar("shrink Cost tracker");
+    expect(widget("Cost tracker").className).toMatch(/minimal/);
+    expect(box("Lyrics planner")).toEqual(lyricsOpen);
+  });
+
+  it("grows the selected unpinned widget back to the size it needs", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    const before = box("Lyrics planner");
+    fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Shrink" }));
+    expect(widget("Lyrics planner").className).toMatch(/minimal/);
+
+    fireEvent.click(within(widget("Lyrics planner")).getByText("Lyrics planner"));
+    expect(widget("Lyrics planner").className).not.toMatch(/minimal/);
+    expect(box("Lyrics planner")).toEqual(before);
+    expect(within(widget("Lyrics planner")).getByRole("button", { name: "Add part" })).toBeTruthy();
+
+    fireEvent.click(within(widget("Song gen")).getByRole("button", { name: "Pin here" }));
+    const songPinned = box("Song gen");
+    fireEvent.click(within(widget("Song gen")).getByText("Song gen"));
+    expect(box("Song gen")).toEqual(songPinned);
+  });
+
+  it("moves unpinned widgets out from under a grown widget and leaves pinned ones", () => {
+    const grown = fitLayout({ x: 848, y: 188, w: 400, h: 700 }, 400, 1200);
+    expect(grown.h).toBeGreaterThan(700);
+    const next = clearRoomAround(
+      [
+        {
+          id: "lyrics",
+          pinned: false,
+          layout: grown,
+          role: "support",
+        },
+        {
+          id: "song",
+          pinned: true,
+          layout: { x: 848, y: 896, w: 194, h: 220 },
+          role: "support",
+        },
+        {
+          id: "cost",
+          pinned: false,
+          layout: { x: 1054, y: 1124, w: 194, h: 180 },
+          role: "support",
+        },
+      ],
+      "lyrics",
+    );
+    const lyrics = next.find((row) => row.id === "lyrics")!;
+    const song = next.find((row) => row.id === "song")!;
+    const cost = next.find((row) => row.id === "cost")!;
+    expect(song.layout).toEqual({ x: 848, y: 896, w: 194, h: 220 });
+    expect(lyrics.layout.h).toBeLessThan(grown.h);
+    expect(overlaps(lyrics.layout, song.layout)).toBe(false);
+    expect(overlaps(lyrics.layout, cost.layout)).toBe(false);
+    expect(cost.layout.w).toBe(194);
+    expect(cost.layout.h).toBe(180);
   });
 });
 

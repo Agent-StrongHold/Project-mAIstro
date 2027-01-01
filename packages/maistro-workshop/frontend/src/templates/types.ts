@@ -78,6 +78,9 @@ export type MaterializedInstance = {
   readonly layout: ToolLayout;
   readonly role: "primary" | "support";
   readonly mark: ContextMark;
+  /** Title-box size. Expand restores restoreLayout when that was saved. */
+  readonly shrunk?: boolean;
+  readonly restoreLayout?: ToolLayout | null;
   readonly primitives: readonly {
     readonly id: string;
     readonly kind: PrimitiveKind;
