@@ -1,10 +1,10 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +20
+  packages/maistro-server/tests: +21
 ---
 # cursor-setup-checklist-api-8551
 
-Adds 20 `maistro-server` tests for the setup checklist door: a fresh caller
+Adds 21 `maistro-server` tests for the setup checklist door: a fresh caller
 sees the replacement setup steps; completed steps drop out from live state;
 a configured gateway completes the provider step; dismiss and undismiss;
 an expired dismissal returns; unknown items and missing auth are refused;
@@ -14,6 +14,7 @@ stores answer 503; decode refuses malformed records; naive stamps and
 partial expiry stay per item; persist refuses a missing record and a
 mismatched read-back; lock and expiry write failures answer 503; missing
 model access still lists remaining steps; the runtime helpers bind and
-release the door; lifespan releases the door; the module loads without
-importing `fcntl`; the Windows lock helpers call `msvcrt`; and the
-production app mounts the routes.
+release the door; absent settings bind the door without claiming a gateway;
+lifespan releases the door; the module loads without importing `fcntl`;
+the Windows lock helpers call `msvcrt`; and the production app mounts the
+routes.

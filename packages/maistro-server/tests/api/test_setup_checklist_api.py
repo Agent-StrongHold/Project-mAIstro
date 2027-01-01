@@ -304,6 +304,20 @@ async def test_runtime_helpers_bind_and_release_the_door(
     assert setup_checklist._STATE_PATH is None
 
 
+def test_absent_settings_bind_the_checklist_without_claiming_a_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maistro_server import main as server_main
+
+    monkeypatch.setenv("MAISTRO_DATA_DIR", str(tmp_path))
+    server_main._attach_provider_connections(None, None)
+    try:
+        assert tmp_path / "setup-checklist.json" == setup_checklist._STATE_PATH
+        assert setup_checklist._GATEWAY_READY is False
+    finally:
+        server_main._release_setup_checklist_door()
+
+
 async def test_lifespan_releases_the_checklist_door(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

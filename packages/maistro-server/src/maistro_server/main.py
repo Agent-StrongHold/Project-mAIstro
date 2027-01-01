@@ -390,11 +390,12 @@ def _provider_data_dir() -> Path:
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
 
 
-def _attach_setup_checklist_door(settings: Settings) -> None:
+def _attach_setup_checklist_door(settings: Settings | None) -> None:
     """Bind durable checklist dismissals and the deployment gateway signal."""
+    gateway_ready = settings is not None and bool(_gateway_credential(settings).strip())
     setup_checklist.configure_setup_checklist_door(
         _provider_data_dir() / "setup-checklist.json",
-        gateway_ready=bool(_gateway_credential(settings).strip()),
+        gateway_ready=gateway_ready,
     )
 
 
@@ -403,7 +404,7 @@ def _release_setup_checklist_door() -> None:
     setup_checklist.configure_setup_checklist_door(None)
 
 
-def _attach_provider_connections(access: Any, settings: Settings) -> None:
+def _attach_provider_connections(access: Any, settings: Settings | None) -> None:
     """Open the encrypted provider store and bind it to Workspace model access."""
     _attach_setup_checklist_door(settings)
     if access is None:
