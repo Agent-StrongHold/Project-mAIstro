@@ -732,6 +732,57 @@ def test_candidate_grant_does_not_authorize_its_own_surface(
     assert _checker._authorized_surfaces() == set()
 
 
+def test_unreadable_grant_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A landed grant the provenance reader rejects cannot authorize a surface."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "ratchet_provenance.py").write_text(
+        (ROOT / "scripts" / "ratchet_provenance.py").read_text(), encoding="utf-8"
+    )
+    quality = tmp_path / "quality"
+    quality.mkdir()
+    (quality / "ratchet-authorizations.json").write_text(
+        json.dumps(
+            {
+                "credential-authority": {
+                    "packages/demo/credentials.py": {
+                        "owner": "@example",
+                        "issue": "#1",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    _git(tmp_path, "init")
+    _git(tmp_path, "config", "user.email", "test@example.invalid")
+    _git(tmp_path, "config", "user.name", "Credential authority test")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "base grant is missing a reason")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    (tmp_path / "candidate.txt").write_text("candidate work\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "candidate change")
+    monkeypatch.setenv("RATCHET_BASE_REV", base)
+    monkeypatch.setattr(_checker, "ROOT", tmp_path)
+    with pytest.raises(RuntimeError, match="missing reason"):
+        _checker._authorized_surfaces()
+
+
+def test_non_list_reachable_policy_fails_closed() -> None:
+    trusted = _ledger()
+    candidate = copy.deepcopy(trusted)
+    candidate["reachable"] = {"path": "packages/demo/credentials.py"}
+    assert _checker._reachable_policy_failures(candidate, trusted, set()) == [
+        "reachable: candidate credential policy differs from trusted base"
+    ]
+    trusted_bad = copy.deepcopy(trusted)
+    trusted_bad["reachable"] = None
+    assert _checker._reachable_policy_failures(trusted, trusted_bad, set()) == [
+        "reachable: candidate credential policy differs from trusted base"
+    ]
+
+
 def test_server_credential_catalog_list_is_exempt(tmp_path: Path) -> None:
     path = tmp_path / "credentials.py"
     path.write_text(
