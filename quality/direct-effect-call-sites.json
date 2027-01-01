@@ -8,9 +8,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface polls Jira REST directly with the operator PAT in headers. The Jira polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/routes/widgets.py::widget_jira::PM_POLLING_EFFECT:pm-polling-http#2": {
       "path": "packages/hive-conductor/backend/routes/widgets.py",
@@ -19,9 +19,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface polls Jira REST directly with the operator PAT in headers. The Jira polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch. Second occurrence is the pagination loop of the same widget poll."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/airtable_cache.py::get_airtable_base_tables_json.load::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/airtable_cache.py",
@@ -30,9 +30,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface reads Airtable REST directly with the operator PAT in headers. The Airtable polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/airtable_cache.py::get_airtable_bases_json.load::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/airtable_cache.py",
@@ -41,9 +41,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface reads Airtable REST directly with the operator PAT in headers. The Airtable polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/airtable_cache.py::get_airtable_records_json.load::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/airtable_cache.py",
@@ -52,9 +52,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface reads Airtable REST directly with the operator PAT in headers. The Airtable polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/canonical_corpus.py::CanonicalCorpus._extract_patterns::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/canonical_corpus.py",
@@ -63,9 +63,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/canonical_corpus.py::CanonicalCorpus._score_against_new::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/canonical_corpus.py",
@@ -74,9 +74,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/canonical_corpus.py::CanonicalCorpus.score::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/canonical_corpus.py",
@@ -85,9 +85,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/chat_completion.py::_tool_check_blockers::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/chat_completion.py",
@@ -96,9 +96,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface polls Jira REST directly with the operator PAT in headers. The Jira polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch. This is the agent-facing blocker-check tool."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/chat_completion.py::_tool_get_issue::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/chat_completion.py",
@@ -107,9 +107,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface polls Jira REST directly with the operator PAT in headers. The Jira polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch. This is the agent-facing single-issue fetch tool."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/chat_completion.py::_tool_poll_jira::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/chat_completion.py",
@@ -118,9 +118,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface polls Jira REST directly with the operator PAT in headers. The Jira polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch. This is the agent-facing jira.poll tool."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/chat_completion.py::_tool_search_jira::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/chat_completion.py",
@@ -129,9 +129,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Retained Workspace surface polls Jira REST directly with the operator PAT in headers. The Jira polling effect class is owned by canonical capabilities since #1195 (Binding -> Invocation); recorded as explicit migration debt for the Workspace cutover instead of remaining an invisible direct-effect escape hatch. This is the agent-facing jira search tool."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/eval_bootstrap.py::_extract_criteria::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/eval_bootstrap.py",
@@ -140,9 +140,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/legacy_dag_node.py::_build_llm_call._httpx_llm::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/legacy_dag_node.py",
@@ -151,9 +151,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/legacy_dag_node.py::_tool_browse_url::TOOL_EFFECT:hive.browse_url#1": {
       "path": "packages/hive-conductor/backend/services/legacy_dag_node.py",
@@ -173,9 +173,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "hive.clarify",
       "callee": "clarify",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/legacy_dag_node.py::_tool_web_search::TOOL_EFFECT:hive.web_search#1": {
       "path": "packages/hive-conductor/backend/services/legacy_dag_node.py",
@@ -195,9 +195,9 @@
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#1195",
-      "rationale": "Operator-triggered PAT connectivity verification calls Jira /rest/api/3/myself directly with the raw token. It is not a polling effect, but it is the same Jira REST class now owned by canonical capabilities; recorded as migration debt so the Workspace cutover routes verification through the governed door too."
+      "disposition": "RETIRE",
+      "owner": "#56",
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/skill_optimizer.py::optimize_skill::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/skill_optimizer.py",
@@ -206,9 +206,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/skill_optimizer.py::optimize_tool::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/skill_optimizer.py",
@@ -217,9 +217,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/tool_executor.py::browse_url::TOOL_EFFECT:browser.browse#1": {
       "path": "packages/hive-conductor/backend/services/tool_executor.py",
@@ -250,9 +250,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/ui_auto_climb.py::score_visual::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/ui_auto_climb.py",
@@ -261,9 +261,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/ui_hill_climber.py::generate_ui_mutation::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/ui_hill_climber.py",
@@ -272,9 +272,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/ui_hill_climber.py::score_ui_code::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/ui_hill_climber.py",
@@ -283,9 +283,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/hive-conductor/backend/services/ui_hill_climber.py::score_ui_visual::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/ui_hill_climber.py",
@@ -294,9 +294,9 @@
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "RETIRE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "Hive Conductor direct call recorded as retired at cutover and not patched (ADR-122926-89d3). The call site stays until Hive is removed. Capabilities that survive are rebuilt on governed egress."
     },
     "packages/maistro-core/src/maistro/builders/responses_callable.py::LiteLLMCallable._post_with_pacing::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/maistro-core/src/maistro/builders/responses_callable.py",
