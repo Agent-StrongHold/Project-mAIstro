@@ -33,6 +33,8 @@ or placeholder-only section.
 
 ### Security
 
+- **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
+
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
 
 - **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
@@ -57,6 +59,8 @@ or placeholder-only section.
 
 ### Changed
 
+- **Hive Conductor direct model and polling calls are recorded as retired at cutover (#2929).** The direct-effect ledger marks those Hive sites `RETIRE` under ADR-122926-89d3. The call sites stay until Hive is removed, and CI still rejects a new undispositioned caller. #2929 stays open.
+
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory
   is refused before it runs. The bound capability decides the action, and a
@@ -73,6 +77,8 @@ or placeholder-only section.
   the other specialized jobs that Integration Scope requires on that commit.
 
 ### Added
+
+- **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
