@@ -318,6 +318,33 @@ def test_absent_settings_bind_the_checklist_without_claiming_a_gateway(
         server_main._release_setup_checklist_door()
 
 
+def test_absent_settings_leave_model_access_unattached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maistro_server import main as server_main
+
+    class _Access:
+        def __init__(self) -> None:
+            self.connections = None
+            self.gateway = None
+
+        def attach_connections(self, connections: object) -> None:
+            self.connections = connections
+
+        def attach_gateway(self, gateway: object) -> None:
+            self.gateway = gateway
+
+    monkeypatch.setenv("MAISTRO_DATA_DIR", str(tmp_path))
+    access = _Access()
+    server_main._attach_provider_connections(access, None)
+    try:
+        assert setup_checklist._GATEWAY_READY is False
+        assert access.connections is None
+        assert access.gateway is None
+    finally:
+        server_main._release_setup_checklist_door()
+
+
 async def test_lifespan_releases_the_checklist_door(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

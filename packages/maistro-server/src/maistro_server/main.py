@@ -407,7 +407,7 @@ def _release_setup_checklist_door() -> None:
 def _attach_provider_connections(access: Any, settings: Settings | None) -> None:
     """Open the encrypted provider store and bind it to Workspace model access."""
     _attach_setup_checklist_door(settings)
-    if access is None:
+    if access is None or settings is None:
         return
     from maistro.capabilities.provider_connection import WorkspaceProviderConnections
     from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
