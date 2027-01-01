@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace work-item drafts confirm into the backlog (no linked issue: Hive H-23).** A member can suggest, clarify, edit, and discard a draft. Confirming a ready draft writes one canonical backlog item and does not post to an external tracker.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

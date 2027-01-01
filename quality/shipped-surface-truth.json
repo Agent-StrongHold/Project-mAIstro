@@ -3154,6 +3154,56 @@
       "effect_owner": "Workspace BacklogItem store"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/work_item_drafts.py",
+      "method": "POST",
+      "route": "/suggest",
+      "handler": "suggest_workspace_work_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores one Workspace work-item draft for the caller",
+      "effect_owner": "work-item draft file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/work_item_drafts.py",
+      "method": "POST",
+      "route": "/{draft_id}/clarify",
+      "handler": "clarify_workspace_work_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records clarifying answers on the caller's draft",
+      "effect_owner": "work-item draft file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/work_item_drafts.py",
+      "method": "PATCH",
+      "route": "/{draft_id}",
+      "handler": "patch_workspace_work_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "edits fields on the caller's draft",
+      "effect_owner": "work-item draft file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/work_item_drafts.py",
+      "method": "POST",
+      "route": "/{draft_id}/confirm",
+      "handler": "confirm_workspace_work_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "confirms a ready draft into one Workspace backlog item",
+      "effect_owner": "Workspace BacklogItem store and work-item draft file"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/work_item_drafts.py",
+      "method": "DELETE",
+      "route": "/{draft_id}",
+      "handler": "discard_workspace_work_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "discards the caller's unconfirmed draft",
+      "effect_owner": "work-item draft file under MAISTRO_DATA_DIR"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
       "method": "PATCH",
       "route": "/{item_id}",

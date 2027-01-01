@@ -28,6 +28,7 @@ from maistro_server.api import (
     model_access,
     projects,
     self_improvement,
+    work_item_drafts,
     workshop_agent_grants,
 )
 from maistro_server.api.auth import RequireAuth
@@ -61,6 +62,9 @@ router.include_router(workshop_agent_grants.router)
 router.include_router(graph_hooks.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
+# Work-item drafts (H-23) stay on the Workspace backlog. Confirmation writes
+# one backlog item and does not contact an external tracker.
+router.include_router(work_item_drafts.router)
 
 # Compatibility for callers/tests from the #37 slice. The implementation now
 # lives in workspace_access so Project and Workspace routes share one boundary.
