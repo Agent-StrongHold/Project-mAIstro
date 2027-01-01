@@ -83,6 +83,8 @@ class NodeContext(BaseModel):
     user_id: str | None = None
     workspace_id: str | None = None
     project_id: str | None = None
+    #: Host context for starting autonomy. Node inputs cannot set this.
+    user_requested: bool = False
     # blackboard kept as Any so we don't force a circular import on
     # maistro.graph.types; in practice this is GraphBlackboard.
     blackboard: Any = None

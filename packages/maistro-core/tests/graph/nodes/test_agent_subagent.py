@@ -83,7 +83,7 @@ def _definition(**changes: Any) -> SubagentDefinition:
     return SubagentDefinition(**{**base, **changes})
 
 
-def _ctx(workspace_id: str) -> NodeContext:
+def _ctx(workspace_id: str, *, user_requested: bool = False) -> NodeContext:
     return NodeContext(
         run_id="run-1",
         dag_id="graph-1",
@@ -93,6 +93,7 @@ def _ctx(workspace_id: str) -> NodeContext:
         user_id=USER,
         workspace_id=workspace_id,
         project_id="p1",
+        user_requested=user_requested,
     )
 
 
@@ -785,12 +786,25 @@ async def test_the_production_gate_allows_an_approved_tool_loop(
     )
     _gateway(monkeypatch, _tool_loop_replies())
 
-    result = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    asked = await scene.node().run(
+        _run_inputs(scene), _ctx(scene.workspace_id, user_requested=True)
+    )
 
-    assert result.success is True
-    assert result.output is not None
-    assert result.output.result == {"answer": "durable"}
+    assert asked.success is True
+    assert asked.output is not None
+    assert asked.output.result == {"answer": "durable"}
     assert scene.tool_calls == [{"query": "canvas"}]
+
+    scene = _Scene()
+    await scene.start()
+    scene.effects.invocations.install_agent_gate(
+        AgentEffectGate(scene.agents, InMemoryEventStore())
+    )
+    _gateway(monkeypatch, _tool_loop_replies())
+    unsolicited = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    assert unsolicited.success is False
+    assert unsolicited.error_code == "InvocationApprovalRequired"
+    assert scene.tool_calls == []
 
 
 @pytest.mark.asyncio
@@ -810,7 +824,9 @@ async def test_the_production_gate_refuses_ungranted_model_and_tool_effects(
         AgentEffectGate(scene.agents, InMemoryEventStore())
     )
     _gateway(monkeypatch, [{"choices": [{"message": {"content": '{"answer": "no"}'}}]}])
-    refused_model = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    refused_model = await scene.node().run(
+        _run_inputs(scene), _ctx(scene.workspace_id, user_requested=True)
+    )
     assert refused_model.success is False
 
     scene = _Scene()
@@ -826,6 +842,8 @@ async def test_the_production_gate_refuses_ungranted_model_and_tool_effects(
         AgentEffectGate(scene.agents, InMemoryEventStore())
     )
     _gateway(monkeypatch, _tool_loop_replies())
-    refused_tool = await scene.node().run(_run_inputs(scene), _ctx(scene.workspace_id))
+    refused_tool = await scene.node().run(
+        _run_inputs(scene), _ctx(scene.workspace_id, user_requested=True)
+    )
     assert refused_tool.success is False
     assert scene.tool_calls == []

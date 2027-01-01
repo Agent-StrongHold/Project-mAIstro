@@ -325,6 +325,7 @@ class AgentSubagentNode(BaseNode[AgentSubagentIn, AgentSubagentOut]):
                     temperature=0.0,
                 ),
                 actor_id=agent.agent_id,
+                user_requested=ctx.user_requested,
             )
             spent = _add_spend(spent, result.usage.cost_cents if result.usage else None, ceiling)
             message, calls = _message(result.body)
@@ -369,6 +370,7 @@ class AgentSubagentNode(BaseNode[AgentSubagentIn, AgentSubagentOut]):
             resolver=_tool_resolver(name, binding),
             executor=_tool_executor(handler),
             actor_id=agent.agent_id,
+            user_requested=ctx.user_requested,
         )
         return {
             "role": "tool",
