@@ -682,8 +682,6 @@
         "packages/maistro-core/src/maistro/agents/importers/base.py::unused method 'skill_formats'",
         "packages/maistro-core/src/maistro/agents/intents.py::unused method 'get_agent_for_intent'",
         "packages/maistro-core/src/maistro/agents/pm_capabilities.py::unused function 'is_gated'",
-        "packages/maistro-core/src/maistro/agents/program_context.py::unused function 'apply_guidance'",
-        "packages/maistro-core/src/maistro/agents/program_context.py::unused function 'apply_interview_answer'",
         "packages/maistro-core/src/maistro/agents/program_context.py::unused function 'context_for_task'",
         "packages/maistro-core/src/maistro/agents/prompts.py::unused variable 'CODER_SYSTEM'",
         "packages/maistro-core/src/maistro/agents/prompts.py::unused variable 'PLANNER_SYSTEM'",

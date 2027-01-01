@@ -26,6 +26,7 @@ from maistro_server.api import (
     campaigns,
     graph_hooks,
     model_access,
+    program_context,
     projects,
     self_improvement,
     workshop_agent_grants,
@@ -61,6 +62,9 @@ router.include_router(workshop_agent_grants.router)
 router.include_router(graph_hooks.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
+# Program interview and brief (H-21) stay on the caller's Workspace record.
+# Pulse records the time and does not start work.
+router.include_router(program_context.router)
 
 # Compatibility for callers/tests from the #37 slice. The implementation now
 # lives in workspace_access so Project and Workspace routes share one boundary.

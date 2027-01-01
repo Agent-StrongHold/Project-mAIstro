@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace program interview and brief (no linked issue: Hive H-21).** A member can answer the domain-neutral workspace interview, keep guidance, and hold a brief. Pulse records the time and does not start work.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
