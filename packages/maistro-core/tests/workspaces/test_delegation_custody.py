@@ -360,7 +360,9 @@ async def test_configured_custody_admits_and_resumes_after_expiry(
     grant = await world.grant()
     boundary = world.boundary(runs)
     run = await boundary.create_run(
-        world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+        world.graph(),
+        delegated_agent_principal_id=grant.agent_principal_id,
+        user_requested=True,
     )
     assert run.provenance["workshop_agent_grant_id"] == grant.grant_id
     later = time.time() + CHAIN_TTL_SECONDS + 30
@@ -383,7 +385,9 @@ async def test_admission_without_custody_still_refuses(world: World) -> None:
     )
     with pytest.raises(AgentAuthorityRefused, match="trusted user-root"):
         await boundary.create_run(
-            world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+            world.graph(),
+            delegated_agent_principal_id=grant.agent_principal_id,
+            user_requested=True,
         )
 
 
@@ -518,7 +522,9 @@ async def test_resume_refuses_when_renewal_cannot_cover_the_run(world: World) ->
     grant = await world.grant()
     boundary = world.boundary(runs)
     run = await boundary.create_run(
-        world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+        world.graph(),
+        delegated_agent_principal_id=grant.agent_principal_id,
+        user_requested=True,
     )
     later = time.time() + CHAIN_TTL_SECONDS + 30
     monkeypatch_time = pytest.MonkeyPatch()
@@ -720,7 +726,9 @@ async def test_expired_resume_refuses_when_renewal_raises(
     grant = await world.grant()
     boundary = world.boundary(runs)
     run = await boundary.create_run(
-        world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+        world.graph(),
+        delegated_agent_principal_id=grant.agent_principal_id,
+        user_requested=True,
     )
     later = time.time() + CHAIN_TTL_SECONDS + 30
     monkeypatch.setattr(time, "time", lambda: later)
@@ -754,7 +762,9 @@ async def test_opt_out_revokes_task_grants_and_blocks_a_later_grant(world: World
     runs = InMemoryRunStore(project_store=world.projects, workspace_store=world.workspaces)
     boundary = world.boundary(runs)
     run = await boundary.create_run(
-        world.graph(), delegated_agent_principal_id=task_grant.agent_principal_id
+        world.graph(),
+        delegated_agent_principal_id=task_grant.agent_principal_id,
+        user_requested=True,
     )
 
     await world.custody.set_access(world.user, world.ws, enabled=False)
@@ -768,7 +778,11 @@ async def test_opt_out_revokes_task_grants_and_blocks_a_later_grant(world: World
     )
     assert restored.active
     with pytest.raises(AgentAuthorityRefused):
-        await boundary.create_run(world.graph(), delegated_agent_principal_id=task.agent_id)
+        await boundary.create_run(
+            world.graph(),
+            delegated_agent_principal_id=task.agent_id,
+            user_requested=True,
+        )
 
 
 async def test_postgres_custody_writes_finish_on_a_single_connection() -> None:
@@ -837,7 +851,9 @@ async def test_expired_resume_refuses_a_chain_that_cannot_be_verified(
     grant = await world.grant()
     boundary = world.boundary(runs)
     run = await boundary.create_run(
-        world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+        world.graph(),
+        delegated_agent_principal_id=grant.agent_principal_id,
+        user_requested=True,
     )
     later = time.time() + CHAIN_TTL_SECONDS + 30
     monkeypatch.setattr(time, "time", lambda: later)
@@ -858,17 +874,23 @@ async def test_admission_and_refusal_are_audited_with_stable_ids(world: World) -
     grant = await world.grant()
     boundary = world.boundary(runs)
     run = await boundary.create_run(
-        world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+        world.graph(),
+        delegated_agent_principal_id=grant.agent_principal_id,
+        user_requested=True,
     )
     with pytest.raises(AgentAuthorityRefused):
         await boundary.create_run(
-            world.graph(), delegated_agent_principal_id="maistro-agent:missing"
+            world.graph(),
+            delegated_agent_principal_id="maistro-agent:missing",
+            user_requested=True,
         )
     manual = await boundary.create_run(world.graph(), actor_principal_id=world.user)
     assert manual.actor_principal_id == world.user
     with pytest.raises(AgentAuthorityRefused):
         await boundary.create_run(
-            world.graph(), delegated_agent_principal_id=TASK_SERVICE_PRINCIPAL_ID
+            world.graph(),
+            delegated_agent_principal_id=TASK_SERVICE_PRINCIPAL_ID,
+            user_requested=True,
         )
 
     events = await world.events.list_stream(f"workspace:{world.ws}")
@@ -909,7 +931,9 @@ async def test_revocation_blocks_resume_and_a_later_grant_does_not_revive_it(
     grant = await world.grant()
     boundary = world.boundary(runs)
     run = await boundary.create_run(
-        world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+        world.graph(),
+        delegated_agent_principal_id=grant.agent_principal_id,
+        user_requested=True,
     )
     await world.grants.revoke(
         workspace_id=world.ws,
@@ -925,7 +949,9 @@ async def test_revocation_blocks_resume_and_a_later_grant_does_not_revive_it(
     with pytest.raises(AgentAuthorityRefused):
         await boundary.require_run_resumption(run.run_id)
     fresh = await boundary.create_run(
-        world.graph(), delegated_agent_principal_id=replacement.agent_principal_id
+        world.graph(),
+        delegated_agent_principal_id=replacement.agent_principal_id,
+        user_requested=True,
     )
     assert fresh.provenance["workshop_agent_grant_id"] == replacement.grant_id
 
@@ -943,7 +969,9 @@ async def test_losing_administer_refuses_the_next_admission(world: World) -> Non
     )
     with pytest.raises(AgentAuthorityRefused):
         await boundary.create_run(
-            world.graph(), delegated_agent_principal_id=grant.agent_principal_id
+            world.graph(),
+            delegated_agent_principal_id=grant.agent_principal_id,
+            user_requested=True,
         )
     assert await runs.list_recent_runs(world.ws) == []
 
@@ -967,6 +995,7 @@ async def test_admission_proof_is_spent_once_under_server_held_keys(world: World
         graph,
         delegated_agent_principal_id=grant.agent_principal_id,
         capability_proof=proof,
+        user_requested=True,
     )
     assert first.actor_principal_id == grant.agent_principal_id
     with pytest.raises(AgentAuthorityRefused):
@@ -974,6 +1003,7 @@ async def test_admission_proof_is_spent_once_under_server_held_keys(world: World
             graph,
             delegated_agent_principal_id=grant.agent_principal_id,
             capability_proof=proof,
+            user_requested=True,
         )
 
 

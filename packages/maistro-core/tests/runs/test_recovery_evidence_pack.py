@@ -1,4 +1,9 @@
-"""Adversarial kill-recovery evidence pack (#1611).
+"""Adversarial kill-recovery evidence pack (#1611, #62).
+
+The five ledger scenarios run on the in-memory, SQLite, and PostgreSQL Run
+stores. A pack that only exercised process memory could not show that a
+reclaimed Attempt, a rotated fence, or a replayed recovery event survives the
+durable store.
 
 Async tests follow the suite's auto mode. Do not add pytest.mark.asyncio;
 that closes the shared loop and fails the rest of the job.
@@ -9,13 +14,12 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from maistro.events.envelope import EventEnvelope
 from maistro.graph import Graph, Node
-from maistro.projects.scope_store import InMemoryProjectScopeStore
-from maistro.runs import InMemoryRunStore
 from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.recovery_events import (
@@ -23,7 +27,7 @@ from maistro.runs.recovery_events import (
     CanonicalRecoveryEventSink,
     RecoveryDispositionEvent,
 )
-from maistro.runs.store import StaleExecutionFence
+from maistro.runs.store import RunStore, StaleExecutionFence
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
 LEDGER = Path(__file__).resolve().parents[4] / "docs" / "testing" / "recovery-evidence-ledger.json"
@@ -40,16 +44,11 @@ class _RecordingCanonicalSink:
         return event
 
 
-async def _workspace() -> tuple[InMemoryRunStore, str]:
-    projects = InMemoryProjectScopeStore()
-    root = await projects.create_root("ws-evidence-pack")
-    project = await projects.create(
-        workspace_id="ws-evidence-pack", parent_project_id=root.project_id, name="Evidence"
-    )
-    store = InMemoryRunStore(project_store=projects)
+async def _run(spine: tuple[RunStore, str, str]) -> tuple[RunStore, str]:
+    store, workspace, project_id = spine
     graph = Graph(
-        workspace_id="ws-evidence-pack",
-        project_id=project.project_id,
+        workspace_id=workspace,
+        project_id=project_id,
         name="evidence",
         nodes=[Node(node_id="step", node_type="agent")],
     )
@@ -59,7 +58,7 @@ async def _workspace() -> tuple[InMemoryRunStore, str]:
     return store, run.run_id
 
 
-async def _running_node(store: InMemoryRunStore, run_id: str) -> str:
+async def _running_node(store: RunStore, run_id: str) -> str:
     run = await store.transition_run(run_id, RunStatus.RUNNING)
     node_run = await store.create_node_run(run.run_id, node_id="step")
     await store.transition_node_run(node_run.node_run_id, RunStatus.QUEUED)
@@ -80,8 +79,8 @@ def test_ledger_names_the_five_pack_scenarios() -> None:
     assert ledger["event_type"] == RECOVERY_EVENT_TYPE
 
 
-async def test_kill_mid_attempt_parks_and_emits_recovery_event() -> None:
-    store, run_id = await _workspace()
+async def test_kill_mid_attempt_parks_and_emits_recovery_event(spine: Any) -> None:
+    store, run_id = await _run(spine)
     node_run_id = await _running_node(store, run_id)
     attempt = await store.create_attempt(
         node_run_id, lease_holder="worker-1", lease_ttl=timedelta(seconds=30)
@@ -103,11 +102,14 @@ async def test_kill_mid_attempt_parks_and_emits_recovery_event() -> None:
     parked = await store.get_attempt(reclaimed[0].attempt_id)
     assert parked is not None
     assert parked.status is AttemptStatus.CANCELLED
+    run = await store.get_run(run_id)
+    assert run is not None
+    assert run.status is RunStatus.WAITING
 
 
-async def test_stale_worker_cannot_rewrite_after_fence_rotation() -> None:
-    store, _run_id = await _workspace()
-    node_run_id = await _running_node(store, _run_id)
+async def test_stale_worker_cannot_rewrite_after_fence_rotation(spine: Any) -> None:
+    store, run_id = await _run(spine)
+    node_run_id = await _running_node(store, run_id)
     attempt = await store.create_attempt(
         node_run_id, lease_holder="worker-old", lease_ttl=timedelta(seconds=30)
     )
@@ -140,8 +142,8 @@ async def test_stale_worker_cannot_rewrite_after_fence_rotation() -> None:
     assert owned.result != {"text": "stale success"}
 
 
-async def test_replayed_recovery_fact_keeps_one_event_id() -> None:
-    store, run_id = await _workspace()
+async def test_replayed_recovery_fact_keeps_one_event_id(spine: Any) -> None:
+    store, run_id = await _run(spine)
     run = await store.get_run(run_id)
     assert run is not None
     recorded = _RecordingCanonicalSink()
@@ -163,8 +165,8 @@ async def test_replayed_recovery_fact_keeps_one_event_id() -> None:
     assert first.event_id.startswith("recovery-")
 
 
-async def test_mixed_queue_restart_does_not_silently_complete() -> None:
-    store, running_id = await _workspace()
+async def test_mixed_queue_restart_does_not_silently_complete(spine: Any) -> None:
+    store, running_id = await _run(spine)
     queued = await store.get_run(running_id)
     assert queued is not None
     assert queued.status is RunStatus.QUEUED
@@ -188,16 +190,15 @@ async def test_mixed_queue_restart_does_not_silently_complete() -> None:
     assert recorded.events[0].payload["disposition"] != "accepted"
 
 
-async def test_second_reconcile_does_not_rewrite_attempt_history() -> None:
-    store, run_id = await _workspace()
+async def test_second_reconcile_does_not_rewrite_attempt_history(spine: Any) -> None:
+    store, run_id = await _run(spine)
     node_run_id = await _running_node(store, run_id)
     attempt = await store.create_attempt(node_run_id, executor_id="worker-1")
-    attempt = await store.transition_attempt(
-        attempt.attempt_id, AttemptStatus.CANCELLED, error="process lost"
+    # Generic transition cannot stamp RECOVERED. The orphan seam is the
+    # durable write that records the cause on every backend.
+    attempt = await store.recover_orphaned_attempt(
+        attempt.attempt_id, owning_run_id=run_id, error="process lost"
     )
-    # Typed RECOVERED — P4b refuses unknown CANCELLED even with a caller cause.
-    attempt = attempt.model_copy(update={"cancellation_cause": CancellationCause.RECOVERED})
-    store._attempts[attempt.attempt_id] = attempt
     recorded = _RecordingCanonicalSink()
     sink = CanonicalRecoveryEventSink(store, recorded)
     reconciler = AttemptLifecycleReconciler(store, events=sink, source="evidence.crash-loop")
