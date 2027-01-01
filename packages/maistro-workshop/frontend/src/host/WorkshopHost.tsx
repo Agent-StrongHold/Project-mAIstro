@@ -1,21 +1,93 @@
-import { useCallback, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { AgentBar } from "../chrome/AgentBar";
+import { ContextLinks } from "../chrome/ContextLinks";
 import { ToolShell } from "../chrome/ToolShell";
-import { capabilityStatus, type PrimitiveSpec } from "../primitives";
-import type { BarAction, BarMessage, UndoEntry } from "../state/types";
+import { capabilityStatus, type PrimitiveKind } from "../primitives";
+import type { BarAction, BarMessage, ToolLayout, UndoEntry } from "../state/types";
 import { requireTemplate } from "../templates/store";
-import type { MaterializedInstance } from "../templates/types";
-import { requireWidget } from "../widgets/catalog";
+import type {
+  ContextLink,
+  ContextMark,
+  MaterializedInstance,
+  WidgetDefinition,
+} from "../templates/types";
+import { WIDGET_ID_RE } from "../templates/types";
+import { getWidget, requireWidget, WIDGET_CATALOG } from "../widgets/catalog";
 import { emptyMusicVideoProject } from "../widgets/musicVideoProject";
 import { WidgetFace } from "../widgets/WidgetFace";
+import { pageHasReusableFill } from "../widgets/toolContent";
+import { applyUserFill, reusablePageText } from "./fillProject";
+import { exactTitleMatch, suggestWidgets } from "./findWidgets";
+import { clampLayout, layoutUnpinned, placeKeepingRoom, zoomedLayout } from "./layout";
 import { materializeTemplate } from "./materialize";
 
 type Props = {
   readonly templateId: string;
 };
 
+type Interview =
+  | { readonly kind: "idle" }
+  | { readonly kind: "find" }
+  | { readonly kind: "fill"; readonly instanceId: string }
+  | {
+      readonly kind: "create";
+      readonly step: "name" | "shows" | "data" | "actions";
+      readonly name: string;
+      readonly shows: string;
+      readonly data: string;
+    }
+  | {
+      readonly kind: "configure";
+      readonly instanceId: string;
+      readonly primitiveId: string;
+    };
+
+type Suggestion = {
+  readonly widgetId: string;
+  readonly title: string;
+  readonly purpose: string;
+  readonly layout: ToolLayout;
+};
+
+type DragState = {
+  readonly id: string;
+  readonly mode: "move" | "resize";
+  readonly startX: number;
+  readonly startY: number;
+  readonly origin: ToolLayout;
+};
+
+type SavedPage = {
+  readonly id: string;
+  readonly name: string;
+  readonly instances: readonly MaterializedInstance[];
+};
+
+function slugId(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  const id = slug && /^[a-z]/.test(slug) ? slug : `custom-${slug || "widget"}`;
+  return WIDGET_ID_RE.test(id) ? id : `custom-widget`;
+}
+
+function nextInstanceId(templateId: string, widgetId: string, count: number): string {
+  return `wi-${templateId}-${widgetId}-${count}`;
+}
+
 /**
- * One Workshop host. Templates are data; this page renders layout defaults.
+ * One Workshop screen. It reads template data (which widgets, size, where)
+ * and draws those widgets on the canvas.
  */
 export function WorkshopHost({ templateId }: Props) {
   const template = requireTemplate(templateId);
@@ -26,13 +98,23 @@ export function WorkshopHost({ templateId }: Props) {
   const [instances, setInstances] = useState<MaterializedInstance[]>(() =>
     materializeTemplate(template, project.id),
   );
+  const [customWidgets, setCustomWidgets] = useState<WidgetDefinition[]>([]);
   const initialEdit = useMemo(() => {
     if (typeof window === "undefined") return null;
     const raw = new URLSearchParams(window.location.search).get("edit");
     return raw && instances.some((i) => i.widgetId === raw) ? raw : null;
   }, [instances]);
   const [editingId, setEditingId] = useState<string | null>(initialEdit);
-  const [pendingFillId, setPendingFillId] = useState<string | null>(null);
+  const [zoomedId, setZoomedId] = useState<string | null>(null);
+  const [linkEditing, setLinkEditing] = useState(false);
+  const [links, setLinks] = useState<ContextLink[]>([]);
+  const [linkFrom, setLinkFrom] = useState<string | null>(null);
+  const [interview, setInterview] = useState<Interview>(() =>
+    template.layoutDefaults.length === 0 ? { kind: "find" } : { kind: "idle" },
+  );
+  const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
+  const [savedPages, setSavedPages] = useState<SavedPage[]>([]);
+  const [openSavedId, setOpenSavedId] = useState<string | null>(null);
   const [bar, setBar] = useState<BarMessage | null>(() =>
     initialEdit
       ? {
@@ -45,70 +127,439 @@ export function WorkshopHost({ templateId }: Props) {
             { id: "cancel", label: "Done" },
           ],
         }
-      : {
-          id: "welcome",
-          actor: "Agent",
-          text: template.welcome,
-        },
+      : template.layoutDefaults.length === 0
+        ? {
+            id: "empty-page",
+            actor: "Agent",
+            text: template.welcome,
+            actions: [
+              { id: "add-widget", label: "Find a widget" },
+              { id: "create-widget", label: "Create a new widget" },
+            ],
+          }
+        : {
+            id: "welcome",
+            actor: "Agent",
+            text: template.welcome,
+          },
   );
   const [undo, setUndo] = useState<UndoEntry | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const instancesRef = useRef(instances);
+  instancesRef.current = instances;
+
+  const catalog = useMemo(
+    () => [...WIDGET_CATALOG, ...customWidgets],
+    [customWidgets],
+  );
+
+  const lookup = useCallback(
+    (widgetId: string): WidgetDefinition => {
+      const found = catalog.find((row) => row.widgetId === widgetId) ?? getWidget(widgetId);
+      if (!found) throw new Error(`Unknown widget ${widgetId}`);
+      return found;
+    },
+    [catalog],
+  );
 
   const pushUndo = useCallback((entry: UndoEntry) => {
     setUndo(entry);
   }, []);
 
-  const askFill = useCallback((widgetId: string) => {
-    const def = requireWidget(widgetId);
-    setPendingFillId(widgetId);
-    const generatorActions =
-      def.generator != null
-        ? [
-            {
-              id: `try-gen:${def.generator}`,
-              label:
-                def.generator === "song_gen"
-                  ? "Generate song"
-                  : def.generator === "clip_gen"
-                    ? "Generate clip"
-                    : def.generator === "lip_sync"
-                      ? "Run lip-sync"
-                      : def.generator === "render_export"
-                        ? "Start render"
-                        : "Run generator",
-              kind: "primary" as const,
-            },
-          ]
-        : [];
-    const uploadAction = def.acceptsUpload
-      ? [{ id: "try-upload", label: "Upload into project", kind: "primary" as const }]
-      : [];
-    const sendHint =
-      widgetId !== template.primaryWidgetId && template.assetFlowHint
-        ? template.assetFlowHint
-        : "";
+  const startFind = useCallback(() => {
+    setInterview({ kind: "find" });
+    setSuggestion(null);
     setBar({
-      id: `fill-${widgetId}`,
+      id: "find",
       actor: "Agent",
-      text: `Filling ${def.title}.${sendHint} What should go in it?`,
-      actions: [
-        ...generatorActions,
-        ...uploadAction,
-        { id: "from-page", label: "Pull from this page" },
-        { id: "describe", label: "I’ll describe it" },
-        { id: "cancel", label: "Cancel" },
-      ],
+      text: "What do you need? I’ll suggest widgets and say what each one does.",
+      actions: [{ id: "create-widget", label: "Create a new widget" }],
     });
-  }, [template.primaryWidgetId]);
+  }, []);
+
+  const startCreate = useCallback(() => {
+    setInterview({
+      kind: "create",
+      step: "name",
+      name: "",
+      shows: "",
+      data: "",
+    });
+    setSuggestion(null);
+    setBar({
+      id: "create-name",
+      actor: "Agent",
+      text: "What should this widget be called?",
+    });
+  }, []);
+
+  const placeWidget = useCallback(
+    (widgetId: string, pinned: boolean) => {
+      const def = lookup(widgetId);
+      const prev = instances;
+      const count = instances.filter((row) => row.widgetId === widgetId).length + 1;
+      const next: MaterializedInstance = {
+        id: nextInstanceId(template.templateId, widgetId, instances.length + count),
+        widgetId,
+        pinned,
+        moving: false,
+        layout: { x: 12, y: 12, w: def.widgetId === "canvas-compositor" ? 640 : 240, h: 180 },
+        role: "support",
+        mark: null,
+        primitives: def.primitives.map((p) => ({
+          id: `${widgetId}-${p.id}-${instances.length + 1}`,
+          kind: p.kind,
+          label: p.label,
+          binding: { projectId: project.id, path: p.path },
+        })),
+      };
+      let arranged = placeKeepingRoom([...instances, next]);
+      const placed = arranged.find((row) => row.id === next.id);
+      const overlapsExisting =
+        placed != null &&
+        arranged.some(
+          (row) =>
+            row.id !== placed.id &&
+            placed.layout.x < row.layout.x + row.layout.w &&
+            placed.layout.x + placed.layout.w > row.layout.x &&
+            placed.layout.y < row.layout.y + row.layout.h &&
+            placed.layout.y + placed.layout.h > row.layout.y,
+        );
+      if (overlapsExisting) arranged = layoutUnpinned(arranged);
+      setInstances(arranged);
+      setSuggestion(null);
+      setInterview({ kind: "idle" });
+      pushUndo({
+        label: `Placed ${def.title}`,
+        restore: () => setInstances(prev),
+      });
+      setBar({
+        id: "placed",
+        actor: "System",
+        text: `${def.title} placed · Undo`,
+      });
+    },
+    [instances, lookup, project.id, pushUndo, template.templateId],
+  );
+
+  const askFill = useCallback(
+    (instanceId: string) => {
+      const inst = instances.find((row) => row.id === instanceId);
+      if (!inst) return;
+      const def = lookup(inst.widgetId);
+      setInterview({ kind: "fill", instanceId });
+      const generatorActions =
+        def.generator != null
+          ? [
+              {
+                id: `try-gen:${def.generator}`,
+                label:
+                  def.generator === "song_gen"
+                    ? "Generate song"
+                    : def.generator === "clip_gen"
+                      ? "Generate clip"
+                      : def.generator === "lip_sync"
+                        ? "Run lip-sync"
+                        : def.generator === "render_export"
+                          ? "Start render"
+                          : "Run generator",
+                kind: "primary" as const,
+              },
+            ]
+          : [];
+      const uploadAction = def.acceptsUpload
+        ? [{ id: "try-upload", label: "Upload into project", kind: "primary" as const }]
+        : [];
+      const sendHint =
+        inst.widgetId !== template.primaryWidgetId && template.assetFlowHint
+          ? template.assetFlowHint
+          : "";
+      if (pageHasReusableFill(project)) {
+        setBar({
+          id: `fill-${inst.widgetId}`,
+          actor: "Agent",
+          text: `Filling ${def.title}.${sendHint} I can reuse what’s already on this page, or you can describe it.`,
+          actions: [
+            ...generatorActions,
+            ...uploadAction,
+            { id: "from-page", label: "Pull from this page" },
+            { id: "describe", label: "I’ll describe it" },
+            { id: "cancel", label: "Cancel" },
+          ],
+        });
+        return;
+      }
+      setBar({
+        id: `fill-${inst.widgetId}`,
+        actor: "Agent",
+        text: `Filling ${def.title}.${sendHint} What should go in ${def.title}?`,
+        actions: [...generatorActions, ...uploadAction, { id: "cancel", label: "Cancel" }],
+      });
+    },
+    [instances, lookup, project, template.assetFlowHint, template.primaryWidgetId],
+  );
+
+  const applyFillText = useCallback(
+    (text: string) => {
+      if (interview.kind !== "fill") return;
+      const inst = instances.find((row) => row.id === interview.instanceId);
+      if (!inst) return;
+      const prev = project;
+      setProject(applyUserFill(project, inst.widgetId, text));
+      pushUndo({
+        label: `Filled ${lookup(inst.widgetId).title}`,
+        restore: () => setProject(prev),
+      });
+      setInterview({ kind: "idle" });
+      setBar({
+        id: "filled",
+        actor: "You",
+        text: `${text} · Undo`,
+      });
+    },
+    [instances, interview, lookup, project, pushUndo],
+  );
+
+  const onSend = useCallback(
+    (text: string) => {
+      if (interview.kind === "find" || (interview.kind === "idle" && instances.length === 0)) {
+        const exact = exactTitleMatch(text, catalog);
+        if (exact) {
+          setSuggestion({
+            widgetId: exact.widgetId,
+            title: exact.title,
+            purpose: exact.purpose,
+            layout: { x: 24, y: 24, w: 280, h: 180 },
+          });
+          setInterview({ kind: "find" });
+          setBar({
+            id: "suggest-exact",
+            actor: "Agent",
+            text: `${exact.title} — ${exact.purpose}. Pin it, or Not this.`,
+            actions: [
+              { id: "pin-suggestion", label: "Pin" },
+              { id: "not-this", label: "Not this" },
+            ],
+          });
+          return;
+        }
+        const hits = suggestWidgets(text, catalog);
+        if (hits.length === 0) {
+          setBar({
+            id: "find-none",
+            actor: "Agent",
+            text: "I don’t have a widget that matches that. Create a new one, or say the need another way.",
+            actions: [{ id: "create-widget", label: "Create a new widget" }],
+          });
+          return;
+        }
+        setBar({
+          id: "find-hits",
+          actor: "Agent",
+          text: hits
+            .slice(0, 4)
+            .map((hit) => `${hit.title}: ${hit.purpose}`)
+            .join(" · "),
+          actions: [
+            ...hits.slice(0, 4).map((hit) => ({
+              id: `place:${hit.widgetId}`,
+              label: `Place ${hit.title}`,
+            })),
+            { id: "create-widget", label: "Create a new widget" },
+          ],
+        });
+        return;
+      }
+      if (interview.kind === "fill") {
+        applyFillText(text);
+        return;
+      }
+      if (interview.kind === "create") {
+        if (interview.step === "name") {
+          setInterview({ ...interview, step: "shows", name: text });
+          setBar({
+            id: "create-shows",
+            actor: "Agent",
+            text: "What should it show?",
+          });
+          return;
+        }
+        if (interview.step === "shows") {
+          setInterview({ ...interview, step: "data", shows: text });
+          setBar({
+            id: "create-data",
+            actor: "Agent",
+            text: "Which project data should it use? Say none if it has none yet.",
+          });
+          return;
+        }
+        if (interview.step === "data") {
+          setInterview({ ...interview, step: "actions", data: text });
+          setBar({
+            id: "create-actions",
+            actor: "Agent",
+            text: "What actions should it have? Say none if it has none yet.",
+          });
+          return;
+        }
+        const widgetId = slugId(interview.name);
+        const dataBacked =
+          interview.data.trim().toLowerCase() !== "none" &&
+          interview.data.trim().length > 0;
+        const actionsBacked =
+          text.trim().toLowerCase() !== "none" && text.trim().length > 0;
+        const def: WidgetDefinition = {
+          widgetId,
+          title: interview.name,
+          purpose: interview.shows,
+          version: "0.1.0",
+          host: "project",
+          primitives: [
+            {
+              id: `${widgetId}-text`,
+              kind: "long_text",
+              label: interview.shows,
+              path: dataBacked ? interview.data.trim() : "",
+            },
+          ],
+          publishes: [],
+        };
+        setCustomWidgets((list) => [...list, def]);
+        const prevCustom = customWidgets;
+        const prevInstances = instances;
+        const next: MaterializedInstance = {
+          id: nextInstanceId(template.templateId, widgetId, instances.length + 1),
+          widgetId,
+          pinned: false,
+          moving: false,
+          layout: { x: 12, y: 12, w: 280, h: 180 },
+          role: "support",
+          mark: null,
+          primitives: [
+            {
+              id: `${widgetId}-text-1`,
+              kind: "long_text",
+              label: interview.shows,
+              binding: {
+                projectId: project.id,
+                path: dataBacked ? interview.data.trim() : "",
+              },
+            },
+          ],
+        };
+        let arranged = placeKeepingRoom([...instances, next]);
+        const placed = arranged.find((row) => row.id === next.id);
+        const overlapsExisting =
+          placed != null &&
+          arranged.some(
+            (row) =>
+              row.id !== placed.id &&
+              placed.layout.x < row.layout.x + row.layout.w &&
+              placed.layout.x + placed.layout.w > row.layout.x &&
+              placed.layout.y < row.layout.y + row.layout.h &&
+              placed.layout.y + placed.layout.h > row.layout.y,
+          );
+        if (overlapsExisting) arranged = layoutUnpinned(arranged);
+        setInstances(arranged);
+        setInterview({ kind: "idle" });
+        pushUndo({
+          label: `Created ${interview.name}`,
+          restore: () => {
+            setCustomWidgets(prevCustom);
+            setInstances(prevInstances);
+          },
+        });
+        const cant: string[] = [];
+        if (!dataBacked) cant.push("project data");
+        if (!actionsBacked) cant.push("actions");
+        setBar({
+          id: "created",
+          actor: "System",
+          text:
+            cant.length > 0
+              ? `${interview.name} is on the page. Can't back ${cant.join(" or ")} yet — those lines stay empty. · Undo`
+              : `${interview.name} is on the page · Undo`,
+        });
+        return;
+      }
+      if (interview.kind === "configure") {
+        const inst = instances.find((row) => row.id === interview.instanceId);
+        if (!inst) return;
+        const prev = instances;
+        setInstances((list) =>
+          list.map((row) =>
+            row.id === inst.id
+              ? {
+                  ...row,
+                  primitives: row.primitives.map((p) =>
+                    p.id === interview.primitiveId
+                      ? { ...p, binding: { ...p.binding, path: text } }
+                      : p,
+                  ),
+                }
+              : row,
+          ),
+        );
+        pushUndo({
+          label: "Configured primitive",
+          restore: () => setInstances(prev),
+        });
+        setInterview({ kind: "idle" });
+        setBar({
+          id: "configured",
+          actor: "System",
+          text: `Bound to ${text} · Undo`,
+        });
+      }
+    },
+    [
+      applyFillText,
+      catalog,
+      customWidgets,
+      instances,
+      interview,
+      project.id,
+      pushUndo,
+      template.templateId,
+    ],
+  );
 
   const onBarAction = useCallback(
     (action: BarAction) => {
+      if (action.id === "add-widget") {
+        startFind();
+        return;
+      }
+      if (action.id === "create-widget") {
+        startCreate();
+        return;
+      }
+      if (action.id === "pin-suggestion" && suggestion) {
+        placeWidget(suggestion.widgetId, true);
+        return;
+      }
+      if (action.id === "not-this") {
+        setSuggestion(null);
+        setInterview({ kind: "find" });
+        setBar({
+          id: "find-again",
+          actor: "Agent",
+          text: "What do you need? I’ll suggest widgets and say what each one does.",
+          actions: [{ id: "create-widget", label: "Create a new widget" }],
+        });
+        return;
+      }
+      if (action.id.startsWith("place:")) {
+        placeWidget(action.id.slice("place:".length), false);
+        return;
+      }
       if (
         action.id === "ack" ||
         action.id === "cancel" ||
         action.id === "keep" ||
         action.id === "done"
       ) {
-        setPendingFillId(null);
+        setInterview({ kind: "idle" });
         setBar(null);
         return;
       }
@@ -140,14 +591,26 @@ export function WorkshopHost({ templateId }: Props) {
         });
         return;
       }
-      if (action.id === "from-page" || action.id === "describe") {
-        void pendingFillId;
+      if (action.id === "describe") {
         setBar({
-          id: "fill-followup",
+          id: "fill-describe",
           actor: "Agent",
-          text: "Got it — I’ll interview one question at a time. Nothing was invented on the page.",
-          actions: [{ id: "ack", label: "OK" }],
+          text: "What should go in it? I’ll take one answer at a time. Nothing is invented on the page.",
         });
+        return;
+      }
+      if (action.id === "from-page") {
+        const reuse = reusablePageText(project);
+        if (!reuse) {
+          setBar({
+            id: "from-page-empty",
+            actor: "System",
+            text: "This page has nothing to reuse yet. Describe what should go in it.",
+            actions: [{ id: "ack", label: "OK" }],
+          });
+          return;
+        }
+        applyFillText(reuse);
         return;
       }
       if (action.id.startsWith("add-prim:")) {
@@ -163,7 +626,7 @@ export function WorkshopHost({ templateId }: Props) {
                     ...inst.primitives,
                     {
                       id: `${editingId}-${kind}-${inst.primitives.length + 1}`,
-                      kind: kind as PrimitiveSpec["kind"],
+                      kind: kind as PrimitiveKind,
                       label: kind.replace(/_/g, " "),
                       binding: { projectId: project.id, path: "" },
                     },
@@ -183,7 +646,17 @@ export function WorkshopHost({ templateId }: Props) {
         });
       }
     },
-    [editingId, instances, project.id, pushUndo, pendingFillId],
+    [
+      applyFillText,
+      editingId,
+      instances,
+      placeWidget,
+      project,
+      pushUndo,
+      startCreate,
+      startFind,
+      suggestion,
+    ],
   );
 
   const onUndo = useCallback(() => {
@@ -228,7 +701,126 @@ export function WorkshopHost({ templateId }: Props) {
     [project, pushUndo],
   );
 
-  const pathLabel = `${template.name} / ${surface?.title ?? "Cut"}`;
+  useEffect(() => {
+    const applyDrag = (clientX: number, clientY: number) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+      const dx = clientX - drag.startX;
+      const dy = clientY - drag.startY;
+      setInstances((list) =>
+        list.map((row) => {
+          if (row.id !== drag.id) return row;
+          if (drag.mode === "move") {
+            return {
+              ...row,
+              layout: clampLayout({
+                ...drag.origin,
+                x: drag.origin.x + dx,
+                y: drag.origin.y + dy,
+              }),
+            };
+          }
+          return {
+            ...row,
+            layout: clampLayout({
+              ...drag.origin,
+              w: drag.origin.w + dx,
+              h: drag.origin.h + dy,
+            }),
+          };
+        }),
+      );
+    };
+    const finishDrag = () => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      dragRef.current = null;
+      const current = instancesRef.current.find((row) => row.id === drag.id);
+      const changed =
+        current != null &&
+        (current.layout.x !== drag.origin.x ||
+          current.layout.y !== drag.origin.y ||
+          current.layout.w !== drag.origin.w ||
+          current.layout.h !== drag.origin.h);
+      if (!changed) return;
+      const prev = instancesRef.current.map((row) =>
+        row.id === drag.id ? { ...row, layout: drag.origin, moving: true, pinned: row.pinned } : row,
+      );
+      setInstances((list) =>
+        list.map((row) =>
+          row.id === drag.id
+            ? { ...row, pinned: true, moving: false }
+            : { ...row, moving: false },
+        ),
+      );
+      pushUndo({
+        label: drag.mode === "resize" ? "Resized tool" : "Moved tool",
+        restore: () => setInstances(prev),
+      });
+      setBar({
+        id: "placed-user",
+        actor: "System",
+        text:
+          drag.mode === "resize"
+            ? "Size set — this tool is pinned · Undo"
+            : "Position set — this tool is pinned · Undo",
+      });
+    };
+    const onPointerMove = (event: PointerEvent) => applyDrag(event.clientX, event.clientY);
+    const onMouseMove = (event: MouseEvent) => applyDrag(event.clientX, event.clientY);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", finishDrag);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", finishDrag);
+    };
+  }, [pushUndo]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setZoomedId(null);
+        setOpenSavedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const startDrag = (
+    event: ReactPointerEvent<HTMLElement> | ReactMouseEvent<HTMLElement>,
+    id: string,
+    mode: "move" | "resize",
+  ) => {
+    if ((event.target as HTMLElement).closest("button") && mode === "move") {
+      return;
+    }
+    const inst = instances.find((row) => row.id === id);
+    if (!inst) return;
+    event.preventDefault();
+    dragRef.current = {
+      id,
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      origin: inst.layout,
+    };
+  };
+
+  const pathLabel = zoomedId
+    ? `${template.name} / ${lookup(instances.find((row) => row.id === zoomedId)?.widgetId ?? template.primaryWidgetId ?? "lyrics").title}`
+    : `${template.name} / ${surface?.title ?? "Page"}`;
+
+  const openSaved = savedPages.find((page) => page.id === openSavedId) ?? null;
+  const pageInstances = openSaved ? [...openSaved.instances] : instances;
+  const visible = zoomedId
+    ? pageInstances.filter((row) => row.id === zoomedId)
+    : pageInstances;
 
   return (
     <div className="workshop-page">
@@ -244,7 +836,13 @@ export function WorkshopHost({ templateId }: Props) {
             <button type="button" className="tab on">
               {template.name}
             </button>
-            <button type="button" className="tab">
+            <button
+              type="button"
+              className="tab"
+              onClick={() => {
+                window.location.search = "?template=blank";
+              }}
+            >
               +
             </button>
           </nav>
@@ -256,9 +854,18 @@ export function WorkshopHost({ templateId }: Props) {
             <button type="button" className="sub">
               Project home
             </button>
-            <button type="button" className="sub on">
-              {surface?.title ?? "Cut"}
+            <button
+              type="button"
+              className={`sub${zoomedId ? "" : " on"}`}
+              onClick={() => setZoomedId(null)}
+            >
+              {surface?.title ?? "Page"}
             </button>
+            {zoomedId ? (
+              <button type="button" className="sub on">
+                {lookup(instances.find((row) => row.id === zoomedId)!.widgetId).title}
+              </button>
+            ) : null}
           </nav>
         </div>
       </header>
@@ -267,15 +874,71 @@ export function WorkshopHost({ templateId }: Props) {
         <div className="head">
           <div>
             <div className="kicker">{template.kicker}</div>
-            <h1>{surface?.title ?? "Cut"}</h1>
+            <h1>{surface?.title ?? "Page"}</h1>
           </div>
-          <button type="button" className="btn pri">
-            Add widget
-          </button>
+          <div className="head-acts">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                const name = `${template.name} / ${surface?.title ?? "Page"}`;
+                setSavedPages((list) => [
+                  ...list,
+                  {
+                    id: `saved-${list.length + 1}`,
+                    name,
+                    instances,
+                  },
+                ]);
+                setBar({
+                  id: "saved-page",
+                  actor: "System",
+                  text: `${name} saved as a viewport page.`,
+                });
+              }}
+            >
+              Save this page
+            </button>
+            <button
+              type="button"
+              className={`btn${linkEditing ? " edit" : ""}`}
+              onClick={() => {
+                setLinkEditing((on) => !on);
+                setLinkFrom(null);
+              }}
+            >
+              Edit Context Links
+            </button>
+            <button type="button" className="btn pri" onClick={startFind}>
+              Add widget
+            </button>
+          </div>
         </div>
-        <div className="canvas" data-testid="workshop-canvas">
-          {instances.map((inst) => {
-            const def = requireWidget(inst.widgetId);
+        <div
+          className={`canvas${openSaved ? " saved-page" : ""}`}
+          data-testid="workshop-canvas"
+        >
+          <ContextLinks
+            links={links}
+            instances={instances}
+            onToggleArrow={(linkId, end) => {
+              setLinks((list) =>
+                list.map((link) =>
+                  link.id === linkId
+                    ? end === "from"
+                      ? { ...link, fromArrow: !link.fromArrow }
+                      : { ...link, toArrow: !link.toArrow }
+                    : link,
+                ),
+              );
+            }}
+          />
+          {visible.map((inst) => {
+            const def = lookup(inst.widgetId);
+            const layout =
+              zoomedId === inst.id
+                ? zoomedLayout()
+                : inst.layout;
             return (
               <ToolShell
                 key={inst.id}
@@ -284,19 +947,30 @@ export function WorkshopHost({ templateId }: Props) {
                 pinned={inst.pinned}
                 editing={editingId === inst.widgetId}
                 moving={inst.moving}
-                layout={inst.layout}
+                zoomed={zoomedId === inst.id}
+                suggestion={false}
+                mark={inst.mark}
+                linkEditing={linkEditing}
+                layout={layout}
                 primitives={inst.primitives}
                 onPinToggle={() => {
                   const prev = instances;
-                  setInstances((list) =>
-                    list.map((row) =>
-                      row.id === inst.id ? { ...row, pinned: !row.pinned } : row,
-                    ),
+                  const nextPinned = !inst.pinned;
+                  const toggled = instances.map((row) =>
+                    row.id === inst.id ? { ...row, pinned: nextPinned } : row,
                   );
+                  setInstances(nextPinned ? toggled : layoutUnpinned(toggled));
                   pushUndo({
                     label: inst.pinned ? "Unpinned tool" : "Pinned tool",
                     restore: () => setInstances(prev),
                   });
+                  if (inst.pinned) {
+                    setBar({
+                      id: "unpinned",
+                      actor: "System",
+                      text: "Position and size handed back to the Agent · Undo",
+                    });
+                  }
                 }}
                 onMove={() => {
                   setInstances((list) =>
@@ -311,7 +985,7 @@ export function WorkshopHost({ templateId }: Props) {
                     actor: "System",
                     text: inst.moving
                       ? "Move locked again."
-                      : "Move unlocked — drag when drag handles land; for now toggle only.",
+                      : "Move unlocked — drag the header to move, drag the corner to resize.",
                   });
                 }}
                 onEdit={() => {
@@ -350,6 +1024,7 @@ export function WorkshopHost({ templateId }: Props) {
                   const prev = instances;
                   setInstances((list) => list.filter((row) => row.id !== inst.id));
                   if (editingId === inst.widgetId) setEditingId(null);
+                  if (zoomedId === inst.id) setZoomedId(null);
                   pushUndo({
                     label: `${def.title} removed`,
                     restore: () => setInstances(prev),
@@ -361,11 +1036,15 @@ export function WorkshopHost({ templateId }: Props) {
                   });
                 }}
                 onConfigurePrimitive={(id) => {
+                  setInterview({
+                    kind: "configure",
+                    instanceId: inst.id,
+                    primitiveId: id,
+                  });
                   setBar({
                     id: `cfg-${id}`,
                     actor: "Agent",
-                    text: `Configure primitive ${id} — bindings will interview one field at a time.`,
-                    actions: [{ id: "ack", label: "OK" }],
+                    text: "Which project data should this primitive use?",
                   });
                 }}
                 onRemovePrimitive={(id) => {
@@ -403,16 +1082,101 @@ export function WorkshopHost({ templateId }: Props) {
                     ],
                   });
                 }}
+                onZoom={() => setZoomedId(inst.id)}
+                onHeaderPointerDown={(event) => startDrag(event, inst.id, "move")}
+                onResizePointerDown={(event) => {
+                  event.stopPropagation();
+                  startDrag(event, inst.id, "resize");
+                }}
+                onLinkPick={() => {
+                  if (!linkFrom) {
+                    setLinkFrom(inst.id);
+                    return;
+                  }
+                  if (linkFrom === inst.id) {
+                    setLinkFrom(null);
+                    return;
+                  }
+                  setLinks((list) => [
+                    ...list,
+                    {
+                      id: `link-${linkFrom}-${inst.id}-${list.length + 1}`,
+                      fromId: linkFrom,
+                      toId: inst.id,
+                      fromArrow: false,
+                      toArrow: false,
+                    },
+                  ]);
+                  setLinkFrom(null);
+                }}
+                onMark={(mark: ContextMark) => {
+                  setInstances((list) =>
+                    list.map((row) =>
+                      row.id === inst.id ? { ...row, mark } : row,
+                    ),
+                  );
+                }}
               >
                 <WidgetFace
                   widgetId={inst.widgetId}
                   project={project}
-                  onAskFill={() => askFill(inst.widgetId)}
+                  onAskFill={() => askFill(inst.id)}
                   onSendToStage={sendAssetToStage}
                 />
               </ToolShell>
             );
           })}
+          {suggestion ? (
+            <div
+              className="tool-shell suggestion"
+              style={{
+                left: suggestion.layout.x,
+                top: suggestion.layout.y,
+                width: suggestion.layout.w,
+                height: suggestion.layout.h,
+              }}
+            >
+              <header className="tool-hd">
+                <b>{suggestion.title}</b>
+                <div className="acts">
+                  <button
+                    type="button"
+                    className="btn pri"
+                    onClick={() => placeWidget(suggestion.widgetId, true)}
+                  >
+                    Pin
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      setSuggestion(null);
+                      startFind();
+                    }}
+                  >
+                    Not this
+                  </button>
+                </div>
+                <div className="kicker">Suggested · {suggestion.purpose}</div>
+              </header>
+              <div className="tool-bd">
+                <p className="hint">{suggestion.purpose}</p>
+              </div>
+            </div>
+          ) : null}
+        </div>
+        <div className="zoomlink-row">
+          {savedPages.map((page) => (
+            <button
+              key={page.id}
+              type="button"
+              className="zoomlink"
+              onClick={() => setOpenSavedId(page.id)}
+            >
+              <span className="zoomlink-glass">{page.name}</span>
+              Open {page.name}
+            </button>
+          ))}
         </div>
       </main>
 
@@ -421,6 +1185,7 @@ export function WorkshopHost({ templateId }: Props) {
         undoLabel={undo?.label ?? null}
         onAction={onBarAction}
         onUndo={onUndo}
+        onSend={onSend}
         contextPct={38}
         pathLabel={pathLabel}
       />

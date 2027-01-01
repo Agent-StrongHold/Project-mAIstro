@@ -60,6 +60,16 @@ export type WorkspaceTemplate = {
   readonly layoutDefaults: readonly TemplateRegion[];
 };
 
+export type ContextMark = "plus" | "minus" | null;
+
+export type ContextLink = {
+  readonly id: string;
+  readonly fromId: string;
+  readonly toId: string;
+  readonly fromArrow: boolean;
+  readonly toArrow: boolean;
+};
+
 export type MaterializedInstance = {
   readonly id: string;
   readonly widgetId: string;
@@ -67,6 +77,7 @@ export type MaterializedInstance = {
   readonly moving: boolean;
   readonly layout: ToolLayout;
   readonly role: "primary" | "support";
+  readonly mark: ContextMark;
   readonly primitives: readonly {
     readonly id: string;
     readonly kind: PrimitiveKind;

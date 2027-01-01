@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { BarAction, BarMessage } from "../state/types";
 
 type Props = {
@@ -5,6 +6,7 @@ type Props = {
   readonly undoLabel: string | null;
   readonly onAction: (action: BarAction) => void;
   readonly onUndo: () => void;
+  readonly onSend: (text: string) => void;
   readonly contextPct: number;
   readonly pathLabel: string;
 };
@@ -14,9 +16,19 @@ export function AgentBar({
   undoLabel,
   onAction,
   onUndo,
+  onSend,
   contextPct,
   pathLabel,
 }: Props) {
+  const [draft, setDraft] = useState("");
+
+  const send = () => {
+    const text = draft.trim();
+    if (!text) return;
+    onSend(text);
+    setDraft("");
+  };
+
   return (
     <footer className="agent-bar">
       {message ? (
@@ -49,9 +61,7 @@ export function AgentBar({
         <div className="bar-notice actor-system">
           <div>
             <div className="actor">System</div>
-            <p>
-              {undoLabel} · Undo
-            </p>
+            <p>{undoLabel} · Undo</p>
           </div>
           <button type="button" className="btn" onClick={onUndo}>
             Undo
@@ -62,8 +72,16 @@ export function AgentBar({
         <button type="button" className="btn">
           Talk
         </button>
-        <input placeholder="Ask the Agent…" aria-label="Ask the Agent" />
-        <button type="button" className="btn pri">
+        <input
+          placeholder="Ask the Agent…"
+          aria-label="Ask the Agent"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") send();
+          }}
+        />
+        <button type="button" className="btn pri" onClick={send}>
           Send
         </button>
       </div>

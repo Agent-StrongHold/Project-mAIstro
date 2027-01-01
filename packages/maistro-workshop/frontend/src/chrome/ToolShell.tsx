@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, PointerEvent, ReactNode } from "react";
 import { DashedPrimitiveSlot, type PrimitiveSpec } from "../primitives";
+import type { ContextMark } from "../templates/types";
 
 type Props = {
   readonly name: string;
@@ -7,6 +8,10 @@ type Props = {
   readonly pinned: boolean;
   readonly editing: boolean;
   readonly moving: boolean;
+  readonly zoomed: boolean;
+  readonly suggestion: boolean;
+  readonly mark: ContextMark;
+  readonly linkEditing: boolean;
   readonly layout: { x: number; y: number; w: number; h: number };
   readonly primitives: readonly PrimitiveSpec[];
   readonly children: ReactNode;
@@ -17,6 +22,17 @@ type Props = {
   readonly onConfigurePrimitive: (id: string) => void;
   readonly onRemovePrimitive: (id: string) => void;
   readonly onAddPrimitive: () => void;
+  readonly onZoom: () => void;
+  readonly onHeaderPointerDown: (
+    event: PointerEvent<HTMLElement> | MouseEvent<HTMLElement>,
+  ) => void;
+  readonly onResizePointerDown: (
+    event: PointerEvent<HTMLElement> | MouseEvent<HTMLElement>,
+  ) => void;
+  readonly onLinkPick: () => void;
+  readonly onMark: (mark: ContextMark) => void;
+  readonly onPinSuggestion?: () => void;
+  readonly onRejectSuggestion?: () => void;
 };
 
 export function ToolShell({
@@ -25,6 +41,10 @@ export function ToolShell({
   pinned,
   editing,
   moving,
+  zoomed,
+  suggestion,
+  mark,
+  linkEditing,
   layout,
   primitives,
   children,
@@ -35,28 +55,93 @@ export function ToolShell({
   onConfigurePrimitive,
   onRemovePrimitive,
   onAddPrimitive,
+  onZoom,
+  onHeaderPointerDown,
+  onResizePointerDown,
+  onLinkPick,
+  onMark,
+  onPinSuggestion,
+  onRejectSuggestion,
 }: Props) {
+  const markClass =
+    mark === "plus" ? " mark-plus" : mark === "minus" ? " mark-minus" : "";
   return (
     <article
-      className={`tool-shell${pinned ? " pinned" : ""}${editing ? " editing" : ""}${moving ? " moving" : ""}`}
+      className={`tool-shell${pinned ? " pinned" : ""}${editing ? " editing" : ""}${moving ? " moving" : ""}${zoomed ? " zoomed" : ""}${suggestion ? " suggestion" : ""}${markClass}`}
       style={{ left: layout.x, top: layout.y, width: layout.w, height: layout.h }}
       data-tool-name={name}
+      onClick={linkEditing ? onLinkPick : undefined}
     >
-      <header className="tool-hd">
-        <b title={purpose}>{name}</b>
+      <header
+        className="tool-hd"
+        onPointerDown={moving ? onHeaderPointerDown : undefined}
+        onMouseDown={moving ? onHeaderPointerDown : undefined}
+      >
+        <b title={purpose} onDoubleClick={onZoom}>
+          {name}
+        </b>
         <div className="acts">
-          <button type="button" className={`btn${pinned ? " pin" : ""}`} onClick={onPinToggle}>
-            {pinned ? "Unpin" : "Pin here"}
-          </button>
-          <button type="button" className={`btn${moving ? " pin" : ""}`} onClick={onMove}>
-            Move
-          </button>
-          <button type="button" className={`btn${editing ? " edit" : ""}`} onClick={onEdit}>
-            Edit
-          </button>
-          <button type="button" className="btn" onClick={onDismiss}>
-            Dismiss
-          </button>
+          {suggestion ? (
+            <>
+              <button type="button" className="btn pri" onClick={onPinSuggestion}>
+                Pin
+              </button>
+              <button type="button" className="btn" onClick={onRejectSuggestion}>
+                Not this
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`btn${pinned ? " pin" : ""}`}
+                onClick={onPinToggle}
+              >
+                {pinned ? "Unpin" : "Pin here"}
+              </button>
+              <button
+                type="button"
+                className={`btn${moving ? " pin" : ""}`}
+                onClick={onMove}
+              >
+                Move
+              </button>
+              <button
+                type="button"
+                className={`btn${editing ? " edit" : ""}`}
+                onClick={onEdit}
+              >
+                Edit
+              </button>
+              <button type="button" className="btn" onClick={onDismiss}>
+                Dismiss
+              </button>
+            </>
+          )}
+          {linkEditing ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onMark(mark === "plus" ? null : "plus");
+                }}
+              >
+                Plus
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onMark(mark === "minus" ? null : "minus");
+                }}
+              >
+                Minus
+              </button>
+            </>
+          ) : null}
         </div>
         <div className="kicker" title={purpose}>
           Tool · {purpose}
@@ -81,6 +166,16 @@ export function ToolShell({
           children
         )}
       </div>
+      {moving ? (
+        <button
+          type="button"
+          className="resize-handle"
+          data-resize-handle="true"
+          aria-label={`Resize ${name}`}
+          onPointerDown={onResizePointerDown}
+          onMouseDown={onResizePointerDown}
+        />
+      ) : null}
     </article>
   );
 }

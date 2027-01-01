@@ -11,15 +11,16 @@ export function materializeTemplate(
 ): MaterializedInstance[] {
   return [...template.layoutDefaults]
     .sort((a, b) => a.position - b.position)
-    .map((region) => {
+    .map((region, index) => {
       const def = requireWidget(region.widgetId);
       return {
-        id: `wi-${template.templateId}-${region.widgetId}`,
+        id: `wi-${template.templateId}-${region.widgetId}-${index + 1}`,
         widgetId: region.widgetId,
         pinned: region.pinned,
         moving: false,
         layout: region.layout,
         role: region.role ?? "support",
+        mark: null,
         primitives: def.primitives.map((p) => ({
           id: p.id,
           kind: p.kind,

@@ -13,7 +13,11 @@ export function widgetHasContent(
     case "script":
       return project.script.trim().length > 0;
     case "lyrics":
-      return project.lyrics.trim().length > 0 || project.sections.length > 0;
+      return (
+        project.lyrics.trim().length > 0 ||
+        project.sections.length > 0 ||
+        Boolean(project.notes[widgetId]?.trim())
+      );
     case "song-gen":
       return project.assets.some((a) => a.kind === "song" || a.kind === "audio");
     case "shot-list":
@@ -37,6 +41,17 @@ export function widgetHasContent(
     case "cost-tracker":
       return project.spend.length > 0;
     default:
-      return false;
+      return Boolean(project.notes[widgetId]?.trim());
   }
+}
+
+export function pageHasReusableFill(project: MusicVideoProject): boolean {
+  return (
+    project.lyrics.trim().length > 0 ||
+    project.script.trim().length > 0 ||
+    project.sections.length > 0 ||
+    project.shots.length > 0 ||
+    project.assets.length > 0 ||
+    Object.values(project.notes).some((text) => text.trim().length > 0)
+  );
 }

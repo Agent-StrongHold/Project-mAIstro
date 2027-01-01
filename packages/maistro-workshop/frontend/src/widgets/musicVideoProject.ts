@@ -67,6 +67,8 @@ export type MusicVideoProject = {
   readonly lyrics: string;
   readonly songPrompt: string;
   readonly composition: readonly CompositorPlacement[];
+  /** User or Agent fill text, keyed by widget id. Never canned. */
+  readonly notes: Readonly<Record<string, string>>;
 };
 
 export function emptyMusicVideoProject(
@@ -84,6 +86,7 @@ export function emptyMusicVideoProject(
     lyrics: "",
     songPrompt: "",
     composition: [],
+    notes: {},
   };
 }
 

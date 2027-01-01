@@ -81,7 +81,7 @@ button {
 
 .workshop-page {
   min-height: 100vh;
-  padding-bottom: 140px;
+  padding-bottom: 240px;
 }
 
 .chrome {
@@ -175,6 +175,42 @@ button {
   margin-bottom: 8px;
 }
 
+.head-acts {
+  display: flex;
+  gap: 8px;
+}
+
+.zoomlink-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.zoomlink {
+  width: 120px;
+  height: 72px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.55);
+  overflow: hidden;
+  padding: 0;
+}
+
+.zoomlink-glass {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 6px;
+  background: rgba(247, 250, 245, 0.72);
+  font-size: 11px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.canvas.saved-page {
+  outline: 2px solid rgba(47, 125, 79, 0.35);
+}
+
 .kicker {
   font-size: 12px;
   color: var(--muted);
@@ -188,8 +224,8 @@ h1 {
 
 .canvas {
   position: relative;
-  min-height: 864px;
-  height: 864px;
+  min-height: 1100px;
+  height: 1100px;
   width: 1260px;
   max-width: 100%;
   border-radius: 16px;
@@ -203,6 +239,7 @@ h1 {
 }
 
 .tool-shell {
+  scroll-margin-bottom: 200px;
   position: absolute;
   background: #fff;
   border: 1px solid var(--line);
@@ -224,6 +261,84 @@ h1 {
 .tool-shell.moving {
   outline: 2px dashed rgba(47, 125, 79, 0.55);
   outline-offset: 2px;
+}
+
+.tool-shell.moving .tool-hd {
+  cursor: grab;
+}
+
+.tool-shell.zoomed {
+  position: fixed !important;
+  left: 12px !important;
+  top: 96px !important;
+  width: calc(100vw - 24px) !important;
+  height: calc(100vh - 250px) !important;
+  z-index: 15;
+}
+
+.tool-shell.suggestion {
+  outline: 2px dashed rgba(92, 67, 150, 0.7);
+  outline-offset: 2px;
+  background: rgba(92, 67, 150, 0.06);
+}
+
+.tool-shell.mark-plus {
+  background: #d9ddd6;
+}
+
+.tool-shell.mark-minus {
+  background: #f4f6f2;
+  opacity: 0.72;
+}
+
+.resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  border: 0;
+  padding: 0;
+  background: linear-gradient(135deg, transparent 50%, rgba(47, 125, 79, 0.7) 50%);
+  cursor: nwse-resize;
+}
+
+.link-edit {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 9;
+}
+
+.context-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.context-links .arrow-end {
+  pointer-events: auto;
+  fill: #fff;
+  stroke: rgba(20, 30, 50, 0.35);
+}
+
+.context-links .arrow-end.filled {
+  fill: #161b26;
+}
+
+.link-line {
+  stroke-width: 2;
+}
+
+.link-line.light {
+  stroke: rgba(20, 30, 50, 0.18);
+}
+
+.link-line.dark {
+  stroke: #161b26;
 }
 
 .tool-hd {

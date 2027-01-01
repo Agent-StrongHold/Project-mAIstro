@@ -45,6 +45,7 @@ describe("music video template wiring", () => {
     expect(project.shots).toEqual([]);
     expect(project.script).toBe("");
     expect(project.lyrics).toBe("");
+    expect(project.notes).toEqual({});
   });
 
   it("composes catalog widgets from primitives", () => {

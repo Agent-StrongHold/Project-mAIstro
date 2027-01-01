@@ -1,0 +1,282 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { WorkshopHost } from "../src/host/WorkshopHost";
+import { layoutUnpinned } from "../src/host/layout";
+import { suggestWidgets } from "../src/host/findWidgets";
+import { BLANK_TEMPLATE } from "../src/templates/blank";
+import { MUSIC_VIDEO_TEMPLATE } from "../src/templates/music-video";
+import { listTemplates, validateTemplate } from "../src/templates/store";
+import { WIDGET_CATALOG } from "../src/widgets/catalog";
+
+afterEach(() => {
+  cleanup();
+});
+
+function widget(title: string): HTMLElement {
+  return screen.getByText(title).closest("article")!;
+}
+
+function sendBar(text: string) {
+  const input = screen.getByLabelText("Ask the Agent");
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+}
+
+describe("blank template is data, not a page", () => {
+  it("registers a blank template with no widgets", () => {
+    expect(listTemplates().some((t) => t.templateId === "blank")).toBe(true);
+    expect(validateTemplate(BLANK_TEMPLATE)).toEqual([]);
+    expect(BLANK_TEMPLATE.layoutDefaults).toEqual([]);
+    expect(BLANK_TEMPLATE.primaryWidgetId).toBeNull();
+  });
+});
+
+describe("empty page (R39)", () => {
+  it("leaves the canvas blank and asks in the bar what to put there", () => {
+    render(<WorkshopHost templateId="blank" />);
+    const canvas = screen.getByTestId("workshop-canvas");
+    expect(within(canvas).queryByRole("article")).toBeNull();
+    expect(screen.getByText(/what do you want to put/i)).toBeTruthy();
+  });
+});
+
+describe("Move unlocks drag and resize (R37)", () => {
+  it("keeps widgets locked until Move, then header drag moves and pins", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    const lyrics = widget("Lyrics planner");
+    const before = lyrics.getAttribute("style") ?? "";
+    fireEvent.pointerDown(lyrics.querySelector(".tool-hd")!, {
+      clientX: 900,
+      clientY: 160,
+      pointerId: 1,
+    });
+    fireEvent.pointerMove(lyrics.querySelector(".tool-hd")!, {
+      clientX: 940,
+      clientY: 200,
+      pointerId: 1,
+    });
+    fireEvent.pointerUp(lyrics.querySelector(".tool-hd")!, { pointerId: 1 });
+    expect(widget("Lyrics planner").getAttribute("style")).toBe(before);
+
+    fireEvent.click(within(lyrics).getByRole("button", { name: "Move" }));
+    const unlocked = widget("Lyrics planner");
+    fireEvent.mouseDown(unlocked.querySelector(".tool-hd")!, {
+      clientX: 900,
+      clientY: 160,
+    });
+    fireEvent.mouseMove(document, { clientX: 940, clientY: 200 });
+    fireEvent.mouseUp(document);
+    const after = widget("Lyrics planner");
+    expect(after.getAttribute("style")).not.toBe(before);
+    expect(within(after).getByRole("button", { name: "Unpin" })).toBeTruthy();
+  });
+
+  it("resizes from the corner after Move and pins the new size", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    const cost = widget("Cost tracker");
+    const before = cost.getAttribute("style") ?? "";
+    fireEvent.click(within(cost).getByRole("button", { name: "Move" }));
+    const handle = widget("Cost tracker").querySelector("[data-resize-handle]");
+    expect(handle).toBeTruthy();
+    fireEvent.mouseDown(handle!, { clientX: 1200, clientY: 620 });
+    fireEvent.mouseMove(document, { clientX: 1240, clientY: 660 });
+    fireEvent.mouseUp(document);
+    const after = widget("Cost tracker");
+    expect(after.getAttribute("style")).not.toBe(before);
+    expect(within(after).getByRole("button", { name: "Unpin" })).toBeTruthy();
+  });
+});
+
+describe("Pin owns position; Agent lays out unpinned (R40/R42)", () => {
+  it("keeps a pinned widget still when a new widget is added", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    const lyrics = widget("Lyrics planner");
+    fireEvent.click(within(lyrics).getByRole("button", { name: "Pin here" }));
+    const pinnedStyle = widget("Lyrics planner").getAttribute("style");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
+    sendBar("write lyrics");
+    fireEvent.click(screen.getByRole("button", { name: /Place Lyrics planner/i }));
+
+    expect(
+      screen.getAllByText("Lyrics planner")[0]!.closest("article")!.getAttribute("style"),
+    ).toBe(pinnedStyle);
+    expect(screen.getAllByText("Lyrics planner").length).toBeGreaterThan(1);
+    const compositor = widget("Canvas compositor").getAttribute("style") ?? "";
+    const added = screen.getAllByText("Lyrics planner")[1]!.closest("article")!;
+    const addedStyle = added.getAttribute("style") ?? "";
+    expect(addedStyle).not.toBe(compositor);
+  });
+
+  it("hands position and size back to the Agent on Unpin", () => {
+    const pinned = MUSIC_VIDEO_TEMPLATE.layoutDefaults.map((region, i) => ({
+      id: `w${i}`,
+      pinned: region.widgetId === "lyrics",
+      layout: region.layout,
+      role: region.role ?? "support",
+    }));
+    const moved = pinned.map((row) =>
+      row.id === "w2" ? { ...row, layout: { x: 40, y: 40, w: 180, h: 90 } } : row,
+    );
+    const afterUnpin = layoutUnpinned(
+      moved.map((row) =>
+        row.id === "w2" ? { ...row, pinned: false } : row,
+      ),
+    );
+    const lyrics = afterUnpin.find((row) => row.id === "w2")!;
+    expect(lyrics.layout).not.toEqual({ x: 40, y: 40, w: 180, h: 90 });
+  });
+});
+
+describe("Add widget finds by need (R27)", () => {
+  it("starts a bar interview and never offers fill content as tools", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
+    expect(screen.getByText(/what do you need/i)).toBeTruthy();
+    expect(screen.queryByText(/Pull from this page/i)).toBeNull();
+  });
+
+  it("suggests matching widgets and says what each one does", () => {
+    const hits = suggestWidgets("lyrics and story", WIDGET_CATALOG);
+    expect(hits.some((w) => w.widgetId === "lyrics")).toBe(true);
+    expect(hits[0]?.purpose.length).toBeGreaterThan(0);
+  });
+
+  it("places the chosen widget only after the user picks it", () => {
+    render(<WorkshopHost templateId="blank" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
+    sendBar("write lyrics");
+    expect(screen.queryByText("Lyrics planner")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Place Lyrics planner/i }));
+    expect(screen.getByText("Lyrics planner")).toBeTruthy();
+  });
+});
+
+describe("Create widget is a bar draft (R38)", () => {
+  it("asks one question at a time and puts nothing on the page until finished", () => {
+    render(<WorkshopHost templateId="blank" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
+    fireEvent.click(screen.getByRole("button", { name: /Create a new widget/i }));
+    expect(screen.getByText(/what should this widget be called/i)).toBeTruthy();
+    sendBar("Cue sheet");
+    expect(screen.queryByText("Cue sheet")).toBeNull();
+    expect(screen.getByText(/what should it show/i)).toBeTruthy();
+    sendBar("Timed cue notes");
+    expect(screen.getByText(/which project data/i)).toBeTruthy();
+    sendBar("none");
+    expect(screen.getByText(/what actions/i)).toBeTruthy();
+    sendBar("none");
+    expect(screen.getByText("Cue sheet")).toBeTruthy();
+    expect(screen.getByText(/can't back/i)).toBeTruthy();
+  });
+});
+
+describe("Fill interview stays in the bar (R33/R34)", () => {
+  it("asks one question at a time when the page has nothing to reuse", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(
+      within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
+    );
+    expect(screen.queryByRole("button", { name: /Pull from this page/i })).toBeNull();
+    expect(screen.getByText(/what should go in/i)).toBeTruthy();
+    expect(within(widget("Lyrics planner")).getByText("Ask Agent to fill this")).toBeTruthy();
+  });
+
+  it("writes the user's words into the widget and does not invent content", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(
+      within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
+    );
+    sendBar("Night drive, keep the chorus short");
+    expect(screen.getByText("Night drive, keep the chorus short")).toBeTruthy();
+    expect(within(widget("Lyrics planner")).queryByText("Ask Agent to fill this")).toBeNull();
+  });
+
+  it("offers a short choice list when this page already has reusable fill data", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(
+      within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
+    );
+    sendBar("Night drive, keep the chorus short");
+    fireEvent.click(
+      within(widget("Script planner")).getByText("Ask Agent to fill this"),
+    );
+    expect(screen.getByRole("button", { name: /Pull from this page/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "I’ll describe it" })).toBeTruthy();
+  });
+});
+
+describe("Edit interviews in the bar (R44/R45)", () => {
+  it("asks a follow-up when Configure is pressed on a dashed slot", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(within(widget("Cost tracker")).getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Configure" })[0]!);
+    expect(screen.getByText(/which project data/i)).toBeTruthy();
+  });
+});
+
+describe("Zoom fills the window (R9–R11)", () => {
+  it("zooms a widget to fill the canvas and Escape zooms back out", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.doubleClick(within(widget("Lyrics planner")).getByText("Lyrics planner"));
+    const zoomed = document.querySelector("article.zoomed");
+    expect(zoomed).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lyrics planner" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector("article.zoomed")).toBeNull();
+  });
+});
+
+describe("Context links stay hidden until the corner control (R20–R21)", () => {
+  it("draws an orthogonal link after clicking two widgets in edit mode", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    expect(screen.queryByTestId("context-link")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Edit Context Links/i }));
+    fireEvent.click(widget("Lyrics planner"));
+    fireEvent.click(widget("Canvas compositor"));
+    expect(screen.getByTestId("context-link")).toBeTruthy();
+  });
+
+  it("marks a whole widget plus or minus from the Agent bar while editing links", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(screen.getByRole("button", { name: /Edit Context Links/i }));
+    fireEvent.click(within(widget("Lyrics planner")).getByRole("button", { name: "Plus" }));
+    expect(widget("Lyrics planner").className).toMatch(/mark-plus/);
+    fireEvent.click(within(widget("Cost tracker")).getByRole("button", { name: "Minus" }));
+    expect(widget("Cost tracker").className).toMatch(/mark-minus/);
+  });
+});
+
+describe("Suggestions wait for Pin / Not this (R31)", () => {
+  it("does not put canned suggestion boxes on a fresh template page", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    expect(screen.queryByText("Not this")).toBeNull();
+    expect(document.querySelector(".suggestion")).toBeNull();
+  });
+
+  it("places an exact-name find as a dashed proposal until Pin", () => {
+    render(<WorkshopHost templateId="blank" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
+    sendBar("Lyrics planner");
+    const proposal = document.querySelector(".suggestion") as HTMLElement;
+    expect(proposal).toBeTruthy();
+    expect(within(proposal).getByRole("button", { name: /^Pin$/ })).toBeTruthy();
+    expect(within(proposal).getByRole("button", { name: "Not this" })).toBeTruthy();
+    expect(screen.queryByRole("article")).toBeNull();
+    fireEvent.click(within(proposal).getByRole("button", { name: /^Pin$/ }));
+    expect(screen.getByText("Lyrics planner")).toBeTruthy();
+  });
+});
+
+describe("Saved widget combo is a viewport page (R16)", () => {
+  it("saves the current combo and opens it from a small named zoomlink", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(screen.getByRole("button", { name: "Save this page" }));
+    const zoomlink = screen.getByRole("button", { name: /Open Music video \/ Cut/i });
+    expect(zoomlink.className).toMatch(/zoomlink/);
+    fireEvent.click(zoomlink);
+    expect(document.querySelector(".canvas.saved-page")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector(".canvas.saved-page")).toBeNull();
+  });
+});

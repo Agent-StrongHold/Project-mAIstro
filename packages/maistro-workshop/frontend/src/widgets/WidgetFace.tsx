@@ -122,6 +122,9 @@ export function WidgetFace({
     case "cost-tracker":
       return <SpendTable rows={project.spend} onAskFill={onAskFill} />;
     default:
+      if (project.notes[widgetId]?.trim()) {
+        return <LongText value={project.notes[widgetId]!} onAskFill={onAskFill} />;
+      }
       return <EmptyAsk onAsk={onAskFill} />;
   }
 }
