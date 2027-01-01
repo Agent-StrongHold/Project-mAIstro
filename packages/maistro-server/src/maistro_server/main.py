@@ -1249,6 +1249,10 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    subagent_definitions.list_subagent_definitions,
+    subagent_definitions.put_subagent_definition,
+    subagent_definitions.get_subagent_definition,
+    subagent_definitions.delete_subagent_definition,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
