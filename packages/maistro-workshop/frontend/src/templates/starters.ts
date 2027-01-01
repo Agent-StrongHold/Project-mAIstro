@@ -5,6 +5,7 @@ function starter(
   name: string,
   welcome: string,
   zoomLinks: WorkspaceTemplate["zoomLinks"],
+  note: string,
 ): WorkspaceTemplate {
   return {
     templateId,
@@ -19,14 +20,25 @@ function starter(
     layoutDefaults: [],
     zoomLinks,
     starter: true,
+    tutorial: { note },
   };
 }
+
+const LIBRARY_NOTE =
+  "Tutorial — these open a starting template from the library. Edit this note, or dismiss it when you do not need it.";
 
 export const HOME_TEMPLATE = starter(
   "home",
   "Home",
-  "This page is empty. What do you want to put here?",
-  [],
+  "Open a starter page, or add a widget here.",
+  [
+    { templateId: "know", label: "Know" },
+    { templateId: "do", label: "Do" },
+    { templateId: "write", label: "Write" },
+    { templateId: "make", label: "Make" },
+    { templateId: "build", label: "Build" },
+  ],
+  "Tutorial — Home opens the starter pages. Each starter page is a shortcut into the template library. Edit this note, or dismiss it.",
 );
 
 export const KNOW_TEMPLATE = starter(
@@ -34,6 +46,7 @@ export const KNOW_TEMPLATE = starter(
   "Know",
   "Know holds research. Open a template, or add a widget.",
   [{ templateId: "research", label: "Research" }],
+  LIBRARY_NOTE,
 );
 
 export const DO_TEMPLATE = starter(
@@ -44,6 +57,7 @@ export const DO_TEMPLATE = starter(
     { templateId: "plant-shop", label: "Plant shop" },
     { templateId: "stock-trader", label: "Stock trader" },
   ],
+  LIBRARY_NOTE,
 );
 
 export const WRITE_TEMPLATE = starter(
@@ -54,6 +68,7 @@ export const WRITE_TEMPLATE = starter(
     { templateId: "novel-writer", label: "Novel writer" },
     { templateId: "childrens-book", label: "Children's book" },
   ],
+  LIBRARY_NOTE,
 );
 
 export const MAKE_TEMPLATE = starter(
@@ -68,13 +83,26 @@ export const MAKE_TEMPLATE = starter(
     { templateId: "flyer", label: "Flyer" },
     { templateId: "infographic", label: "Infographic" },
   ],
+  LIBRARY_NOTE,
 );
 
 export const BUILD_TEMPLATE = starter(
   "build",
   "Build",
-  "This page is empty. What do you want to put here?",
-  [],
+  "Build opens the template library. Open a template, or add a widget.",
+  [
+    { templateId: "research", label: "Research" },
+    { templateId: "plant-shop", label: "Plant shop" },
+    { templateId: "stock-trader", label: "Stock trader" },
+    { templateId: "novel-writer", label: "Novel writer" },
+    { templateId: "childrens-book", label: "Children's book" },
+    { templateId: "deck-builder", label: "Deck builder" },
+    { templateId: "music-video", label: "Music video" },
+    { templateId: "short-film", label: "Short film" },
+    { templateId: "flyer", label: "Flyer" },
+    { templateId: "infographic", label: "Infographic" },
+  ],
+  LIBRARY_NOTE,
 );
 
 export const STARTER_TEMPLATES: readonly WorkspaceTemplate[] = [

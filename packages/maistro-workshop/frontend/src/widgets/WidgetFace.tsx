@@ -154,10 +154,71 @@ function ListFace({
           detail: a.kind,
         }))
       : listRows(spec, widgetId, project);
+  const editable = ADDABLE_LISTS.has(spec.binding.path);
   return (
     <div className="stack">
-      <ItemList label={spec.label} rows={rows} />
-      {ADDABLE_LISTS.has(spec.binding.path) ? (
+      {editable ? (
+        <div className="primitive-field">
+          <span>{spec.label}</span>
+          {rows.length === 0 ? (
+            <p className="hint">No rows yet.</p>
+          ) : (
+            <ul className="primitive-item-list" aria-label={spec.label}>
+              {rows.map((row) => {
+                const listed = (project.lists[spec.binding.path] ?? []).find(
+                  (item) => item.id === row.id,
+                );
+                return (
+                  <li key={row.id} className="list-edit-row">
+                    {listed?.tutorial ? <span className="tutorial-mark">Tutorial</span> : null}
+                    <input
+                      aria-label={row.label}
+                      value={row.label}
+                      onChange={(event) => {
+                        if (!onProject) return;
+                        const label = event.target.value;
+                        onProject({
+                          ...project,
+                          lists: {
+                            ...project.lists,
+                            [spec.binding.path]: (project.lists[spec.binding.path] ?? []).map(
+                              (item) =>
+                                item.id === row.id
+                                  ? { id: item.id, label, tutorial: false }
+                                  : item,
+                            ),
+                          },
+                        });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        if (!onProject) return;
+                        onProject({
+                          ...project,
+                          lists: {
+                            ...project.lists,
+                            [spec.binding.path]: (project.lists[spec.binding.path] ?? []).filter(
+                              (item) => item.id !== row.id,
+                            ),
+                          },
+                        });
+                      }}
+                    >
+                      Delete {row.label}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <ItemList label={spec.label} rows={rows} />
+      )}
+      {editable ? (
         <form
           className="primitive-field"
           onSubmit={(event) => {
@@ -171,7 +232,10 @@ function ListFace({
                 ...project.lists,
                 [spec.binding.path]: [
                   ...current,
-                  { id: `${widgetId}-${current.length + 1}`, label },
+                  {
+                    id: `${widgetId}-${current.length + 1}-${label.slice(0, 12)}`,
+                    label,
+                  },
                 ],
               },
             });

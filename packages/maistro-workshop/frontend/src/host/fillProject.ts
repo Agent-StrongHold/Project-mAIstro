@@ -78,8 +78,18 @@ export function applyUserFill(
 }
 
 export function reusablePageText(project: MusicVideoProject): string | null {
-  if (project.lyrics.trim()) return project.lyrics.trim();
-  if (project.script.trim()) return project.script.trim();
-  const note = Object.values(project.notes).find((text) => text.trim());
-  return note?.trim() ?? null;
+  const userLyric = project.lyricParts.find(
+    (part) => part.tutorial !== true && part.text.trim().length > 0,
+  );
+  if (userLyric) return userLyric.text.trim();
+  if (project.script.trim() && !project.tutorialNoteKeys.includes("script")) {
+    return project.script.trim();
+  }
+  const note = Object.entries(project.notes).find(
+    ([key, text]) =>
+      key !== "tutorial" &&
+      !project.tutorialNoteKeys.includes(key) &&
+      text.trim().length > 0,
+  );
+  return note?.[1].trim() ?? null;
 }

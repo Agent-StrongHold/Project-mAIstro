@@ -194,8 +194,42 @@ button {
 
 .zoomlink-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+
+.zoomlink-row.library .zoomlink {
+  width: 160px;
+  height: 96px;
+}
+
+.tutorial-note {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+
+.tutorial-note textarea {
+  flex: 1;
+  min-height: 48px;
+}
+
+.tutorial-mark {
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.list-edit-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.list-edit-row input {
+  flex: 1;
 }
 
 .zoomlink {
@@ -223,8 +257,8 @@ button {
   outline: 2px solid rgba(47, 125, 79, 0.35);
 }
 
-.canvas.starter-empty {
-  min-height: 240px;
+.canvas.starter-library {
+  min-height: 160px;
 }
 
 .canvas-stack {

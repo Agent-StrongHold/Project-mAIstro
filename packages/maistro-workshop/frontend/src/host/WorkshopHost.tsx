@@ -22,7 +22,7 @@ import type {
 } from "../templates/types";
 import { WIDGET_ID_RE } from "../templates/types";
 import { getWidget, requireWidget, WIDGET_CATALOG } from "../widgets/catalog";
-import { emptyMusicVideoProject } from "../widgets/musicVideoProject";
+import { projectFromTemplate } from "../templates/tutorialProject";
 import { WidgetFace } from "../widgets/WidgetFace";
 import { pageHasReusableFill } from "../widgets/toolContent";
 import { applyUserFill, reusablePageText } from "./fillProject";
@@ -142,7 +142,7 @@ export function WorkshopHost({ templateId }: Props) {
   const surface = template.worksurfaces[0];
   const restored = useMemo(() => loadPageMemory(template.templateId), [template.templateId]);
   const [project, setProject] = useState(
-    () => restored?.project ?? emptyMusicVideoProject(template.templateId, template.name),
+    () => restored?.project ?? projectFromTemplate(template),
   );
   const [customWidgets, setCustomWidgets] = useState<WidgetDefinition[]>(
     () => [...(restored?.customWidgets ?? [])],
@@ -1462,7 +1462,40 @@ export function WorkshopHost({ templateId }: Props) {
             </button>
           </div>
         </div>
-        <div className="zoomlink-row">
+        {project.notes.tutorial ? (
+          <div className="tutorial-note">
+            <span className="tutorial-mark">Tutorial</span>
+            <textarea
+              aria-label="Tutorial note"
+              value={project.notes.tutorial}
+              rows={2}
+              onChange={(event) =>
+                setProject((current) => ({
+                  ...current,
+                  notes: { ...current.notes, tutorial: event.target.value },
+                }))
+              }
+            />
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                setProject((current) => {
+                  const notes = { ...current.notes };
+                  delete notes.tutorial;
+                  return {
+                    ...current,
+                    notes,
+                    tutorialNoteKeys: current.tutorialNoteKeys.filter((key) => key !== "tutorial"),
+                  };
+                })
+              }
+            >
+              Dismiss tutorial
+            </button>
+          </div>
+        ) : null}
+        <div className={`zoomlink-row${template.starter ? " library" : ""}`}>
           {(template.zoomLinks ?? []).map((link) => (
             <button
               key={link.templateId}
@@ -1511,7 +1544,7 @@ export function WorkshopHost({ templateId }: Props) {
           </div>
         ) : null}
         <div
-          className={`canvas${openSaved ? " saved-page" : ""}${tempLayouts ? " temp-layout" : ""}${template.starter && instances.length === 0 ? " starter-empty" : ""}${zoomMotion === "in" ? " zoom-in" : ""}${zoomMotion === "out" ? " zoom-out" : ""}`}
+          className={`canvas${openSaved ? " saved-page" : ""}${tempLayouts ? " temp-layout" : ""}${template.starter && instances.length === 0 ? " starter-library" : ""}${zoomMotion === "in" ? " zoom-in" : ""}${zoomMotion === "out" ? " zoom-out" : ""}`}
           data-testid="workshop-canvas"
           style={{
             height: tempLayouts
@@ -1521,7 +1554,9 @@ export function WorkshopHost({ templateId }: Props) {
                     .filter((row) => tempLayouts[row.id])
                     .map((row) => tempLayouts[row.id]!.y + tempLayouts[row.id]!.h + 12),
                 )
-              : canvasHeightFor(instances),
+              : template.starter && instances.length === 0
+                ? 160
+                : canvasHeightFor(instances),
           }}
         >
           <ContextLinks
@@ -1747,7 +1782,11 @@ export function WorkshopHost({ templateId }: Props) {
                         return { ...current, lyrics: value };
                       }
                       if (path === "script" || path.startsWith("script")) {
-                        return { ...current, script: value };
+                        return {
+                          ...current,
+                          script: value,
+                          tutorialNoteKeys: current.tutorialNoteKeys.filter((key) => key !== "script"),
+                        };
                       }
                       if (path === "songPrompt") {
                         return { ...current, songPrompt: value };
@@ -1755,6 +1794,7 @@ export function WorkshopHost({ templateId }: Props) {
                       return {
                         ...current,
                         notes: { ...current.notes, [path]: value },
+                        tutorialNoteKeys: current.tutorialNoteKeys.filter((key) => key !== path),
                       };
                     });
                   }}

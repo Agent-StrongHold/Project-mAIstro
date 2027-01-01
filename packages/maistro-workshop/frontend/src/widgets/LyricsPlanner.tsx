@@ -107,6 +107,7 @@ export function LyricsPlanner({
                 <li key={part.id}>
                   <div className="lyrics-part-hd">
                     <b>{part.label}</b>
+                    {part.tutorial ? <span className="tutorial-mark">Tutorial</span> : null}
                     <button
                       type="button"
                       className="btn"
@@ -130,7 +131,9 @@ export function LyricsPlanner({
                       commit({
                         ...project,
                         lyricParts: project.lyricParts.map((row) =>
-                          row.id === part.id ? { ...row, text: event.target.value } : row,
+                          row.id === part.id
+                            ? { ...row, text: event.target.value, tutorial: false }
+                            : row,
                         ),
                       })
                     }

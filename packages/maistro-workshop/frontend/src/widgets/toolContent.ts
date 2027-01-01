@@ -56,14 +56,28 @@ export function widgetHasContent(
   }
 }
 
+function noteIsTutorial(project: MusicVideoProject, key: string): boolean {
+  return project.tutorialNoteKeys.includes(key);
+}
+
+/** Tutorial text is for the user to replace. It is not reusable fill. */
 export function pageHasReusableFill(project: MusicVideoProject): boolean {
+  const userLyrics = project.lyricParts.some(
+    (part) => part.tutorial !== true && part.text.trim().length > 0,
+  );
+  const userNotes = Object.entries(project.notes).some(
+    ([key, text]) => key !== "tutorial" && !noteIsTutorial(project, key) && text.trim().length > 0,
+  );
+  const userLists = Object.values(project.lists).some((rows) =>
+    rows.some((row) => row.tutorial !== true),
+  );
   return (
-    project.lyrics.trim().length > 0 ||
-    project.script.trim().length > 0 ||
+    userLyrics ||
+    (project.script.trim().length > 0 && !noteIsTutorial(project, "script")) ||
     project.sections.length > 0 ||
     project.shots.length > 0 ||
     project.assets.length > 0 ||
-    Object.values(project.notes).some((text) => text.trim().length > 0) ||
-    Object.values(project.lists).some((rows) => rows.length > 0)
+    userNotes ||
+    userLists
   );
 }

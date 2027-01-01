@@ -50,6 +50,19 @@ export type TemplateZoomLink = {
   readonly label: string;
 };
 
+/** Starting tutorial content. The user can edit, delete, or dismiss it. */
+export type TemplateTutorial = {
+  readonly note: string;
+  readonly notes?: Readonly<Record<string, string>>;
+  readonly lists?: Readonly<
+    Record<string, readonly { readonly id: string; readonly label: string }[]>
+  >;
+  readonly lyricPart?: {
+    readonly label: string;
+    readonly text: string;
+  };
+};
+
 /** Versioned pattern envelope — layout defaults, not a page. */
 export type WorkspaceTemplate = {
   readonly templateId: string;
@@ -67,6 +80,8 @@ export type WorkspaceTemplate = {
   /** Starter pages list the templates they open. Project templates leave this empty. */
   readonly zoomLinks?: readonly TemplateZoomLink[];
   readonly starter?: boolean;
+  /** Tutorial content shown on a fresh page. */
+  readonly tutorial?: TemplateTutorial;
 };
 
 export type ContextMark = "plus" | "minus" | null;

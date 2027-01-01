@@ -184,9 +184,16 @@ describe("Create widget is a bar draft (R38)", () => {
   });
 });
 
+function clearLyricsTutorial() {
+  const lyrics = widget("Lyrics planner");
+  const remove = within(lyrics).queryByRole("button", { name: "Remove part" });
+  if (remove) fireEvent.click(remove);
+}
+
 describe("Fill interview stays in the bar (R33/R34)", () => {
   it("asks one question at a time when the page has nothing to reuse", () => {
     render(<WorkshopHost templateId="music-video" />);
+    clearLyricsTutorial();
     fireEvent.click(
       within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
     );
@@ -197,6 +204,7 @@ describe("Fill interview stays in the bar (R33/R34)", () => {
 
   it("writes the user's words into the widget and does not invent content", () => {
     render(<WorkshopHost templateId="music-video" />);
+    clearLyricsTutorial();
     fireEvent.click(
       within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
     );
@@ -207,6 +215,7 @@ describe("Fill interview stays in the bar (R33/R34)", () => {
 
   it("offers a short choice list when this page already has reusable fill data", () => {
     render(<WorkshopHost templateId="music-video" />);
+    clearLyricsTutorial();
     fireEvent.click(
       within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
     );
@@ -507,6 +516,7 @@ describe("Suggestions wait for Pin / Not this (R31)", () => {
 describe("Lyrics planner structure", () => {
   it("starts with no required chorus, bridge, or hook, and can set order and repeats", () => {
     render(<WorkshopHost templateId="music-video" />);
+    clearLyricsTutorial();
     const lyrics = widget("Lyrics planner");
     expect(within(lyrics).queryByLabelText("Chorus")).toBeNull();
     expect(within(lyrics).queryByLabelText("Bridge")).toBeNull();
@@ -550,10 +560,11 @@ describe("Empty widgets show their own controls", () => {
     render(<WorkshopHost templateId="music-video" />);
 
     const lyrics = widget("Lyrics planner");
-    expect(within(lyrics).getByLabelText("Parts")).toBeTruthy();
+    expect(within(lyrics).getAllByLabelText("Parts").length).toBeGreaterThan(0);
     expect(within(lyrics).getByLabelText("Order")).toBeTruthy();
     expect(within(lyrics).getByRole("button", { name: "Add part" })).toBeTruthy();
-    expect(within(lyrics).getAllByText("Ask Agent to fill this")).toHaveLength(1);
+    expect(within(lyrics).getByDisplayValue(/Tutorial — write a part/i)).toBeTruthy();
+    expect(within(lyrics).queryByText("Ask Agent to fill this")).toBeNull();
 
     const song = widget("Song gen");
     expect(within(song).getByLabelText("Prompt")).toBeTruthy();
@@ -574,12 +585,12 @@ describe("Empty widgets show their own controls", () => {
     expect(within(compositor).getByText("Asset shelf")).toBeTruthy();
 
     expect(screen.queryByText("Night drive")).toBeNull();
-    expect(within(lyrics).queryByLabelText(/part text/i)).toBeNull();
   });
 
   it("lets the user type into an empty text field and keeps that text", () => {
     render(<WorkshopHost templateId="music-video" />);
     const lyrics = widget("Lyrics planner");
+    clearLyricsTutorial();
     fireEvent.click(within(lyrics).getByRole("button", { name: "Add part" }));
     fireEvent.change(within(lyrics).getByLabelText("Verse part text"), {
       target: { value: "Night drive, keep the chorus short" },
@@ -609,6 +620,7 @@ describe("Edit Done and primitive collection", () => {
 
   it("hides a removed primitive after leaving Edit", () => {
     render(<WorkshopHost templateId="music-video" />);
+    clearLyricsTutorial();
     fireEvent.click(
       within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
     );
@@ -625,6 +637,7 @@ describe("Edit Done and primitive collection", () => {
 
   it("shows an added primitive after leaving Edit", () => {
     render(<WorkshopHost templateId="music-video" />);
+    clearLyricsTutorial();
     fireEvent.click(
       within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
     );
@@ -749,6 +762,7 @@ describe("Ignored on-page suggestions (R41)", () => {
 describe("Page layout survives a reload", () => {
   it("restores moved widgets, filled text, and saved pages", () => {
     render(<WorkshopHost templateId="music-video" />);
+    clearLyricsTutorial();
     fireEvent.click(
       within(widget("Lyrics planner")).getByText("Ask Agent to fill this"),
     );

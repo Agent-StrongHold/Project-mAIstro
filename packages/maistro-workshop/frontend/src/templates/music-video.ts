@@ -15,6 +15,13 @@ export const MUSIC_VIDEO_TEMPLATE: WorkspaceTemplate = {
   primaryKeepMessage:
     "Canvas compositor is the main stage — keep it on the page.",
   assetFlowHint: " Assets you create land on the compositor’s shelf.",
+  tutorial: {
+    note: "Tutorial — the canvas compositor is the main stage. Supporting tools put assets on its shelf. Edit or dismiss this note.",
+    lyricPart: {
+      label: "Tutorial",
+      text: "Tutorial — write a part of the song here. Edit this, or remove the part.",
+    },
+  },
   worksurfaces: [
     {
       id: "cut",

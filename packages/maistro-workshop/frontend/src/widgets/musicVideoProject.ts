@@ -50,6 +50,13 @@ export type LyricPart = {
   readonly kind: LyricPartKind;
   readonly label: string;
   readonly text: string;
+  readonly tutorial?: boolean;
+};
+
+export type ListRow = {
+  readonly id: string;
+  readonly label: string;
+  readonly tutorial?: boolean;
 };
 
 /** One place in the song. The same part can appear more than once. */
@@ -109,10 +116,12 @@ export type MusicVideoProject = {
   readonly lyrics: string;
   readonly songPrompt: string;
   readonly composition: readonly CompositorPlacement[];
-  /** User or Agent fill text, keyed by widget id. Never canned. */
+  /** User or Agent fill text, keyed by widget id. A fresh template may start with tutorial notes. */
   readonly notes: Readonly<Record<string, string>>;
-  /** User-added list rows, keyed by the widget path. Never canned. */
-  readonly lists: Readonly<Record<string, readonly { readonly id: string; readonly label: string }[]>>;
+  /** List rows, keyed by the widget path. A fresh template may start with tutorial rows. */
+  readonly lists: Readonly<Record<string, readonly ListRow[]>>;
+  /** Note keys that are still tutorial text. Editing the text clears the mark. */
+  readonly tutorialNoteKeys: readonly string[];
 };
 
 export function emptyMusicVideoProject(
@@ -134,6 +143,7 @@ export function emptyMusicVideoProject(
     composition: [],
     notes: {},
     lists: {},
+    tutorialNoteKeys: [],
   };
 }
 
@@ -171,6 +181,7 @@ export function normalizeMusicVideoProject(
     lyricParts,
     lyricOrder,
     lists: raw.lists && typeof raw.lists === "object" ? raw.lists : {},
+    tutorialNoteKeys: Array.isArray(raw.tutorialNoteKeys) ? raw.tutorialNoteKeys : [],
   };
   if (merged.lyricParts.length === 0 && (merged.lyrics ?? "").trim()) {
     const id = "lyric-part-saved";

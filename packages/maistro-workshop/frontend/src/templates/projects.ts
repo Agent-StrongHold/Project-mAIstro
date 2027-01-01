@@ -1,4 +1,4 @@
-import type { TemplateRegion, WorkspaceTemplate } from "./types";
+import type { TemplateRegion, TemplateTutorial, WorkspaceTemplate } from "./types";
 
 function region(
   widgetId: string,
@@ -18,6 +18,7 @@ function projectTemplate(
   widgets: readonly string[],
   layoutDefaults: readonly TemplateRegion[],
   assetFlowHint: string | null,
+  tutorial: TemplateTutorial,
 ): WorkspaceTemplate {
   return {
     templateId,
@@ -30,8 +31,12 @@ function projectTemplate(
     assetFlowHint,
     worksurfaces: [{ id: "page", title: "Page", widgets }],
     layoutDefaults,
+    tutorial,
   };
 }
+
+const PAGE_NOTE =
+  "Tutorial — this page starts with tutorial content. Edit it, delete a row, or dismiss this note when you start your own work.";
 
 const IMAGE_HINT = " Assets you create land on the compositor’s shelf.";
 
@@ -40,10 +45,21 @@ export const RESEARCH_TEMPLATE = projectTemplate(
   "Research",
   "research-desk",
   "Template · Research",
-  "Research desk is the main widget. Add sources and notes. Nothing is filled in for you.",
+  "Research desk is the main widget. The tutorial source and notes are there to edit or delete.",
   ["research-desk"],
   [region("research-desk", 0, { x: 12, y: 12, w: 820, h: 640 }, "primary")],
   null,
+  {
+    note: PAGE_NOTE,
+    lists: {
+      "research.sources": [
+        { id: "research-tutorial", label: "Tutorial source — replace this with a source you use" },
+      ],
+    },
+    notes: {
+      "research-desk": "Tutorial — write notes here, or clear this and write your own.",
+    },
+  },
 );
 
 export const DECK_BUILDER_TEMPLATE = projectTemplate(
@@ -58,6 +74,18 @@ export const DECK_BUILDER_TEMPLATE = projectTemplate(
     region("brief", 1, { x: 848, y: 12, w: 400, h: 280 }),
   ],
   null,
+  {
+    note: PAGE_NOTE,
+    lists: {
+      "deck.slides": [
+        { id: "deck-tutorial", label: "Tutorial slide — edit or delete this" },
+      ],
+    },
+    notes: {
+      deck: "Tutorial — write the slide text here.",
+      brief: "Tutorial — say what this deck is for.",
+    },
+  },
 );
 
 export const SHORT_FILM_TEMPLATE = projectTemplate(
@@ -89,6 +117,12 @@ export const SHORT_FILM_TEMPLATE = projectTemplate(
     region("cost-tracker", 8, { x: 644, y: 1044, w: 188, h: 200 }),
   ],
   IMAGE_HINT,
+  {
+    note: "Tutorial — the canvas compositor is the main stage. Supporting tools put assets on its shelf. Edit or dismiss this note.",
+    notes: {
+      script: "Tutorial — write the script here, or clear this and start your own.",
+    },
+  },
 );
 
 export const FLYER_TEMPLATE = projectTemplate(
@@ -104,6 +138,10 @@ export const FLYER_TEMPLATE = projectTemplate(
     region("inspiration", 2, { x: 848, y: 308, w: 400, h: 280 }),
   ],
   IMAGE_HINT,
+  {
+    note: "Tutorial — the canvas compositor is the main stage. Edit or dismiss this note.",
+    notes: { brief: "Tutorial — say what this flyer should say." },
+  },
 );
 
 export const INFOGRAPHIC_TEMPLATE = projectTemplate(
@@ -119,6 +157,10 @@ export const INFOGRAPHIC_TEMPLATE = projectTemplate(
     region("inspiration", 2, { x: 848, y: 308, w: 400, h: 280 }),
   ],
   IMAGE_HINT,
+  {
+    note: "Tutorial — the canvas compositor is the main stage. Edit or dismiss this note.",
+    notes: { brief: "Tutorial — say what this infographic should show." },
+  },
 );
 
 export const PLANT_SHOP_TEMPLATE = projectTemplate(
@@ -126,10 +168,17 @@ export const PLANT_SHOP_TEMPLATE = projectTemplate(
   "Plant shop",
   "plants",
   "Template · Plant shop",
-  "Plant list is the main widget. Add the plants this shop has. Nothing is filled in for you.",
+  "Plant list is the main widget. The tutorial plant is there to edit or delete.",
   ["plants"],
   [region("plants", 0, { x: 12, y: 12, w: 820, h: 640 }, "primary")],
   null,
+  {
+    note: PAGE_NOTE,
+    lists: {
+      "plants.rows": [{ id: "plant-tutorial", label: "Tutorial plant — replace this with a plant this shop has" }],
+    },
+    notes: { plants: "Tutorial — notes about the plants go here." },
+  },
 );
 
 export const CHILDRENS_BOOK_TEMPLATE = projectTemplate(
@@ -147,6 +196,17 @@ export const CHILDRENS_BOOK_TEMPLATE = projectTemplate(
     region("inspiration", 4, { x: 848, y: 448, w: 400, h: 280 }),
   ],
   IMAGE_HINT,
+  {
+    note: "Tutorial — the canvas compositor is the main stage. Pages and looks feed the shelf. Edit or dismiss this note.",
+    lists: {
+      "manuscript.chapters": [
+        { id: "book-tutorial", label: "Tutorial page — edit or delete this" },
+      ],
+    },
+    notes: {
+      manuscript: "Tutorial — write the page here.",
+    },
+  },
 );
 
 export const NOVEL_WRITER_TEMPLATE = projectTemplate(
@@ -161,6 +221,21 @@ export const NOVEL_WRITER_TEMPLATE = projectTemplate(
     region("research-desk", 1, { x: 848, y: 12, w: 400, h: 420 }),
   ],
   null,
+  {
+    note: PAGE_NOTE,
+    lists: {
+      "manuscript.chapters": [
+        { id: "novel-tutorial", label: "Tutorial chapter — edit or delete this" },
+      ],
+      "research.sources": [
+        { id: "novel-source-tutorial", label: "Tutorial source — replace this with a source you use" },
+      ],
+    },
+    notes: {
+      manuscript: "Tutorial — write the chapter here.",
+      "research-desk": "Tutorial — notes for the book go here.",
+    },
+  },
 );
 
 export const STOCK_TRADER_TEMPLATE = projectTemplate(
@@ -168,10 +243,19 @@ export const STOCK_TRADER_TEMPLATE = projectTemplate(
   "Stock trader",
   "holdings",
   "Template · Stock trader",
-  "Holdings is the main widget. Add holdings yourself. No prices are filled in.",
+  "Holdings is the main widget. The tutorial holding is there to edit or delete. No prices are filled in.",
   ["holdings"],
   [region("holdings", 0, { x: 12, y: 12, w: 820, h: 640 }, "primary")],
   null,
+  {
+    note: PAGE_NOTE,
+    lists: {
+      "holdings.rows": [
+        { id: "holding-tutorial", label: "Tutorial holding — replace this with a holding you track" },
+      ],
+    },
+    notes: { holdings: "Tutorial — notes go here. No prices are filled in." },
+  },
 );
 
 export const PROJECT_TEMPLATES: readonly WorkspaceTemplate[] = [

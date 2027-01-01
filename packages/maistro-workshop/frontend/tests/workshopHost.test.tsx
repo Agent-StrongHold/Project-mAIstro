@@ -116,6 +116,41 @@ describe("template system", () => {
     expect(screen.getByText("Lyrics planner")).toBeTruthy();
   });
 
+  it("shows the template library on Build and a dismissible tutorial on a starter page", () => {
+    window.history.replaceState({}, "", "/?template=build");
+    render(<App />);
+    expect(screen.getByRole("button", { name: /Open Research/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Open Music video/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Open Plant shop/ })).toBeTruthy();
+    const note = screen.getByLabelText("Tutorial note");
+    expect((note as HTMLTextAreaElement).value).toMatch(/template/i);
+    fireEvent.change(note, { target: { value: "I will open Music video from here." } });
+    expect((screen.getByLabelText("Tutorial note") as HTMLTextAreaElement).value).toBe(
+      "I will open Music video from here.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss tutorial" }));
+    expect(screen.queryByLabelText("Tutorial note")).toBeNull();
+  });
+
+  it("starts a project template with tutorial content the user can edit or delete", () => {
+    window.history.replaceState({}, "", "/?template=research");
+    render(<App />);
+    const source = screen.getByDisplayValue(/Tutorial source/i);
+    fireEvent.change(source, { target: { value: "A paper I am reading" } });
+    expect(screen.getByDisplayValue("A paper I am reading")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete A paper I am reading" }));
+    expect(screen.queryByDisplayValue("A paper I am reading")).toBeNull();
+  });
+
+  it("keeps a dismissed tutorial gone after a reload", () => {
+    window.history.replaceState({}, "", "/?template=plant-shop");
+    const first = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Delete Tutorial plant/i }));
+    first.unmount();
+    render(<App />);
+    expect(screen.queryByDisplayValue(/Tutorial plant/i)).toBeNull();
+  });
+
   it("lets a starter tab be deleted", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Delete Build tab" }));
@@ -149,8 +184,10 @@ describe("WorkshopHost", () => {
   it("shows exactly one Ask Agent per empty widget including compositor (R32)", () => {
     openMusicVideo();
     render(<App />);
+    const lyrics = screen.getByText("Lyrics planner").closest("article")!;
+    expect(within(lyrics).queryByText("Ask Agent to fill this")).toBeNull();
     expect(screen.getAllByText("Ask Agent to fill this")).toHaveLength(
-      MUSIC_VIDEO_TEMPLATE.layoutDefaults.length,
+      MUSIC_VIDEO_TEMPLATE.layoutDefaults.length - 1,
     );
   });
 
