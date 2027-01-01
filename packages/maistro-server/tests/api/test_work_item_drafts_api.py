@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,7 +69,6 @@ def _answers() -> dict[str, str]:
     return {
         "summary": "Ship the draft door",
         "description": "Confirm writes one backlog item.",
-        "project_key": "plat",
     }
 
 
@@ -361,3 +361,102 @@ async def test_partial_patch_stays_open_until_required_answers_exist(
     )
     assert patched.status_code == 200
     assert patched.json()["draft"]["status"] != "ready"
+
+
+async def test_title_and_description_ready_without_a_tracker_key(api: SimpleNamespace) -> None:
+    draft = await _suggest(api)
+    question_ids = {question["id"] for question in draft["clarifying_questions"]}
+    assert "project_key" not in question_ids
+    assert "parent_key" not in question_ids
+    assert "jira" not in draft["clarifying_questions"][0]["question"].lower()
+
+    clarified = await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/clarify",
+        json={"answers": _answers()},
+    )
+    assert clarified.status_code == 200
+    assert clarified.json()["draft"]["status"] == "ready"
+
+
+async def test_clearing_a_required_field_reopens_the_draft(api: SimpleNamespace) -> None:
+    draft = await _suggest(api)
+    ready_answers = {**_answers(), "project_key": "PLAT"}
+    await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/clarify",
+        json={"answers": ready_answers},
+    )
+    current = await api.client.get(f"/workspaces/{api.workspace_id}/work-items/{draft['id']}")
+    assert current.json()["draft"]["status"] == "ready"
+    cleared = await api.client.patch(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}",
+        json={"description": ""},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["draft"]["status"] != "ready"
+    refused = await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/confirm"
+    )
+    assert refused.status_code == 400
+
+
+async def test_confirm_keeps_the_draft_priority(api: SimpleNamespace) -> None:
+    draft = await _suggest(api)
+    await api.client.patch(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}",
+        json={
+            "summary": "Ship the draft door",
+            "description": "Confirm writes one backlog item.",
+            "priority": "High",
+        },
+    )
+    confirmed = await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/confirm"
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["backlog_item"]["priority"] == "High"
+
+
+async def test_a_draft_being_confirmed_cannot_be_edited_or_discarded(
+    api: SimpleNamespace,
+) -> None:
+    draft = await _suggest(api)
+    await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/clarify",
+        json={"answers": _answers()},
+    )
+    payload = json.loads(api.store_path.read_text(encoding="utf-8"))
+    record = payload["drafts"][draft["id"]]
+    record["status"] = "confirming"
+    record["confirm_snapshot"] = {
+        "draft_id": draft["id"],
+        "title": "Ship the draft door",
+        "description": "Confirm writes one backlog item.",
+        "priority": "Medium",
+    }
+    api.store_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    edited = await api.client.patch(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}",
+        json={"summary": "Changed during confirm"},
+    )
+    discarded = await api.client.delete(f"/workspaces/{api.workspace_id}/work-items/{draft['id']}")
+    assert edited.status_code == 409
+    assert discarded.status_code == 409
+
+    confirmed = await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/confirm"
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["backlog_item"]["title"] == "Ship the draft door"
+    listed = await api.client.get(f"/workspaces/{api.workspace_id}/backlog")
+    titles = [item["title"] for item in listed.json()]
+    assert titles.count("Ship the draft door") == 1
+
+
+async def test_a_store_that_breaks_after_startup_is_503(api: SimpleNamespace) -> None:
+    _as_user(api.app, "contributor")
+    opened = await api.client.get(f"/workspaces/{api.workspace_id}/work-items")
+    assert opened.status_code == 200
+    api.store_path.write_text("{", encoding="utf-8")
+    broken = await api.client.get(f"/workspaces/{api.workspace_id}/work-items")
+    assert broken.status_code == 503

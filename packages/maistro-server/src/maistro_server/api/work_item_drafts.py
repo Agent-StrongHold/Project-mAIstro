@@ -182,17 +182,34 @@ def _write_records(path: Path, records: dict[str, dict[str, Any]]) -> None:
         raise OSError("work-item draft store did not read back the written records")
 
 
+def _store_unavailable(exc: Exception) -> HTTPException:
+    logger.exception("work-item draft store is unavailable")
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Work-item draft store is unreadable",
+    )
+
+
 @contextmanager
 def _locked_store() -> Iterator[tuple[Path, dict[str, dict[str, Any]]]]:
     path = _require_store()
     lock_path = path.with_suffix(path.suffix + ".lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with _LOCK, lock_path.open("a+", encoding="utf-8") as handle:
-        _lock_exclusive(handle)
-        try:
-            yield path, _read_records(path)
-        finally:
-            _unlock_exclusive(handle)
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with _LOCK, lock_path.open("a+", encoding="utf-8") as handle:
+            _lock_exclusive(handle)
+            try:
+                try:
+                    records = _read_records(path)
+                except (OSError, json.JSONDecodeError, ValueError) as exc:
+                    raise _store_unavailable(exc) from exc
+                yield path, records
+            finally:
+                _unlock_exclusive(handle)
+    except HTTPException:
+        raise
+    except OSError as exc:
+        raise _store_unavailable(exc) from exc
 
 
 def _missing() -> HTTPException:
@@ -222,9 +239,41 @@ def _draft_from(raw: dict[str, Any]) -> WorkItemDraft:
 
 def _public(raw: dict[str, Any]) -> dict[str, Any]:
     body = _draft_from(raw).as_dict()
+    if raw.get("status") == "confirming":
+        body["status"] = "confirming"
     body["workspace_id"] = raw["workspace_id"]
     body["backlog_item_id"] = raw.get("backlog_item_id")
     return body
+
+
+_TRACKER_QUESTIONS = frozenset({"project_key", "parent_key"})
+
+
+def _canonical_draft(draft: WorkItemDraft) -> WorkItemDraft:
+    """Drop tracker questions and recompute readiness for the Workspace backlog."""
+    questions = []
+    for question in draft.clarifying_questions:
+        if question.id in _TRACKER_QUESTIONS:
+            continue
+        if question.id == "summary":
+            question = question.model_copy(update={"question": "What should the title be?"})
+        questions.append(question)
+    required_open = any(question.required and not question.answer.strip() for question in questions)
+    ready = bool(
+        draft.fields.summary.strip() and draft.fields.description.strip() and not required_open
+    )
+    status_value = draft.status
+    if status_value not in {"posted", "cancelled"}:
+        status_value = "ready" if ready else "clarifying"
+    return draft.model_copy(update={"clarifying_questions": questions, "status": status_value})
+
+
+def _refuse_confirming(raw: dict[str, Any]) -> None:
+    if raw.get("status") == "confirming":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This draft is being confirmed",
+        )
 
 
 def _save_record(path: Path, records: dict[str, dict[str, Any]], raw: dict[str, Any]) -> None:
@@ -318,13 +367,15 @@ async def suggest_workspace_work_item(
     """Start a draft from the request. This does not call a model or post work."""
     owner = await _require_member(store, workspace_id, auth)
     context = ProgramContext.empty(owner, project_id=workspace_id)
-    draft = suggest_work_item(
-        owner,
-        body.work_type,
-        context,
-        reason=body.reason,
-        hint=body.hint,
-        parent_key=body.parent_key,
+    draft = _canonical_draft(
+        suggest_work_item(
+            owner,
+            body.work_type,
+            context,
+            reason=body.reason,
+            hint=body.hint,
+            parent_key=body.parent_key,
+        )
     )
 
     def _persist() -> dict[str, Any]:
@@ -372,7 +423,8 @@ def _mutate_owned(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="This draft is already confirmed",
             )
-        draft = update(_draft_from(raw))
+        _refuse_confirming(raw)
+        draft = _canonical_draft(update(_draft_from(raw)))
         raw = {
             **raw,
             "status": draft.status,
@@ -418,22 +470,13 @@ async def patch_workspace_work_item(
         edited = update_draft_fields(draft, updates)
         questions = []
         for question in edited.clarifying_questions:
-            answer = updates.get(question.id)
-            if isinstance(answer, str) and answer.strip():
-                questions.append(question.model_copy(update={"answer": answer.strip()}))
+            if question.id in updates and isinstance(updates[question.id], str):
+                questions.append(
+                    question.model_copy(update={"answer": updates[question.id].strip()})
+                )
             else:
                 questions.append(question)
-        edited = edited.model_copy(update={"clarifying_questions": questions})
-        required_open = any(
-            question.required and not question.answer for question in edited.clarifying_questions
-        )
-        if (
-            edited.fields.summary.strip()
-            and edited.fields.description.strip()
-            and not required_open
-        ):
-            edited = edited.model_copy(update={"status": "ready"})
-        return edited
+        return edited.model_copy(update={"clarifying_questions": questions})
 
     updated = await run_in_threadpool(
         _mutate_owned,
@@ -470,13 +513,44 @@ async def _posted_confirm(
 
 
 def _ready_draft(raw: dict[str, Any]) -> WorkItemDraft:
-    draft = _draft_from(raw)
-    if draft.status != "ready" or not draft.fields.summary.strip():
+    draft = _canonical_draft(_draft_from(raw))
+    if (
+        draft.status != "ready"
+        or not draft.fields.summary.strip()
+        or not draft.fields.description.strip()
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Complete the draft before confirming it",
         )
     return draft
+
+
+def _snapshot_from(draft: WorkItemDraft) -> dict[str, str]:
+    return {
+        "draft_id": draft.id,
+        "title": draft.fields.summary.strip(),
+        "description": draft.fields.description,
+        "priority": draft.fields.priority,
+    }
+
+
+def _begin_confirm(*, workspace_id: str, draft_id: str, owner: str) -> dict[str, Any]:
+    """Freeze a ready draft before the backlog write. A retry reuses the freeze."""
+    with _locked_store() as (path, records):
+        raw = _owned_record(records, draft_id=draft_id, workspace_id=workspace_id, owner=owner)
+        if raw.get("status") == "posted":
+            return raw
+        snapshot = raw.get("confirm_snapshot")
+        if raw.get("status") != "confirming" or not isinstance(snapshot, dict):
+            draft = _ready_draft(raw)
+            raw = {
+                **raw,
+                "status": "confirming",
+                "confirm_snapshot": _snapshot_from(draft),
+            }
+            _save_record(path, records, raw)
+        return raw
 
 
 async def _backlog_item_for_draft(
@@ -485,15 +559,23 @@ async def _backlog_item_for_draft(
     projects: Any,
     workspace_id: str,
     owner: str,
-    draft: WorkItemDraft,
+    raw: dict[str, Any],
 ) -> BacklogItem:
+    snapshot = raw.get("confirm_snapshot")
+    if not isinstance(snapshot, dict):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Confirmed draft snapshot is unavailable",
+        )
     root = await projects.root_for_workspace(workspace_id)
+    priority = snapshot.get("priority")
     item = BacklogItem(
-        item_id=f"draft-{draft.id}",
+        item_id=f"draft-{snapshot['draft_id']}",
         workspace_id=workspace_id,
         project_id=root.project_id,
-        title=draft.fields.summary.strip(),
-        description=draft.fields.description,
+        title=str(snapshot.get("title") or "").strip(),
+        description=str(snapshot.get("description") or ""),
+        priority=priority if isinstance(priority, str) and priority else None,
         source="work-item-draft",
         owner_principal_id=owner,
     )
@@ -521,11 +603,9 @@ async def confirm_workspace_work_item(
     """Confirm a ready draft into one backlog item. No external tracker is contacted."""
     owner = await _require_contributor(store, workspace_id, auth)
 
-    def _load() -> dict[str, Any]:
-        with _locked_store() as (_path, records):
-            return _owned_record(records, draft_id=draft_id, workspace_id=workspace_id, owner=owner)
-
-    raw = await run_in_threadpool(_load)
+    raw = await run_in_threadpool(
+        _begin_confirm, workspace_id=workspace_id, draft_id=draft_id, owner=owner
+    )
     posted = await _posted_confirm(backlog, workspace_id, raw)
     if posted is not None:
         return posted
@@ -534,7 +614,7 @@ async def confirm_workspace_work_item(
         projects=projects,
         workspace_id=workspace_id,
         owner=owner,
-        draft=_ready_draft(raw),
+        raw=raw,
     )
 
     def _mark_posted() -> dict[str, Any]:
@@ -570,6 +650,7 @@ async def discard_workspace_work_item(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="This draft is already confirmed",
                 )
+            _refuse_confirming(raw)
             draft = _draft_from(raw).model_copy(update={"status": "cancelled"})
             saved = {**raw, "status": "cancelled", "draft": draft.model_dump(mode="json")}
             _save_record(path, records, saved)
