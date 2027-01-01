@@ -126,6 +126,18 @@ button {
   border-radius: 10px 10px 0 0;
 }
 
+.tab-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.tab-delete {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 6px 6px 0;
+}
+
 .tab.on {
   background: #fff;
   color: var(--fg);
@@ -209,6 +221,10 @@ button {
 
 .canvas.saved-page {
   outline: 2px solid rgba(47, 125, 79, 0.35);
+}
+
+.canvas.starter-empty {
+  min-height: 240px;
 }
 
 .canvas-stack {

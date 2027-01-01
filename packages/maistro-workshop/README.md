@@ -15,6 +15,8 @@ Do not add a separate React page for each template. A new template is more of th
 
 The canvas compositor is for image and video work (video is moving images). Other templates name a different main widget.
 
+Starter tabs are Know, Do, Write, Make, and Build. Those pages hold zoomlinks to the project templates: Research, Plant shop, Stock trader, Novel writer, Children's book, Deck builder, Music video, Short film, Flyer, and Infographic. Opening a zoomlink draws that template on the same screen. A starter tab can be renamed or deleted.
+
 That screen applies the settled A/B rules to the template data: Move unlocks drag and corner resize; Pin owns position and size; adding a widget can rearrange unpinned ones; Find and Create run in the bottom bar; an empty page stays blank while the bar asks what to put there; fill interviews stay in the bar; Edit changes the primitives on that widget, Done leaves Edit, and the widget body follows the current primitives; zoom fills the canvas; context links stay hidden until Edit Context Links; a saved widget combo is a viewport page opened from a zoomlink. Open `?template=blank` for an empty page.
 
 ## Dev

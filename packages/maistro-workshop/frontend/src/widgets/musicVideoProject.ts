@@ -111,6 +111,8 @@ export type MusicVideoProject = {
   readonly composition: readonly CompositorPlacement[];
   /** User or Agent fill text, keyed by widget id. Never canned. */
   readonly notes: Readonly<Record<string, string>>;
+  /** User-added list rows, keyed by the widget path. Never canned. */
+  readonly lists: Readonly<Record<string, readonly { readonly id: string; readonly label: string }[]>>;
 };
 
 export function emptyMusicVideoProject(
@@ -131,6 +133,7 @@ export function emptyMusicVideoProject(
     songPrompt: "",
     composition: [],
     notes: {},
+    lists: {},
   };
 }
 
@@ -167,6 +170,7 @@ export function normalizeMusicVideoProject(
     ...raw,
     lyricParts,
     lyricOrder,
+    lists: raw.lists && typeof raw.lists === "object" ? raw.lists : {},
   };
   if (merged.lyricParts.length === 0 && (merged.lyrics ?? "").trim()) {
     const id = "lyric-part-saved";

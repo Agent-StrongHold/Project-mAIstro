@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ActionButtons,
   AttributeForm,
@@ -63,6 +64,8 @@ function listRows(
   if (path === "shots" || path.startsWith("shots")) {
     return project.shots.map((s) => ({ id: s.id, label: s.label }));
   }
+  const listed = project.lists[path];
+  if (listed) return listed.map((row) => ({ id: row.id, label: row.label }));
   if (path === "render.jobs") return [];
   if (
     path === "sections" ||
@@ -123,17 +126,88 @@ function attrFields(
   return [];
 }
 
+const ADDABLE_LISTS = new Set([
+  "research.sources",
+  "deck.slides",
+  "manuscript.chapters",
+  "plants.rows",
+  "holdings.rows",
+]);
+
+function ListFace({
+  spec,
+  widgetId,
+  project,
+  onProject,
+}: {
+  readonly spec: PrimitiveRef;
+  readonly widgetId: string;
+  readonly project: MusicVideoProject;
+  readonly onProject?: (next: MusicVideoProject) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const rows =
+    spec.kind === "thumbnail_strip"
+      ? compositorShelfAssets(project).map((a) => ({
+          id: a.id,
+          label: a.label,
+          detail: a.kind,
+        }))
+      : listRows(spec, widgetId, project);
+  return (
+    <div className="stack">
+      <ItemList label={spec.label} rows={rows} />
+      {ADDABLE_LISTS.has(spec.binding.path) ? (
+        <form
+          className="primitive-field"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const label = draft.trim();
+            if (!label || !onProject) return;
+            const current = project.lists[spec.binding.path] ?? [];
+            onProject({
+              ...project,
+              lists: {
+                ...project.lists,
+                [spec.binding.path]: [
+                  ...current,
+                  { id: `${widgetId}-${current.length + 1}`, label },
+                ],
+              },
+            });
+            setDraft("");
+          }}
+        >
+          <label>
+            Add
+            <input
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              aria-label={`Add ${spec.label}`}
+            />
+          </label>
+          <button type="submit" className="btn">
+            Add {spec.label}
+          </button>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
 function PrimitiveFace({
   spec,
   widgetId,
   project,
   onTextChange,
+  onProject,
   onUnavailable,
 }: {
   readonly spec: PrimitiveRef;
   readonly widgetId: string;
   readonly project: MusicVideoProject;
   readonly onTextChange?: (path: string, value: string) => void;
+  readonly onProject?: (next: MusicVideoProject) => void;
   readonly onUnavailable?: (reason: string) => void;
 }) {
   const cannotRun = (what: string) =>
@@ -151,17 +225,11 @@ function PrimitiveFace({
     case "item_list":
     case "thumbnail_strip":
       return (
-        <ItemList
-          label={spec.label}
-          rows={
-            spec.kind === "thumbnail_strip"
-              ? compositorShelfAssets(project).map((a) => ({
-                  id: a.id,
-                  label: a.label,
-                  detail: a.kind,
-                }))
-              : listRows(spec, widgetId, project)
-          }
+        <ListFace
+          spec={spec}
+          widgetId={widgetId}
+          project={project}
+          onProject={onProject}
         />
       );
     case "spend_table":
@@ -271,6 +339,7 @@ export function WidgetFace({
               widgetId={widgetId}
               project={project}
               onTextChange={onTextChange}
+              onProject={onProject}
               onUnavailable={onUnavailable}
             />
           ))}
@@ -305,6 +374,7 @@ export function WidgetFace({
           widgetId={widgetId}
           project={project}
           onTextChange={onTextChange}
+          onProject={onProject}
           onUnavailable={onUnavailable}
         />
       ))}

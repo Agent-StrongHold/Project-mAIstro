@@ -44,6 +44,12 @@ export type Worksurface = {
   readonly widgets: readonly string[];
 };
 
+/** A small named link that opens another template. */
+export type TemplateZoomLink = {
+  readonly templateId: string;
+  readonly label: string;
+};
+
 /** Versioned pattern envelope — layout defaults, not a page. */
 export type WorkspaceTemplate = {
   readonly templateId: string;
@@ -58,6 +64,9 @@ export type WorkspaceTemplate = {
   readonly assetFlowHint: string | null;
   readonly worksurfaces: readonly Worksurface[];
   readonly layoutDefaults: readonly TemplateRegion[];
+  /** Starter pages list the templates they open. Project templates leave this empty. */
+  readonly zoomLinks?: readonly TemplateZoomLink[];
+  readonly starter?: boolean;
 };
 
 export type ContextMark = "plus" | "minus" | null;

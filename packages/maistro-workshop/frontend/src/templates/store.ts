@@ -1,11 +1,15 @@
 import { BLANK_TEMPLATE } from "./blank";
 import { MUSIC_VIDEO_TEMPLATE } from "./music-video";
+import { PROJECT_TEMPLATES } from "./projects";
+import { STARTER_TEMPLATES } from "./starters";
 import type { WorkspaceTemplate } from "./types";
 import { WIDGET_ID_RE } from "./types";
 import { getWidget } from "../widgets/catalog";
 
 const TEMPLATES: readonly WorkspaceTemplate[] = [
+  ...STARTER_TEMPLATES,
   MUSIC_VIDEO_TEMPLATE,
+  ...PROJECT_TEMPLATES,
   BLANK_TEMPLATE,
 ];
 
@@ -51,6 +55,11 @@ export function validateTemplate(template: WorkspaceTemplate): readonly string[]
     !template.layoutDefaults.some((r) => r.widgetId === template.primaryWidgetId)
   ) {
     errors.push(`primary widget ${template.primaryWidgetId} is not on the layout`);
+  }
+  for (const link of template.zoomLinks ?? []) {
+    if (!getTemplate(link.templateId)) {
+      errors.push(`zoom link names unknown template ${link.templateId}`);
+    }
   }
   return errors;
 }

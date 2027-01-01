@@ -10,7 +10,12 @@ import { getWidget } from "../src/widgets/catalog";
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  window.history.replaceState({}, "", "/");
 });
+
+function openMusicVideo() {
+  window.history.replaceState({}, "", "/?template=music-video");
+}
 
 describe("template system", () => {
   it("ships templates as data that name registered widgets", () => {
@@ -44,6 +49,24 @@ describe("template system", () => {
     }
   });
 
+  it("does not overlap layout rectangles in any template defaults", () => {
+    for (const template of listTemplates()) {
+      const regions = template.layoutDefaults;
+      for (let i = 0; i < regions.length; i++) {
+        for (let j = i + 1; j < regions.length; j++) {
+          const a = regions[i]!.layout;
+          const b = regions[j]!.layout;
+          const overlapX = a.x < b.x + b.w && a.x + a.w > b.x;
+          const overlapY = a.y < b.y + b.h && a.y + a.h > b.y;
+          expect(
+            overlapX && overlapY,
+            `${template.templateId}: ${regions[i]!.widgetId} overlaps ${regions[j]!.widgetId}`,
+          ).toBe(false);
+        }
+      }
+    }
+  });
+
   it("does not overlap layout rectangles in Music video defaults", () => {
     const regions = MUSIC_VIDEO_TEMPLATE.layoutDefaults;
     for (let i = 0; i < regions.length; i++) {
@@ -64,10 +87,46 @@ describe("template system", () => {
     const pages = import.meta.glob("../src/**/*Page.tsx");
     expect(Object.keys(pages)).toEqual([]);
   });
+
+  it("puts compositor only on image and video templates", () => {
+    const imageOrVideo = new Set([
+      "music-video",
+      "short-film",
+      "childrens-book",
+      "flyer",
+      "infographic",
+    ]);
+    for (const template of listTemplates()) {
+      const usesCompositor = template.layoutDefaults.some(
+        (row) => row.widgetId === "canvas-compositor",
+      );
+      expect(usesCompositor).toBe(imageOrVideo.has(template.templateId));
+    }
+  });
+
+  it("opens starter pages onto the planned templates", () => {
+    window.history.replaceState({}, "", "/?template=make");
+    render(<App />);
+    expect(screen.getByRole("button", { name: /Open Music video/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Open Deck builder/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Open Short film/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Open Children's book/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Open Music video/ }));
+    expect(screen.getByText("Canvas compositor")).toBeTruthy();
+    expect(screen.getByText("Lyrics planner")).toBeTruthy();
+  });
+
+  it("lets a starter tab be deleted", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete Build tab" }));
+    expect(screen.queryByRole("button", { name: "Build" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Know" })).toBeTruthy();
+  });
 });
 
 describe("WorkshopHost", () => {
   it("renders compositor stage and supporting widgets from the template", () => {
+    openMusicVideo();
     render(<App />);
     expect(screen.getByTestId("workshop-canvas")).toBeTruthy();
     expect(screen.getByText("Canvas compositor")).toBeTruthy();
@@ -80,6 +139,7 @@ describe("WorkshopHost", () => {
   });
 
   it("always shows the shared asset shelf on the compositor", () => {
+    openMusicVideo();
     render(<App />);
     const shelf = screen.getByTestId("asset-shelf");
     expect(within(shelf).getByText("Asset shelf")).toBeTruthy();
@@ -87,6 +147,7 @@ describe("WorkshopHost", () => {
   });
 
   it("shows exactly one Ask Agent per empty widget including compositor (R32)", () => {
+    openMusicVideo();
     render(<App />);
     expect(screen.getAllByText("Ask Agent to fill this")).toHaveLength(
       MUSIC_VIDEO_TEMPLATE.layoutDefaults.length,
@@ -94,6 +155,7 @@ describe("WorkshopHost", () => {
   });
 
   it("keeps unavailable / generate chrome out of widget faces (R33/R35)", () => {
+    openMusicVideo();
     render(<App />);
     const canvas = screen.getByTestId("workshop-canvas");
     expect(within(canvas).queryByText(/Can't run this yet/i)).toBeNull();
@@ -103,6 +165,7 @@ describe("WorkshopHost", () => {
   });
 
   it("surfaces generator unavailability in the bar when the user tries (R35)", () => {
+    openMusicVideo();
     render(<App />);
     const song = screen.getByText("Song gen").closest("article")!;
     fireEvent.click(within(song).getByText("Ask Agent to fill this"));
@@ -113,6 +176,7 @@ describe("WorkshopHost", () => {
   });
 
   it("shows dashed primitive slots on the widget when Edit is pressed (R45 B)", () => {
+    openMusicVideo();
     render(<App />);
     const cost = screen.getByText("Cost tracker").closest("article")!;
     const editBtn = within(cost)
@@ -124,6 +188,7 @@ describe("WorkshopHost", () => {
   });
 
   it("dismisses a support widget immediately with Undo; keeps compositor (R43)", () => {
+    openMusicVideo();
     render(<App />);
     const inspiration = screen
       .getByText("Inspiration context")

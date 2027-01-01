@@ -41,6 +41,16 @@ export function widgetHasContent(
       return false;
     case "cost-tracker":
       return project.spend.length > 0;
+    case "research-desk":
+      return (project.lists["research.sources"] ?? []).length > 0 || Boolean(project.notes[widgetId]?.trim());
+    case "deck":
+      return (project.lists["deck.slides"] ?? []).length > 0 || Boolean(project.notes[widgetId]?.trim());
+    case "manuscript":
+      return (project.lists["manuscript.chapters"] ?? []).length > 0 || Boolean(project.notes[widgetId]?.trim());
+    case "plants":
+      return (project.lists["plants.rows"] ?? []).length > 0 || Boolean(project.notes[widgetId]?.trim());
+    case "holdings":
+      return (project.lists["holdings.rows"] ?? []).length > 0 || Boolean(project.notes[widgetId]?.trim());
     default:
       return Boolean(project.notes[widgetId]?.trim());
   }
@@ -53,6 +63,7 @@ export function pageHasReusableFill(project: MusicVideoProject): boolean {
     project.sections.length > 0 ||
     project.shots.length > 0 ||
     project.assets.length > 0 ||
-    Object.values(project.notes).some((text) => text.trim().length > 0)
+    Object.values(project.notes).some((text) => text.trim().length > 0) ||
+    Object.values(project.lists).some((rows) => rows.length > 0)
   );
 }

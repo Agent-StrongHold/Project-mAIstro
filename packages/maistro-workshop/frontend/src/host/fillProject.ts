@@ -5,6 +5,14 @@ import {
   type Shot,
 } from "../widgets/musicVideoProject";
 
+const LIST_PATHS: Readonly<Record<string, string>> = {
+  "research-desk": "research.sources",
+  deck: "deck.slides",
+  manuscript: "manuscript.chapters",
+  plants: "plants.rows",
+  holdings: "holdings.rows",
+};
+
 /** Put the user's words into the project. Never invent extra content. */
 export function applyUserFill(
   project: MusicVideoProject,
@@ -38,6 +46,20 @@ export function applyUserFill(
   }
   if (widgetId === "script") {
     return { ...project, script: trimmed };
+  }
+  const listPath = LIST_PATHS[widgetId];
+  if (listPath) {
+    const rows = project.lists[listPath] ?? [];
+    return {
+      ...project,
+      lists: {
+        ...project.lists,
+        [listPath]: [
+          ...rows,
+          { id: `${widgetId}-${rows.length + 1}`, label: trimmed },
+        ],
+      },
+    };
   }
   if (widgetId === "shot-list") {
     const shot: Shot = {

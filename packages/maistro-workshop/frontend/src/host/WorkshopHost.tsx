@@ -28,6 +28,8 @@ import { pageHasReusableFill } from "../widgets/toolContent";
 import { applyUserFill, reusablePageText } from "./fillProject";
 import { exactTitleMatch, suggestWidgets } from "./findWidgets";
 import { canvasHeightFor, clampLayout, clearRoomAround, expandedLayout, fitLayout, layoutUnpinned, needsTempLayout, placeKeepingRoom, relatedWidgetIds, roomForGrowth, shrunkLayout, tempLayoutFor, zoomedLayout } from "./layout";
+import { goToTemplate } from "./navigate";
+import { loadStarterTabs, saveStarterTabs, type StarterTab } from "./starterTabs";
 import { materializeTemplate } from "./materialize";
 import {
   loadPageMemory,
@@ -55,7 +57,8 @@ type Interview =
       readonly kind: "configure";
       readonly instanceId: string;
       readonly primitiveId: string;
-    };
+    }
+  | { readonly kind: "rename-tab"; readonly tabId: string };
 
 type Suggestion = PendingSuggestion;
 
@@ -229,6 +232,7 @@ export function WorkshopHost({ templateId }: Props) {
   const [openSavedId, setOpenSavedId] = useState<string | null>(null);
   const [zoomMotion, setZoomMotion] = useState<"in" | "out" | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [starterTabs, setStarterTabs] = useState<StarterTab[]>(() => loadStarterTabs());
   const zoomTimer = useRef<number | null>(null);
   const [bar, setBar] = useState<BarMessage | null>(() =>
     bootAccept
@@ -911,6 +915,22 @@ export function WorkshopHost({ templateId }: Props) {
         });
         return;
       }
+      if (interview.kind === "rename-tab") {
+        const name = text.trim();
+        if (!name) return;
+        const next = starterTabs.map((tab) =>
+          tab.id === interview.tabId ? { ...tab, name } : tab,
+        );
+        setStarterTabs(next);
+        saveStarterTabs(next);
+        setInterview({ kind: "idle" });
+        setBar({
+          id: "renamed-tab",
+          actor: "System",
+          text: `Tab renamed to ${name}.`,
+        });
+        return;
+      }
       if (interview.kind === "configure") {
         const inst = instances.find((row) => row.id === interview.instanceId);
         if (!inst) return;
@@ -952,6 +972,7 @@ export function WorkshopHost({ templateId }: Props) {
       project.id,
       pushUndo,
       resizeWidget,
+      starterTabs,
       template.templateId,
     ],
   );
@@ -1308,18 +1329,59 @@ export function WorkshopHost({ templateId }: Props) {
             M
           </div>
           <nav className="tabs">
-            <button type="button" className="tab">
+            <button
+              type="button"
+              className={`tab${template.templateId === "home" ? " on" : ""}`}
+              onClick={() => goToTemplate("home")}
+            >
               Home
             </button>
-            <button type="button" className="tab on">
-              {template.name}
-            </button>
+            {starterTabs.map((tab) => (
+              <span key={tab.id} className="tab-wrap">
+                <button
+                  type="button"
+                  className={`tab${template.templateId === tab.id ? " on" : ""}`}
+                  onClick={() => goToTemplate(tab.id)}
+                  onDoubleClick={() => {
+                    setInterview({ kind: "rename-tab", tabId: tab.id });
+                    setBar({
+                      id: `rename-${tab.id}`,
+                      actor: "Agent",
+                      text: `What should the ${tab.name} tab be called?`,
+                    });
+                  }}
+                >
+                  {tab.name}
+                </button>
+                <button
+                  type="button"
+                  className="tab-delete"
+                  aria-label={`Delete ${tab.name} tab`}
+                  onClick={() => {
+                    const next = starterTabs.filter((row) => row.id !== tab.id);
+                    setStarterTabs(next);
+                    saveStarterTabs(next);
+                    if (template.templateId === tab.id) goToTemplate("home");
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            {!template.starter && template.templateId !== "home" && template.templateId !== "blank" ? (
+              <button type="button" className="tab on">
+                {template.name}
+              </button>
+            ) : null}
+            {template.templateId === "blank" ? (
+              <button type="button" className="tab on">
+                {template.name}
+              </button>
+            ) : null}
             <button
               type="button"
               className="tab"
-              onClick={() => {
-                window.location.search = "?template=blank";
-              }}
+              onClick={() => goToTemplate("blank")}
             >
               +
             </button>
@@ -1400,6 +1462,30 @@ export function WorkshopHost({ templateId }: Props) {
             </button>
           </div>
         </div>
+        <div className="zoomlink-row">
+          {(template.zoomLinks ?? []).map((link) => (
+            <button
+              key={link.templateId}
+              type="button"
+              className="zoomlink"
+              onClick={() => goToTemplate(link.templateId)}
+            >
+              <span className="zoomlink-glass">{link.label}</span>
+              Open {link.label}
+            </button>
+          ))}
+          {savedPages.map((page) => (
+            <button
+              key={page.id}
+              type="button"
+              className="zoomlink"
+              onClick={() => openSavedPage(page.id)}
+            >
+              <span className="zoomlink-glass">{page.name}</span>
+              Open {page.name}
+            </button>
+          ))}
+        </div>
         <div className={`canvas-stack${tempLayouts ? " temp-open" : ""}`}>
         {tempLayouts ? (
           <div
@@ -1425,7 +1511,7 @@ export function WorkshopHost({ templateId }: Props) {
           </div>
         ) : null}
         <div
-          className={`canvas${openSaved ? " saved-page" : ""}${tempLayouts ? " temp-layout" : ""}${zoomMotion === "in" ? " zoom-in" : ""}${zoomMotion === "out" ? " zoom-out" : ""}`}
+          className={`canvas${openSaved ? " saved-page" : ""}${tempLayouts ? " temp-layout" : ""}${template.starter && instances.length === 0 ? " starter-empty" : ""}${zoomMotion === "in" ? " zoom-in" : ""}${zoomMotion === "out" ? " zoom-out" : ""}`}
           data-testid="workshop-canvas"
           style={{
             height: tempLayouts
@@ -1724,19 +1810,6 @@ export function WorkshopHost({ templateId }: Props) {
             </div>
           ) : null}
         </div>
-        </div>
-        <div className="zoomlink-row">
-          {savedPages.map((page) => (
-            <button
-              key={page.id}
-              type="button"
-              className="zoomlink"
-              onClick={() => openSavedPage(page.id)}
-            >
-              <span className="zoomlink-glass">{page.name}</span>
-              Open {page.name}
-            </button>
-          ))}
         </div>
       </main>
 
