@@ -262,6 +262,85 @@ async def test_write_that_does_not_read_back_answers_503(
     assert refused.status_code == 503
 
 
+async def test_directory_store_path_answers_503(api: SimpleNamespace, tmp_path: Path) -> None:
+    _as_user(api.app, "owner")
+    directory = tmp_path / "branding-dir"
+    directory.mkdir()
+    workspace_branding.configure_workspace_branding(directory)
+    broken = await api.client.get(_url(api))
+    assert broken.status_code == 503
+    assert broken.json()["detail"] != "standard"
+
+
+async def test_owner_demoted_before_the_write_does_not_persist(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await api.container.workspace_store.set_membership(
+        api.workspace_id,
+        user_id="coowner",
+        role=WorkspaceRole.OWNER,
+        principal_id="owner",
+    )
+    _as_user(api.app, "owner")
+    original = workspace_branding._workspace_name
+
+    async def _demote_during_the_name_read(store: object, workspace_id: str, principal: str) -> str:
+        await api.container.workspace_store.set_membership(
+            workspace_id,
+            user_id="owner",
+            role=WorkspaceRole.MEMBER,
+            principal_id="coowner",
+        )
+        return await original(store, workspace_id, principal)
+
+    monkeypatch.setattr(workspace_branding, "_workspace_name", _demote_during_the_name_read)
+    refused = await api.client.put(_url(api), json={"mode": "white_label"})
+    assert refused.status_code == 403
+    assert not api.store_path.exists() or "white_label" not in api.store_path.read_text(
+        encoding="utf-8"
+    )
+
+
+async def test_a_held_branding_lock_does_not_block_the_event_loop(
+    api: SimpleNamespace,
+) -> None:
+    import asyncio
+    import fcntl
+    import threading
+
+    _as_user(api.app, "owner")
+    lock_path = api.store_path.with_suffix(api.store_path.suffix + ".lock")
+    held = threading.Event()
+    release = threading.Event()
+
+    def _hold() -> None:
+        with lock_path.open("a+", encoding="utf-8") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            held.set()
+            release.wait(2)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    worker = threading.Thread(target=_hold)
+    worker.start()
+    assert held.wait(1)
+    heartbeat = asyncio.Event()
+
+    async def _beat() -> None:
+        await asyncio.sleep(0.05)
+        heartbeat.set()
+
+    pending = asyncio.create_task(api.client.get(_url(api)))
+    beat = asyncio.create_task(_beat())
+    try:
+        await asyncio.wait_for(heartbeat.wait(), 0.4)
+    finally:
+        release.set()
+        worker.join(1)
+        await pending
+        await beat
+    assert heartbeat.is_set()
+
+
 async def test_lifespan_binds_the_branding_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

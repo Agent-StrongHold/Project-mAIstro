@@ -25,6 +25,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from maistro.branding.policy import (
     BrandingPolicyError,
@@ -147,8 +148,10 @@ def _declaration_map(raw: object) -> dict[str, dict[str, Any]]:
 
 
 def _read_store(path: Path) -> dict[str, Any]:
-    if not path.is_file():
+    if not path.exists():
         return _empty_store()
+    if not path.is_file():
+        raise ValueError("branding store path is not a file")
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("branding store is not an object")
@@ -239,6 +242,22 @@ async def _workspace_name(store: WorkspaceStore, workspace_id: str, principal: s
     return workspace.name
 
 
+def _read_declaration(workspace_id: str) -> dict[str, Any] | None:
+    """Return the stored declaration for one Workspace, or ``None``."""
+    with _locked_store() as (_path, records):
+        declaration = records["declarations"].get(workspace_id)
+    if declaration is None:
+        return None
+    return dict(declaration)
+
+
+def _persist_declaration(workspace_id: str, stored: dict[str, Any]) -> None:
+    """Replace one Workspace declaration and confirm the store read it back."""
+    with _locked_store() as (path, records):
+        records["declarations"][workspace_id] = stored
+        _save(path, records)
+
+
 @router.get("")  # noqa: V103
 async def read_workspace_branding(
     workspace_id: str,
@@ -249,8 +268,7 @@ async def read_workspace_branding(
     principal = user_id(auth)
     await require_workspace_membership(store, workspace_id, principal)
     name = await _workspace_name(store, workspace_id, principal)
-    with _locked_store() as (_path, records):
-        declaration = records["declarations"].get(workspace_id)
+    declaration = await run_in_threadpool(_read_declaration, workspace_id)
     return _policy_view(_resolve(workspace_id, name, declaration))
 
 
@@ -278,7 +296,7 @@ async def declare_workspace_branding(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
     stored = parsed.model_dump(mode="json", exclude_none=True)
-    with _locked_store() as (path, records):
-        records["declarations"][workspace_id] = stored
-        _save(path, records)
+    # The name read yields. Recheck ownership immediately before the write.
+    await require_workspace_owner(store, workspace_id, principal)
+    await run_in_threadpool(_persist_declaration, workspace_id, stored)
     return _policy_view(policy)
