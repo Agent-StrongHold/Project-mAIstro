@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Project lineage on maistro-server (no linked issue: Hive H-09).** A Workspace member can read a Project's ancestry from the Root Project to that Project. An unknown, foreign, or revoked pair stays missing.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
