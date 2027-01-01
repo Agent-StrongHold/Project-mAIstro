@@ -82,7 +82,7 @@ MAISTRO_IMPORT_ALLOWLIST = frozenset(
 _DEFAULTS = SuperPlannerConfig()
 DEFAULT_MAX_WAVES = _DEFAULTS.max_waves
 DEFAULT_TIMEOUT_MS = _DEFAULTS.timeout_ms
-DEFAULT_WAVE_TIMEOUT_MS = Wave(id="probe", agent_ids=[]).timeout_ms
+DEFAULT_WAVE_TIMEOUT_MS = Wave(id="probe", agent_ids=["probe"]).timeout_ms
 DEFAULT_STRATEGIES = len(MultiStrategyExpander().strategies)
 PINNED_PRECEDENCE = ("failed", "timed_out", "cancelled", "completed")
 

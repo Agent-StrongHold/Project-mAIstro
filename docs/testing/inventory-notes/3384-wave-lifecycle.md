@@ -1,12 +1,13 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: -38
+  packages/maistro-core/tests: -37
 ---
 # 3384-wave-lifecycle
 
 The separate wave executor is gone. Planning and comparison tests stay, and
 the executor cases in `test_ensemble.py` leave with the class they covered
-(31 collected cases become 11). `test_wave_lifecycle_retirement.py` adds 5
+(31 collected cases become 12). One remaining case refuses a wave that names
+no agent. `test_wave_lifecycle_retirement.py` adds 5
 cases that the executor, its planner entry points, and `WaveHandle.status`
 are absent, while fan-out width and canonical plan loading still work.
 `test_recovery_compatibility.py` stays at 7 cases, now against canonical

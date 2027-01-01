@@ -29,7 +29,7 @@ or placeholder-only section.
 
 ### Removed
 
-- **The separate wave executor is retired (#3384).** Wave planning and result comparison stay in `maistro.orchestrator.waves`. Execution, crash recovery, and the crash-loop quarantine now belong to canonical Graph Runs. `WaveHandle` records whether a branch succeeded and no longer carries an execution status.
+- **The separate wave executor is retired (#3384).** Wave planning and result comparison stay in `maistro.orchestrator.waves`. A planned wave must name at least one agent. Execution, crash recovery, and the crash-loop quarantine now belong to canonical Graph Runs. `WaveHandle` records whether a branch succeeded and no longer carries an execution status.
 
 ### Security
 

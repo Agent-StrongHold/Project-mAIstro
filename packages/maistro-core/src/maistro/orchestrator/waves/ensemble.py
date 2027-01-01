@@ -15,7 +15,7 @@ from typing import Any, Protocol, runtime_checkable
 
 
 class WaveEnsembleError(Exception):
-    """Raised when a comparison has no successful wave result to keep."""
+    """Raised when a wave names no agent, or a comparison has no result to keep."""
 
 
 @dataclass
@@ -41,6 +41,10 @@ class Wave:
     context: dict[str, Any] = field(default_factory=dict)
     timeout_ms: int = 30_000
     priority: int = 0
+
+    def __post_init__(self) -> None:
+        if not self.agent_ids:
+            raise WaveEnsembleError(f"wave {self.id} names no agent")
 
 
 @dataclass

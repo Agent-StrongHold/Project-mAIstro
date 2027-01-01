@@ -99,6 +99,13 @@ def test_existing_plan_api_unchanged() -> None:
     assert len(waves) > 1
 
 
+def test_a_wave_must_name_an_agent() -> None:
+    with pytest.raises(WaveEnsembleError, match="wave w0 names no agent"):
+        Wave(id="w0", agent_ids=[])
+    wave = Wave(id="w0", agent_ids=["a1"])
+    assert wave.agent_ids == ["a1"]
+
+
 def test_planning_defaults_and_protocols() -> None:
     wave = Wave(id="w0", agent_ids=["a1"])
     assert wave.timeout_ms == 30_000
