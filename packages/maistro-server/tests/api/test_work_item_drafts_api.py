@@ -453,6 +453,15 @@ async def test_a_draft_being_confirmed_cannot_be_edited_or_discarded(
     assert titles.count("Ship the draft door") == 1
 
 
+async def test_a_malformed_saved_draft_is_503(api: SimpleNamespace) -> None:
+    draft = await _suggest(api)
+    payload = json.loads(api.store_path.read_text(encoding="utf-8"))
+    payload["drafts"][draft["id"]]["draft"] = {"id": draft["id"]}
+    api.store_path.write_text(json.dumps(payload), encoding="utf-8")
+    broken = await api.client.get(f"/workspaces/{api.workspace_id}/work-items/{draft['id']}")
+    assert broken.status_code == 503
+
+
 async def test_a_store_that_breaks_after_startup_is_503(api: SimpleNamespace) -> None:
     _as_user(api.app, "contributor")
     opened = await api.client.get(f"/workspaces/{api.workspace_id}/work-items")

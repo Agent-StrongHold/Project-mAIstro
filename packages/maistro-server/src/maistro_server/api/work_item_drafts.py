@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from maistro.agents.pm_capabilities import WorkItemType
@@ -234,7 +234,13 @@ def _owned_record(
 
 
 def _draft_from(raw: dict[str, Any]) -> WorkItemDraft:
-    return WorkItemDraft.model_validate(raw["draft"])
+    try:
+        draft = raw["draft"]
+        if not isinstance(draft, dict):
+            raise ValueError("work-item draft record is not an object")
+        return WorkItemDraft.model_validate(draft)
+    except (KeyError, TypeError, ValueError, ValidationError) as exc:
+        raise _store_unavailable(exc) from exc
 
 
 def _public(raw: dict[str, Any]) -> dict[str, Any]:
