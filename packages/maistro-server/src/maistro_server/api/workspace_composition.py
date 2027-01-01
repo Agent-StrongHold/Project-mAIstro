@@ -16,7 +16,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -33,7 +32,6 @@ from maistro.workshop.model import (
 )
 from maistro.workshop.pg_store import PgWidgetRegistry, PgWorkspaceLayoutStore
 from maistro.workshop.runtime import WorkshopCompositionRuntime
-from maistro.workshop.sqlite_store import SqliteWidgetRegistry, SqliteWorkspaceLayoutStore
 from maistro.workspaces import WorkspaceStore
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.projects import get_project_scope_store
@@ -61,7 +59,7 @@ __all__ = [
 ]
 
 _runtime: WorkshopCompositionRuntime | None = None
-_connections: list[aiosqlite.Connection] = []
+_connections: list[Any] = []
 
 
 class CompositionWrite(BaseModel):
@@ -116,6 +114,13 @@ async def open_workspace_composition(*, data_dir: Path, pg_pool: Any) -> None:
         layouts: Any = PgWorkspaceLayoutStore(pg_pool)
         registry: Any = PgWidgetRegistry(pg_pool)
     else:
+        # aiosqlite is the sqlite extra, not a mandatory server dependency.
+        # Importing it at module load would stop a PostgreSQL install that
+        # never opens this file.
+        import aiosqlite
+
+        from maistro.workshop.sqlite_store import SqliteWidgetRegistry, SqliteWorkspaceLayoutStore
+
         data_dir.mkdir(parents=True, exist_ok=True)
         path = str(data_dir / "workshop.sqlite")
         layout_conn = await aiosqlite.connect(path)
@@ -161,6 +166,11 @@ def _write_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, WidgetNotAvailable):
         return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    if isinstance(exc, ValidationError):
+        return HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Composition layout is invalid",
+        )
     if isinstance(exc, LayoutPersistenceError):
         return HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

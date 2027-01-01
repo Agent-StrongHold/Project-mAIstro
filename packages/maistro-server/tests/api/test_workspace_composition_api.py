@@ -237,6 +237,85 @@ async def test_foreign_project_and_missing_runtime_stay_closed(api) -> None:
     del other_app
 
 
+async def test_adaptive_layout_validation_is_refused(api) -> None:
+    app, client, workspace, _root, _registry = await _owned(api)
+    _as_user(app, "alice")
+    duplicate = client.post(
+        f"/workspaces/{workspace.workspace_id}/composition/adaptive",
+        json={
+            "regions": [
+                _instance("wi-1", "goal_widget"),
+                _instance("wi-1", "goal_widget"),
+            ]
+        },
+    )
+    assert duplicate.status_code == 422
+    empty = client.get(f"/workspaces/{workspace.workspace_id}/composition")
+    assert empty.json()["revision"] == 0
+    assert empty.json()["regions"] == []
+
+    pinned = client.put(
+        f"/workspaces/{workspace.workspace_id}/composition",
+        json={
+            "expected_revision": 0,
+            "regions": [_instance("wi-pin", "goal_widget", pinned=True)],
+        },
+    )
+    assert pinned.status_code == 200
+    overflow = client.post(
+        f"/workspaces/{workspace.workspace_id}/composition/adaptive",
+        json={
+            "expected_revision": 1,
+            "regions": [_instance(f"wi-{index}", "goal_widget") for index in range(48)],
+        },
+    )
+    assert overflow.status_code == 422
+    kept = client.get(f"/workspaces/{workspace.workspace_id}/composition")
+    assert kept.json()["revision"] == 1
+    assert [region["id"] for region in kept.json()["regions"]] == ["wi-pin"]
+
+
+def test_composition_module_imports_without_aiosqlite() -> None:
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[4]
+    script = """
+import sys
+
+class _Block:
+    def find_spec(self, name, path, target=None):
+        if name == "aiosqlite" or name.startswith("aiosqlite."):
+            raise ModuleNotFoundError("No module named aiosqlite")
+        return None
+
+sys.meta_path.insert(0, _Block())
+import maistro_server.api.workspace_composition
+import maistro_server.main
+print("imported")
+"""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        str(root / part)
+        for part in (
+            "packages/maistro-core/src",
+            "packages/maistro-server/src",
+            "packages/maistro-canvas/src",
+            "packages/maistro-design/src",
+        )
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=root,
+        env=env,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "imported" in completed.stdout
+
+
 async def test_duplicate_instances_and_store_failure_are_not_stored(api, monkeypatch) -> None:
     app, client, workspace, _root, _registry = await _owned(api)
     _as_user(app, "alice")
