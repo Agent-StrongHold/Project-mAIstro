@@ -228,3 +228,110 @@ export function clearRoomAround<T extends LayoutRow>(
     return layout ? { ...row, layout } : row;
   });
 }
+
+const FAR_GAP = 240;
+
+export function widgetsAreFar(a: ToolLayout, b: ToolLayout): boolean {
+  const gapX = Math.max(0, Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w)));
+  const gapY = Math.max(0, Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h)));
+  return Math.hypot(gapX, gapY) > FAR_GAP;
+}
+
+export function relatedWidgetIds(
+  activeId: string,
+  rows: readonly { readonly id: string; readonly mark?: string | null }[],
+  links: readonly { readonly fromId: string; readonly toId: string }[],
+): string[] {
+  const ids = new Set<string>([activeId]);
+  for (const link of links) {
+    if (link.fromId === activeId || link.toId === activeId) {
+      ids.add(link.fromId);
+      ids.add(link.toId);
+    }
+  }
+  for (const row of rows) {
+    if (row.mark === "plus") ids.add(row.id);
+  }
+  return rows
+    .filter((row) => ids.has(row.id) && row.mark !== "minus")
+    .map((row) => row.id);
+}
+
+export function relatedWidgetsFar(
+  ids: readonly string[],
+  rows: readonly { readonly id: string; readonly layout: ToolLayout }[],
+): boolean {
+  const chosen = rows.filter((row) => ids.includes(row.id));
+  for (let i = 0; i < chosen.length; i += 1) {
+    for (let j = i + 1; j < chosen.length; j += 1) {
+      if (widgetsAreFar(chosen[i]!.layout, chosen[j]!.layout)) return true;
+    }
+  }
+  return false;
+}
+
+/** True when the widget can grow to the needed size without covering a pinned widget. Extra height can scroll. */
+export function roomForGrowth(
+  layout: ToolLayout,
+  neededW: number,
+  neededH: number,
+  rows: readonly LayoutRow[],
+  keepId: string,
+): boolean {
+  const grown = fitLayout(layout, neededW, neededH);
+  return !rows.some(
+    (row) => row.pinned && row.id !== keepId && overlaps(grown, row.layout),
+  );
+}
+
+/** The current page cannot show these widgets together at the size they need. */
+export function needsTempLayout(
+  activeId: string,
+  ids: readonly string[],
+  rows: readonly LayoutRow[],
+  neededW: number,
+  neededH: number,
+): boolean {
+  if (relatedWidgetsFar(ids, rows)) return true;
+  const active = rows.find((row) => row.id === activeId);
+  if (!active) return false;
+  return !roomForGrowth(active.layout, neededW, neededH, rows, activeId);
+}
+
+/** Arrange only the needed widgets on a fresh canvas. */
+export function tempLayoutFor(
+  rows: readonly {
+    readonly id: string;
+    readonly layout: ToolLayout;
+    readonly neededW?: number;
+    readonly neededH?: number;
+  }[],
+  activeId: string,
+): Record<string, ToolLayout> {
+  const ordered = [
+    ...rows.filter((row) => row.id === activeId),
+    ...rows.filter((row) => row.id !== activeId),
+  ];
+  const placed: Record<string, ToolLayout> = {};
+  let x = PAD;
+  let y = PAD;
+  let rowH = 0;
+  for (const row of ordered) {
+    const w = snap(
+      Math.max(
+        MIN_W,
+        Math.min(row.neededW ?? row.layout.w, CANVAS_W - PAD * 2),
+      ),
+    );
+    const h = snap(Math.max(MIN_H, row.neededH ?? row.layout.h));
+    if (x > PAD && x + w > CANVAS_W - PAD) {
+      x = PAD;
+      y += rowH + PAD;
+      rowH = 0;
+    }
+    placed[row.id] = { x, y, w, h };
+    x += w + PAD;
+    rowH = Math.max(rowH, h);
+  }
+  return placed;
+}

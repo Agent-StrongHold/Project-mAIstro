@@ -211,6 +211,18 @@ button {
   outline: 2px solid rgba(47, 125, 79, 0.35);
 }
 
+.canvas-stack {
+  position: relative;
+}
+
+.canvas-stack.temp-open {
+  padding: 36px;
+}
+
+.underlay-shell {
+  padding: 8px 10px;
+}
+
 .kicker {
   font-size: 12px;
   color: var(--muted);
@@ -236,6 +248,23 @@ h1 {
   background-size: 16px 16px;
   background-color: var(--surface);
   border: 1px solid var(--line);
+}
+
+.canvas.canvas-underlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  width: 100%;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.canvas.temp-layout {
+  position: relative;
+  z-index: 6;
+  width: 100%;
+  background-color: rgba(247, 250, 245, 0.82);
 }
 
 .tool-shell {

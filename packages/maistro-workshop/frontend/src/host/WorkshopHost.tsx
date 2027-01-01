@@ -27,7 +27,7 @@ import { WidgetFace } from "../widgets/WidgetFace";
 import { pageHasReusableFill } from "../widgets/toolContent";
 import { applyUserFill, reusablePageText } from "./fillProject";
 import { exactTitleMatch, suggestWidgets } from "./findWidgets";
-import { canvasHeightFor, clampLayout, clearRoomAround, expandedLayout, fitLayout, layoutUnpinned, placeKeepingRoom, shrunkLayout, zoomedLayout } from "./layout";
+import { canvasHeightFor, clampLayout, clearRoomAround, expandedLayout, fitLayout, layoutUnpinned, needsTempLayout, placeKeepingRoom, relatedWidgetIds, roomForGrowth, shrunkLayout, tempLayoutFor, zoomedLayout } from "./layout";
 import { materializeTemplate } from "./materialize";
 import {
   loadPageMemory,
@@ -201,6 +201,14 @@ export function WorkshopHost({ templateId }: Props) {
   const [editingId, setEditingId] = useState<string | null>(initialEdit);
   const [zoomedId, setZoomedId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [tempLayouts, setTempLayouts] = useState<Record<string, ToolLayout> | null>(
+    null,
+  );
+  const tempHoldRef = useRef(false);
+  const pendingTempRef = useRef<{
+    readonly id: string;
+    readonly needed: { w: number; h: number } | null;
+  } | null>(null);
   const [linkEditing, setLinkEditing] = useState(false);
   const [links, setLinks] = useState<ContextLink[]>(() => [...(restored?.links ?? [])]);
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
@@ -423,30 +431,129 @@ export function WorkshopHost({ templateId }: Props) {
     [instances, lookup, pushUndo],
   );
 
+  const measureNeeded = (instanceId: string): { w: number; h: number } | null => {
+    const shell = document.querySelector(`article[data-instance-id="${instanceId}"]`);
+    const body = shell?.querySelector(".tool-bd");
+    const head = shell?.querySelector(".tool-hd");
+    if (!(body instanceof HTMLElement) || !(head instanceof HTMLElement)) return null;
+    if (body.scrollHeight === 0 && body.clientHeight === 0) return null;
+    return {
+      w: body.scrollWidth + 16,
+      h: head.offsetHeight + body.scrollHeight + 8,
+    };
+  };
+
+  const openTempLayout = useCallback(
+    (instanceId: string, needed?: { w: number; h: number } | null) => {
+      const ids = relatedWidgetIds(instanceId, instances, links);
+      const rows = instances
+        .filter((row) => ids.includes(row.id))
+        .map((row) => {
+          const measured = row.id === instanceId ? needed ?? measureNeeded(row.id) : measureNeeded(row.id);
+          const base = row.shrunk && row.restoreLayout ? row.restoreLayout : row.layout;
+          return {
+            id: row.id,
+            layout: base,
+            neededW: row.pinned ? base.w : Math.max(base.w, measured?.w ?? base.w),
+            neededH: row.pinned ? base.h : Math.max(base.h, measured?.h ?? base.h),
+          };
+        });
+      setTempLayouts(tempLayoutFor(rows, instanceId));
+      const names = rows.map((row) => lookup(instances.find((item) => item.id === row.id)!.widgetId).title);
+      setBar({
+        id: "temp-layout",
+        actor: "Agent",
+        text: `Temporary layout: ${names.join(", ")}. Escape goes back.`,
+      });
+      clearZoomTimer();
+      window.history.pushState({ workshopTemp: true }, "");
+      if (prefersReducedMotion()) {
+        setZoomMotion(null);
+        return;
+      }
+      setZoomMotion("in");
+      zoomTimer.current = window.setTimeout(() => {
+        setZoomMotion(null);
+        zoomTimer.current = null;
+      }, ZOOM_MS);
+    },
+    [instances, links, lookup],
+  );
+
+  const closeTempLayout = useCallback(() => {
+    if (!tempLayouts && !pendingTempRef.current) return;
+    tempHoldRef.current = true;
+    pendingTempRef.current = null;
+    clearZoomTimer();
+    setTempLayouts(null);
+    setZoomMotion(null);
+    setBar((current) =>
+      current?.id === "temp-layout" || current?.id === "temp-layout-ask" ? null : current,
+    );
+  }, [tempLayouts]);
+
+  const requestTempLayout = useCallback(
+    (instanceId: string, needed?: { w: number; h: number } | null) => {
+      const ids = relatedWidgetIds(instanceId, instances, links);
+      if (ids.length > 1) {
+        pendingTempRef.current = null;
+        openTempLayout(instanceId, needed);
+        return;
+      }
+      const inst = instances.find((row) => row.id === instanceId);
+      if (!inst) return;
+      pendingTempRef.current = { id: instanceId, needed: needed ?? null };
+      tempHoldRef.current = true;
+      setBar({
+        id: "temp-layout-ask",
+        actor: "Agent",
+        text: `${lookup(inst.widgetId).title} needs more room than this page can give. Open a temporary layout?`,
+        actions: [
+          { id: "temp-layout-open", label: "Open temporary layout" },
+          { id: "temp-layout-stay", label: "Stay on this page" },
+        ],
+      });
+    },
+    [instances, links, lookup, openTempLayout],
+  );
+
   const selectWidget = useCallback(
     (instanceId: string) => {
+      tempHoldRef.current = false;
       setActiveId(instanceId);
+      if (tempLayouts) return;
       const inst = instances.find((row) => row.id === instanceId);
-      if (!inst || inst.pinned) return;
+      if (!inst) return;
+      const ids = relatedWidgetIds(instanceId, instances, links);
+      const needed = inst.shrunk && inst.restoreLayout
+        ? { w: inst.restoreLayout.w, h: inst.restoreLayout.h }
+        : measureNeeded(instanceId);
+      const base = inst.shrunk && inst.restoreLayout ? inst.restoreLayout : inst.layout;
+      const neededW = Math.max(base.w, needed?.w ?? base.w);
+      const neededH = Math.max(base.h, needed?.h ?? base.h);
+      if (needsTempLayout(instanceId, ids, instances, neededW, neededH)) {
+        requestTempLayout(instanceId, { w: neededW, h: neededH });
+        return;
+      }
+      if (inst.pinned) return;
       if (inst.shrunk) resizeWidget(instanceId, "grow", "System");
     },
-    [instances, resizeWidget],
+    [instances, links, requestTempLayout, resizeWidget, tempLayouts],
   );
 
   useLayoutEffect(() => {
-    if (!activeId) return;
+    if (!activeId || tempLayouts || tempHoldRef.current) return;
     const inst = instances.find((row) => row.id === activeId);
     if (!inst || inst.pinned || inst.shrunk) return;
-    const shell = document.querySelector(
-      `article[data-instance-id="${inst.id}"]`,
-    );
-    const body = shell?.querySelector(".tool-bd");
-    const head = shell?.querySelector(".tool-hd");
-    if (!(body instanceof HTMLElement) || !(head instanceof HTMLElement)) return;
-    if (body.scrollHeight === 0 && body.clientHeight === 0) return;
-    const neededH = head.offsetHeight + body.scrollHeight + 8;
-    const neededW = Math.max(inst.layout.w, body.scrollWidth + 16);
+    const needed = measureNeeded(inst.id);
+    if (!needed) return;
+    const neededH = needed.h;
+    const neededW = Math.max(inst.layout.w, needed.w);
     if (neededH <= inst.layout.h && neededW <= inst.layout.w) return;
+    if (!roomForGrowth(inst.layout, neededW, neededH, instances, inst.id)) {
+      requestTempLayout(inst.id, { w: neededW, h: neededH });
+      return;
+    }
     const next = fitLayout(inst.layout, neededW, neededH);
     if (
       next.w === inst.layout.w &&
@@ -462,7 +569,7 @@ export function WorkshopHost({ templateId }: Props) {
         inst.id,
       ),
     );
-  }, [activeId, instances]);
+  }, [activeId, instances, requestTempLayout, tempLayouts]);
 
   const startFind = useCallback(() => {
     setInterview({ kind: "find" });
@@ -851,6 +958,19 @@ export function WorkshopHost({ templateId }: Props) {
 
   const onBarAction = useCallback(
     (action: BarAction) => {
+      if (action.id === "temp-layout-open" && pendingTempRef.current) {
+        const pending = pendingTempRef.current;
+        pendingTempRef.current = null;
+        tempHoldRef.current = false;
+        openTempLayout(pending.id, pending.needed);
+        return;
+      }
+      if (action.id === "temp-layout-stay") {
+        pendingTempRef.current = null;
+        tempHoldRef.current = true;
+        setBar(null);
+        return;
+      }
       if (action.id === "add-widget") {
         startFind();
         return;
@@ -997,6 +1117,7 @@ export function WorkshopHost({ templateId }: Props) {
       project,
       pushUndo,
       startCreate,
+      openTempLayout,
       startFind,
       suggestion,
     ],
@@ -1129,10 +1250,12 @@ export function WorkshopHost({ templateId }: Props) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setZoomedId(null);
+        closeTempLayout();
         closeSavedPage();
       }
     };
     const onPop = () => {
+      closeTempLayout();
       closeSavedPage();
     };
     window.addEventListener("keydown", onKey);
@@ -1141,7 +1264,7 @@ export function WorkshopHost({ templateId }: Props) {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("popstate", onPop);
     };
-  }, [closeSavedPage]);
+  }, [closeSavedPage, closeTempLayout]);
 
   const startDrag = (
     event: ReactPointerEvent<HTMLElement> | ReactMouseEvent<HTMLElement>,
@@ -1151,6 +1274,7 @@ export function WorkshopHost({ templateId }: Props) {
     if ((event.target as HTMLElement).closest("button") && mode === "move") {
       return;
     }
+    if (tempLayouts) return;
     const inst = instances.find((row) => row.id === id);
     if (!inst) return;
     event.preventDefault();
@@ -1170,9 +1294,11 @@ export function WorkshopHost({ templateId }: Props) {
 
   const openSaved = savedPages.find((page) => page.id === openSavedId) ?? null;
   const pageInstances = openSaved ? [...openSaved.instances] : instances;
-  const visible = zoomedId
-    ? pageInstances.filter((row) => row.id === zoomedId)
-    : pageInstances;
+  const visible = tempLayouts
+    ? instances.filter((row) => tempLayouts[row.id])
+    : zoomedId
+      ? pageInstances.filter((row) => row.id === zoomedId)
+      : pageInstances;
 
   return (
     <div className="workshop-page">
@@ -1208,11 +1334,19 @@ export function WorkshopHost({ templateId }: Props) {
             </button>
             <button
               type="button"
-              className={`sub${zoomedId ? "" : " on"}`}
-              onClick={() => setZoomedId(null)}
+              className={`sub${zoomedId || tempLayouts ? "" : " on"}`}
+              onClick={() => {
+                setZoomedId(null);
+                closeTempLayout();
+              }}
             >
               {surface?.title ?? "Page"}
             </button>
+            {tempLayouts ? (
+              <button type="button" className="sub on">
+                Temporary layout
+              </button>
+            ) : null}
             {zoomedId ? (
               <button type="button" className="sub on">
                 {lookup(instances.find((row) => row.id === zoomedId)!.widgetId).title}
@@ -1266,14 +1400,57 @@ export function WorkshopHost({ templateId }: Props) {
             </button>
           </div>
         </div>
+        <div className={`canvas-stack${tempLayouts ? " temp-open" : ""}`}>
+        {tempLayouts ? (
+          <div
+            className="canvas canvas-underlay"
+            aria-hidden="true"
+            data-testid="page-underlay"
+            style={{ height: canvasHeightFor(instances) }}
+          >
+            {instances.map((inst) => (
+              <div
+                key={inst.id}
+                className="tool-shell underlay-shell"
+                style={{
+                  left: inst.layout.x,
+                  top: inst.layout.y,
+                  width: inst.layout.w,
+                  height: inst.layout.h,
+                }}
+              >
+                <b>{lookup(inst.widgetId).title}</b>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <div
-          className={`canvas${openSaved ? " saved-page" : ""}${zoomMotion === "in" ? " zoom-in" : ""}${zoomMotion === "out" ? " zoom-out" : ""}`}
+          className={`canvas${openSaved ? " saved-page" : ""}${tempLayouts ? " temp-layout" : ""}${zoomMotion === "in" ? " zoom-in" : ""}${zoomMotion === "out" ? " zoom-out" : ""}`}
           data-testid="workshop-canvas"
-          style={{ height: canvasHeightFor(instances) }}
+          style={{
+            height: tempLayouts
+              ? Math.max(
+                  320,
+                  ...instances
+                    .filter((row) => tempLayouts[row.id])
+                    .map((row) => tempLayouts[row.id]!.y + tempLayouts[row.id]!.h + 12),
+                )
+              : canvasHeightFor(instances),
+          }}
         >
           <ContextLinks
-            links={links}
-            instances={instances}
+            links={
+              tempLayouts
+                ? links.filter((link) => tempLayouts[link.fromId] && tempLayouts[link.toId])
+                : links
+            }
+            instances={
+              tempLayouts
+                ? instances
+                    .filter((row) => tempLayouts[row.id])
+                    .map((row) => ({ ...row, layout: tempLayouts[row.id]! }))
+                : instances
+            }
             onToggleArrow={(linkId, end) => {
               setLinks((list) =>
                 list.map((link) =>
@@ -1288,8 +1465,9 @@ export function WorkshopHost({ templateId }: Props) {
           />
           {visible.map((inst) => {
             const def = lookup(inst.widgetId);
-            const layout =
-              zoomedId === inst.id
+            const layout = tempLayouts?.[inst.id]
+              ? tempLayouts[inst.id]!
+              : zoomedId === inst.id
                 ? zoomedLayout()
                 : inst.layout;
             return (
@@ -1545,6 +1723,7 @@ export function WorkshopHost({ templateId }: Props) {
               </div>
             </div>
           ) : null}
+        </div>
         </div>
         <div className="zoomlink-row">
           {savedPages.map((page) => (

@@ -2,7 +2,16 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import workshopCss from "../src/styles.css?raw";
 import { WorkshopHost } from "../src/host/WorkshopHost";
-import { clearRoomAround, fitLayout, layoutUnpinned } from "../src/host/layout";
+import {
+  clearRoomAround,
+  fitLayout,
+  layoutUnpinned,
+  relatedWidgetIds,
+  needsTempLayout,
+  relatedWidgetsFar,
+  roomForGrowth,
+  tempLayoutFor,
+} from "../src/host/layout";
 import { suggestWidgets } from "../src/host/findWidgets";
 import { BLANK_TEMPLATE } from "../src/templates/blank";
 import { MUSIC_VIDEO_TEMPLATE } from "../src/templates/music-video";
@@ -329,6 +338,106 @@ describe("Dynamic widgets shrink and grow", () => {
     expect(overlaps(lyrics.layout, cost.layout)).toBe(false);
     expect(cost.layout.w).toBe(194);
     expect(cost.layout.h).toBe(180);
+  });
+
+  it("opens a temporary layout when linked widgets sit in far corners", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(screen.getByRole("button", { name: /Edit Context Links/i }));
+    fireEvent.click(widget("Lyrics planner"));
+    fireEvent.click(widget("Lip-sync align"));
+    fireEvent.click(screen.getByRole("button", { name: /Edit Context Links/i }));
+
+    fireEvent.click(within(widget("Lyrics planner")).getByText("Lyrics planner"));
+    const temp = document.querySelector(".canvas.temp-layout") as HTMLElement;
+    expect(temp).toBeTruthy();
+    expect(within(temp).getByText("Lyrics planner")).toBeTruthy();
+    expect(within(temp).getByText("Lip-sync align")).toBeTruthy();
+    expect(within(temp).queryByText("Cost tracker")).toBeNull();
+    expect(screen.getByTestId("page-underlay")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Temporary layout" })).toBeTruthy();
+    expect(screen.getByText(/Escape goes back/i)).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector(".canvas.temp-layout")).toBeNull();
+    expect(screen.getByText("Cost tracker")).toBeTruthy();
+    expect(screen.queryByText(/Escape goes back/i)).toBeNull();
+    fireEvent.click(within(widget("Cost tracker")).getByText("Cost tracker"));
+    expect(document.querySelector(".canvas.temp-layout")).toBeNull();
+  });
+
+  it("asks before a temporary layout when the set is only the current widget", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(within(widget("Song gen")).getByRole("button", { name: "Pin here" }));
+    expect(
+      needsTempLayout(
+        "lyrics",
+        ["lyrics"],
+        [
+          { id: "lyrics", pinned: false, layout: { x: 848, y: 188, w: 400, h: 700 }, role: "support" },
+          { id: "song", pinned: true, layout: { x: 848, y: 896, w: 194, h: 220 }, role: "support" },
+        ],
+        400,
+        900,
+      ),
+    ).toBe(true);
+    fireEvent.click(within(widget("Lyrics planner")).getByText("Lyrics planner"));
+    expect(document.querySelector(".canvas.temp-layout")).toBeNull();
+  });
+
+  it("does not treat two clicks in a row as widgets that belong together", () => {
+    render(<WorkshopHost templateId="music-video" />);
+    fireEvent.click(within(widget("Lyrics planner")).getByText("Lyrics planner"));
+    fireEvent.click(within(widget("Lip-sync align")).getByText("Lip-sync align"));
+    expect(document.querySelector(".canvas.temp-layout")).toBeNull();
+  });
+
+  it("treats far linked widgets as needing a temporary layout, and refuses growth that leaves the canvas", () => {
+    const ids = relatedWidgetIds(
+      "lyrics",
+      [
+        { id: "lyrics", mark: null },
+        { id: "lip", mark: null },
+        { id: "cost", mark: "minus" },
+      ],
+      [{ fromId: "lyrics", toId: "lip" }],
+    );
+    expect(ids).toEqual(["lyrics", "lip"]);
+    expect(
+      relatedWidgetsFar(ids, [
+        { id: "lyrics", layout: { x: 848, y: 188, w: 400, h: 700 } },
+        { id: "lip", layout: { x: 1047, y: 1312, w: 201, h: 228 } },
+      ]),
+    ).toBe(true);
+    expect(
+      roomForGrowth(
+        { x: 848, y: 188, w: 400, h: 700 },
+        400,
+        1600,
+        [{ id: "lyrics", pinned: false, layout: { x: 848, y: 188, w: 400, h: 700 }, role: "support" }],
+        "lyrics",
+      ),
+    ).toBe(true);
+    expect(
+      needsTempLayout(
+        "lyrics",
+        ["lyrics"],
+        [
+          { id: "lyrics", pinned: false, layout: { x: 848, y: 188, w: 400, h: 700 }, role: "support" },
+          { id: "song", pinned: true, layout: { x: 848, y: 896, w: 194, h: 220 }, role: "support" },
+        ],
+        400,
+        900,
+      ),
+    ).toBe(true);
+    const placed = tempLayoutFor(
+      [
+        { id: "lyrics", layout: { x: 848, y: 188, w: 400, h: 700 }, neededW: 400, neededH: 900 },
+        { id: "lip", layout: { x: 1047, y: 1312, w: 201, h: 228 } },
+      ],
+      "lyrics",
+    );
+    expect(placed.lyrics!.h).toBeGreaterThanOrEqual(900);
+    expect(placed.lip!.y).toBeGreaterThanOrEqual(placed.lyrics!.y);
   });
 });
 
