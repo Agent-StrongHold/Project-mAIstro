@@ -220,17 +220,34 @@ def _write_store(path: Path, store: dict[str, dict[str, dict[str, Any]]]) -> Non
         raise OSError("program context store did not read back the written records")
 
 
+def _store_unavailable(exc: Exception) -> HTTPException:
+    logger.exception("program context store is unavailable")
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Program context store is unreadable",
+    )
+
+
 @contextmanager
 def _locked_store() -> Iterator[tuple[Path, dict[str, dict[str, dict[str, Any]]]]]:
     path = _require_store()
     lock_path = path.with_suffix(path.suffix + ".lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with _LOCK, lock_path.open("a+", encoding="utf-8") as handle:
-        _lock_exclusive(handle)
-        try:
-            yield path, _read_store(path)
-        finally:
-            _unlock_exclusive(handle)
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with _LOCK, lock_path.open("a+", encoding="utf-8") as handle:
+            _lock_exclusive(handle)
+            try:
+                try:
+                    records = _read_store(path)
+                except (OSError, json.JSONDecodeError, ValueError) as exc:
+                    raise _store_unavailable(exc) from exc
+                yield path, records
+            finally:
+                _unlock_exclusive(handle)
+    except HTTPException:
+        raise
+    except OSError as exc:
+        raise _store_unavailable(exc) from exc
 
 
 def _record_key(workspace_id: str, owner: str) -> str:

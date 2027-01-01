@@ -226,6 +226,76 @@ async def test_unconfirmed_write_is_503(
     assert api.store_path.exists() is False
 
 
+async def test_empty_brief_and_a_finished_brief_draft(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    empty = await api.client.get(_url(api, "/brief"))
+    assert empty.status_code == 200
+    assert empty.json()["interview"] is None
+    missing = await api.client.post(_url(api, "/brief/answer"), json={"answer": "teach it"})
+    assert missing.status_code == 404
+    dropped = await api.client.delete(_url(api, "/brief"))
+    assert dropped.json()["dropped"] is False
+
+    started = await api.client.post(
+        _url(api, "/brief/start"), json={"opening": "Make a short clip about the beds"}
+    )
+    assert started.status_code == 201
+    for answer in ("grouting haze", "teach it", "a reel", "the assembled cut", "no rush"):
+        answered = await api.client.post(_url(api, "/brief/answer"), json={"answer": answer})
+        assert answered.status_code == 200, answered.text
+    drafted = await api.client.post(_url(api, "/brief/draft"))
+    assert drafted.status_code == 200
+    assert drafted.json()["written"] == []
+    assert drafted.json()["question"] is None
+
+    said_drop = await api.client.post(_url(api, "/brief/answer"), json={"answer": "never mind"})
+    assert said_drop.status_code == 200
+    gone = await api.client.get(_url(api, "/brief"))
+    assert gone.json()["interview"] is None
+
+
+async def test_malformed_program_stores_are_503(api: SimpleNamespace, tmp_path: Path) -> None:
+    _as_user(api.app, "owner")
+    listed = tmp_path / "list.json"
+    listed.write_text("[]", encoding="utf-8")
+    program_context.configure_program_context(listed)
+    assert (await api.client.get(_url(api, "/context"))).status_code == 503
+
+    bad_bucket = tmp_path / "bucket.json"
+    bad_bucket.write_text('{"contexts": []}', encoding="utf-8")
+    program_context.configure_program_context(bad_bucket)
+    assert (await api.client.get(_url(api, "/context"))).status_code == 503
+
+    partial = tmp_path / "partial.json"
+    partial.write_text('{"contexts": {"skip": "nope"}}', encoding="utf-8")
+    program_context.configure_program_context(partial)
+    opened = await api.client.get(_url(api, "/context"))
+    assert opened.status_code == 200
+    program_context.configure_program_context(api.store_path)
+
+
+def test_write_refuses_when_the_store_does_not_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "program-context.json"
+
+    def _other(_path: Path) -> dict[str, dict[str, dict[str, object]]]:
+        return {"contexts": {"changed": {}}, "briefs": {}}
+
+    monkeypatch.setattr(program_context, "_read_store", _other)
+    with pytest.raises(OSError, match="did not read back"):
+        program_context._write_store(path, {"contexts": {}, "briefs": {}})
+
+
+async def test_a_store_that_breaks_after_startup_is_503(api: SimpleNamespace) -> None:
+    _as_user(api.app, "owner")
+    opened = await api.client.get(_url(api, "/context"))
+    assert opened.status_code == 200
+    api.store_path.write_text("{", encoding="utf-8")
+    broken = await api.client.get(_url(api, "/context"))
+    assert broken.status_code == 503
+
+
 async def test_lifespan_binds_the_program_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
