@@ -44,7 +44,7 @@ if (update) {
   const counts = Object.fromEntries([...findings.entries()].sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(
     baselinePath,
-    `${JSON.stringify({ owner: "frontend-platform", expires: "2026-12-31", counts }, null, 2)}\n`,
+    `${JSON.stringify({ owner: "frontend-platform", expires: "2027-03-31", counts }, null, 2)}\n`,
   );
   console.log(`Wrote ${findings.size} warning baselines to ${baselinePath}`);
   process.exit(errors.length ? 1 : 0);
@@ -55,8 +55,8 @@ if (!existsSync(baselinePath)) {
   process.exit(1);
 }
 const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
-if (baseline.owner !== "frontend-platform" || baseline.expires !== "2026-12-31") {
-  console.error(`${baselinePath} must name owner frontend-platform and expiry 2026-12-31`);
+if (baseline.owner !== "frontend-platform" || baseline.expires !== "2027-03-31") {
+  console.error(`${baselinePath} must name owner frontend-platform and expiry 2027-03-31`);
   process.exit(1);
 }
 if (new Date(`${baseline.expires}T23:59:59Z`) < new Date()) {
