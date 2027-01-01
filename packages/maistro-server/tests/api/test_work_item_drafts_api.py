@@ -15,6 +15,7 @@ from maistro.container import create_container
 from maistro.identity import Principal
 from maistro.types import AgentConfig
 from maistro.workspaces import WorkspaceRole
+from maistro.workspaces.backlog import BacklogItem
 from maistro_server.api import work_item_drafts
 from maistro_server.api import workspaces as workspace_api
 from maistro_server.api.auth import verify_api_key
@@ -253,3 +254,110 @@ async def test_confirmed_draft_cannot_be_edited_or_discarded(api: SimpleNamespac
     discarded = await api.client.delete(f"/workspaces/{api.workspace_id}/work-items/{draft['id']}")
     assert edited.status_code == 400
     assert discarded.status_code == 400
+
+
+async def test_lifespan_binds_the_draft_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maistro_server.main import app, lifespan
+
+    monkeypatch.setenv("MAISTRO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ROUTER_API_KEY", "k")
+    monkeypatch.setenv("REQUIRE_AUTH", "false")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    for key in ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        monkeypatch.delenv(key, raising=False)
+    try:
+        async with lifespan(app):
+            assert tmp_path / "work-item-drafts.json" == work_item_drafts._STATE_PATH
+    finally:
+        work_item_drafts.configure_work_item_drafts(None)
+
+
+async def test_confirm_needs_the_backlog_and_project_stores(api: SimpleNamespace) -> None:
+    draft = await _suggest(api)
+    await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/clarify",
+        json={"answers": _answers()},
+    )
+    backlog = api.container.backlog_store
+    api.container.backlog_store = None
+    missing_backlog = await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/confirm"
+    )
+    assert missing_backlog.status_code == 503
+
+    api.app.state.container = SimpleNamespace(backlog_store=backlog)
+    missing_project = await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/confirm"
+    )
+    assert missing_project.status_code == 503
+    api.app.state.container = api.container
+    api.container.backlog_store = backlog
+
+
+async def test_confirm_reuses_an_existing_backlog_item(api: SimpleNamespace) -> None:
+    draft = await _suggest(api)
+    await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/clarify",
+        json={"answers": _answers()},
+    )
+    root = await api.container.project_scope_store.root_for_workspace(api.workspace_id)
+    existing = await api.container.backlog_store.create(
+        BacklogItem(
+            item_id=f"draft-{draft['id']}",
+            workspace_id=api.workspace_id,
+            project_id=root.project_id,
+            title="Already filed",
+            source="work-item-draft",
+        )
+    )
+    confirmed = await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/confirm"
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["backlog_item"]["item_id"] == existing.item_id
+    assert confirmed.json()["backlog_item"]["title"] == "Already filed"
+
+
+async def test_confirm_answers_503_when_the_posted_item_is_gone(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft = await _suggest(api)
+    await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/clarify",
+        json={"answers": _answers()},
+    )
+    confirmed = await api.client.post(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/confirm"
+    )
+    assert confirmed.status_code == 200
+
+    async def _missing(_item_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(api.container.backlog_store, "get", _missing)
+    gone = await api.client.post(f"/workspaces/{api.workspace_id}/work-items/{draft['id']}/confirm")
+    assert gone.status_code == 503
+
+
+async def test_a_store_that_is_not_a_draft_map_is_503(api: SimpleNamespace, tmp_path: Path) -> None:
+    broken = tmp_path / "list.json"
+    broken.write_text("[]", encoding="utf-8")
+    work_item_drafts.configure_work_item_drafts(broken)
+    _as_user(api.app, "contributor")
+    response = await api.client.get(f"/workspaces/{api.workspace_id}/work-items")
+    assert response.status_code == 503
+    work_item_drafts.configure_work_item_drafts(api.store_path)
+
+
+async def test_partial_patch_stays_open_until_required_answers_exist(
+    api: SimpleNamespace,
+) -> None:
+    draft = await _suggest(api)
+    patched = await api.client.patch(
+        f"/workspaces/{api.workspace_id}/work-items/{draft['id']}",
+        json={"summary": "Only a title"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["draft"]["status"] != "ready"
