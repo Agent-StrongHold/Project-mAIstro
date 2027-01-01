@@ -388,6 +388,7 @@ class GovernedInvocationExecutionService:
         request: Any,
         capability: str,
         scope: str,
+        user_requested: bool = False,
     ) -> Any:
         if self._agent_gate is None or not actor_id:
             return None
@@ -401,6 +402,7 @@ class GovernedInvocationExecutionService:
             request=request,
             capability=capability,
             scope=scope,
+            user_requested=user_requested,
         )
 
     async def _evaluate_policy(
@@ -586,6 +588,7 @@ class GovernedInvocationExecutionService:
         usage_from: UsageExtractor | None = None,
         expected_effect: ExpectedEffectEvidence | None = None,
         actor_id: str = "",
+        user_requested: bool = False,
     ) -> Invocation:
         effect_scope = self._normalize_scope(
             scope_kind=scope_kind,
@@ -608,6 +611,7 @@ class GovernedInvocationExecutionService:
             request=request,
             capability=binding.capability,
             scope=run_id,
+            user_requested=user_requested,
         )
         verdict, policy_event = await self._evaluate_policy(
             binding=binding,
