@@ -62,6 +62,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace composition layouts on maistro-server (no linked issue: Hive H-10).** A Workspace member can read the Home or Project composition. A contributor or owner can save the user-authored layout, and can compose the unpinned space while pinned instances stay. An unknown widget is refused. Widget-data readers, undo, and Hive view machinery stay outside this door.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`

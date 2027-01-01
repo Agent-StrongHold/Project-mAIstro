@@ -3672,6 +3672,46 @@
       "production_enabled": true,
       "reason": "#2886: evaluates a finished Run through one governed run-scoped model call and records the result as a canonical event",
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_composition.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/composition",
+      "handler": "save_home_composition",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores the user-authored Home composition after every instance resolves in the host registry",
+      "effect_owner": "maistro.workshop WorkshopCompositionRuntime on the Workspace layout store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/composition/adaptive",
+      "handler": "compose_home_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces unpinned Home space and leaves pinned instances unchanged",
+      "effect_owner": "maistro.workshop WorkshopCompositionRuntime on the Workspace layout store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_composition.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/projects/{project_id}/composition",
+      "handler": "save_project_composition",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores the user-authored composition for one visible Project",
+      "effect_owner": "maistro.workshop WorkshopCompositionRuntime on the Workspace layout store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/adaptive",
+      "handler": "compose_project_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces unpinned Project space and leaves pinned instances unchanged",
+      "effect_owner": "maistro.workshop WorkshopCompositionRuntime on the Workspace layout store"
     }
   ],
   "frontend_surfaces": [
