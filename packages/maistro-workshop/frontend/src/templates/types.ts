@@ -50,6 +50,12 @@ export type WorkspaceTemplate = {
   readonly name: string;
   readonly version: string;
   readonly primaryWidgetId: string | null;
+  /** Shown under the project title. Music video names the compositor; others do not. */
+  readonly kicker: string;
+  readonly welcome: string;
+  readonly primaryKeepMessage: string;
+  /** When set, filling a support widget mentions where created assets go. */
+  readonly assetFlowHint: string | null;
   readonly worksurfaces: readonly Worksurface[];
   readonly layoutDefaults: readonly TemplateRegion[];
 };

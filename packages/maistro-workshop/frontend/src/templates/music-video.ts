@@ -1,14 +1,20 @@
 import type { WorkspaceTemplate } from "./types";
 
 /**
- * Music video pattern — data only. Host materializes these layout defaults.
- * Compositor-first: canvas-compositor is the primary large surface.
+ * Music video pattern — data only.
+ * Video is moving images, so the canvas compositor is the main stage here.
  */
 export const MUSIC_VIDEO_TEMPLATE: WorkspaceTemplate = {
   templateId: "music-video",
   name: "Music video",
   version: "0.1.0",
   primaryWidgetId: "canvas-compositor",
+  kicker: "Template · Music video — compositor is the main stage",
+  welcome:
+    "Canvas compositor is the main stage. Supporting tools create assets for its shelf — ask me to fill one.",
+  primaryKeepMessage:
+    "Canvas compositor is the main stage — keep it on the page.",
+  assetFlowHint: " Assets you create land on the compositor’s shelf.",
   worksurfaces: [
     {
       id: "cut",

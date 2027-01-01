@@ -18,6 +18,14 @@ describe("template system", () => {
     }
   });
 
+  it("keeps compositor copy on the Music video template, not on every template", () => {
+    expect(MUSIC_VIDEO_TEMPLATE.primaryWidgetId).toBe("canvas-compositor");
+    expect(MUSIC_VIDEO_TEMPLATE.kicker.toLowerCase()).toContain("compositor");
+    expect(MUSIC_VIDEO_TEMPLATE.assetFlowHint?.toLowerCase()).toContain(
+      "compositor",
+    );
+  });
+
   it("materializes Music video from layout defaults, not a page module", () => {
     const instances = materializeTemplate(MUSIC_VIDEO_TEMPLATE, "p1");
     expect(instances).toHaveLength(MUSIC_VIDEO_TEMPLATE.layoutDefaults.length);

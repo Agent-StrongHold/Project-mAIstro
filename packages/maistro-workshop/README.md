@@ -13,6 +13,8 @@ mAIstro's Workshop UI. New build under epic [#3220](https://github.com/Agent-Str
 
 Do not add a separate React page for each template. A new template is more of that data: which widgets, what size, where.
 
+The canvas compositor is for image and video work (video is moving images). Other templates name a different main widget.
+
 ## Dev
 
 ```bash

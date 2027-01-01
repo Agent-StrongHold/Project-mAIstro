@@ -48,7 +48,7 @@ export function WorkshopHost({ templateId }: Props) {
       : {
           id: "welcome",
           actor: "Agent",
-          text: "Canvas compositor is the main stage. Supporting tools create assets for its shelf — ask me to fill one.",
+          text: template.welcome,
         },
   );
   const [undo, setUndo] = useState<UndoEntry | null>(null);
@@ -83,8 +83,8 @@ export function WorkshopHost({ templateId }: Props) {
       ? [{ id: "try-upload", label: "Upload into project", kind: "primary" as const }]
       : [];
     const sendHint =
-      widgetId !== template.primaryWidgetId
-        ? " Assets you create land on the compositor’s shelf."
+      widgetId !== template.primaryWidgetId && template.assetFlowHint
+        ? template.assetFlowHint
         : "";
     setBar({
       id: `fill-${widgetId}`,
@@ -266,9 +266,7 @@ export function WorkshopHost({ templateId }: Props) {
       <main className="wrap">
         <div className="head">
           <div>
-            <div className="kicker">
-              Template · {template.name} — compositor is the main stage
-            </div>
+            <div className="kicker">{template.kicker}</div>
             <h1>{surface?.title ?? "Cut"}</h1>
           </div>
           <button type="button" className="btn pri">
@@ -344,7 +342,7 @@ export function WorkshopHost({ templateId }: Props) {
                     setBar({
                       id: "no-dismiss-primary",
                       actor: "System",
-                      text: "Canvas compositor is the main stage — keep it on the page.",
+                      text: template.primaryKeepMessage,
                       actions: [{ id: "ack", label: "OK" }],
                     });
                     return;
