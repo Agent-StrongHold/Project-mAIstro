@@ -80,6 +80,13 @@ async def _call(method: Any, *, limit: int) -> int:
     return int(settled or 0)
 
 
+async def _may_run(worker_id: str, operation: str) -> bool:
+    """Skip this half when the named System worker is paused or unreadable."""
+    from maistro_server.api.system_workers import worker_may_run
+
+    return await worker_may_run(worker_id, operation)
+
+
 async def _recover_graphs(container: Any, *, limit: int) -> int:
     store = getattr(container, "graph_run_store", None)
     run_store = getattr(container, "run_store", None)
@@ -95,7 +102,13 @@ async def _recover_graphs(container: Any, *, limit: int) -> int:
     harness_adapters = getattr(container, "harness_adapters", None) or {}
     effects = getattr(container, "capability_effects", None)
     polled = 0
-    if guest_peers is not None or harness_adapters:
+    recovered = 0
+    resumed = 0
+    # Remote and harness completions are recovery ingress for a crashed or
+    # parked Graph. A paused Recovery worker leaves those results for a later tick.
+    if (guest_peers is not None or harness_adapters) and await _may_run(
+        "recovery", "resume_crashed_graphs"
+    ):
         polled = await poll_external_results(
             store=store,
             guest_peers=guest_peers,
@@ -106,24 +119,26 @@ async def _recover_graphs(container: Any, *, limit: int) -> int:
             invocation_store=getattr(effects, "invocation_store", None),
             binding_store=getattr(effects, "bindings", None),
         )
-    recovered = await recover_queued_graph_runs(
-        store=store,
-        run_store=run_store,
-        node_resolver_factory=_resolver,
-        eligible=_graph_traversal,
-        events=events,
-        limit=limit,
-        scan=_scan("recover_queued_graph_runs", run_store),
-    )
-    resumed = await resume_due_graph_runs(
-        store=store,
-        run_store=run_store,
-        node_resolver_factory=_resolver,
-        eligible=_graph_traversal,
-        events=events,
-        limit=limit,
-        scan=_scan("resume_due_graph_runs", store),
-    )
+    if await _may_run("recovery", "resume_crashed_graphs"):
+        recovered = await recover_queued_graph_runs(
+            store=store,
+            run_store=run_store,
+            node_resolver_factory=_resolver,
+            eligible=_graph_traversal,
+            events=events,
+            limit=limit,
+            scan=_scan("recover_queued_graph_runs", run_store),
+        )
+    if await _may_run("dispatch", "wake_due_graphs"):
+        resumed = await resume_due_graph_runs(
+            store=store,
+            run_store=run_store,
+            node_resolver_factory=_resolver,
+            eligible=_graph_traversal,
+            events=events,
+            limit=limit,
+            scan=_scan("resume_due_graph_runs", store),
+        )
     return polled + recovered + resumed
 
 
@@ -140,16 +155,41 @@ def _bound(container: Any, name: str) -> Any:
     return None
 
 
+async def _guarded(
+    worker_id: str,
+    operation: str,
+    call: Callable[[], Awaitable[int]],
+) -> int:
+    if not await _may_run(worker_id, operation):
+        return 0
+    return await call()
+
+
 def _halves(container: Any, *, limit: int) -> tuple[tuple[str, Callable[[], Awaitable[int]]], ...]:
     return (
         (
             "admitted_runs",
-            lambda: _call(_bound(container, "execute_admitted_runs"), limit=limit),
+            lambda: _guarded(
+                "dispatch",
+                "execute_admitted_runs",
+                lambda: _call(_bound(container, "execute_admitted_runs"), limit=limit),
+            ),
         ),
-        ("parked_runs", lambda: _call(_bound(container, "resume_parked_runs"), limit=limit)),
+        (
+            "parked_runs",
+            lambda: _guarded(
+                "dispatch",
+                "resume_parked_runs",
+                lambda: _call(_bound(container, "resume_parked_runs"), limit=limit),
+            ),
+        ),
         (
             "stranded_chat_admissions",
-            lambda: _call(_bound(container, "recover_stranded_chat_admissions"), limit=limit),
+            lambda: _guarded(
+                "cleanup",
+                "clear_abandoned_admissions",
+                lambda: _call(_bound(container, "recover_stranded_chat_admissions"), limit=limit),
+            ),
         ),
         ("graph_runs", lambda: _recover_graphs(container, limit=limit)),
     )
