@@ -30,6 +30,10 @@ _stopping: asyncio.Event | None = None
 
 async def tick_durable_events(container: Any, *, limit: int = _LIMIT) -> int:
     """Run one durable-event tick; log failures so the next tick can retry."""
+    from maistro_server.api.system_workers import worker_may_run
+
+    if not await worker_may_run("events", "process_durable_events"):
+        return 0
     process = getattr(container, "process_durable_events", None)
     if process is None:
         return 0

@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Security
 
+- **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
+
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
 
 - **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
@@ -39,11 +41,17 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
+
+- **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
 
 ### Changed
+
+- **Hive Conductor direct model and polling calls are recorded as retired at cutover (#2929).** The direct-effect ledger marks those Hive sites `RETIRE` under ADR-122926-89d3. The call sites stay until Hive is removed, and CI still rejects a new undispositioned caller. #2929 stays open.
 
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory
@@ -65,6 +73,8 @@ or placeholder-only section.
 - **Workshop starter pages and project templates (#3493).** Know, Do, Write, Make, and Build are starter pages on the same Workshop screen. Those pages are shortcuts into the template library: Research; Plant shop and Stock trader; Novel writer and Children's book; Deck builder, Music video, Short film, Children's book, Flyer, and Infographic. Build opens the full library. Home opens the starter pages. Image and video templates use the canvas compositor. Research, deck builder, novel writer, plant shop, and stock trader use a different main widget. A fresh page includes tutorial content the user can edit, delete, or dismiss. A starter tab can be renamed or deleted.
 
 - **Workshop Music video slice 1 — compositor-first template data (#3493).** New `packages/maistro-workshop` UI with shared primitives and a catalog of reusable widgets. Music video is template data: which widgets to place, and each one’s size and position. One Workshop screen reads that data and draws the canvas. For Music video, the canvas compositor is the main stage with an asset shelf, because that work is images and video; every other Music video tool creates assets for that shelf. Settled A/B rules now govern how that screen applies the data: Move unlocks drag and resize, Pin owns position and size, unpinned widgets are laid out by the Agent when a new one lands, Add/Find/Create run as bar interviews, empty pages stay blank, fill stays in the bar, zoom fills the canvas, context links stay hidden until asked, and a saved combo is a viewport page. A high-confidence on-page suggestion is placed after five ignored page visits, with a bar note and Undo; a bottom-bar recommendation never auto-accepts. Zoomlink open and Back use a short zoom, and reduced motion jumps. Layout, filled text, and saved pages stay after a reload. Failures and generator unavailability stay in the bar, never on tool faces. Empty widgets show their own controls. The Lyrics planner does not require a chorus, bridge, or hook: the user adds the parts this song uses, writes each part, and sets the order, including repeating a part. Unpinned widgets have − and + to shrink and grow. Selecting an unpinned widget grows it to the size its content needs. If linked or marked widgets sit far apart, the Agent opens a temporary layout of just those widgets above the dimmed page. If one widget is blocked by a pinned widget, the Agent asks in the bar before opening that temporary layout. Escape goes back and stays on the page until you select again. Extra height alone stays on the page and can scroll. Pinned widgets stay the same size. The Agent can shrink or grow an unpinned widget by name. The page does not hardcode which widgets belong together. Double-click still zooms one widget to fill the canvas.
+
+- **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
