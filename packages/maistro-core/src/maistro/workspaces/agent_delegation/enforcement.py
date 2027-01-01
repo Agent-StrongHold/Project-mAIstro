@@ -1,10 +1,12 @@
-"""Effect-time permission, budget and always-ask checks for delegated agents (#3374).
+"""Effect-time permission, budget, always-ask and starting-autonomy checks.
 
 The authority record is re-read before each effect. A narrowed or retired
 record refuses the next effect. Real-money spend with no budget asks, and
 that missing budget counts as zero. Model spend stays unlimited until a
 model budget is set. Splitting a purchase across calls still counts the
-earlier charges.
+earlier charges. In M1 the Agent may answer or start a graph only when the
+user asked, and any other autonomous action asks. No autonomy level clears
+the always-ask actions (#3374, #3375).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ ALWAYS_ASK = frozenset(
 KNOWN_ACTIONS = ALWAYS_ASK | frozenset(
     {
         "run",
+        "answer",
         "hook.inspect",
         "hook.propose",
         "tool.invoke",
@@ -133,6 +136,7 @@ class AgentEffectGate:
         request: Any,
         capability: str = "",
         scope: str = "",
+        user_requested: bool = False,
     ) -> AgentEffectDecision:
         if not is_agent_id(agent_id):
             return AgentEffectDecision("allow", "actor is not a delegated agent", "")
@@ -142,7 +146,9 @@ class AgentEffectGate:
         parent = await self._limiting_parent(agent)
         if parent is False:
             return AgentEffectDecision("refuse", "agent authority exceeds its parent", "")
-        return await self._decide_live(agent, parent, effect_key, request, capability, scope)
+        return await self._decide_live(
+            agent, parent, effect_key, request, capability, scope, user_requested
+        )
 
     async def _live_agent(self, agent_id: str) -> DelegatedAgent | None:
         agent = await self._agents._rows.load(agent_id)
@@ -158,6 +164,7 @@ class AgentEffectGate:
         request: Any,
         capability: str,
         scope: str,
+        user_requested: bool,
     ) -> AgentEffectDecision:
         facts = classify_effect(effect_key, request, capability)
         action = str(facts["action"])
@@ -173,6 +180,8 @@ class AgentEffectGate:
         owner = parent if isinstance(parent, DelegatedAgent) else agent
         decision = await self._permitted(agent, owner, action, facts)
         if decision.outcome == "allow" and _needs_approval(agent, parent, action):
+            return _approval_ask(decision, action, facts)
+        if decision.outcome == "allow" and not user_requested:
             return _approval_ask(decision, action, facts)
         return decision
 
@@ -362,7 +371,10 @@ def _charge(event: Any, owner_id: str, *, currency: str, model: bool) -> int:
 def _outside_limits(agent: DelegatedAgent, facts: Mapping[str, Any]) -> str:
     action = str(facts["action"])
     checks = (
-        (action not in agent.limits.permissions, f"{action} is outside the agent's permissions"),
+        (
+            action != "answer" and action not in agent.limits.permissions,
+            f"{action} is outside the agent's permissions",
+        ),
         (
             action == "tool.invoke" and not str(facts["tool"]),
             "tool is outside the agent's tools",
