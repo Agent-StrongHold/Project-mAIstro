@@ -165,7 +165,11 @@ class _LeaseResumeNode(BaseNode[_PauseIn, _PauseOut]):
                 resume_at=datetime.now(UTC) - timedelta(seconds=1),
             )
         if type(self).mode == "slow":
-            await asyncio.sleep(0.2)
+            # Longer than the healthy-resume TTL below, so completion proves
+            # the heartbeat renewed the lease. Half a second leaves room for a
+            # coverage runner to stall the loop; a 60ms TTL lapsed on #3492
+            # with "confirmed lease expiry already passed".
+            await asyncio.sleep(1.2)
         elif type(self).mode == "crash":
             raise _HardCrash()
         return _PauseOut(text=f"resumed:{inputs.marker}")
@@ -302,7 +306,7 @@ class TestResumedAttemptLeases:
         executor = ScheduleAttemptExecutor(
             container.run_store,
             runtime=PythonExecutionRuntime(),
-            lease_ttl=timedelta(seconds=0.06),
+            lease_ttl=timedelta(seconds=0.5),
         )
 
         resumed = await executor.resume(run, pause)
