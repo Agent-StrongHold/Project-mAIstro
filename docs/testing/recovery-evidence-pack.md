@@ -23,5 +23,6 @@ Ledger: `docs/testing/recovery-evidence-ledger.json`
 | mixed-queue-restart | QUEUED / leased / parked coexist after reconcile | each row keeps its status; no silent COMPLETED |
 | crash-loop-replay | same settled Attempt reconciled twice | one logical Event identity; Attempt history intact |
 
-Postgres parity for the same contracts is still owned by #62 / #1151 production wiring.
-This pack is fail-closed on the in-memory + SQLite-equivalent store APIs used here.
+The same five scenarios run on the in-memory, SQLite, and PostgreSQL Run stores.
+PostgreSQL cases skip when `MAISTRO_TEST_PG_DSN` is unset. #62 stays open for the
+remaining crash-recovery contract, including production-lifespan evidence.

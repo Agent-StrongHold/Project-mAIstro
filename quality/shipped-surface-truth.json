@@ -3682,6 +3682,26 @@
       "production_enabled": true,
       "reason": "#2926: settles one pending human pause on the canonical durable Graph store; a capability-approval pause resolves the selected ApprovalStore before the Graph answer is queued",
       "effect_owner": "maistro.graph.durable_runs DurableRunStore.submit_hitl_answer; maistro.capabilities.approval_store ApprovalStore.resolve"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/system_workers.py",
+      "method": "POST",
+      "route": "/{worker_id}/pause",
+      "handler": "pause_system_worker",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admin pause of one System worker (#3381); the pause is a canonical event and the worker's cadence stops until resume",
+      "effect_owner": "canonical event stream scope:system-workers"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/system_workers.py",
+      "method": "POST",
+      "route": "/{worker_id}/resume",
+      "handler": "resume_system_worker",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admin resume of one paused System worker (#3381); clears the open pause alert",
+      "effect_owner": "canonical event stream scope:system-workers"
     }
   ],
   "frontend_surfaces": [

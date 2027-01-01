@@ -130,6 +130,8 @@ class DelegationLimits(BaseModel):
     model_budget_cents: int | None = Field(default=None, ge=0, le=10**15)
     may_delegate: bool = False
     expires_at: AwareDatetime | None = None
+    #: M1 starts every new user at level 0. Higher levels cannot clear always-ask.
+    autonomy_level: int = Field(default=0, ge=0, le=4)
 
     def expired(self, now: datetime) -> bool:
         return self.expires_at is not None and now >= self.expires_at
@@ -148,6 +150,8 @@ class DelegationLimits(BaseModel):
             self.expires_at is None or self.expires_at > parent.expires_at
         ):
             excess.append("expires_at")
+        if self.autonomy_level > parent.autonomy_level:
+            excess.append("autonomy_level")
         return excess
 
     def _grants(self) -> dict[str, set[str]]:

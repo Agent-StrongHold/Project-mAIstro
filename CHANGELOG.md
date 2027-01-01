@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Security
 
+- **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
+
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
 
 - **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
@@ -39,11 +41,17 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
+
+- **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
 
 ### Changed
+
+- **Hive Conductor direct model and polling calls are recorded as retired at cutover (#2929).** The direct-effect ledger marks those Hive sites `RETIRE` under ADR-122926-89d3. The call sites stay until Hive is removed, and CI still rejects a new undispositioned caller. #2929 stays open.
 
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory
@@ -63,6 +71,8 @@ or placeholder-only section.
 ### Added
 
 - **maistro-server can list and answer pending human pauses (#2926).** `GET /v1/hitl/pending`, `GET /v1/hitl/{run_id}/{node_id}`, and `POST /v1/hitl/{run_id}/{node_id}/answer` settle canonical Graph pauses. Inspection returns the approval receipt a capability-approval answer must echo. A pause bound to one reviewer is hidden from other Workspace members, including the pending list. A capability-approval pause resolves the selected ApprovalStore before the Graph answer is queued. Missing and foreign Runs share one 404. Pending discovery pages by the continuation timestamp, so a pause stays visible after a restart when that timestamp differs from the spine Run. A continuation whose canonical Run is gone is skipped. A continuation with no timestamp stays in the undated prefix of that index, and the pause index pages past it. After a restart, an approved self-repair pause answered through this door is consumed once by the reconstructible effect node, and the Invocation joins the Run, NodeRun, Attempt, Binding, provider, principal, and one recorded host call. A denied answer fails the Run and makes no host call. #2926 stays open.
+
+- **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
