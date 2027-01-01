@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -184,7 +186,7 @@ async def test_worker_routes_refuse_missing_auth_blank_reason_and_unconfigured_c
         assert unconfigured.status_code == 503
 
 
-def _execution_container() -> object:
+def _execution_container() -> Any:
     from unittest.mock import AsyncMock, MagicMock
 
     container = MagicMock()
