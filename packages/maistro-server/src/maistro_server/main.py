@@ -73,6 +73,7 @@ from maistro_server.api import (
     tasks,
     user_model,
     webhooks,
+    work_item_drafts,
     workspace_missions,
     workspaces,
     ws,
@@ -884,6 +885,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     workspaces.configure_workspace_store(container.workspace_store)
     workspace_missions.configure_workspace_missions(_provider_data_dir() / "missions.json")
+    work_item_drafts.configure_work_item_drafts(_provider_data_dir() / "work-item-drafts.json")
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
@@ -1257,6 +1259,13 @@ _ = (
     workspace_missions.update_workspace_mission_status,
     workspace_missions.delete_workspace_mission,
     workspace_missions.record_workspace_mission_guidance,
+    work_item_drafts.list_workspace_work_item_drafts,
+    work_item_drafts.suggest_workspace_work_item,
+    work_item_drafts.get_workspace_work_item_draft,
+    work_item_drafts.clarify_workspace_work_item,
+    work_item_drafts.patch_workspace_work_item,
+    work_item_drafts.confirm_workspace_work_item,
+    work_item_drafts.discard_workspace_work_item,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
