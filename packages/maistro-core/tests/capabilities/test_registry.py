@@ -29,6 +29,13 @@ def test_activate_sets_active(registry: CapabilityRegistry):
     assert registry.active_name("web_search") == "tavily"
 
 
+def test_clear_active_returns_the_slot_to_unset(registry: CapabilityRegistry):
+    registry.register(FakeProvider("tavily", "web_search"))
+    registry.activate("web_search", "tavily")
+    registry.clear_active("web_search")
+    assert registry.active_name("web_search") is None
+
+
 def test_activate_unknown_provider_raises(registry: CapabilityRegistry):
     with pytest.raises(KeyError):
         registry.activate("web_search", "nope")

@@ -27,6 +27,8 @@ or placeholder-only section.
 
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
+- **Capability slots are listable on `maistro-server` (no linked issue: Hive capability checklist H-34).** `GET /v1/capabilities` reports each slot, its providers, and health. An administrator can rediscover providers, patch a slot, and run a registered self-repair provider. Slot changes persist under `MAISTRO_DATA_DIR` and restore on restart. Approval resolution stays on the human-pause surface.
+
 ### Security
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
@@ -54,6 +56,8 @@ or placeholder-only section.
 - **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
 
 - **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
+
+- **Capability restore skips a container with no registry (no linked issue: Hive capability checklist H-34).** Startup still binds the slot-state file when the capability registry is absent, and the restore path covers that case.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
@@ -3592,6 +3596,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.

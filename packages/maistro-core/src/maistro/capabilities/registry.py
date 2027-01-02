@@ -166,6 +166,12 @@ class CapabilityRegistry:
             state.active = provider_name
         logger.info("Activated %s for slot %s", provider_name, slot)
 
+    def clear_active(self, slot: str) -> None:
+        """Drop the explicit provider selection so the slot returns to unset."""
+        with self._lock:
+            self._slot(slot).active = None
+        logger.info("Cleared active provider for slot %s", slot)
+
     def set_enabled(self, slot: str, enabled: bool) -> None:
         with self._lock:
             self._slot(slot).enabled = enabled

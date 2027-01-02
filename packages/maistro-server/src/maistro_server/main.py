@@ -57,6 +57,7 @@ from maistro_server.api import (
     agent_authority,
     agent_custody,
     canvas,
+    capabilities,
     catalog,
     chat_completions,
     decisions,
@@ -389,6 +390,13 @@ def _provider_data_dir() -> Path:
     """Durable directory for provider keys and connection records."""
     configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _restore_capability_slots(container: Any) -> None:
+    """Bind the slot-state file and restore persisted capability choices."""
+    capabilities.configure_capability_state(_provider_data_dir() / "capability-slots.json")
+    if container.capabilities is not None:
+        capabilities.restore_capability_slots(container.capabilities)
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
@@ -819,6 +827,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # container to open a second one against the same server.
     container, governed_egress = await _build_container(settings, spine_pool)
     app.state.container = container
+    _restore_capability_slots(container)
     run_store = container.run_store
     if spine_pool is None:
         await logger.awarning(
@@ -1234,6 +1243,7 @@ API_V1_PREFIX = "/v1"
 app.include_router(tasks.router, prefix=API_V1_PREFIX)
 app.include_router(runs.router, prefix=API_V1_PREFIX)
 app.include_router(strikes.router, prefix=API_V1_PREFIX)
+app.include_router(capabilities.router, prefix=API_V1_PREFIX)
 app.include_router(system_workers.router, prefix=API_V1_PREFIX)
 # Keep the admin handlers reachable for static analysis: include_router alone
 # does not count as a use of the decorated callables (#2315). Same for the
@@ -1242,6 +1252,11 @@ _ = (
     strikes.unlock_strikes,
     strikes.enable_strikes,
     strikes.remove_strikes,
+    capabilities.list_capabilities,
+    capabilities.discover_capabilities,
+    capabilities.patch_capability,
+    capabilities.self_repair_proposals,
+    capabilities.self_repair_run,
     system_workers.list_system_workers,
     system_workers.pause_system_worker,
     system_workers.resume_system_worker,
@@ -1296,5 +1311,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(capabilities.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.
