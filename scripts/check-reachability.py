@@ -171,6 +171,14 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         "packages/maistro-canvas/frontend/server/templates/__init__.py",
         "packages/maistro-canvas/frontend/server/templates/loader.py",
         "packages/maistro-canvas/frontend/server/templates/seed.py",
+        # Workshop's Python package is uv workspace membership only. The
+        # product UI is the Vite app under packages/maistro-workshop/frontend,
+        # and no process entry point imports maistro_workshop. Classified here
+        # rather than dispositioned unreachable: the reachability baseline may
+        # grow only behind a prior landed reachability authorization
+        # (two-merge rule). Remove this entry when a real Python entry point
+        # imports the package.
+        "packages/maistro-workshop/src/maistro_workshop/__init__.py",
     }
 )
 

@@ -66,7 +66,8 @@
     "maistro_registry",
     "maistro_rsi",
     "maistro_server",
-    "maistro_turing"
+    "maistro_turing",
+    "maistro_workshop"
   ],
   "extension_trees": [
     "extensions/reference-greeter"

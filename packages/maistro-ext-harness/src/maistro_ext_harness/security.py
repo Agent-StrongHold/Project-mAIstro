@@ -79,6 +79,7 @@ PRODUCT_PRIVATE_ROOTS: frozenset[str] = frozenset(
         "maistro_rsi",
         "maistro_server",
         "maistro_turing",
+        "maistro_workshop",
     }
 )
 

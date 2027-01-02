@@ -214,6 +214,7 @@ DEFAULT_SCAN = [
     "packages/maistro-rsi/src",
     "packages/maistro-server/src",
     "packages/maistro-turing/src",
+    "packages/maistro-workshop/src",
 ]
 
 

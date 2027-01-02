@@ -130,6 +130,7 @@ jobs:
           packages/maistro-rsi/src
           packages/maistro-design/src
           packages/maistro-ext-harness/src
+          packages/maistro-workshop/src
       # Neither of the two above resolves an import into a package that is not
       # installed in the checking environment, and hive-conductor never is: it
       # is a flat-layout app with no wheel. So `from
@@ -724,6 +725,7 @@ jobs:
         env:
           REQUIRE_AUTH: "false"
           MAISTRO_DRY_RUN: "1"
+      - run: uv run pytest packages/maistro-workshop/tests -v --tb=short
       - run: uv run pytest tests/ --ignore=tests/tools/registry -v --tb=short
         env:
           REQUIRE_AUTH: "false"
@@ -735,6 +737,7 @@ jobs:
           cache-dependency-path: |
             packages/hive-conductor/frontend/package-lock.json
             packages/maistro-canvas/frontend/package-lock.json
+            packages/maistro-workshop/frontend/package-lock.json
       # #376: deterministic source floors (12px text minimum, declared a11y
       # tokens) and the raw-HTML sink allowlist before the ESLint ratchets run.
       - name: Frontend accessibility floors and reviewed HTML sinks
@@ -780,6 +783,8 @@ jobs:
       - run: npm audit --json > /tmp/npm-audit.json || true
         working-directory: packages/maistro-canvas/frontend
       - run: python scripts/npm_audit_gate.py /tmp/npm-audit.json
+      - run: npm ci && npm test && npm run build
+        working-directory: packages/maistro-workshop/frontend
       - run: uv pip install --system -r packages/hive-conductor/backend/requirements.txt
       - run: python -m pytest packages/hive-conductor/backend/tests -v --tb=short
       # Every step above runs one tree in its own process, which is what let a

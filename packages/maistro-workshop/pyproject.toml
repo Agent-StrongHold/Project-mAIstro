@@ -1,0 +1,18 @@
+# mAIstro Workshop — UI package (new build; Hive Conductor is checklist only).
+# Stub membership so `uv sync` accepts packages/*; the product UI is the
+# frontend/ Vite app. Not in the PyPI publish set.
+[project]
+name = "maistro-workshop"
+version = "0.1.0"
+description = "mAIstro Workshop UI — composable tools from shared primitives"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/maistro_workshop"]

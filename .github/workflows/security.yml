@@ -222,7 +222,7 @@ jobs:
         run: |
           set -eu
           mkdir -p js-audit-reports
-          for surface in packages/hive-conductor/frontend packages/maistro-canvas/frontend packages/hive-conductor/tests/e2e; do
+          for surface in packages/hive-conductor/frontend packages/maistro-canvas/frontend packages/maistro-workshop/frontend packages/hive-conductor/tests/e2e; do
             slug=$(echo "$surface" | tr '/' '_')
             for attempt in 1 2 3; do
               status=0
@@ -251,7 +251,7 @@ jobs:
         run: |
           set -eu
           args=()
-          for surface in packages/hive-conductor/frontend packages/maistro-canvas/frontend packages/hive-conductor/tests/e2e; do
+          for surface in packages/hive-conductor/frontend packages/maistro-canvas/frontend packages/maistro-workshop/frontend packages/hive-conductor/tests/e2e; do
             slug=$(echo "$surface" | tr '/' '_')
             args+=(--audit-report "$surface=js-audit-reports/$slug.json")
             args+=(--guarddog-report "$surface=js-guarddog-reports/$slug.json")

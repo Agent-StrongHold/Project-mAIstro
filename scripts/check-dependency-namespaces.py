@@ -186,6 +186,7 @@ FIRST_PARTY_OWNERS: dict[str, set[str]] = {
     "maistro_rsi": {"maistro-rsi"},
     "maistro_server": {"maistro-server"},
     "maistro_turing": {"maistro-turing"},
+    "maistro_workshop": {"maistro-workshop"},
 }
 
 #: Convenience view for the multi-owner/shadow checks; keep in sync via the

@@ -1914,7 +1914,7 @@ jobs:
             packages/maistro-ext-sdk/src \
             packages/maistro-evolve/src packages/maistro-registry/src \
             packages/maistro-rsi/src packages/maistro-server/src \
-            packages/maistro-turing/src > xenon.log 2>&1 || true # the exit code is re-derived from xenon.log below
+            packages/maistro-turing/src packages/maistro-workshop/src > xenon.log 2>&1 || true # the exit code is re-derived from xenon.log below
           # grep -c exits 1 on a zero count, which here is the passing case.
           count=$(grep -c '^ERROR:xenon:block' xenon.log || true)
           average=$(grep -c '^ERROR:xenon:average' xenon.log || true)
@@ -3382,6 +3382,7 @@ jobs:
           uv run interrogate -f 45 packages/maistro-bootstrap/src
           uv run interrogate -f 36 packages/maistro-canvas/src
           uv run interrogate -f 24 packages/maistro-turing/src
+          uv run interrogate -f 100 packages/maistro-workshop/src
           # The shipped extension SDK. Floored at its measured coverage
           # (73.1%); it was unmeasured until this PR -- xenon watched it, but
           # nothing asked its docstrings for anything.
