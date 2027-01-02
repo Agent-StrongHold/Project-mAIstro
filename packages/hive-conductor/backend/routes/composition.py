@@ -40,6 +40,8 @@ from services import (
     github_worksurface,
     home_layouts,
     home_projections,
+    project_composition,
+    research_focus,
     worksurface_views,
 )
 from services.home_layouts import (
@@ -190,6 +192,8 @@ def _view_refuse(exc: Exception, what: str) -> HTTPException:
             status_code=422,
             detail=exc.errors(include_url=False, include_context=False, include_input=False),
         )
+    if isinstance(exc, research_focus.FocusIntentError):
+        return HTTPException(status_code=422, detail=str(exc))
     return _write_refuse(exc, what)
 
 
@@ -319,6 +323,28 @@ class PlaceAdaptiveBody(BaseModel):
     forceNewSlot: bool = False
     requestId: str | None = Field(default=None, min_length=1, max_length=128)
     runId: str | None = Field(default=None, min_length=1, max_length=128)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class FocusBody(BaseModel):
+    """Agent-composed Focus for one worksurface view (#3098).
+
+    The intent is closed (`research_focus.FocusIntent`): no scope, pin or slot
+    field, so neither a model nor a client can aim Focus anywhere the path
+    did not already authorize. The switch controls are the same governed
+    placement controls as `adaptive/place` (#2809): an explicit panel to
+    replace, the panels with unsaved edits, and the revision/idempotency
+    pair the layout service checks.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    intent: research_focus.FocusIntent
+    replaceRegionId: str | None = Field(default=None, min_length=1, max_length=64)
+    dirtyRegionIds: list[str] = Field(default_factory=list, max_length=48)
+    forceNewSlot: bool = False
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
     expectedRevision: int | None = None
     idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -1355,6 +1381,59 @@ async def place_project_view_adaptive(
         "undo": outcome.undo,
         **_layout_dict(outcome.record),
     }
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/focus")
+async def focus_project_view(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: FocusBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Agent-composed Focus for the Research Lab (#3098).
+
+    Resolves the exchange to the first compatible hosted widget the user has
+    not dismissed and places it in this view's adaptive rail through the same
+    governed door as `adaptive/place`; when nothing compatible is hosted,
+    Focus falls back to the existing chat (`outcome: "chat"`) and writes
+    nothing. Locked/fixed panels are refused (403), a panel with unsaved
+    edits is never displaced (409 `dirty_region_conflict`), and a full rail
+    answers 409 `adaptive_slots_full` with the switch choices — nothing is
+    discarded. Presentation only: no Run is created, the scope is the
+    path's, and no external effect is triggered.
+    """
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        outcome = research_focus.compose_focus(
+            scope,
+            body.intent,
+            preferences=project_composition.module_preferences(workspace_id, project_id),
+            replace_region_id=body.replaceRegionId,
+            dirty_region_ids=set(body.dirtyRegionIds),
+            force_new_slot=body.forceNewSlot,
+            actor_id=user_id,
+            request_id=body.requestId or getattr(request.state, "request_id", None),
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        ValidationError,
+        research_focus.FocusIntentError,
+        AdaptiveSlotsFullError,
+        DirtyRegionConflictError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "Focus") from exc
+    return {"ok": True, **research_focus.focus_dict(outcome), **_layout_dict(outcome.record)}
 
 
 @router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo")

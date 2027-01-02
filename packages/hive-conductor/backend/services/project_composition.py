@@ -384,7 +384,15 @@ def record_module_preference(
     forking one row per expression.
     """
     if module_id not in PROJECT_MODULES:
-        raise ModulePreferenceError(f"module {module_id!r} is not one the Project host offers")
+        # A widget Focus can suggest (#3098) is one the user can dismiss: the
+        # module registry, not the Project host's descriptive manifest, is
+        # the identity authority, so any hosted module is dismissible here.
+        try:
+            composition_modules.resolve(module_id)
+        except composition_modules.ModuleUnavailable as exc:
+            raise ModulePreferenceError(
+                f"module {module_id!r} is not one the Project host offers"
+            ) from exc
     if preference not in MODULE_PREFERENCES:
         raise ModulePreferenceError(
             f"preference {preference!r} is not one of {list(MODULE_PREFERENCES)}"

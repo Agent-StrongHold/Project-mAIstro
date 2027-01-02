@@ -80,6 +80,15 @@ _chat_project_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "chat_tool_project_id", default=None
 )
 
+#: The worksurface view this chat turn is about (#2806/#2809), when the caller
+#: names one. A browser hint like the Project binding — never authority. The
+#: Focus tool (#3098) reads it only to ask the layout service for that view's
+#: scope *for this user*, and a view the user does not own is refused there
+#: (`ViewNotFoundError`) exactly as the HTTP route refuses it.
+_chat_view_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "chat_tool_view_id", default=None
+)
+
 
 def _request_project_id(req: ChatCompletionRequest) -> str | None:
     """The Project this chat turn belongs to, when the caller names one."""
@@ -94,6 +103,21 @@ def _request_workspace_id(req: ChatCompletionRequest) -> str | None:
     workspace = getattr(req, "workspace_id", None)
     if isinstance(workspace, str) and workspace.strip():
         return workspace.strip()
+    return None
+
+
+def _request_view_id(req: ChatCompletionRequest) -> str | None:
+    """The worksurface view this chat turn is about, when the caller names one.
+
+    Read from the same `worksurface_context` hint the route verifies (#2809):
+    a plain id shape only, never authority — the Focus tool re-resolves it
+    through `worksurface_views` for the caller before any write.
+    """
+    extra = req.model_extra or {}
+    ctx = extra.get("worksurface_context")
+    raw = extra.get("view_id") or (ctx.get("view_id") if isinstance(ctx, dict) else None)
+    if isinstance(raw, str) and raw.strip() and len(raw) <= 64 and ":" not in raw:
+        return raw.strip()
     return None
 
 
@@ -983,6 +1007,42 @@ PM_TOOLS: list[dict[str, Any]] = [
                     "reason": {"type": "string"},
                 },
                 "required": ["module", "preference"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "research_focus",
+            "description": "Compose the Research Lab's Focus region for the current view (#3098). kind compare_runs opens a compatible Run comparison chart carrying exactly the run_ids you name; kind plan_next_trial opens the experiment planner. When no compatible hosted widget improves the exchange, Focus falls back to the existing expanded chat and keeps its session and draft (outcome chat) - say so rather than pretending a widget opened. Presentation only: it never starts a Run and never touches the user's locked panels. The view comes from the turn's worksurface context, never from your arguments. If both adaptive slots are full you get the switch choices; name replace_region_id to switch out an unlocked, unedited panel.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["compare_runs", "plan_next_trial"],
+                        "description": "The exchange Focus is for",
+                    },
+                    "run_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 8,
+                        "description": "Canonical Run ids Focus shows; compare_runs needs at least two",
+                    },
+                    "goal_id": {
+                        "type": "string",
+                        "description": "The Goal the exchange is under, if any",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Why this widget earns Focus, grounded in the exchange",
+                    },
+                    "replace_region_id": {
+                        "type": "string",
+                        "description": "Optional: the unlocked, unedited adaptive panel to switch out when the rail is full",
+                    },
+                },
+                "required": ["kind"],
             },
         },
     },
@@ -2480,6 +2540,118 @@ async def _tool_record_project_module_preference(
     }
 
 
+def _focus_refusal(exc: Exception) -> dict[str, Any] | None:
+    """The chat-tool shape of one Focus refusal, or `None` if `exc` is not one.
+
+    Each refusal carries what the Agent needs to answer honestly: the code,
+    the region it would have displaced, the revision to retry against, or the
+    switch choices when the rail is full — never a silent fallback to chat.
+    """
+    from pydantic import ValidationError
+
+    from services.home_layouts import (
+        AdaptiveSlotsFullError,
+        DirtyRegionConflictError,
+        LayoutConflictError,
+        LayoutError,
+        PinnedRegionWriteError,
+    )
+    from services.research_focus import FocusIntentError
+    from services.worksurface_views import ViewNotFoundError
+
+    if isinstance(exc, ViewNotFoundError):
+        return {"error": "view not found"}
+    if isinstance(exc, ValidationError):
+        return {"error": f"intent rejected: {exc}"}
+    if isinstance(exc, PinnedRegionWriteError):
+        return {"error": str(exc)}
+    if isinstance(exc, DirtyRegionConflictError):
+        return {
+            "error": str(exc),
+            "code": "dirty_region_conflict",
+            "region_id": exc.region_id,
+            "revision": exc.stored.revision,
+        }
+    if isinstance(exc, AdaptiveSlotsFullError):
+        return {
+            "error": str(exc),
+            "code": "adaptive_slots_full",
+            "choices": ["replace", "new_view", "cancel"],
+            "replaceable": exc.replaceable,
+            "dirty_blocked": exc.dirty_blocked,
+            "locked_count": exc.locked_count,
+        }
+    if isinstance(exc, LayoutConflictError):
+        return {
+            "error": f"the view layout moved to revision {exc.stored.revision} while composing Focus",
+            "revision": exc.stored.revision,
+        }
+    if isinstance(exc, (FocusIntentError, LayoutError)):
+        return {"error": str(exc)}
+    return None
+
+
+async def _tool_research_focus(
+    args: dict[str, Any], user_id: str, jira_pat: str | None
+) -> dict[str, Any]:
+    """Compose the Research Lab's Focus region for the turn's view (#3098).
+
+    Goes through the same `services.research_focus.compose_focus` the
+    `POST …/composition/views/{view_id}/focus` route serves, so a Focus made
+    in chat and one made over the API land in the same durable row under the
+    same authority rule: locked panels are refused to both, a dirty panel is
+    never displaced, and a full rail comes back with the switch choices.
+    The scope is the turn's — Project from the admitted binding, view from the
+    verified worksurface hint — never a model argument, and the intent is
+    validated as-is so a payload trying to carry scope or a pin fails loudly.
+    Presentation only: nothing here creates a Run or changes the turn's scope.
+    """
+    from services import project_composition, research_focus, worksurface_views
+
+    bound = await _require_project_turn(user_id)
+    if not isinstance(bound, tuple):
+        return {"focused": False, "error": bound["error"]}
+    workspace_id, project_id, can_write = bound
+    if not can_write:
+        return {
+            "focused": False,
+            "error": "read-only Workspace members cannot change Project composition",
+        }
+    view_id = _chat_view_id.get()
+    if not view_id:
+        return {
+            "focused": False,
+            "error": "no worksurface view in this turn's context; Focus is composed inside a view",
+        }
+    raw = dict(args)
+    replace_region_id = raw.pop("replace_region_id", None)
+    try:
+        intent = research_focus.FocusIntent.model_validate(raw)
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        outcome = research_focus.compose_focus(
+            scope,
+            intent,
+            preferences=project_composition.module_preferences(workspace_id, project_id),
+            replace_region_id=replace_region_id if isinstance(replace_region_id, str) else None,
+            actor_id=user_id,
+        )
+    except Exception as exc:  # mapped below; anything else re-raises
+        refusal = _focus_refusal(exc)
+        if refusal is None:
+            raise
+        return {"focused": False, **refusal}
+    return {
+        "focused": True,
+        "workspace_id": workspace_id,
+        "project_id": project_id,
+        "view_id": view_id,
+        "revision": outcome.record.revision,
+        **research_focus.focus_dict(outcome),
+    }
+
+
 async def _tool_set_workspace_agent_persona(
     args: dict[str, Any], user_id: str, jira_pat: str | None
 ) -> dict[str, Any]:
@@ -2569,6 +2741,7 @@ _TOOL_HANDLERS: dict[str, Any] = {
     "project_composition_context": _tool_project_composition_context,
     "compose_project_adaptive": _tool_compose_project_adaptive,
     "record_project_module_preference": _tool_record_project_module_preference,
+    "research_focus": _tool_research_focus,
     # Workspace Agent persona (#2277): same write door as PUT …/agent.
     "set_workspace_agent_persona": _tool_set_workspace_agent_persona,
 }
@@ -2960,6 +3133,7 @@ async def _run_chat_completion_inner(
     # `_chat_project_id`).
     _chat_workspace_id.set(_request_workspace_id(req))
     _chat_project_id.set(_request_project_id(req))
+    _chat_view_id.set(_request_view_id(req))
 
     # Build messages with PM system prompt
     messages: list[dict[str, Any]] = list(req.messages)
@@ -3205,6 +3379,7 @@ async def run_chat_completion_streaming(  # noqa: C901  streaming state machine
     # read this when they write roster rows. Same Project scoping (#2556).
     _chat_workspace_id.set(_request_workspace_id(req))
     _chat_project_id.set(_request_project_id(req))
+    _chat_view_id.set(_request_view_id(req))
     allowed_models = tuple(
         dict.fromkeys(
             candidate
