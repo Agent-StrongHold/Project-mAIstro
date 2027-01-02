@@ -86,9 +86,10 @@ GRADUATE / INCUBATE / REJECT / WATCH.
   priors used raw, with the honest-priors control unchanged. What is still
   absent: any real agent outcome corpus scored through this machinery, so the
   leaf ends WATCH, not GRADUATE.
-- **E. Learned Graph/strategy preferences — partial.** `GraphOptimizer`
-  extracts `OptimizationSignal`s (per-role success rate, run count,
-  bottleneck score) from traces and proposes prompt revisions
+- **E. Learned Graph/strategy preferences — partial; executed at the
+  machinery level (slice #2993), real-corpus evidence still absent.**
+  `GraphOptimizer` extracts `OptimizationSignal`s (per-role success rate,
+  run count, bottleneck score) from traces and proposes prompt revisions
   (`packages/maistro-core/src/maistro/graph/optimizer.py`); `VariantSelector`
   prefers prompt variants empirically. No persistent strategy-preference
   memory ("for this intent class, Graph shape B won") exists across Runs.
@@ -96,6 +97,72 @@ GRADUATE / INCUBATE / REJECT / WATCH.
   beyond what graph-level optimization signals already capture, and can it
   avoid becoming a second, ungoverned promotion path (it must ride
   `maistro.governance.promotion`)?
+
+  **Executed experiment — slice #2993, `packages/maistro-core/tests/graph/`
+  `test_m8i_strategy_preference_governed.py` (research instrumentation, no
+  product code; machinery validation on a deterministic seeded fixture, not
+  evidence about real agents).** The prototype persists intent-class →
+  strategy preferences through exactly one write path: the producer Run →
+  NodeRun → Attempt triple must be complete, the shipped
+  `OutcomeEvidenceGauntlet` must accept the evidence (min 6 uses declared
+  over the shipped floor of 3, ≥ 0.6 success rate, measured confidence), and
+  the record is minted by `PromotionContract.promote` under
+  `PromotionScope.ROUTING_CONFIG` — every governed fence applies (evidence,
+  own-constitution, self-approval, staleness, no-op, reversal-aware
+  resolution), proven by negative tests that each refusal leaves no
+  preference and no ledger row. Measured at matched budget (same runs,
+  exploration quota, promotion cadence) against the shipped baseline —
+  optimization-cycle `OptimizationSignal`s (per-role success rate minus
+  bottleneck score) plus `VariantSelector` variant learning, whose chosen
+  variant genuinely shifts outcomes:
+
+  - stationary phase: the governed arm beats the baseline on realized
+    success (93 vs 91 of 144), selection accuracy against the fixture's true
+    best shape (89 vs 62 of 144), and oracle regret (29.75 vs 37.69) — the
+    persistent record survives the cycle boundary the baseline re-estimates
+    across; the success margin is modest because the exploration quota and
+    variant penalty bound it, while the accuracy margin is the real signal;
+  - poisoning surface: 27 promotion attempts over a campaign → 4 promotions,
+    23 refusals (13 no-op re-declarations, 10 gauntlet refusals) — the
+    governed path is a gate, not a rubber stamp, and a preference that
+    cannot pass promotion never becomes one;
+  - stale-belief risk (drift phase: the best shape of one intent class
+    flips): the preference-only arm loses even to the plain baseline (67 vs
+    73 of 108) by following its outdated record; the governed arm recovers
+    to 74 — fresh optimizer signals contradict the stale record (the
+    per-role success rate alone masks the collapse; the bottleneck score is
+    what sees it), fresh signals steer under a bounded lease, and the
+    governed path re-promotes the challenger once its trailing evidence
+    clears the gauntlet. The rigidity cost is real and paid, not hand-waved:
+    the governed arm only matches, not beats, the baseline post-drift,
+    because a stale preference starves its own challengers' evidence and the
+    contradiction check needs the stale shape's samples to stay alive
+    (monitored by the exploration quota); an all-time evidence view would
+    have locked the stale preference in forever — the trailing application
+    window is what keeps the governed path revisable;
+  - six-dimension read: planning/delegation improvement — measured above;
+    calibration — the gauntlet thresholds plus the declared min-6-uses
+    promotion policy gate thin evidence (a 3-use promotion was observed
+    steering a wrong shape and was the reason for the stricter floor);
+    stale-belief risk — quantified above; poisoning risk — producer triple,
+    gauntlet, contract fences, all negative-tested; storage cost — one
+    promoted record per intent class (O(#intents) ledger rows, append-only);
+    explainability — every live preference resolves to a `PromotionRecord`
+    with evidence Run ids, named approval policy and authority, and the
+    contract's reversal path.
+
+  Leaf disposition: **INCUBATE.** The mechanism is real, governable, and
+  measurably better than the shipped signals alone on fixtures, at a
+  characterized stale-belief cost; but no real intent-class outcome corpus
+  exists in this repository's deterministic CI, so production adoption is
+  not executed here. INCUBATE conditions: (1) a real corpus of intent-class
+  → shape outcomes harvested from canonical Runs through the governed path
+  (never a parallel store), (2) the fresh-signal override/lease policy
+  re-declared against production optimizer cadences by the governance/graph
+  owners, (3) adoption lands as a `ROUTING_CONFIG`-family store behind
+  `maistro.governance.promotion` (ADR-100126-a9c4) — never as a second
+  promotion path. REJECT condition: a real-corpus replication that loses to
+  the cycle-signal baseline at matched budget retires the prototype.
 - **F. Self-model decay and contradiction handling — exists (for learnings
   and the user model; not for a self-model).** The learnings lifecycle ships
   reinforcement, weakening, contradiction records with unresolved-pair
@@ -252,6 +319,11 @@ machinery+seam experiment can establish:
   which constructs the shipped outcome store, records the workload through
   the ADR-057 gate, and drives the engine). Suite-inventory delta recorded in
   `docs/testing/inventory-notes/2992-capability-calibration-m8e.md`.
+- Family E's experiment (slice #2993) is re-runnable in-process, no services:
+  `packages/maistro-core/tests/graph/test_m8i_strategy_preference_governed.py`
+  (deterministic, SEED 20261221; constructs only shipped governance, gauntlet,
+  optimizer, and variant-selector classes, no executor or run store). Suite-inventory
+  delta recorded in `docs/testing/inventory-notes/2993-strategy-preference-governed.md`.
 - SPEC-278 fixes the `CapabilityProfile` schema, EMA updater, and surfacing
   rule as acceptance criteria (Proposed) — the natural vehicle for families
   A/B/D if they graduate toward a profile store.
@@ -263,26 +335,36 @@ machinery+seam experiment can establish:
 
 ## Record
 
-Slice #2992 reports the epic's first executed experiment: family D's
-calibration machinery is validated end-to-end on canonical-seam workloads —
+## Record
+
+Two executed experiments at this head, both machinery validation on
+deterministic in-process fixtures. Slice #2992 reports family D's
+calibration machinery validated end-to-end on canonical-seam workloads —
 declared capability priors scored on realized `Outcome` evidence through the
 shared M8-E engine, with the comparison baseline, the honest-priors control,
-and the drift measurement. All numbers above are machinery validation, not
-evidence about real agents. Still true from the original record: no
-self-model, capability profile, or store has been evidenced on real agent
-Runs; no product code, flag, or store ships with this slice, and zero new
-calibration modules exist under `packages/maistro-core/src/`.
+and the drift measurement. Slice #2993 reports family E's governed
+strategy-preference prototype measured against the shipped optimizer and
+variant signals at matched budget, with the poisoning surface and the
+stale-preference cost both quantified. All numbers above are machinery
+validation, not evidence about real agents. Still true from the original
+record: no self-model, capability profile, or store has been evidenced on
+real agent Runs; families A–C and F–H remain unprobed; no product code, flag,
+or store ships with either slice, and zero new calibration modules exist
+under `packages/maistro-core/src/`.
 
 ## Direction dispositions
 
 Every candidate direction A–H from the seam list above carries exactly one
-terminal disposition. Only D has an executed experiment (slice #2992, at the
-machinery+seam level on a deterministic in-process workload); no direction has
-evidence from real Runs, so none graduates, none is rejected, and none is
-INCUBATE (INCUBATE would imply a kept prototype, and no prototype is kept —
-the slice's machinery lives in the shared M8-E test harness and persists
-nothing); the recorded machinery is real and probed, so each is dispositioned
-WATCH with the next required evidence named.
+terminal disposition. D (slice #2992) and E (slice #2993) have executed
+experiments, both at the machinery+seam level on deterministic in-process
+workloads; no direction has evidence from real Runs, so none graduates and
+none is rejected. E alone is INCUBATE: its research-only prototype is a kept
+module whose single write path is the governed promotion contract, and it
+measurably beats the shipped signals at matched budget on the fixture at a
+characterized stale-belief cost. D is WATCH rather than INCUBATE — its
+machinery lives in the shared M8-E test harness and persists nothing, so no
+prototype is kept. The remaining six are WATCH with the next required
+evidence named.
 
 | Direction (leaf of #908) | Seam it must ride | Disposition |
 |---|---|---|
@@ -290,30 +372,39 @@ WATCH with the next required evidence named.
 | B. Specialist/tool success-rate learning | `VariantSelector` Thompson sampling (ADR-007) + learnings gauntlet + `Run.success_rate()` | **WATCH** — variant-level learning ships; no per-tool or per-specialist store exists; whether a specialist-level model beats variant- and gauntlet-level signals or merely re-books the same evidence is unmeasured |
 | C. Recurring failure-pattern detection | outcome-store "Recent Failure Patterns" rendering + `Learning.rca_category`/`rca_prevention` | **WATCH** — flat recent-failure rendering ships; cross-Run clustering into named recurring modes is absent; its effect on the next similar Run's planner behavior is unmeasured |
 | D. Confidence calibration from historical Runs | M8-E uncertainty harness (#904) extended in place with the capability-confidence input source + `InMemoryOutcomeStore.get_task_completion_rate` realized-outcome read (`memory/outcomes.py`) | **WATCH** — zero calibration modules in `maistro-core` (probe P8c, still true after the slice); slice #2992 shares the M8-E harness rather than forking one and measures both named effects on a canonical-seam workload — unsafe actions 7/30 → 1/30, unnecessary deferrals 14/30 → 8/30, holdout ECE 0.300 → 0.033 and Brier 0.320 → 0.185 versus declared priors used raw — but every number is machinery validation on a deterministic fixture; no real-Run outcome corpus has been scored, which is the next required evidence (see the leaf disposition below) |
-| E. Learned Graph/strategy preferences | `GraphOptimizer` `OptimizationSignal`s + `maistro.governance.promotion` as the only promotion path | **WATCH** — trace-derived optimization signals ship; a persistent strategy-preference store does not exist; its improvement beyond existing graph-level signals, and its ability to avoid a second ungoverned promotion path, are unmeasured |
+| E. Learned Graph/strategy preferences | `GraphOptimizer` `OptimizationSignal`s + `maistro.governance.promotion` as the only promotion path | **INCUBATE** — slice #2993 keeps a research-only prototype (`packages/maistro-core/tests/graph/test_m8i_strategy_preference_governed.py`, no product code, no flag, no store) whose only write path is `PromotionContract.promote` under `PromotionScope.ROUTING_CONFIG` behind the producer Run → NodeRun → Attempt requirement and the shipped `OutcomeEvidenceGauntlet`, every refusal negative-tested; at matched budget it beats the cycle-signal baseline on selection accuracy (89 vs 62 of 144) and oracle regret (29.75 vs 37.69) with a modest realized-success margin (93 vs 91 of 144), and after the best shape flips the preference-only arm loses even to the plain baseline (67 vs 73 of 108) while the governed arm recovers to 74; 27 promotion attempts → 4 promotions, 23 refusals. Every number is machinery validation on a deterministic fixture and no real intent-class → shape corpus exists; the kept, governed prototype is what the disposition records, and its conditions are in the leaf disposition below |
 | F. Self-model decay and contradiction handling | `maistro.memory.learnings.lifecycle` dynamics (SPEC-283) | **WATCH** — reinforcement, decay, contradiction, and supersession ship for learnings and the user model; whether those dynamics parameters transfer to self-facts is unmeasured |
 | G. Safe write/update policies | ADR-057/SPEC-249 exposure-mode gate (fail-closed) | **WATCH** — write safety ships and fails closed; the open pieces are ADR-070426-9f47's guardrail invariants G1–G18 (unlanded) and the undecided semantics of an agent-actor self-write under ADR-057 when writer and subject are the same agent |
 | H. Separating self-model facts from Persona and Workspace memory | Persona/user-model/learnings separations; `maistro_turing.self_model` value types (probe P8b) | **WATCH** — the existing separations are clean and the self-model store has no home; whether a persistent self-model earns its own store identity or an ADR-080 scope/kind inside the memory substrate is unresolved |
 
 WATCH, not REJECT: the substrate is real and probed (15/15 checks), so each
 direction can be evidenced without new product scaffolding. WATCH, not
-INCUBATE: no prototype is kept and nothing has outperformed anything on real
-Runs yet (D's measured gain is on a deterministic fixture). D (sharing the
-M8-E harness) was the first leaf to execute its measurement (slice #2992);
-G (whose safety controls already ship) is the likely next, because its
-instrumentation exists and only the measurement is missing. D's own next
-required evidence is a real-Run outcome corpus scored through the same
-procedure.
+INCUBATE, for D: its machinery lives in the shared M8-E harness, no
+prototype is kept, and nothing has outperformed anything on real Runs yet
+(D's and E's measured gains are both on deterministic fixtures). E is the
+one exception: its research-only prototype is kept and governed end to end,
+which is exactly what its INCUBATE disposition records — the disposition is
+a statement about the prototype, not a claim about real agents. D (sharing
+the M8-E harness) was the first leaf to execute its measurement (slice
+#2992); E (slice #2993) the second; G (whose safety controls already ship)
+is the likely next, because its instrumentation exists and only the
+measurement is missing. D's own next required evidence is a real-Run outcome
+corpus scored through the same procedure.
+
+## Disposition
 
 ## Disposition
 
 WATCH at epic level, with every candidate direction A–H carrying its own
-documented WATCH disposition in the table above. Any GRADUATE result routes
-production adoption to the persistent-Agent, memory, and governance owners —
-through `maistro.governance.promotion` for anything promotion-shaped, and
-only after ADR-070426-9f47's guardrails land for anything self-write-shaped.
-A self-model can never authorize its own activation, and the epic is done
-when every leaf carries a documented disposition.
+documented disposition in the table above — E INCUBATE (slice #2993), the
+other seven WATCH. Any GRADUATE result routes production adoption to the
+persistent-Agent, memory, and governance owners — through
+`maistro.governance.promotion` for anything promotion-shaped, and only after
+ADR-070426-9f47's guardrails land for anything self-write-shaped. A self-model
+can never authorize its own activation, and the epic is done when every leaf
+carries a documented disposition. INCUBATE is not adoption: E's prototype
+stays research instrumentation, no preference store ships, and no preference
+resolves anything in production.
 
 Leaf disposition — **D (confidence calibration from historical Runs):**
 **WATCH.** The calibration engine exists, is shared with the M8-E family (no
@@ -339,3 +430,39 @@ a real experiment.
   change routed to the M8-E / uncertainty owners and the canonical
   authorization paths — this leaf delivers evidence and machinery only, and
   no calibrated score acts anywhere.
+
+Leaf disposition — **E (learned Graph/strategy preferences):** **INCUBATE.**
+The mechanism is real, governable, and measurably better than the shipped
+cycle-signal baseline alone on the fixture — selection accuracy 89 vs 62 of
+144 and oracle regret 29.75 vs 37.69 in the stationary phase, at a modest
+realized-success margin (93 vs 91) — and every preference write traverses
+`PromotionContract.promote` under `PromotionScope.ROUTING_CONFIG`, with each
+refusal (incomplete producer triple, thin or failing gauntlet evidence,
+self-approval, no-op re-declaration, stale base, protected constituent edit,
+reversed promotion) proven to leave no preference and no ledger row. The
+stale-belief cost is characterized, not hand-waved: after the best shape of
+an intent class flips, the preference-only arm loses even to the plain
+baseline (67 vs 73 of 108) by following its outdated record, and the
+governed arm recovers only to 74 — it matches, not beats, the baseline
+post-drift, because a stale preference starves its own challengers' evidence
+and the trailing application window is what keeps the path revisable. It ends
+INCUBATE rather than GRADUATE because no real intent-class → shape outcome
+corpus exists in this repository's deterministic CI, so nothing has been
+shown about real agents; it is not WATCH because the prototype is kept and
+its single write path is proven governed by negative test.
+
+- **Move to GRADUATE** when: (1) a real corpus of intent-class → shape
+  outcomes harvested from canonical Runs through the governed path (never a
+  parallel store) replicates the fixture's selection-accuracy and regret
+  gains over the cycle-signal baseline at matched budget; (2) the
+  fresh-signal override/lease policy is re-declared against production
+  optimizer cadences by the governance/graph owners; and (3) adoption lands
+  as a `ROUTING_CONFIG`-family store behind `maistro.governance.promotion`
+  (ADR-100126-a9c4) — never as a second promotion path. GRADUATE routes to
+  the governance / graph owners.
+- **REJECT** if: a real-corpus replication loses to the cycle-signal
+  baseline at matched budget — that retires the prototype.
+- Any production adoption is a separate, explicitly owned change routed to
+  the governance / graph owners through the canonical promotion contract —
+  this leaf delivers evidence and a research-only prototype, and no
+  preference acts anywhere in production.
