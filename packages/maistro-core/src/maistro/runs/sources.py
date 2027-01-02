@@ -32,6 +32,12 @@ SCHEDULE_SOURCE = "schedule"
 #: and the admitter must agree on the string without importing each other.
 GOAL_RECONCILIATION_SOURCE = "goal_reconciliation"
 
+#: `admission_source` for a child Run forked from an earlier Graph state (#3338).
+#: The production recovery tick resumes these QUEUED children; they are not
+#: schedule or legacy-DAG work, and leaving them without a source left them
+#: unexecuted.
+DURABLE_GRAPH_FORK_SOURCE = "durable_graph_fork"
+
 #: Sources whose Runs a bounded store evicts *first*.
 #:
 #: Chat turns arrive orders of magnitude more often than task submissions, and
@@ -187,6 +193,7 @@ def occurrence_key(provenance: dict[str, object] | None) -> tuple[str, str] | No
 __all__ = [
     "ADMISSION_SOURCE",
     "CHAT_SOURCE",
+    "DURABLE_GRAPH_FORK_SOURCE",
     "EPHEMERAL_ADMISSION_SOURCES",
     "MANUAL_OCCURRENCE_PREFIX",
     "SCHEDULED_FOR_KEY",

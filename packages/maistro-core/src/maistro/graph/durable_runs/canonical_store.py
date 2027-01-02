@@ -405,13 +405,28 @@ class CanonicalDurableRunStore:
             ),
             initial_status=RunStatus.QUEUED,
         )
-        return await self.create(
-            DurableRunRecord(
-                run=child,
-                graph_state=forked_child_state(snapshot.graph_state, child_run_id=child.run_id),
-                version=1,
+        try:
+            return await self.create(
+                DurableRunRecord(
+                    run=child,
+                    graph_state=forked_child_state(snapshot.graph_state, child_run_id=child.run_id),
+                    version=1,
+                )
             )
-        )
+        except Exception:
+            # Another writer may have persisted this continuation first.
+            # Cancelling then would discard a valid child.
+            existing = await self.get(child.run_id)
+            if existing is not None:
+                return existing
+            # The spine row is already durable. Leaving it QUEUED would block
+            # the parent and give recovery a child with no forked state.
+            await self._run_store.transition_run(
+                child.run_id,
+                RunStatus.CANCELLED,
+                error="fork admission did not finish",
+            )
+            raise
 
     async def reconcile_run(self, run_id: str) -> bool:
         """Repair one known Run without depending on scan ordering."""

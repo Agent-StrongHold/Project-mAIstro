@@ -381,7 +381,12 @@ def fork_provenance(
         for key in ("goal_id", "goal_revision", "rubric_id", "rubric_revision"):
             if latest_eval.get(key) is not None:
                 fact[key] = latest_eval[key]
-    return {DURABLE_GRAPH_FORK_PROVENANCE: fact}
+    from maistro.runs.sources import ADMISSION_SOURCE, DURABLE_GRAPH_FORK_SOURCE
+
+    return {
+        ADMISSION_SOURCE: DURABLE_GRAPH_FORK_SOURCE,
+        DURABLE_GRAPH_FORK_PROVENANCE: fact,
+    }
 
 
 def forked_child_state(

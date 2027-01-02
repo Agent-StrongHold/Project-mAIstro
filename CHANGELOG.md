@@ -55,6 +55,8 @@ or placeholder-only section.
 
 - **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
 
+- **Forked Graph Runs are executed, and a failed fork leaves no open child (#3338).** A fork now records a durable admission source. The recovery tick resumes those QUEUED children. If the continuation write fails, the child is cancelled so it cannot block its parent.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
@@ -3592,6 +3594,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.
