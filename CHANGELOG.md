@@ -72,6 +72,8 @@ or placeholder-only section.
 
 ### Changed
 
+- **`GET /v1/models` lists the deployment gateway catalog (no linked issue: the OpenAI-compatible model list was a static tier catalog).** A missing gateway returns an empty list. A failed catalog read returns 503 and does not include the credential or the gateway URL.
+
 - **Hive Conductor direct model and polling calls are recorded as retired at cutover (#2929).** The direct-effect ledger marks those Hive sites `RETIRE` under ADR-122926-89d3. The call sites stay until Hive is removed, and CI still rejects a new undispositioned caller. #2929 stays open.
 
 - **Delegated agent effects check the live authority record (#3374).** A

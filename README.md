@@ -220,7 +220,7 @@ tested modules with no call path, so "the code is there" is not the bar.
 | Workspaces BFF `/v1/*` — the surfaces marked Complete above | **Complete** | AuthMiddleware gates `/v1/*`; optional routers degrade explicitly at startup (#97). |
 | `/v1/design/*` | **Partial** | Project preparation, discovery, and domain packs are available; server-side rendering/export integration remains gated on the optional `maistro-design` router and Design Studio product E2E (`quality/shipped-surface-truth.json`, #286, #773). |
 | `/v1/harness/*` (inbound foreign-harness API) | **Complete** | Lets another orchestrator drive this instance. |
-| `/v1/models` | **Partial** | Four static tier pseudo-models (`maistro-tier-1`..`4`). |
+| `/v1/models` | **Complete** | Lists the deployment gateway catalog. A missing gateway returns an empty list. A failed catalog read returns 503. |
 | `/v2/canvas` | **Partial** | `maistro-server` wires `PgCanvasStore` + ADR-044 AssetInstance routes when PostgreSQL is configured (#851, #2311), with governed `design.export` publish/export (#94) and a built-in `maistro-canvas-worker` (SPEC-203); answers 503 honestly when no database is configured. Product E2E remains open ([KNOWN-GAPS.md](KNOWN-GAPS.md)). |
 | Program / Work Items (`/v1/program`, `/v1/work-items`) | **Partial** | Mounted unconditionally; Jira posting remains a stub. |
 

@@ -14,15 +14,28 @@ from __future__ import annotations
 import json
 import re
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from maistro.http import override_transport
 from maistro_server.main import app
 
 
 @pytest.fixture
 def client() -> TestClient:
     return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _gateway_catalog() -> object:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "frontier"}]})
+        return httpx.Response(404)
+
+    with override_transport(httpx.MockTransport(handle)):
+        yield
 
 
 @pytest.mark.ac("ADR-076/AC-4")
