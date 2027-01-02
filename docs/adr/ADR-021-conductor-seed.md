@@ -63,8 +63,14 @@ Conductor Seed (24 words, BIP39)
 ├── m/44'/60'/1'      → Ethereum / EVM hot
 ├── m/44'/501'/0'     → Solana cold
 ├── m/44'/9000'/0'    → Identity / DID anchor
-└── m/44'/9000'/1'    → Vault identity anchor (optional, see Amendment below)
+├── m/44'/9000'/1'    → Vault identity anchor (optional, see Amendment below)
+├── m/1017'/0'/0'     → Lightning node identity — principal slot 0 (2026-12-21 amendment)
+└── m/1017'/0'/1000'  → Lightning hot wallet (channel funding) — principal slot 0
 ```
+
+Per-principal Lightning keys extend these two entries at the hardened account
+level: principal `p` derives its node key at `m/1017'/0'/{p}'` and its hot
+wallet at `m/1017'/0'/{1000 + p}'` — see the Lightning amendment below.
 
 ## Amendment (2026-06-19): baseline-vs-opt-in vault identity
 
@@ -96,6 +102,46 @@ This generalizes beyond the vault: **any** future "exciting" feature gated behin
 present by default with a standalone, non-seed-derived credential; offered as an explicit,
 non-default upgrade once a seed exists. See SPEC-003 for the vault-specific implementation
 of this tier.
+
+## Amendment (2026-12-21): Lightning node/wallet compartment
+
+**Decision:** the hierarchy gains a Lightning compartment under BIP32 purpose
+**`1017'`** with Bitcoin coin type `0'`, for per-principal node and wallet keys
+(epic #2888, slice `lightning-seed-derivation-path`). Two named entries join the
+tree: `lightning_node` = `m/1017'/0'/0'` (node identity) and `lightning_hot` =
+`m/1017'/0'/1000'` (hot wallet for channel funding).
+
+- **Why purpose 1017'.** 1017' is the BIP32 purpose LND uses for
+  Lightning-specific keys, so Lightning material stays disjoint from the BIP44
+  wallet purposes (`44'`) *and* from the project identity namespace
+  (`m/44'/9000'`) — Lightning keys can never collide with Bitcoin/EVM/Solana
+  wallet keys or with identity anchors. The exact node-implementation mapping
+  (LND vs CLN vs LDK sidecar) is the epic's decision slice
+  (`lightning-node-decision-and-adr-reactivation`); the purpose + coin choice
+  here is what that decision can adopt without re-mapping, and the *names*
+  (`lightning_node` / `lightning_hot`) are additive and re-mappable without
+  touching any pre-existing path.
+- **Curve.** Lightning node keys are secp256k1 ECDSA (BOLT), so the entire
+  `m/1017'/...` purpose routes to secp256k1 — including the testnet/signet coin
+  type `1'` — and is refused by the Ed25519 `sign()`/`verify()` guard, exactly
+  like the BIP44 wallet paths. Wallet material is never derived on paths that
+  don't ask for it, and never produced through the Ed25519 signing door.
+- **Per-principal partition (derivation structure only).** Principal `p`
+  derives its node key at `m/1017'/0'/{p}'` and its hot wallet at
+  `m/1017'/0'/{1000 + p}'`. All levels are hardened, so one principal's slot
+  cannot be derived from another's; node slots (accounts 0–999) and wallet
+  slots (accounts 1000–1999) can never collide; principal 0 is the deployment's
+  own node/wallet and equals the two named tree entries. This partitions *key
+  derivation* per principal; it deliberately does **not** couple keys to
+  authority, budgets or balances (wallet economics is epic B, #2889). Out-of-
+  range principal indices fail closed.
+- **Opt-in philosophy unchanged.** This amendment adds no requirement: the
+  `identity` extra stays optional (baseline deployments without it import
+  `maistro.identity.Principal` unchanged), the vault keeps its standalone
+  `age` identity tier, and a deployment that never asks for Lightning paths
+  derives byte-identical key material to pre-amendment installs — the named
+  path set grew, nothing else moved. Like the vault tier above, Lightning is
+  an explicit, non-default upgrade once a seed exists.
 
 ### Key properties
 

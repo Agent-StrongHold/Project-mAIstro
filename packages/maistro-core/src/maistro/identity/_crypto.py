@@ -33,10 +33,29 @@ CURVE_SECP256K1 = "secp256k1"  # DevSkim: ignore DS440100 until 2027-12-31 -- BI
 
 _SECP256K1_COIN_TYPES = {"0'", "60'"}
 
+# ADR-021 amendment (2026-12-21): Lightning compartment. Purpose 1017' names
+# all Lightning material — the BIP32 purpose LND uses for Lightning-specific
+# keys — keeping it disjoint from the BIP44 wallet purposes (44') and the
+# project identity namespace (m/44'/9000'). Lightning node keys are secp256k1
+# ECDSA (BOLT), so the entire purpose routes to secp256k1 regardless of coin
+# type (0' mainnet, 1' testnet/signet).
+LIGHTNING_PURPOSE = "1017'"
+
+# Per-principal account partition inside the Lightning compartment (ADR-021
+# amendment): principal p derives its node key at m/1017'/0'/{p}' and its hot
+# wallet at m/1017'/0'/{1000 + p}'. Hardened account slots 0..999 (node) and
+# 1000..1999 (wallet) can never collide, and principal 0 is the deployment's
+# own node/wallet — the named ADR-021 tree entries. Partition only: it never
+# couples keys to authority or balance (epic B, #2889).
+_LIGHTNING_PRINCIPAL_LIMIT = 1000
+_LIGHTNING_WALLET_ACCOUNT_BASE = 1000
+
 
 def _curve_for_path(path: str) -> str:
     normalized = path.replace("H", "'").replace("h", "'")
     parts = normalized.split("/")
+    if len(parts) >= 2 and parts[0] == "m" and parts[1] == LIGHTNING_PURPOSE:
+        return CURVE_SECP256K1
     if (
         len(parts) >= 3
         and parts[0] == "m"
@@ -47,6 +66,35 @@ def _curve_for_path(path: str) -> str:
     return CURVE_ED25519
 
 
+def _lightning_principal_account(principal: int, base: int, role: str) -> str:
+    if not 0 <= principal < _LIGHTNING_PRINCIPAL_LIMIT:
+        raise ValueError(
+            f"Lightning {role} principal must be in [0, {_LIGHTNING_PRINCIPAL_LIMIT}), "
+            f"got {principal}"
+        )
+    return f"m/{LIGHTNING_PURPOSE}/0'/{base + principal}'"
+
+
+def lightning_node_path(principal: int = 0) -> str:
+    """Per-principal Lightning node identity path (ADR-021 amendment).
+
+    Principal ``p`` derives its node key at ``m/1017'/0'/{p}'``; principal 0
+    is the deployment's own node and equals ``PATHS["lightning_node"]``.
+    Hardened-only, so one principal's slot cannot be derived from another's.
+    """
+    return _lightning_principal_account(principal, 0, "node")
+
+
+def lightning_wallet_path(principal: int = 0) -> str:
+    """Per-principal Lightning hot-wallet path (ADR-021 amendment).
+
+    Principal ``p`` derives its wallet key at ``m/1017'/0'/{1000 + p}'``;
+    principal 0 is the deployment's own wallet and equals
+    ``PATHS["lightning_hot"]``.
+    """
+    return _lightning_principal_account(principal, _LIGHTNING_WALLET_ACCOUNT_BASE, "wallet")
+
+
 _PATHS = {
     "signing": "m/0'",
     "bitcoin_cold": "m/44'/0'/0'",
@@ -55,6 +103,11 @@ _PATHS = {
     "evm_hot": "m/44'/60'/1'",
     "solana_cold": "m/44'/501'/0'",
     "identity": "m/44'/9000'/0'",
+    # ADR-021 amendment (2026-12-21): Lightning compartment, principal slot 0
+    # (the deployment's own node/wallet). Additive only — see the amendment
+    # section in docs/adr/ADR-021-conductor-seed.md.
+    "lightning_node": "m/1017'/0'/0'",
+    "lightning_hot": "m/1017'/0'/1000'",
 }
 
 

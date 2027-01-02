@@ -14,6 +14,8 @@ from maistro.identity.principal import Principal
 ConductorSeed: Any
 DerivedKey: Any
 PATHS: Any
+lightning_node_path: Any
+lightning_wallet_path: Any
 
 __all__ = [
     "PATHS",
@@ -46,7 +48,15 @@ __all__ = [
     "verify_capability_token",
 ]
 
-_CRYPTO_NAMES = frozenset({"ConductorSeed", "DerivedKey", "PATHS"})
+_CRYPTO_NAMES = frozenset(
+    {
+        "ConductorSeed",
+        "DerivedKey",
+        "PATHS",
+        "lightning_node_path",
+        "lightning_wallet_path",
+    }
+)
 _LIFECYCLE_NAMES = frozenset(
     name for name in __all__ if name not in _CRYPTO_NAMES and name != "Principal"
 )
@@ -57,6 +67,7 @@ _lifecycle_loaded = False
 
 def _ensure_crypto() -> None:
     global _crypto_loaded, ConductorSeed, DerivedKey, PATHS
+    global lightning_node_path, lightning_wallet_path
     if _crypto_loaded:
         return
     from maistro.identity import _crypto as crypto_module
@@ -64,6 +75,8 @@ def _ensure_crypto() -> None:
     ConductorSeed = crypto_module.ConductorSeed
     DerivedKey = crypto_module.DerivedKey
     PATHS = crypto_module.PATHS
+    lightning_node_path = crypto_module.lightning_node_path
+    lightning_wallet_path = crypto_module.lightning_wallet_path
     _crypto_loaded = True
 
 

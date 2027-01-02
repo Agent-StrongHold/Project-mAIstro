@@ -155,8 +155,16 @@ def test_derive_named_unknown() -> None:
 
 
 # BIP-44 coin types Bitcoin (0') and Ethereum (60') use the secp256k1 curve;
-# everything else in PATHS (Solana 501', identity, signing) uses Ed25519.
-_SECP256K1_NAMES = {"bitcoin_cold", "bitcoin_hot", "evm_cold", "evm_hot"}
+# the Lightning purpose (1017') is entirely secp256k1 too; everything else in
+# PATHS (Solana 501', identity, signing) uses Ed25519.
+_SECP256K1_NAMES = {
+    "bitcoin_cold",
+    "bitcoin_hot",
+    "evm_cold",
+    "evm_hot",
+    "lightning_node",
+    "lightning_hot",
+}
 
 
 def test_all_named_paths_derive() -> None:
