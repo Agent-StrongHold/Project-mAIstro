@@ -26,11 +26,28 @@ Ported from Stronghold.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from maistro.governance.promotion import (
+    CandidateChange,
+    DuplicateEffect,
+    EffectMeasurement,
+    EvaluationEvidence,
+    PromotionApproval,
+    PromotionContract,
+    PromotionLedger,
+    PromotionRecord,
+    PromotionRefused,
+    PromotionScope,
+    PromotionTrace,
+)
 from maistro.memory.learnings.evidence import DEFAULT_MIN_PROMOTION_CONFIDENCE, promotion_blockers
+from maistro.memory.learnings.lifecycle import effectiveness
 from maistro.persistence.learning_scope import matches_learning_scope
 from maistro.protocols.memory import AntiPatternSink, IneffectiveLearningSource
 from maistro.types.memory import (
@@ -47,6 +64,186 @@ if TYPE_CHECKING:
     from maistro.types.memory import Learning
 
 logger = logging.getLogger(__name__)
+
+
+# --- the learning family's mapping onto the canonical promotion ledger -------
+#
+# ADR-100126-a9c4 (as amended for #2942) adopts the canonical promotion ledger
+# for learnings: a REPERTOIRE commit maps onto a :class:`PromotionRecord`
+# whose evidence is the Gauntlet verdict's validation Run ids and evaluator
+# versions, and whose later effect measurements attach through
+# :meth:`PromotionLedger.attach_effect`. What follows is that mapping — not a
+# second ledger. It owns the vocabulary the mapping needs and nothing else:
+#
+# * :func:`learning_subject` / :func:`parse_learning_subject` — the canonical
+#   ledger subject for one learning row, carrying the org so a trace read can
+#   enforce the org boundary without a side table;
+# * :func:`learning_version_payload` — the family's versioned content: the
+#   frozen candidate content hash qualified by the stage it is committed at.
+#   A repertoire commitment changes the stage, never the frozen content the
+#   Gauntlet judged, so the payload makes the stage move the "change" a
+#   version mints (the contract's no-op fence stays meaningful for a family
+#   whose promotions are commitments rather than content edits);
+# * :func:`learning_promotion_candidate` / :func:`learning_promotion_approval`
+#   — the candidate and approval the Gauntlet door's verdict maps onto. The
+#   producing path (``author="learning"``) never decides its own promotion:
+#   the deciding authority is the independent Gauntlet acting as
+#   ``Actor.SYSTEM`` (ADR-057), so the self-approval fence holds by
+#   construction;
+# * :class:`LearningEffectSnapshot` — one org-scoped read row of the measured
+#   effect: the learning's ``effectiveness`` (``None`` = unmeasured, never
+#   conflated with "no effect") joined with the record id and the exact
+#   validation and effect Run ids.
+#
+# The records live in the canonical :class:`PromotionLedger` wired at
+# composition time; nothing here stores, caches or re-derives them. The
+# mapping lives beside its only consumer — the promoter is the one object
+# that mints records and attaches effects until the container wiring lands —
+# so the promotion surface stays one module until a second consumer exists.
+
+#: The authoring path a learning candidate records. The enum of provenance
+#: paths the contract's docstring names ("rsi", "evolve", "learning",
+#: "human:<id>") already reserved this name; the self-approval fence reads it,
+#: and the Gauntlet's SYSTEM authority is what keeps it from approving itself.
+LEARNING_AUTHOR = "learning"
+
+#: The approval policy a Gauntlet-gated learning promotion records. A record
+#: that cannot say what policy allowed it cannot be audited (ADR-100126-a9c4);
+#: the learning family's policy is the independent Gauntlet, not a human queue.
+LEARNING_APPROVAL_POLICY = "learning-gauntlet-validation"
+
+#: The repertoire stage a promotion commits, as spelled in the version
+#: payload. Literal rather than the ``LearningStage`` enum so the mapping
+#: stays import-light (the payload is a hash input, not a type).
+REPERTOIRE_STAGE = "repertoire"
+
+
+def learning_subject(org_id: str, learning_id: int) -> str:
+    """The canonical-ledger subject for one learning row.
+
+    The org is part of the subject, not an afterthought: a trace read can
+    then enforce the org boundary from the record itself, and two orgs never
+    share a subject even for a coincidentally equal numeric id. ``#`` is the
+    separator because an org id containing one would be indistinguishable
+    from a different (org, id) pair — org ids with ``#`` are therefore not
+    ledger-addressable, which the parse refuses rather than mis-resolving.
+    """
+    return f"{org_id}#{learning_id}"
+
+
+def parse_learning_subject(subject: str) -> tuple[str, int] | None:
+    """Split a ledger subject back into ``(org_id, learning_id)``.
+
+    ``None`` for any subject that is not a learning subject: the caller's
+    fallback is "not ours", never a guessed identity.
+    """
+    name, sep, raw_id = subject.rpartition("#")
+    if not sep or not raw_id.isdigit():
+        return None
+    learning_id = int(raw_id)
+    if learning_id <= 0:
+        return None
+    return name, learning_id
+
+
+def learning_version_payload(frozen_content_hash: str, stage: str) -> str:
+    """Hash the family's versioned payload: frozen content *at a stage*.
+
+    The frozen half is exactly the hash the Gauntlet minted for the candidate
+    (``learning_content_hash``), so a payload names one frozen content and one
+    commitment stage — the two facts a repertoire commitment actually
+    changes. The frozen content hash itself remains recoverable verbatim from
+    the promoted row's ``validation_content_hash``; this payload is the
+    ledger's version identity, not a re-hash of the text.
+    """
+    payload = json.dumps({"frozen": frozen_content_hash, "stage": stage}, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def learning_promotion_candidate(
+    learning: object,
+    verdict: object,
+    *,
+    base_version: int,
+    base_content_hash: str,
+    stage: str,
+) -> CandidateChange:
+    """Map one Gauntlet-accepted verdict onto the contract's candidate.
+
+    ``stage`` is the version the candidate is cut from — the row's stage
+    BEFORE the store flips it (a store may hand back the live row, whose
+    stage the promotion just moved, so the caller pins the pre-promotion
+    stage explicitly rather than re-reading the row). ``verdict`` is the
+    accepted :class:`~maistro.memory.learnings.gauntlet.GauntletVerdict`.
+    The evidence is the verdict's own provenance: the exact validation Runs
+    and the evaluator version that judged them — the contract refuses
+    evidence citing no Runs, which is precisely the fail-closed posture the
+    Gauntlet door already enforces.
+    """
+    evaluator_name = str(getattr(verdict, "evaluator_name", "") or getattr(verdict, "gauntlet", ""))
+    evaluator_version = str(getattr(verdict, "evaluator_version", ""))
+    subject = learning_subject(
+        str(getattr(learning, "org_id", "") or ""), int(getattr(learning, "id", None) or 0)
+    )
+    return CandidateChange(
+        scope=PromotionScope.LEARNING,
+        subject=subject,
+        base_version=base_version,
+        base_content_hash=base_content_hash,
+        proposed_content_hash=learning_version_payload(
+            str(getattr(verdict, "content_hash", "")), REPERTOIRE_STAGE
+        ),
+        changed_refs=(f"learning/{subject}",),
+        author=LEARNING_AUTHOR,
+        evidence=EvaluationEvidence(
+            evaluation_run_ids=tuple(getattr(verdict, "evaluation_run_ids", ()) or ()),
+            evaluator_versions={evaluator_name: evaluator_version} if evaluator_name else {},
+        ),
+    )
+
+
+def learning_promotion_approval(verdict: object) -> PromotionApproval:
+    """The approval a Gauntlet-accepted verdict carries.
+
+    The approver and deciding authority are the independent evaluator
+    acting as ``Actor.SYSTEM`` — the only reading of "the evaluator, not the
+    producer, promotes" that also holds the self-approval fence (the
+    producing path is ``learning``; the authority is not).
+    """
+    evaluator_name = str(getattr(verdict, "evaluator_name", "") or getattr(verdict, "gauntlet", ""))
+    reason = str(getattr(verdict, "reason", "") or "")
+    return PromotionApproval(
+        approver=evaluator_name or "independent-gauntlet",
+        reason=reason or "Gauntlet-accepted independent validation",
+        policy_id=LEARNING_APPROVAL_POLICY,
+        authority="system",
+    )
+
+
+@dataclass(frozen=True)
+class LearningEffectSnapshot:
+    """One org-scoped read row of a repertoire learning's measured effect.
+
+    ``effectiveness`` follows the lifecycle's rule: ``None`` when no later
+    Run has used the learning yet — zero uses is "no measurement", not "no
+    effect". ``record_id`` is ``None`` when the composition has no canonical
+    ledger wired (or the promotion predates it): the counters still measure,
+    the ledger just cannot trace them. ``validation_run_ids`` prefers the
+    record's evidence (the canonical trace) and falls back to the row's
+    recorded provenance.
+    """
+
+    learning_id: int
+    org_id: str
+    status: str
+    stage: str
+    effectiveness: float | None
+    record_id: str | None
+    validation_run_ids: tuple[str, ...]
+    effect_run_ids: tuple[str, ...]
+
+
+# --- end of the canonical-ledger mapping ------------------------------------
 
 
 class LearningPromoter:
@@ -69,6 +266,7 @@ class LearningPromoter:
         mutation_store: InMemorySkillMutationStore | None = None,
         approval_gate: LearningApprovalGate | None = None,
         gauntlet: LearningGauntlet | None = None,
+        promotion_contract: PromotionContract | None = None,
     ) -> None:
         self._store = learning_store
         self._threshold = threshold
@@ -77,6 +275,13 @@ class LearningPromoter:
         self._mutation_store = mutation_store
         self._approval_gate = approval_gate
         self._gauntlet = gauntlet
+        # The canonical promotion contract (ADR-100126-a9c4): when wired, a
+        # Gauntlet-accepted repertoire commit maps onto a PromotionRecord in
+        # the contract's ledger and later Run outcomes attach as effect
+        # measurements. Never a parallel learning ledger — the contract's
+        # ledger is the record store, this promoter only writes through the
+        # contract's promotion path.
+        self._promotion_contract = promotion_contract
 
     async def check_and_promote(self, org_id: str = "") -> list[Learning]:
         """Check for learnings that should be promoted.
@@ -93,6 +298,224 @@ class LearningPromoter:
         if self._approval_gate:
             return await self._check_with_gate(org_id)
         return await self._check_auto(org_id)
+
+    async def record_effect(
+        self,
+        learning_ids: list[int],
+        *,
+        run_id: str,
+        success: bool,
+        org_id: str = "",
+    ) -> None:
+        """Attach one later Run's outcome to the canonical promotion record.
+
+        The turn path records the counters (``mark_outcome``) and then names
+        the exact canonical Run that produced them here, so a repertoire
+        learning's measured effect is traceable: the record cites the Runs
+        that measured it, exactly as it cites the Runs that validated it
+        (ADR-100126-a9c4's traceability shape — record id → evaluation Run
+        ids → effect Run ids).
+
+        Only learnings with a standing promotion record measure through the
+        ledger: a recall-injected row still moves its counters, but without a
+        record there is nothing to trace and nothing is fabricated. A blank
+        ``run_id`` records no effect at all — an effect measurement that
+        cannot name its Runs is precisely what the contract refuses.
+        """
+        if not learning_ids or not run_id.strip():
+            return
+        ledger = self._promotion_ledger()
+        if ledger is None:
+            return
+        summary = "success-after-use" if success else "failure-after-use"
+        for learning_id in learning_ids:
+            record = self._newest_standing_record(
+                learning_subject(org_id, learning_id), ledger=ledger
+            )
+            if record is None:
+                continue
+            effect = EffectMeasurement(
+                measurement_id=f"{record.record_id}:{run_id}",
+                run_ids=(run_id,),
+                summary=summary,
+            )
+            try:
+                ledger.attach_effect(record.record_id, effect)
+            except DuplicateEffect:
+                # The same Run reporting the same outcome twice records one
+                # measurement, not two: attaching is idempotent per Run.
+                continue
+            except PromotionRefused as exc:
+                logger.warning(
+                    "Effect measurement for learning #%d against %s refused: %s",
+                    learning_id,
+                    record.record_id,
+                    exc,
+                )
+
+    async def effect_report(
+        self,
+        *,
+        org_id: str = "",
+        limit: int = 200,
+    ) -> list[LearningEffectSnapshot]:
+        """The measured effect of every promoted learning in scope, org-scoped.
+
+        The read is the supported surface for "what did promotion buy us":
+        per repertoire learning, the ``effectiveness`` read (``None`` stays
+        distinguishable from ``0.0`` — unmeasured is not neutral) joined with
+        the canonical record id and the exact validation and effect Run ids.
+        Scope follows the store's own rule: ``org_id`` is exact, so a caller
+        sees only its org's learnings and a blank org only the no-org pool.
+        Reads mutate nothing — this is a report, never a write path.
+        """
+        promoted = await self._store.get_promoted(org_id=org_id)
+        ledger = self._promotion_ledger()
+        snapshots: list[LearningEffectSnapshot] = []
+        for lr in promoted[:limit]:
+            record = (
+                self._newest_standing_record(learning_subject(lr.org_id, lr.id or 0), ledger=ledger)
+                if ledger is not None
+                else None
+            )
+            trace = (
+                ledger.trace(PromotionScope.LEARNING, record.subject, record.new_version)
+                if ledger is not None and record is not None
+                else None
+            )
+            snapshots.append(
+                LearningEffectSnapshot(
+                    learning_id=lr.id or 0,
+                    org_id=lr.org_id,
+                    status=lr.status,
+                    stage=lr.stage.value,
+                    effectiveness=effectiveness(lr),
+                    record_id=record.record_id if record is not None else None,
+                    validation_run_ids=(
+                        tuple(record.evidence.evaluation_run_ids)
+                        if record is not None
+                        else tuple(lr.validation_run_ids)
+                    ),
+                    effect_run_ids=(
+                        tuple(
+                            run_id
+                            for effect in (trace.effects if trace is not None else ())
+                            for run_id in effect.run_ids
+                        )
+                    ),
+                )
+            )
+        return snapshots
+
+    def promotion_trace(self, record_id: str, *, org_id: str = "") -> PromotionTrace | None:
+        """The canonical trace for one promotion record id, org-checked.
+
+        ``None`` when the record does not exist *or* belongs to another org —
+        a caller must not be able to use a refused read as an existence
+        oracle for another org's records. The trace carries everything the
+        end-to-end question needs: the record (whose evidence cites the
+        validation Run ids) and the appended effect measurements (each
+        citing the later Run ids that produced it).
+        """
+        ledger = self._promotion_ledger()
+        if ledger is None or not record_id.strip():
+            return None
+        for record in ledger.records():
+            if record.record_id != record_id or record.scope is not PromotionScope.LEARNING:
+                continue
+            parsed = parse_learning_subject(record.subject)
+            if parsed is None or parsed[0] != org_id:
+                return None
+            return ledger.trace(record.scope, record.subject, record.new_version)
+        return None
+
+    def _promotion_ledger(self) -> PromotionLedger | None:
+        """The canonical ledger this composition records into, if any."""
+        return self._promotion_contract.ledger if self._promotion_contract else None
+
+    def _newest_standing_record(
+        self, subject: str, *, ledger: PromotionLedger
+    ) -> PromotionRecord | None:
+        """The newest promotion record for *subject* that no reversal has undone.
+
+        Later outcomes measure the promotion that is standing, not one a
+        reversal already retired; a reversed newest record leaves older
+        records unrevived — the family's reversal is a demotion, not a
+        rotation back through history.
+        """
+        records = [
+            record
+            for record in ledger.records()
+            if record.scope is PromotionScope.LEARNING and record.subject == subject
+        ]
+        for record in reversed(records):  # ledger.records() is oldest-first
+            trace = ledger.trace(record.scope, record.subject, record.new_version)
+            if trace is not None and not trace.reversals:
+                return record
+        return None
+
+    def _record_promotion(self, promoted: Learning, verdict: Any, *, prior_stage: str) -> None:
+        """Map a Gauntlet-accepted repertoire commit onto the canonical ledger.
+
+        The contract is the only promotion path: the verdict's evidence and
+        the SYSTEM authority the approval records pass its fences (the
+        producing path never approves itself), and the minted record is what
+        later effect measurements attach to. A refusal or a ledger failure is
+        contained to this candidate and logged — the store's promotion already
+        happened, so the row's own provenance remains the fallback audit
+        trail and the ledger must never break the caller's turn.
+        """
+        if self._promotion_contract is None:
+            return
+        subject = learning_subject(promoted.org_id, promoted.id or 0)
+        try:
+            ledger = self._promotion_contract.ledger
+            prior_version = ledger.latest_version(PromotionScope.LEARNING, subject) or 0
+            if prior_version > 0:
+                prior_trace = ledger.trace(PromotionScope.LEARNING, subject, prior_version)
+                if prior_trace is not None:
+                    current_content_hash = prior_trace.record.content_hash
+                else:
+                    current_content_hash = learning_version_payload(
+                        str(verdict.content_hash), prior_stage
+                    )
+            else:
+                current_content_hash = learning_version_payload(
+                    str(verdict.content_hash), prior_stage
+                )
+            record = self._promotion_contract.promote(
+                learning_promotion_candidate(
+                    promoted,
+                    verdict,
+                    base_version=prior_version,
+                    base_content_hash=current_content_hash,
+                    stage=prior_stage,
+                ),
+                learning_promotion_approval(verdict),
+                current_version=prior_version,
+                current_content_hash=current_content_hash,
+            )
+        except PromotionRefused as exc:
+            logger.warning(
+                "Canonical promotion record for learning #%s refused (%s); the row's "
+                "own validation provenance remains the audit trail",
+                promoted.id,
+                exc.rule,
+            )
+            return
+        except Exception:
+            logger.exception(
+                "Canonical promotion record for learning #%s failed; the row's own "
+                "validation provenance remains the audit trail",
+                promoted.id,
+            )
+            return
+        logger.info(
+            "Canonical promotion record %s minted for learning #%d (validation runs=%d)",
+            record.record_id,
+            promoted.id,
+            len(record.evidence.evaluation_run_ids),
+        )
 
     async def _check_auto(self, org_id: str = "") -> list[Learning]:
         """Legacy auto-promotion (no gate)."""
@@ -181,6 +604,11 @@ class LearningPromoter:
         hash that was validated. Returns None when the row raced away or
         left scope between enumeration and promotion — not ours to resurrect.
         """
+        # Pin the pre-promotion stage BEFORE the store call: the in-memory
+        # store hands back the live row, whose stage the promotion flips
+        # underneath it — reading it afterwards would mint the payload the
+        # no-op fence refuses.
+        prior_stage = lr.stage.value
         updated = await self._store.promote_learning(
             lr.id or 0,
             org_id=lr.org_id,
@@ -192,6 +620,11 @@ class LearningPromoter:
         )
         if updated is None:
             return None
+        # The canonical ledger (ADR-100126-a9c4, as amended): the repertoire
+        # commit maps onto a PromotionRecord whose evidence is the verdict's
+        # validation Run ids and evaluator versions. Contained — the store's
+        # own provenance stays the audit trail if the ledger refuses.
+        self._record_promotion(updated, verdict, prior_stage=prior_stage)
         logger.info(
             "Gauntlet-validated promotion: learning #%d (runs=%d, evaluator=%s@%s)",
             updated.id,

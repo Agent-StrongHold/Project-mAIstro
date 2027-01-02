@@ -620,6 +620,23 @@ class Agent:
                 success=not tool_had_failures,
                 org_id=org_id,
             )
+            if self._learning_promoter is not None:
+                # The measured effect (ADR-100126-a9c4, as amended): the same
+                # outcome the counters just recorded is named to the canonical
+                # record with the exact canonical Run that produced it, so a
+                # repertoire learning's effect is traceable by record id. A
+                # turn outside any Run records no effect — nothing is cited,
+                # so nothing is fabricated.
+                from maistro.observability.correlation import current_execution_context
+
+                effect_run_id = current_execution_context().run_id
+                if effect_run_id:
+                    await self._learning_promoter.record_effect(
+                        injected_learning_ids,
+                        run_id=effect_run_id,
+                        success=not tool_had_failures,
+                        org_id=org_id,
+                    )
             if tool_had_failures and self._learning_promoter:
                 # Failure knowledge capture (#121, ADR-100126-8c2d): this turn's
                 # recorded failure is the evidence that just moved. When a
