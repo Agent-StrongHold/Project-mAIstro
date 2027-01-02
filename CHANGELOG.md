@@ -84,6 +84,8 @@ or placeholder-only section.
 
 - **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
 
+- **Workspace composition layouts on maistro-server (no linked issue: Hive H-10).** A Workspace member can read the Home or Project composition. A contributor or owner can save the user-authored layout, and can compose the unpinned space while pinned instances stay. An unknown widget is refused. A malformed adaptive layout answers 422. The module imports without the sqlite extra. Widget-data readers, undo, and Hive view machinery stay outside this door.
+
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
   proofs through `HookDelegate`, which replaces `delegated_agent_principal_id`
@@ -3592,6 +3594,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.

@@ -438,6 +438,7 @@ class TestLifespan:
         mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
         mock_container.flush_usage_log = AsyncMock()
         mock_container.aclose = AsyncMock()
+        mock_container.pg_pool = None
 
         with (
             patch("maistro.agents.conductor.run_task"),
@@ -487,6 +488,7 @@ class TestLifespan:
         mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
         mock_container.flush_usage_log = AsyncMock(side_effect=RuntimeError("snapshot failed"))
         mock_container.aclose = AsyncMock()
+        mock_container.pg_pool = None
 
         with (
             patch("maistro.agents.conductor.run_task"),
@@ -531,6 +533,7 @@ class TestLifespan:
         mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
         mock_container.flush_usage_log = AsyncMock()
         mock_container.aclose = AsyncMock()
+        mock_container.pg_pool = None
 
         with (
             patch("maistro.agents.conductor.run_task"),
@@ -851,6 +854,7 @@ class TestLifespanCanvasRunnerStart:
             mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
             mock_container.flush_usage_log = AsyncMock()
             mock_container.aclose = AsyncMock()
+            mock_container.pg_pool = None
             with (
                 patch("maistro.agents.conductor.run_task"),
                 patch("maistro.memory.store.get_engine", return_value=None),
@@ -888,6 +892,7 @@ class TestLifespanCanvasRunnerStart:
         mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
         mock_container.flush_usage_log = AsyncMock()
         mock_container.aclose = AsyncMock()
+        mock_container.pg_pool = None
         with (
             patch("maistro.agents.conductor.run_task"),
             patch("maistro.memory.store.get_engine", return_value=None),
