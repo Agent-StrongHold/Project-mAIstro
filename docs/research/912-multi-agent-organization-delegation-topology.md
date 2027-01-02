@@ -106,6 +106,13 @@ workload, and its numbers.
 
 ## S3 record — independent sampling then aggregation vs baseline (#3010)
 
+#3384 retired the wave executor. The harness now runs each sample as its own
+canonical NodeRun on a parallel fan-out, then a compare NodeRun. The findings
+below are the earlier probe, when the ensemble still ran inside one NodeRun
+through `WaveOrchestrator`. The rewritten harness pins the canonical fold:
+any crashed sample fails the Run, and a node deadline fails the Run and then
+cancels the open sample NodeRuns.
+
 Slice `m8m-ensemble-aggregation` (P1). Executed probe record at head `90311ea9fc` on
 2026-12-21; the harness is the separated research artifact
 `packages/maistro-core/tests/orchestrator/waves/test_m8m_ensemble_aggregation_research.py`

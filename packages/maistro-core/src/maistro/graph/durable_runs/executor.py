@@ -54,6 +54,7 @@ from maistro.runs.model import (
     RunStatus,
 )
 from maistro.runs.store import RunIntegrityError, RunStore
+from maistro.tasks.recovery import stamp_recovery_versions
 
 from .failure import sanitize_failure_message
 from .protocol import DurableRunStore
@@ -246,7 +247,10 @@ def _new_run(
         "actor_principal_id": actor_principal_id,
         "parent_run_id": parent_run_id,
         "parent_node_run_id": parent_node_run_id,
-        "provenance": {**dict(provenance or {}), "executor": "durable_graph"},
+        "provenance": {
+            **stamp_recovery_versions(provenance),
+            "executor": "durable_graph",
+        },
     }
     if run_id is not None:
         values["run_id"] = run_id
@@ -310,6 +314,11 @@ async def resume_durable_graph(
     capability_proof: CapabilityProof | None = None,
     max_steps: int = 256,
     now: datetime | None = None,
+    crash_recovery: bool = False,
+    recipe_version: str = "0",
+    code_registry_version: str = "0",
+    max_recovery_attempts: int = 5,
+    events: Any = None,
 ) -> DurableRunRecord:
     """Resume through canonical Attempt recovery, never a second physical walker.
 
@@ -328,6 +337,11 @@ async def resume_durable_graph(
         capability_proof=capability_proof,
         max_steps=max_steps,
         now=now,
+        crash_recovery=crash_recovery,
+        recipe_version=recipe_version,
+        code_registry_version=code_registry_version,
+        max_recovery_attempts=max_recovery_attempts,
+        events=events,
     )
 
 

@@ -1,209 +1,346 @@
-"""Recovery checks the versions the checkpoint recorded (#624).
+"""Canonical graph recovery checks the versions a Run recorded (#624, #3384).
 
-ADR-056 gave `TaskCheckpoint` a `recipe_version` and a `code_registry_version`,
-and gave `maistro.tasks.recovery` a `version_compatible` to compare them and a
-`CrashLoopPolicy` to stop a task that keeps crashing. Recovery called neither.
-An upgraded deployment resumed results produced by code that no longer existed
-and reported them as its own; a task that crashed during recovery was recovered
-again on every restart, forever.
+ADR-056 gave recovery a version fence and a crash-loop quarantine. The wave
+executor was the only production caller. Recovery now belongs to
+``resume_durable_graph``: a drifted Run is refused, a matching Run reuses
+completed NodeRun results, and repeated crash recovery quarantines.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, ClassVar
 
 import pytest
+from pydantic import BaseModel
 
-from maistro.orchestrator.waves.ensemble import (
-    EVENT_RECOVERY_QUARANTINED,
-    EVENT_RECOVERY_REFUSED,
-    EVENT_RECOVERY_RESUMED,
-    InMemoryCheckpointStore,
-    SuperPlannerConfig,
-    Wave,
-    WaveOrchestrator,
-    WaveRecoveryQuarantined,
-    WaveResult,
-    WaveTask,
+from maistro.graph import Edge, Graph, Node
+from maistro.graph.durable_runs import (
+    InMemoryDurableRunStore,
+    resume_durable_graph,
+    run_durable_graph,
 )
-from maistro.tasks.checkpoint import CheckpointKind
+from maistro.graph.durable_runs.executor import _replace_state
+from maistro.graph.nodes import BaseNode, NodeContext, pause_until
+from maistro.graph.nodes.base import PAUSE_WAITING_ON_JIRA_SUBTASKS
+from maistro.runs.model import RunStatus
+from maistro.runs.recovery_events import RecoveryDispositionEvent
+from maistro.tasks.checkpoint import CheckpointKind, TaskCheckpoint
+from maistro.tasks.recovery import RecoveryQuarantined, RecoveryRefused
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
-VERSION_A = SuperPlannerConfig(recipe_version="1", code_registry_version="a")
+PAST = datetime(2020, 1, 1, tzinfo=UTC)
 
 
-def _task(task_id: str = "task-1") -> WaveTask:
-    return WaveTask(id=task_id, description="solve it", context={})
+class _Empty(BaseModel):
+    pass
+
+
+class _Seed(BaseModel):
+    seed: str
+
+
+class _Start(BaseNode[_Empty, _Seed]):
+    kind: ClassVar[str] = "test.recovery.start"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _Empty
+    output_schema: ClassVar[type[BaseModel]] = _Seed
+    calls: ClassVar[int] = 0
+
+    async def _execute(self, inputs: _Empty, ctx: NodeContext) -> _Seed:
+        del inputs, ctx
+        type(self).calls += 1
+        return _Seed(seed="saved")
+
+
+class _Hold(BaseNode[_Seed, _Seed]):
+    kind: ClassVar[str] = "test.recovery.hold"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _Seed
+    output_schema: ClassVar[type[BaseModel]] = _Seed
+    calls: ClassVar[int] = 0
+    finish: ClassVar[bool] = False
+
+    async def _execute(self, inputs: _Seed, ctx: NodeContext) -> _Seed:
+        del ctx
+        type(self).calls += 1
+        if not type(self).finish:
+            pause_until(PAUSE_WAITING_ON_JIRA_SUBTASKS, resume_at=PAST)
+        return inputs
 
 
 class _Recorder:
     def __init__(self) -> None:
-        self.events: list[tuple[str, dict[str, Any]]] = []
+        self.events: list[RecoveryDispositionEvent] = []
 
-    def __call__(self, event: str, **fields: Any) -> None:
-        self.events.append((event, fields))
+    async def emit(self, event: RecoveryDispositionEvent) -> None:
+        self.events.append(event)
 
-    def fields(self, name: str) -> dict[str, Any]:
-        matches = [f for n, f in self.events if n == name]
-        assert matches, f"{name} not emitted; got {[n for n, _ in self.events]}"
+    def dispositions(self) -> list[str]:
+        return [event.disposition for event in self.events]
+
+    def error_for(self, disposition: str) -> str:
+        matches = [event.error or "" for event in self.events if event.disposition == disposition]
+        assert matches, f"{disposition} not emitted; got {self.dispositions()}"
         return matches[0]
 
-    def names(self) -> list[str]:
-        return [n for n, _ in self.events]
 
-
-async def _runner(wave: Wave, task: WaveTask) -> WaveResult:
-    return WaveResult(
-        wave_id=wave.id, task_id=task.id, output="fresh", metadata={"quality_score": 1.0}
+def _graph() -> Graph:
+    return Graph(
+        workspace_id="ws-recovery",
+        project_id="project-recovery",
+        name="recovery fence",
+        nodes=[
+            Node(node_id="start", node_type=_Start.kind),
+            Node(node_id="hold", node_type=_Hold.kind),
+        ],
+        edges=[Edge(from_node="start", to_node="hold")],
+        metadata={"entry_node": "start"},
     )
 
 
-async def _completed_under(config: SuperPlannerConfig) -> InMemoryCheckpointStore:
-    """A store holding one task's checkpoints, run to completion under `config`."""
-    store = InMemoryCheckpointStore()
-    await WaveOrchestrator(_runner, checkpoint_store=store, config=config).execute(_task())
-    return store
+def _resolver(node_id: str, graph: Graph) -> BaseNode[Any, Any]:
+    del graph
+    if node_id == "start":
+        return _Start()
+    return _Hold()
+
+
+async def _parked(
+    *,
+    recipe_version: str = "1",
+    code_registry_version: str = "a",
+) -> tuple[InMemoryDurableRunStore, str]:
+    _Start.calls = 0
+    _Hold.calls = 0
+    _Hold.finish = False
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        _graph(),
+        store=store,
+        node_resolver=_resolver,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+        provenance={
+            "recipe_version": recipe_version,
+            "code_registry_version": code_registry_version,
+        },
+    )
+    assert record.run.status is RunStatus.WAITING
+    assert _Start.calls == 1
+    return store, record.run_id
+
+
+async def _resume(
+    store: InMemoryDurableRunStore,
+    run_id: str,
+    *,
+    recipe_version: str = "1",
+    code_registry_version: str = "a",
+    recorder: _Recorder | None = None,
+    max_recovery_attempts: int = 5,
+) -> Any:
+    return await resume_durable_graph(
+        run_id,
+        store=store,
+        node_resolver=_resolver,
+        crash_recovery=True,
+        recipe_version=recipe_version,
+        code_registry_version=code_registry_version,
+        max_recovery_attempts=max_recovery_attempts,
+        events=recorder,
+        now=PAST + timedelta(days=1),
+    )
 
 
 @pytest.mark.ac("SPEC-256/AC-1")
 @pytest.mark.ac("SPEC-256/AC-6")
 async def test_a_checkpoint_from_another_recipe_version_is_not_resumed() -> None:
-    store = await _completed_under(VERSION_A)
+    store, run_id = await _parked()
     recorder = _Recorder()
 
-    result = await WaveOrchestrator(
-        _runner,
-        checkpoint_store=store,
-        config=SuperPlannerConfig(recipe_version="2", code_registry_version="a"),
-        emit=recorder,
-    ).execute(_task())
+    with pytest.raises(RecoveryRefused) as raised:
+        await _resume(store, run_id, recipe_version="2", recorder=recorder)
 
-    assert result.output == "fresh"
-    fields = recorder.fields(EVENT_RECOVERY_REFUSED)
-    assert fields["checkpoint_recipe_version"] == "1"
-    assert fields["current_recipe_version"] == "2"
+    message = str(raised.value)
+    assert "1" in message and "2" in message
+    assert _Start.calls == 1
+    assert _Hold.calls == 1
+    parked = await store.get(run_id)
+    assert parked is not None
+    assert parked.run.status is RunStatus.WAITING
+    assert "recipe" in recorder.error_for("refused")
 
 
 @pytest.mark.ac("SPEC-256/AC-2")
 async def test_a_checkpoint_from_another_code_registry_version_is_not_resumed() -> None:
-    store = await _completed_under(VERSION_A)
+    store, run_id = await _parked()
     recorder = _Recorder()
 
-    await WaveOrchestrator(
-        _runner,
-        checkpoint_store=store,
-        config=SuperPlannerConfig(recipe_version="1", code_registry_version="b"),
-        emit=recorder,
-    ).execute(_task())
+    with pytest.raises(RecoveryRefused) as raised:
+        await _resume(store, run_id, code_registry_version="b", recorder=recorder)
 
-    fields = recorder.fields(EVENT_RECOVERY_REFUSED)
-    assert fields["checkpoint_code_registry_version"] == "a"
-    assert fields["current_code_registry_version"] == "b"
+    message = str(raised.value)
+    assert "a" in message and "b" in message
+    assert _Hold.calls == 1
+    assert "code registry" in recorder.error_for("refused")
 
 
 @pytest.mark.ac("SPEC-256/AC-3")
 async def test_a_matching_checkpoint_still_recovers() -> None:
-    """The other side. A check that refused everything would satisfy both tests
-    above while deleting recovery."""
-    store = await _completed_under(VERSION_A)
+    """A check that refused everything would satisfy the drift tests while
+    deleting recovery. Matching versions reuse the completed start NodeRun."""
+    store, run_id = await _parked()
     recorder = _Recorder()
+    _Hold.finish = True
 
-    async def _fail(wave: Wave, task: WaveTask) -> WaveResult:
-        raise AssertionError("a recovered task must not re-run its waves")
+    resumed = await _resume(store, run_id, recorder=recorder)
 
-    result = await WaveOrchestrator(
-        _fail, checkpoint_store=store, config=VERSION_A, emit=recorder
-    ).execute(_task())
-
-    # `_fail` would have raised had a wave re-run, so reaching a result at all
-    # is the claim; the event says recovery, not a fresh execution, produced it.
-    assert result.output == "fresh"
-    assert recorder.fields(EVENT_RECOVERY_RESUMED)["complete"] is True
+    assert resumed.run.status is RunStatus.COMPLETED
+    assert _Start.calls == 1
+    assert _Hold.calls == 2
+    start = next(node for node in resumed.node_runs if node.node_id == "start")
+    assert start.result == {"seed": "saved"}
+    assert "resumed" in recorder.dispositions()
 
 
 @pytest.mark.ac("SPEC-256/AC-4")
 @pytest.mark.ac("SPEC-256/AC-6")
 async def test_repeated_recovery_quarantines_the_task() -> None:
-    store = await _completed_under(VERSION_A)
-    config = SuperPlannerConfig(
-        recipe_version="1", code_registry_version="a", max_recovery_attempts=2
-    )
+    store, run_id = await _parked()
     recorder = _Recorder()
-    orchestrator = WaveOrchestrator(_runner, checkpoint_store=store, config=config, emit=recorder)
 
-    await orchestrator.execute(_task())
-    await orchestrator.execute(_task())
+    await _resume(store, run_id, recorder=recorder, max_recovery_attempts=2)
+    await _resume(store, run_id, recorder=recorder, max_recovery_attempts=2)
 
-    with pytest.raises(WaveRecoveryQuarantined) as raised:
-        await orchestrator.execute(_task())
+    with pytest.raises(RecoveryQuarantined) as raised:
+        await _resume(store, run_id, recorder=recorder, max_recovery_attempts=2)
 
     assert "the limit is 2" in str(raised.value)
-    assert EVENT_RECOVERY_QUARANTINED in recorder.names()
+    assert "quarantined" in recorder.dispositions()
+    parked = await store.get(run_id)
+    assert parked is not None
+    assert parked.run.status is RunStatus.WAITING
 
 
 @pytest.mark.ac("SPEC-256/AC-4")
 async def test_a_task_with_no_checkpoints_is_not_quarantined() -> None:
-    """ "Nothing to recover" and "stop recovering this" call for opposite
-    actions; a quarantine that fired on an empty store would refuse fresh work.
-    """
-    result = await WaveOrchestrator(
-        _runner, checkpoint_store=InMemoryCheckpointStore(), config=VERSION_A
-    ).execute(_task())
-
-    assert result.output == "fresh"
+    """A fresh Run has no recovery history. Quarantine must not fire on it."""
+    _Start.calls = 0
+    _Hold.calls = 0
+    _Hold.finish = True
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        _graph(),
+        store=store,
+        node_resolver=_resolver,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+        provenance={"recipe_version": "1", "code_registry_version": "a"},
+    )
+    assert record.run.status is RunStatus.COMPLETED
+    assert _Start.calls == 1
 
 
 @pytest.mark.ac("SPEC-256/AC-5")
 async def test_an_interruption_before_completion_reports_what_was_left_open() -> None:
-    """Previously invisible: with no `waves_complete` checkpoint, recovery read
-    nothing and re-ran silently, so an open tool call or a raised approval gate
-    left by the interrupted run was neither reconstructed nor reported."""
-    store = InMemoryCheckpointStore()
-    await store.save(
-        _checkpoint(store, 0, CheckpointKind.TOOL_CALL_ABOUT_TO_FIRE, {"call_id": "c1"})
+    store, run_id = await _parked()
+    record = await store.get(run_id)
+    assert record is not None
+    checkpoints = (
+        TaskCheckpoint(
+            task_id=run_id,
+            sequence=0,
+            kind=CheckpointKind.TOOL_CALL_ABOUT_TO_FIRE,
+            payload={"call_id": "c1"},
+            recipe_version="1",
+            code_registry_version="a",
+            created_at=PAST,
+        ),
+        TaskCheckpoint(
+            task_id=run_id,
+            sequence=1,
+            kind=CheckpointKind.APPROVAL_GATE_RAISED,
+            payload={"gate_id": "g1"},
+            recipe_version="1",
+            code_registry_version="a",
+            created_at=PAST,
+        ),
+        TaskCheckpoint(
+            task_id=run_id,
+            sequence=2,
+            kind=CheckpointKind.SPEND_UPDATE,
+            payload={"delta": 2.5},
+            recipe_version="1",
+            code_registry_version="a",
+            created_at=PAST,
+        ),
     )
-    await store.save(_checkpoint(store, 1, CheckpointKind.APPROVAL_GATE_RAISED, {"gate_id": "g1"}))
-    await store.save(_checkpoint(store, 2, CheckpointKind.SPEND_UPDATE, {"delta": 2.5}))
+    updated = record.model_copy(
+        update={
+            "graph_state": _replace_state(
+                record.graph_state,
+                metadata={
+                    **dict(record.graph_state.metadata),
+                    "task_checkpoints": [
+                        {
+                            "task_id": item.task_id,
+                            "sequence": item.sequence,
+                            "kind": item.kind.value,
+                            "payload": item.payload,
+                            "recipe_version": item.recipe_version,
+                            "code_registry_version": item.code_registry_version,
+                            "created_at": item.created_at.isoformat(),
+                        }
+                        for item in checkpoints
+                    ],
+                },
+            ),
+            "version": record.version + 1,
+        }
+    )
+    await store.update(updated)
     recorder = _Recorder()
 
-    await WaveOrchestrator(
-        _runner, checkpoint_store=store, config=VERSION_A, emit=recorder
-    ).execute(_task())
+    resumed = await _resume(store, run_id, recorder=recorder)
 
-    fields = recorder.fields(EVENT_RECOVERY_RESUMED)
-    assert fields["complete"] is False
-    assert fields["open_tool_calls"] == 1
-    assert fields["pending_approval_gates"] == 1
-    assert fields["cumulative_spend"] == 2.5
+    state = resumed.graph_state.metadata["resume_state"]
+    assert state["complete"] is False
+    assert state["open_tool_calls"] == 1
+    assert state["pending_approval_gates"] == 1
+    assert state["cumulative_spend"] == 2.5
+    assert "resumed" in recorder.dispositions()
 
 
 @pytest.mark.ac("SPEC-256/AC-5")
-async def test_the_ensemble_s_own_checkpoints_can_be_folded() -> None:
-    """The fold and the writer shipped without being run against each other:
-    `replay` read `payload["wave_id"]` and the ensemble writes `wave_ids` on its
-    task-level markers, so folding a real run raised KeyError."""
-    store = await _completed_under(VERSION_A)
-    recorder = _Recorder()
-
-    await WaveOrchestrator(
-        _runner, checkpoint_store=store, config=VERSION_A, emit=recorder
-    ).execute(_task())
-
-    assert recorder.fields(EVENT_RECOVERY_RESUMED)["waves_recorded"] == 0
-
-
-def _checkpoint(
-    store: InMemoryCheckpointStore, sequence: int, kind: CheckpointKind, payload: dict[str, Any]
-) -> Any:
-    from datetime import UTC, datetime
-
-    from maistro.tasks.checkpoint import TaskCheckpoint
-
-    return TaskCheckpoint(
-        task_id="task-1",
-        sequence=sequence,
-        kind=kind,
-        payload=payload,
-        recipe_version="1",
-        code_registry_version="a",
-        created_at=datetime.now(UTC),
+async def test_recorded_task_checkpoints_can_be_folded() -> None:
+    """The fold must accept the checkpoint shape recovery stores, including a
+    task-level marker that carries no per-wave id."""
+    store, run_id = await _parked()
+    record = await store.get(run_id)
+    assert record is not None
+    updated = record.model_copy(
+        update={
+            "graph_state": _replace_state(
+                record.graph_state,
+                metadata={
+                    **dict(record.graph_state.metadata),
+                    "task_checkpoints": [
+                        {
+                            "task_id": run_id,
+                            "sequence": 0,
+                            "kind": CheckpointKind.WAVE_FAN_OUT.value,
+                            "payload": {"state": "waves_planned", "wave_ids": ["wave_0"]},
+                            "recipe_version": "1",
+                            "code_registry_version": "a",
+                            "created_at": PAST.isoformat(),
+                        }
+                    ],
+                },
+            ),
+            "version": record.version + 1,
+        }
     )
+    await store.update(updated)
+
+    resumed = await _resume(store, run_id)
+
+    assert resumed.graph_state.metadata["resume_state"]["waves_recorded"] == 0

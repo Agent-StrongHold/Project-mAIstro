@@ -92,8 +92,8 @@ class TestFanIn:
         sha2 = _make_wave_branch(workspace_ref, "main", "w2", {"b.txt": "b"})
 
         waves = (
-            WaveHandle(wave_id="w1", branch="w1", status="succeeded", head_sha=sha1),
-            WaveHandle(wave_id="w2", branch="w2", status="succeeded", head_sha=sha2),
+            WaveHandle(wave_id="w1", branch="w1", succeeded=True, head_sha=sha1),
+            WaveHandle(wave_id="w2", branch="w2", succeeded=True, head_sha=sha2),
         )
         result = fan_in(workspace, base_branch="main", fan_in_branch="fan-in", waves=waves)
 
@@ -111,8 +111,8 @@ class TestFanIn:
         sha2 = _make_wave_branch(workspace_ref, "main", "w2", {"shared.txt": "from-w2"})
 
         waves = (
-            WaveHandle(wave_id="w1", branch="w1", status="succeeded", head_sha=sha1),
-            WaveHandle(wave_id="w2", branch="w2", status="succeeded", head_sha=sha2),
+            WaveHandle(wave_id="w1", branch="w1", succeeded=True, head_sha=sha1),
+            WaveHandle(wave_id="w2", branch="w2", succeeded=True, head_sha=sha2),
         )
         result = fan_in(workspace, base_branch="main", fan_in_branch="fan-in2", waves=waves)
 
@@ -131,8 +131,8 @@ class TestFanIn:
         sha1 = _make_wave_branch(workspace_ref, "main", "w1", {"a.txt": "a"})
 
         waves = (
-            WaveHandle(wave_id="w1", branch="w1", status="succeeded", head_sha=sha1),
-            WaveHandle(wave_id="w2", branch="nonexistent", status="failed", head_sha=None),
+            WaveHandle(wave_id="w1", branch="w1", succeeded=True, head_sha=sha1),
+            WaveHandle(wave_id="w2", branch="nonexistent", succeeded=False, head_sha=None),
         )
         result = fan_in(workspace, base_branch="main", fan_in_branch="fan-in3", waves=waves)
 
@@ -146,7 +146,7 @@ class TestFanIn:
         _rename_base_branch(workspace_ref, "main")
         base_sha = _rev_parse(workspace_ref, "main")
 
-        waves = (WaveHandle(wave_id="w1", branch="nope", status="running", head_sha=None),)
+        waves = (WaveHandle(wave_id="w1", branch="nope", succeeded=False, head_sha=None),)
         result = fan_in(workspace, base_branch="main", fan_in_branch="fan-in4", waves=waves)
 
         assert result.merged_sha == base_sha
@@ -168,19 +168,19 @@ class TestFanIn:
         with pytest.raises(subprocess.CalledProcessError):
             fan_in_mod._git(["rev-parse", "--verify", "refs/heads/no-such-ref"], cwd=workspace_ref)
 
-        # Non-interned "succeeded" is merged; status > "succeeded" ("zzz") goes to failed_waves
+        # A succeeded handle is merged; an unsuccessful handle goes to failed_waves
         sha1 = _make_wave_branch(workspace_ref, "main", "w1", {"ok.txt": "yes"})
         waves = (
             WaveHandle(
                 wave_id="w1",
                 branch="w1",
-                status="".join(["suc", "ceeded"]),  # type: ignore[arg-type]
+                succeeded=True,
                 head_sha=sha1,
             ),
             WaveHandle(
                 wave_id="w2",
                 branch="w2",
-                status="zzz_failed",  # type: ignore[arg-type]
+                succeeded=False,
                 head_sha=None,
             ),
         )
@@ -206,6 +206,6 @@ class TestFanIn:
             workspace,
             base_branch="main",
             fan_in_branch="fan-in6",
-            waves=(WaveHandle(wave_id="w1", branch="w1", status="succeeded", head_sha=sha1),),
+            waves=(WaveHandle(wave_id="w1", branch="w1", succeeded=True, head_sha=sha1),),
         )
         assert [c.path for c in res_neg.conflicts] == ["conflict.py"]
