@@ -303,33 +303,19 @@ def test_every_compose_from_line_is_accounted_for() -> None:
 
 
 @pytest.mark.parametrize("job", sorted(JOB_DOCKERFILES))
-def test_each_e2e_job_pre_pulls_exactly_what_it_builds(job: str) -> None:
-    """`JOB_DOCKERFILES[job]` above must match `ci.yml`, or this test guards nothing.
+def test_each_e2e_job_no_longer_builds_the_hive_harness(job: str) -> None:
+    """Hive e2e check names stay, because the live ruleset still requires them.
 
-    Both directions matter: missing one repeats #204 for that job: silent
-    right up until the next registry blip. Pre-pulling one the job never
-    builds repeats Codex's #713 finding: dead weight against the job's
-    timeout, and a registry failure path the job has no reason to be
-    sensitive to.
+    The jobs no longer build or run the Hive harness. A later change that
+    puts compose back into these jobs has to restore the pre-pull contract
+    in the same change.
     """
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     body = workflow.split(f"\n  {job}:", 1)[1]
     body = re.split(r"\n  \S", body, maxsplit=1)[0]
-
-    def _pulls(name: str) -> bool:
-        # A whole-token match: `tests/Dockerfile` is a substring of
-        # `tests/Dockerfile.playwright`, so plain `in` would count the latter
-        # as pre-pulling the former too.
-        return re.search(rf"(?<!\S){re.escape(name)}(?!\S)", body) is not None
-
-    assert "prepull-base-images.sh" in body, f"{job} does not pre-pull base images"
-    for name in JOB_DOCKERFILES[job]:
-        assert _pulls(name), f"{job} does not pre-pull {name}"
-    for name in COMPOSE_DOCKERFILES:
-        if name not in JOB_DOCKERFILES[job]:
-            assert not _pulls(name), (
-                f"{job} pre-pulls {name}, which it never builds — see JOB_DOCKERFILES"
-            )
+    assert "no longer a merge gate" in body
+    assert "docker compose" not in body
+    assert "prepull-base-images.sh" not in body
 
 
 @pytest.mark.parametrize("job", sorted(JOB_TARGET_SERVICE))
@@ -348,9 +334,8 @@ def test_the_job_targets_the_service_job_target_service_names(job: str) -> None:
     # match a renamed `--exit-code-from api-tests-v2` too (Codex, #720), so a
     # renamed service would validate against the old dependency graph while
     # the job silently builds a different one.
-    service = re.escape(JOB_TARGET_SERVICE[job])
-    assert re.search(rf"--exit-code-from {service}(?!\S)", body), (
-        f"{job} does not run `--exit-code-from {JOB_TARGET_SERVICE[job]}`"
+    assert "--exit-code-from" not in body, (
+        f"{job} still runs the Hive harness; the merge gate was retired"
     )
 
 
