@@ -165,8 +165,20 @@ class GraphContinuationStore(Protocol):
         """
         ...
 
-    async def list_hitl_due_run_ids(self, *, now: datetime, limit: int = 100) -> list[str]:
-        """Return paused continuations whose indexed HITL deadline is due."""
+    async def list_hitl_due_run_ids(
+        self,
+        *,
+        now: datetime,
+        limit: int = 100,
+        after: tuple[str, str] | None = None,
+    ) -> list[str]:
+        """Return paused continuations whose indexed HITL deadline is due.
+
+        ``after`` is a ``(deadline_iso, run_id)`` keyset cursor over the
+        index's own ``(hitl_deadline_at, run_id)`` order (#3123): the expiry
+        scan pages past rows the caller's authorization rejects instead of
+        re-reading one global due prefix from the top every tick.
+        """
         ...
 
     async def list_hitl_paused_run_ids(
@@ -223,6 +235,12 @@ def _due_cursor(row: GraphContinuation) -> tuple[str, str]:
     """The ``(resume_at_iso, run_id)`` keyset position of one due row (#1098)."""
     assert row.resume_at is not None  # narrowed by the due-status/deadline filter above
     return (cursor_time(row.resume_at), row.run_id)
+
+
+def _hitl_due_cursor(row: GraphContinuation) -> tuple[str, str]:
+    """The ``(deadline_iso, run_id)`` keyset position of one due HITL row (#3123)."""
+    assert row.hitl_deadline_at is not None  # narrowed by the due filter above
+    return (cursor_time(row.hitl_deadline_at), row.run_id)
 
 
 class InMemoryGraphContinuationStore:
@@ -296,7 +314,9 @@ class InMemoryGraphContinuationStore:
             rows = [row for row in rows if _due_cursor(row) > after]
         return [row.run_id for row in rows[:limit]]
 
-    async def list_hitl_due_run_ids(self, *, now: datetime, limit: int = 100) -> list[str]:
+    async def list_hitl_due_run_ids(
+        self, *, now: datetime, limit: int = 100, after: tuple[str, str] | None = None
+    ) -> list[str]:
         rows = [
             row
             for row in self._rows.values()
@@ -305,6 +325,8 @@ class InMemoryGraphContinuationStore:
             and row.hitl_deadline_at <= now
         ]
         rows.sort(key=lambda row: (row.hitl_deadline_at, row.run_id))
+        if after is not None:
+            rows = [row for row in rows if _hitl_due_cursor(row) > after]
         return [row.run_id for row in rows[:limit]]
 
     async def list_hitl_paused_run_ids(
@@ -506,16 +528,20 @@ class SqliteGraphContinuationStore:
         cursor = await self._conn.execute(sql, params)
         return [str(row[0]) for row in await cursor.fetchall()]
 
-    async def list_hitl_due_run_ids(self, *, now: datetime, limit: int = 100) -> list[str]:
-        cursor = await self._conn.execute(
-            """SELECT run_id FROM graph_continuations
+    async def list_hitl_due_run_ids(
+        self, *, now: datetime, limit: int = 100, after: tuple[str, str] | None = None
+    ) -> list[str]:
+        sql = """SELECT run_id FROM graph_continuations
                 WHERE status = ?
                   AND hitl_deadline_at IS NOT NULL
-                  AND hitl_deadline_at <= ?
-             ORDER BY hitl_deadline_at ASC, run_id ASC
-                LIMIT ?""",
-            (RunStatus.PAUSED.value, cursor_time(now), limit),
-        )
+                  AND hitl_deadline_at <= ?"""
+        params: list[object] = [RunStatus.PAUSED.value, cursor_time(now)]
+        if after is not None:
+            sql += " AND (hitl_deadline_at, run_id) > (?, ?)"
+            params.extend(after)
+        sql += " ORDER BY hitl_deadline_at ASC, run_id ASC LIMIT ?"
+        params.append(limit)
+        cursor = await self._conn.execute(sql, params)
         return [str(row[0]) for row in await cursor.fetchall()]
 
     async def list_hitl_paused_run_ids(

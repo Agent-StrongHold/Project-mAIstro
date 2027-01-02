@@ -80,10 +80,6 @@ _GRAPH_TERMINAL_STATUSES = frozenset({RunStatus.COMPLETED, RunStatus.FAILED, Run
 #: over it is treated as crash residue rather than a walker mid-mirror. The
 #: same span as a Graph recovery claim: past it, no live walker is assumed.
 TERMINAL_SETTLE_QUIET_PERIOD = timedelta(seconds=60)
-#: How many times `list_hitl_due` widens its candidate page when the indexed
-#: prefix is occupied by projections the canonical Run disqualifies. Six
-#: doublings read at most 64x the requested work before giving up on a tick.
-_CANDIDATE_PAGES = 6
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +260,10 @@ class CanonicalDurableRunStore:
         # Canonical PAUSED Runs are transient by construction, but a Run may
         # stay parked for a long time; the sweep pages past it like RUNNING.
         self._paused_scan: ScanContinuation[RunCursor] = ScanContinuation()
+        # The HITL expiry walk (#3123) pages the due index past rows the
+        # caller's authorization rejects; the position outlives the call so
+        # the per-tick inspection bound is a pace, not a ceiling.
+        self._hitl_due_scan: ScanContinuation[tuple[str, str]] = ScanContinuation()
         self._continuation_scans: dict[RunStatus, ScanContinuation[RunCursor]] = {
             status: ScanContinuation() for status in RunStatus
         }
@@ -1275,40 +1275,108 @@ class CanonicalDurableRunStore:
         now: datetime,
         limit: int = 100,
     ) -> list[DurableRunRecord]:
-        """Elapsed human pauses the canonical Run agrees are paused.
+        """Elapsed human pauses the canonical Run agrees are paused (#3123).
 
         The deadline index is a continuation projection; the canonical Run is
-        the authority. A continuation parked PAUSED before its Run was mirrored
-        (a crash between the two writes) sits at the head of the index with a
-        due deadline and is disqualified here on every tick -- so it is
-        repaired in place through the same reconciliation the startup sweep
-        runs, and the page is widened past any candidate that still does not
-        qualify, rather than re-reading one permanent prefix forever.
+        the authority. Candidates are walked in the index's own
+        ``(hitl_deadline_at, run_id)`` order, and the caller's authorization
+        -- Workspace membership plus the live ``permits`` predicate -- is
+        applied to each indexed candidate *before* it counts against
+        ``limit``: rows another Workspace owns, or that the live predicate
+        denies, are paged past, not sliced out after the fact. That is what
+        keeps an authorized row behind an arbitrarily long foreign or denied
+        prefix reachable: the walk advances a keyset cursor and never
+        re-reads the rejected prefix it has already passed.
+
+        The cursor is held on this store across ticks (``_hitl_due_scan``),
+        so the per-tick inspection bound is a pace, not a ceiling: a backlog
+        longer than one tick's bound is walked further on the next tick, and
+        the position resets only when the index runs out -- a restart costs
+        the position, never reachability. Residual rejections (a projection
+        row whose canonical Run has moved on, or was deleted mid-walk) cost
+        position only until the next tick re-reads them, the same
+        disposition ``scan_due_page`` gives its own vanished candidates.
+
+        Membership is rechecked per candidate through ``permits`` without
+        consuming delegated evidence -- discovery only validates; settlement
+        consumes. A due continuation parked PAUSED before its Run was
+        mirrored (a crash between the two writes) is repaired in place
+        through the same reconciliation the startup sweep runs, and the walk
+        pages past any candidate that still does not qualify, rather than
+        re-reading one permanent prefix forever.
         """
         require_hitl_authorization(authorization)
         if limit <= 0:
             return []
-        requested = limit
+        scan = self._hitl_due_scan
         due: list[DurableRunRecord] = []
-        for _ in range(_CANDIDATE_PAGES):
-            run_ids = await self._continuations.list_hitl_due_run_ids(now=now, limit=requested)
-            due = []
-            for record in await self._assemble_all(run_ids):
-                workspace_id = record.run.workspace_id
-                if workspace_id not in authorization.workspace_ids:
+        cursor = scan.resume_after
+        inspected = 0
+        while len(due) < limit and inspected < DEFAULT_MAX_INSPECTED:
+            requested = min(
+                max(limit, DEFAULT_PAGE_SIZE),
+                DEFAULT_MAX_INSPECTED - inspected,
+            )
+            run_ids = await self._continuations.list_hitl_due_run_ids(
+                now=now, limit=requested, after=cursor
+            )
+            if not run_ids:
+                # Walked off the end of the index: rows before this position
+                # get their turn on the next tick. The index carries only due
+                # rows, so this is the one case where restarting from the top
+                # is right.
+                scan.resume_after = None
+                return due
+            for run_id in run_ids:
+                inspected += 1
+                candidate = await self._hitl_due_candidate(run_id, now, authorization)
+                if candidate is None:
+                    # Deleted between the index read and this read: there is
+                    # no row left to page past, the same disposition
+                    # `_due_candidate` gives its own vanished candidates.
                     continue
-                if not await authorization.permits(
-                    workspace_id,
-                    consume_evidence=False,
-                ):
-                    continue
-                candidate = await self._reconcile_hitl_due_candidate(record, now)
-                if candidate is not None:
-                    due.append(candidate)
-            if len(due) >= limit or len(run_ids) < requested:
-                break
-            requested *= 2
-        return due[:limit]
+                cursor, record = candidate
+                # Advance per inspected row, so a stop at the limit mid-page
+                # resumes after the last row inspected, not the page head.
+                scan.resume_after = cursor
+                if record is not None:
+                    due.append(record)
+                    if len(due) >= limit:
+                        return due
+        return due
+
+    async def _hitl_due_candidate(
+        self,
+        run_id: str,
+        now: datetime,
+        authorization: HitlAuthorization,
+    ) -> tuple[tuple[str, str], DurableRunRecord | None] | None:
+        """One due-index row's keyset position, and its record if it qualifies.
+
+        The position is the indexed ``hitl_deadline_at`` -- the projection's
+        own ordering -- not a deadline re-derived from the assembled record: a
+        row whose canonical Run has since re-parked with a later deadline must
+        page the walk past the position it occupies in the index, or the rows
+        sorted behind it would be skipped every cycle. ``None`` means the row
+        contributes no position: its continuation was deleted between the
+        index read and this read, so there is no row left to page past.
+        """
+        row = await self._continuations.get(run_id)
+        if row is None or row.hitl_deadline_at is None:
+            return None
+        position = (cursor_time(row.hitl_deadline_at), run_id)
+        record = await self.get(run_id)
+        if record is None:
+            # The index row still owns a keyset position even when its
+            # canonical Run vanished. Dropping that position pins a full
+            # residual page at the head of every subsequent tick (#3123).
+            return position, None
+        workspace_id = record.run.workspace_id
+        if workspace_id not in authorization.workspace_ids:
+            return position, None
+        if not await authorization.permits(workspace_id, consume_evidence=False):
+            return position, None
+        return position, await self._reconcile_hitl_due_candidate(record, now)
 
     async def _reconcile_hitl_due_candidate(
         self,
