@@ -30,6 +30,7 @@ from maistro_server.api import (
     self_improvement,
     workshop_agent_grants,
     workspace_missions,
+    workspace_run_compare,
 )
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
@@ -60,6 +61,8 @@ router.include_router(campaigns.router)
 router.include_router(workshop_agent_grants.router)
 # Graph hooks (#94) under /{workspace_id}/hooks.
 router.include_router(graph_hooks.router)
+# Graph-run comparison derived from canonical Attempts (H-55).
+router.include_router(workspace_run_compare.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
 # Mission queue (H-24): the id is the canonical Run id. Status stays on the Run.

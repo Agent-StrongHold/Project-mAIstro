@@ -74,6 +74,7 @@ from maistro_server.api import (
     user_model,
     webhooks,
     workspace_missions,
+    workspace_run_compare,
     workspaces,
     ws,
 )
@@ -1249,6 +1250,8 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    workspace_run_compare.list_run_compare_group_fields,
+    workspace_run_compare.compare_workspace_runs,
     workspace_missions.list_workspace_missions,
     workspace_missions.create_workspace_mission,
     workspace_missions.clear_workspace_missions,
