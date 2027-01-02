@@ -880,6 +880,9 @@ _TRANSLATABLE: dict[str, str] = {
     "_refuse_illegal_requested_stamp": (
         "pure CANCELLED-target + preexisting-cause checks; raise encodes as Result (#2421)"
     ),
+    "refuse_lease_renewal_under_cancelled_run": (
+        "pure cancelled-status check; raise encodes as Result (#3348)"
+    ),
 }
 
 _UNTRANSLATABLE: dict[str, str] = {
@@ -1325,10 +1328,10 @@ def test_translatability_classification_covers_exactly_the_module() -> None:
     # develop (#2421) contributed two translatable pure predicates plus the
     # untranslatable recover_orphaned_attempt writer (#2417/#232 P3b); this
     # branch contributes the untranslatable recover_leaseless_orphaned_attempt
-    # (#232 P4a). The union therefore totals 25 defs, still 12 translatable —
-    # neither new writer is kernel-shaped.
-    assert translatable == 12
-    assert total == 25
+    # (#232 P4a) and the translatable cancelled-run lease refusal (#3348).
+    # The union therefore totals 26 defs, 13 of them translatable.
+    assert translatable == 13
+    assert total == 26
 
 
 def test_kernel_decision_functions_are_classified_translatable() -> None:
@@ -1353,9 +1356,9 @@ def test_pydantic_and_clock_boundaries_are_classified_untranslatable() -> None:
 
 def test_report_answers_the_evidence_questions() -> None:
     report = build_report()
-    assert report.module_defs_total == 25
-    assert report.module_defs_translatable == 12
-    assert report.module_translatable_pct == 48
+    assert report.module_defs_total == 26
+    assert report.module_defs_translatable == 13
+    assert report.module_translatable_pct == 50
     assert report.kernel_extraction_coverage.startswith("100%")
     assert len(report.aeneas_breakers) == 4
     assert all(
