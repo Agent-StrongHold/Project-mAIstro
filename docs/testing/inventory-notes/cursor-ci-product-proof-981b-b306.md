@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +21
-  packages/maistro-server/tests: +4
+  packages/maistro-server/tests: +5
   tests/: +146
 ---
 # cursor-ci-product-proof-981b-b306
@@ -155,3 +155,8 @@ Added twenty-eight live-proof path tests. They cover loader failures,
 Postgres settings, generation and attack classification, Hive and API
 startup failures, stress and canvas failure paths, and `main` reporting
 held, degraded, and denied surfaces.
+
+Added one maistro-server test that calls the Workspace mission status,
+guidance, and clear routes with the route path in the client call. A status
+write stays refused, guidance is recorded, and clear leaves a queued Run in
+place.
