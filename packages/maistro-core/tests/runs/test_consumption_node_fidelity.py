@@ -22,7 +22,11 @@ from maistro.graph.nodes import BaseNode, NodeContext, register_node
 from maistro.graph.nodes.base import NodeResult
 from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, SCHEDULE_INPUTS_KEY, SCHEDULE_SOURCE
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import (
+    DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    grant_configured_workspace_membership,
+    grant_workspace_membership,
+)
 from maistro.types.config import AgentConfig
 
 #: SPEC-082926-d90e declares `contracts: [behavioral]`, and ADR-032 says a
@@ -96,7 +100,9 @@ for _cls in (_ConfiguredNode, _IdentityNode, _PausingNode):
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await grant_configured_workspace_membership(container)
+    return container
 
 
 async def _admit(
@@ -112,6 +118,7 @@ async def _admit(
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,

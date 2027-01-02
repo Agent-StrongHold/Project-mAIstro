@@ -27,7 +27,7 @@ from maistro.runs.lifecycle import transition_node_run, transition_run
 from maistro.runs.model import Attempt, AttemptStatus, GraphSnapshot, NodeRun, Run, RunStatus
 from maistro.runs.scoped_reads import ScopedRunReader
 from maistro.runs.store import InMemoryRunStore
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 
 _NOW = datetime(2026, 9, 25, 12, 0, tzinfo=UTC)
 
@@ -530,6 +530,7 @@ async def test_a_failed_run_is_queued_with_its_error(monkeypatch: pytest.MonkeyP
     )
     ws = await _workspace("admin", "Attention failure")
     other = await _workspace("admin", "Attention failure elsewhere")
+    await grant_workspace_membership(container.workspace_store, ws)
     root = await container.project_scope_store.root_for_workspace(ws)
     graph = Graph(
         workspace_id=ws,

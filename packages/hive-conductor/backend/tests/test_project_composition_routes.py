@@ -492,7 +492,7 @@ def test_widget_data_drives_a_real_goal_and_run_through_the_canonical_seams(
     from maistro.goals import GoalRevisionDraft
     from maistro.graph import Graph, Node
     from maistro.runs import RunStatus
-    from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 
     ws = _create_workspace(admin_client, "Composition goal widget WS")
     _add_member(admin_client, ws, "user", "editor")
@@ -511,6 +511,11 @@ def test_widget_data_drives_a_real_goal_and_run_through_the_canonical_seams(
         ),
     )
 
+    asyncio.run(
+        grant_workspace_membership(
+            chat_run_spine.workspace_store, ws, DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+        )
+    )
     root = asyncio.run(chat_run_spine.project_scope_store.root_for_workspace(ws))
     goal_id = "goal-composition-widget"
     goal = asyncio.run(

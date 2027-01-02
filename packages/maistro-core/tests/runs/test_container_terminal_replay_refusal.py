@@ -13,7 +13,7 @@ from maistro.graph import Graph, Node
 from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.store import RunIntegrityError
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.types.config import AgentConfig
 
 
@@ -32,6 +32,7 @@ async def test_terminal_replay_preserves_logical_cancellation(
             await container.workspace_store.create(
                 creator_user_id="test", name="replay-refusal", workspace_id="replay-refusal"
             )
+        await grant_workspace_membership(container.workspace_store, "replay-refusal")
         project = await container.project_scope_store.create_root("replay-refusal")
         graph = Graph(
             workspace_id="replay-refusal",

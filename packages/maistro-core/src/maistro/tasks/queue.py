@@ -786,6 +786,11 @@ class TaskQueue:
         if not self._acceptance_policy.check_task_creation(owner, work.agent_name):
             raise TaskPolicyDenied(owner, work.agent_name)
 
+    async def effective_admission_workspace(self, workspace_id: str | None) -> str:
+        """The Workspace a submission will actually admit into."""
+        workspace, _project = await self._scope_binding(workspace_id)
+        return workspace
+
     async def _scope_binding(self, workspace_id: str | None) -> tuple[str, str]:
         """Return the effective Workspace and Project for key scoping.
 

@@ -192,6 +192,38 @@ def _submit_task(port: int, description: str, workspace: str, idempotency_key: s
     return dict(body)
 
 
+def _grant_default_membership(dsn: str, user_id: str) -> None:
+    """Admit this principal into the default Workspace the server provisions."""
+    import asyncio
+
+    import asyncpg
+
+    from maistro.runs.evidence_json import json_of
+    from maistro.workspaces.model import WorkspaceMembership, WorkspaceRole
+
+    async def _grant() -> None:
+        membership = WorkspaceMembership(
+            workspace_id="default", user_id=user_id, role=WorkspaceRole.MEMBER
+        )
+        conn = await asyncpg.connect(dsn)
+        try:
+            await conn.execute(
+                """INSERT INTO canonical_workspace_memberships
+                       (workspace_id, user_id, role, added_at, payload)
+                   VALUES ($1, $2, $3, $4, $5::text::jsonb)
+                   ON CONFLICT (workspace_id, user_id) DO NOTHING""",
+                membership.workspace_id,
+                membership.user_id,
+                membership.role.value,
+                membership.added_at,
+                json_of(membership),
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(_grant())
+
+
 def _submit_task_with_token(
     port: int, description: str, workspace: str, token: str
 ) -> tuple[int, dict | str | None]:
@@ -531,6 +563,7 @@ def test_a_foreign_principal_cannot_read_a_task_through_the_durable_tier(
         admitting = _spawn(_ADMIT_ONLY_DRIVER.format(port=port_admit), env)
         procs.append(admitting)
         _wait_ready(admitting, port_admit)
+        _grant_default_membership(pg_dsn, "alice")
 
         status, body = _submit_task_with_token(
             port_admit, f"alice only {uuid.uuid4().hex}", str(workspace_root / "auth"), alice_bearer

@@ -23,7 +23,7 @@ from maistro.graph import Graph, Node
 from maistro.runs.model import Attempt, AttemptStatus, CancellationCause, RunStatus
 from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.recovered_disposition import is_typed_recovered_attempt
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.types.config import AgentConfig
 
 
@@ -45,6 +45,7 @@ async def _running_leased_attempt(
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,

@@ -27,7 +27,10 @@ from maistro.runs.chat_execution import ChatAttemptExecutor
 from maistro.runs.lifecycle import reclaimed_attempt_error
 from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import (
+    DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    grant_configured_workspace_membership,
+)
 from maistro.types.config import AgentConfig
 from maistro_server import abandoned_attempt_recovery as cadence
 from maistro_server.abandoned_attempt_recovery import (
@@ -358,6 +361,7 @@ class TestACrashedEngineIsReclaimedByTheCadence:
         RUNNING, leases expired, nobody left to renew or settle them.
         """
         container = await create_container(AgentConfig(router_api_key="test-key"))
+        await grant_configured_workspace_membership(container)
         actor = DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
         async def _dead(*_args: Any, **_kwargs: Any) -> Any:
@@ -587,6 +591,7 @@ class TestSqliteCrashLoopReclamation:
 
         # Process 1: creates durable RUNNING Attempts on SQLite and dies mid-turn.
         first = await create_container(AgentConfig(router_api_key="test-key", database_url=db_url))
+        await grant_configured_workspace_membership(first)
         try:
 
             async def _dead(*_args: Any, **_kwargs: Any) -> Any:

@@ -22,13 +22,7 @@ from maistro.http import shared_client, sync_client
 from maistro.observability.correlation import current_execution_context
 from maistro.observability.middleware import REQUEST_ID_HEADER
 from maistro.security.outbound import configure_outbound_policy
-from maistro.tasks.http_contract import (
-    DELEGATION_HEADER,
-    WORKSPACE_ID_HEADER,
-    WORKSPACE_SCOPE_SIGNATURE_HEADER,
-    sign_delegation_context,
-    sign_workspace_scope,
-)
+from maistro.tasks.http_contract import WORKSPACE_ID_HEADER
 from maistro.tasks.models import TaskCreate, TaskResponse, TaskStatus
 
 _TERMINAL = frozenset({"completed", "failed"})
@@ -262,19 +256,10 @@ class MaistroServerTaskBackend:
         # exact origin reachable while the shared transports guard everything
         # else, including redirect hops.
         configure_outbound_policy(self._base)
-        # Production compose supplies a service-only proof key to both Hive and
-        # maistro-server. Explicit constructor injection keeps focused tests and
-        # non-compose deployments deterministic.
-        self._workspace_scope_key = (
-            workspace_scope_key
-            if workspace_scope_key is not None
-            else os.getenv("WORKSPACE_SCOPE_KEY", "")
-        )
-        self._delegation_key = (
-            delegation_key
-            if delegation_key is not None
-            else os.getenv("MAISTRO_DELEGATION_KEY", "")
-        )
+        # Shared Hive proof keys are gone (#3343). Callers may still pass the
+        # old constructor arguments; admission is the authenticated principal
+        # and current Workspace membership on maistro-server.
+        del workspace_scope_key, delegation_key
         self._service_principal = (
             service_principal
             if service_principal is not None
@@ -296,23 +281,13 @@ class MaistroServerTaskBackend:
         headers = {"Content-Type": "application/json"}
         if self._key:
             headers["Authorization"] = f"Bearer {self._key}"
-        if user_id is not None:
-            if not self._delegation_key:
-                raise DelegationNotConfigured(
-                    "MAISTRO_DELEGATION_KEY is required for originating-principal propagation"
-                )
-            headers[DELEGATION_HEADER] = sign_delegation_context(
-                service_principal=self._service_principal,
-                originating_principal=user_id,
-                principal_kind="system" if user_id == SYSTEM_PRINCIPAL else "user",
-                key=self._delegation_key,
-            )
+        # The Hive user is not re-asserted with a shared key. maistro-server
+        # admits the authenticated principal and rechecks membership.
+        del user_id
         # Correlation metadata, not authorization (#1063): forwards the
         # request id RequestIDMiddleware already validated/generated for
         # this request, so maistro-server's own RequestIDMiddleware adopts
-        # the same id instead of allocating an unrelated one. Never signed,
-        # unlike the Workspace-scope headers above — this cannot assert
-        # scope, only let the two services' logs/Runs agree on one id.
+        # the same id instead of allocating an unrelated one.
         request_id = current_execution_context().request_id
         if request_id:
             headers[REQUEST_ID_HEADER] = request_id
@@ -322,20 +297,11 @@ class MaistroServerTaskBackend:
         self, create: TaskCreate, *, user_id: str, workspace_id: str | None = None
     ) -> TaskRecord:
         effective_user_id = user_id or SYSTEM_PRINCIPAL
-        if workspace_id is not None:
-            if not workspace_id.strip():
-                raise ValueError("workspace_id must be a non-empty string")
-            if not self._workspace_scope_key:
-                # A bare Workspace header would turn every ordinary API token
-                # into a tenant selector. Keep the old fail-closed behavior
-                # unless this deployment can prove the scope came from Hive.
-                raise WorkspaceNotRoutable(WORKSPACE_NOT_ROUTABLE_DETAIL)
+        if workspace_id is not None and not workspace_id.strip():
+            raise ValueError("workspace_id must be a non-empty string")
         headers = self._headers(user_id=effective_user_id)
         if workspace_id is not None:
             headers[WORKSPACE_ID_HEADER] = workspace_id
-            headers[WORKSPACE_SCOPE_SIGNATURE_HEADER] = sign_workspace_scope(
-                workspace_id, self._workspace_scope_key
-            )
         async with shared_client(timeout=30.0) as client:
             r = await client.post(
                 f"{self._base}/tasks",

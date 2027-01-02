@@ -25,7 +25,7 @@ from maistro.runs.interrupted_retry import (
 )
 from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, CHAT_SOURCE, SCHEDULE_SOURCE
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID, grant_workspace_membership
 from maistro.types.config import AgentConfig
 from maistro.workspaces.model import WorkspaceRole
 
@@ -90,6 +90,7 @@ async def _parked_schedule_run(
         await container.workspace_store.create(  # type: ignore[attr-defined]
             creator_user_id="test", name=workspace_id, workspace_id=workspace_id
         )
+    await grant_workspace_membership(container.workspace_store, workspace_id)
     await container.workspace_store.set_membership(  # type: ignore[attr-defined]
         workspace_id,
         user_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,

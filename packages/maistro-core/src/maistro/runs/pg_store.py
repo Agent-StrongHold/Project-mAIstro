@@ -51,6 +51,7 @@ from maistro.observability.metrics import (
 )
 from maistro.projects.scope_store import ProjectScopeStore
 from maistro.runs.access import RunAuthorization, admission_identity_fields
+from maistro.runs.admission_membership import admission_principal_id, require_pg_membership
 from maistro.runs.concurrency import ACTIVE_ROOT_STATUS_VALUES, RunConcurrencyLimits
 from maistro.runs.evidence_json import decode_evidence, decode_payload, json_of, model_of
 from maistro.runs.lifecycle import (
@@ -311,6 +312,10 @@ class PgRunStore:
         # result -- for what moved.
         self._archive_store = archive_store
 
+    def bind_workspace_store(self, workspace_store: WorkspaceStore | None) -> None:
+        """Attach the Workspace authority Run admission rechecks (#3343)."""
+        self._workspace_store = workspace_store
+
     def _run_boundary(self) -> RunStoreBoundary:
         if self._workspace_store is None:
             from maistro.runs.scoped_reads import RunNotVisible
@@ -538,6 +543,13 @@ class PgRunStore:
                 await self._locked(conn, "canonical_runs", "run_id", run.parent_run_id)
             )
             refuse_child_under_terminal_parent(parent.status, parent.run_id, run.provenance)
+        if self._workspace_store is not None:
+            await require_pg_membership(
+                conn,
+                self._workspace_store,
+                workspace_id=run.workspace_id,
+                principal_id=admission_principal_id(run),
+            )
         await self._lock_root_admission(conn, run)
         await conn.execute(
             """INSERT INTO canonical_runs
@@ -1100,6 +1112,13 @@ class PgRunStore:
                 project_id=graph.project_id,
                 allow_cross_project=allow_cross_project,
             )
+            if self._workspace_store is not None:
+                await require_pg_membership(
+                    conn,
+                    self._workspace_store,
+                    workspace_id=run.workspace_id,
+                    principal_id=admission_principal_id(run),
+                )
             inserted = await conn.fetchrow(
                 """INSERT INTO canonical_runs
                    (run_id, workspace_id, project_id, parent_run_id,

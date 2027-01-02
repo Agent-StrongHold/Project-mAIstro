@@ -39,6 +39,7 @@ from maistro.graph.definitions import Graph, Node
 from maistro.runs.model import RunStatus
 from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL, TaskAttemptExecutor
 from maistro.tasks.models import TaskCreate
+from maistro.testing import grant_configured_workspace_membership
 from maistro.types.config import AgentConfig
 
 pytestmark = pytest.mark.contract("behavioral")
@@ -55,6 +56,7 @@ def _config(**kw: Any) -> AgentConfig:
 @pytest.fixture
 async def env(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]:
     c = await create_container(_config())
+    await grant_configured_workspace_membership(c, "ann")
     projects = c.project_scope_store
     root = (await projects.root_for_workspace("ws")).project_id
     kids = [

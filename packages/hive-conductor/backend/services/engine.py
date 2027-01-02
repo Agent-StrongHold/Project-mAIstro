@@ -578,16 +578,9 @@ class EngineService:
         else:
             from adapters.task_backend import MaistroServerTaskBackend
 
-            configured_delegation_key = getattr(settings, "maistro_delegation_key", None)
-            delegation_key = (
-                configured_delegation_key.get_secret_value()
-                if configured_delegation_key is not None
-                else None
-            )
             self._backend = MaistroServerTaskBackend(
                 base_url=settings.maistro_base_url,
                 api_key=settings.maistro_router_api_key,
-                delegation_key=delegation_key,
                 service_principal=getattr(settings, "maistro_service_principal", "conductor"),
             )
             if settings.hive_default_workspace_id != DEFAULT_WORKSPACE_ID:

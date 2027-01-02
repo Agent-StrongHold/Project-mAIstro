@@ -22,6 +22,7 @@ from maistro.security.patterns import DANGEROUS_TOOL_NAMES
 from maistro.security.sentinel.authz_types import Principal, Tier
 from maistro.security.strikes import InMemoryStrikeTracker
 from maistro.skills.import_pipeline import ImportSource, SkillImportRequest
+from maistro.testing import grant_configured_workspace_membership
 from maistro.types.config import AgentConfig, SecurityConfig
 from maistro.types.errors import AgentError
 
@@ -41,12 +42,14 @@ Explains how to use the tool in plain factual prose.
 
 
 async def _container(**security_overrides: object) -> Container:
-    return await create_container(
+    container = await create_container(
         AgentConfig(
             router_api_key="test-key",
             security=SecurityConfig(**security_overrides),  # type: ignore[arg-type]
         )
     )
+    await grant_configured_workspace_membership(container, "u1")
+    return container
 
 
 # --- Sentinel permission table wiring (C1) ----------------------------------

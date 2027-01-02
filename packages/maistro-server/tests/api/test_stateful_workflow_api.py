@@ -179,6 +179,7 @@ async def surface() -> AsyncIterator[_Surface]:
     )
     for member in PRINCIPALS:
         await workspaces.set_membership("test-workspace", user_id=member, role=WorkspaceRole.MEMBER)
+    run_store.bind_workspace_store(workspaces)
     app = FastAPI()
     app.state.container = SimpleNamespace(project_scope_store=projects)
     app.include_router(workspace_api.router)
@@ -582,8 +583,8 @@ class WorkflowMachine(RuleBasedStateMachine):
 
     @rule(data=st.data())
     def an_unproved_workspace_scope_is_forbidden(self, data: st.DataObject) -> None:
-        """The workspace-scope header is a Hive capability, not a tenant
-        selector: without the HMAC proof admission refuses with 403 and mints
+        """The workspace-scope header is a tenant selector only for a current
+        member: a Workspace the caller does not belong to refuses and mints
         nothing."""
         owner = data.draw(st.sampled_from(PRINCIPALS))
         self._switch(owner)
@@ -594,7 +595,7 @@ class WorkflowMachine(RuleBasedStateMachine):
         response = self.surface.client.post(
             "/tasks", json=body, headers={WORKSPACE_ID_HEADER: "some-workspace"}
         )
-        assert response.status_code == 403, response.text
+        assert response.status_code in {403, 404}, response.text
         assert len(self.receipts) == before
 
     @rule()

@@ -18,7 +18,11 @@ from maistro.runs.consumption import SCHEDULE_EXECUTOR_ID
 from maistro.runs.model import Attempt, AttemptStatus, RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, SCHEDULE_SOURCE
 from maistro.runs.store import RunIntegrityError, run_cursor_key
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import (
+    DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    grant_configured_workspace_membership,
+    grant_workspace_membership,
+)
 from maistro.types.config import AgentConfig
 
 
@@ -48,7 +52,9 @@ with contextlib.suppress(ValueError):
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await grant_configured_workspace_membership(container)
+    return container
 
 
 async def _admit(
@@ -62,6 +68,7 @@ async def _admit(
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,

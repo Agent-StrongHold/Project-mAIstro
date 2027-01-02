@@ -33,12 +33,18 @@ from maistro.runs.recovery_events import (
     CanonicalRecoveryEventSink,
     RecoveryDispositionEvent,
 )
-from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing import (
+    DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    grant_configured_workspace_membership,
+    grant_workspace_membership,
+)
 from maistro.types.config import AgentConfig
 
 
 async def _container() -> Container:
-    return await create_container(AgentConfig(router_api_key="test-key"))
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    await grant_configured_workspace_membership(container)
+    return container
 
 
 async def _provision_workspace(container: Container, workspace: str) -> None:
@@ -47,6 +53,7 @@ async def _provision_workspace(container: Container, workspace: str) -> None:
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await grant_workspace_membership(container.workspace_store, workspace)
 
 
 async def _expired_attempt(container: Container, workspace: str) -> tuple[Any, Any, Any]:

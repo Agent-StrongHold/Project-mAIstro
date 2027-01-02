@@ -31,6 +31,7 @@ or placeholder-only section.
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
 
+- **Run creation rechecks Workspace membership in the insert transaction (#3343).** A principal without current membership and role is refused before the Run row is written. Default-install task admission uses that membership check. `WORKSPACE_SCOPE_KEY` and `TASK_DELEGATION_KEY` are gone from core, `maistro-server`, and deployment config.
 - **Hive Conductor is no longer a JavaScript or end-to-end merge gate (no linked issue: Hive stays in the tree as a capability checklist until it is deleted).** The JS supply-chain job audits the Canvas frontend only. The required `hive-conductor-e2e` and `hive-conductor-e2e-ui` checks still report, and they no longer build or run Hive.
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.

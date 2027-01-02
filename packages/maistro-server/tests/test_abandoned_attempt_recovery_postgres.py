@@ -107,6 +107,8 @@ async def main() -> None:
     container = await create_container(
         AgentConfig(router_api_key="test-key", database_url=sys.argv[1])
     )
+    from maistro.testing import grant_configured_workspace_membership
+    await grant_configured_workspace_membership(container)
     actor = DEFAULT_TEST_ACTOR_PRINCIPAL_ID
     chat_executor = ChatAttemptExecutor(
         container.run_store, lease_ttl=timedelta(seconds={_LEASE_TTL_S})

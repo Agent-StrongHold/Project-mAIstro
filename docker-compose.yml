@@ -72,12 +72,6 @@ services:
       - API_KEYS=${API_KEYS:?Run ./install.sh to generate API_KEYS}
       - ADMIN_API_KEYS=${ADMIN_API_KEYS:?Set ADMIN_API_KEYS in .env (use [] when no admin keys)}
       - ROUTER_API_KEY=${ROUTER_API_KEY:?Run ./install.sh to generate ROUTER_API_KEY}
-      # Hive signs explicit Workspace admission bindings with a dedicated
-      # capability. Unconfigured deployments remain fail-closed for named scope
-      # while unscoped submissions retain the existing default Workspace path.
-      - WORKSPACE_SCOPE_KEY=${WORKSPACE_SCOPE_KEY:-}
-      # Separate HMAC capability for Conductor's authenticated user context.
-      - TASK_DELEGATION_KEY=${TASK_DELEGATION_KEY:?Run ./install.sh to generate TASK_DELEGATION_KEY}
       # MAISTRO_ACCESS_TOKEN used to be passed here, but nothing in the engine
       # ever read it (#402): auth is API_KEYS + REQUIRE_AUTH. A credential-
       # looking variable with no reader only creates false confidence.
@@ -459,9 +453,7 @@ services:
       # same credential that nothing read.
       - MAISTRO_BASE_URL=http://maistro-engine:8000  # DevSkim: ignore DS137138 until 2027-12-31
       - MAISTRO_ROUTER_API_KEY=${MAISTRO_ROUTER_API_KEY:?Run ./install.sh to generate MAISTRO_ROUTER_API_KEY}
-      - WORKSPACE_SCOPE_KEY=${WORKSPACE_SCOPE_KEY:-}
-      # Must match the task server's TASK_DELEGATION_KEY; never reuse the API key.
-      - MAISTRO_DELEGATION_KEY=${TASK_DELEGATION_KEY:?Run ./install.sh to generate TASK_DELEGATION_KEY}
+      - MAISTRO_DELEGATION_KEY=${MAISTRO_DELEGATION_KEY:-}
       - MAISTRO_SERVICE_PRINCIPAL=${MAISTRO_SERVICE_PRINCIPAL:-conductor}
       # Langfuse credentials for the Langfuse service's own UI/API. These
       # do NOT enable trace export from this app: the conductor's spans go
