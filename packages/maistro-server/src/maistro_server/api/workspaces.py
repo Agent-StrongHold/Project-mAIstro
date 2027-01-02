@@ -30,6 +30,7 @@ from maistro_server.api import (
     self_improvement,
     work_item_drafts,
     workshop_agent_grants,
+    workspace_missions,
 )
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
@@ -62,6 +63,8 @@ router.include_router(workshop_agent_grants.router)
 router.include_router(graph_hooks.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
+# Mission queue (H-24): the id is the canonical Run id. Status stays on the Run.
+router.include_router(workspace_missions.router)
 # Work-item drafts (H-23) stay on the Workspace backlog. Confirmation writes
 # one backlog item and does not contact an external tracker.
 router.include_router(work_item_drafts.router)
