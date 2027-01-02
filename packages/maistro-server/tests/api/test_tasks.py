@@ -306,18 +306,34 @@ class TestTaskWorkspaceScopeAndErrorMappings:
 class TestModelsEndpoint:
     """Evidence: Open WebUI reads /v1/models to populate model selector."""
 
-    def test_models_returns_tier_list(self, client: TestClient) -> None:
-        response = client.get("/v1/models")
+    def test_models_returns_the_gateway_catalog(self, client: TestClient) -> None:
+        import httpx
+
+        from maistro.http import override_transport
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/models"):
+                return httpx.Response(200, json={"data": [{"id": "frontier"}]})
+            return httpx.Response(404)
+
+        with override_transport(httpx.MockTransport(handle)):
+            response = client.get("/v1/models")
         assert response.status_code == 200
         data = response.json()
         assert data["object"] == "list"
-        model_ids = [m["id"] for m in data["data"]]
-        assert "maistro-tier-1" in model_ids
-        assert "maistro-tier-2" in model_ids
-        assert "maistro-tier-3" in model_ids
-        assert "maistro-tier-4" in model_ids
+        assert [m["id"] for m in data["data"]] == ["frontier"]
 
-    def test_models_owned_by_maistro(self, client: TestClient) -> None:
-        data = client.get("/v1/models").json()
+    def test_models_owned_by_gateway(self, client: TestClient) -> None:
+        import httpx
+
+        from maistro.http import override_transport
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/models"):
+                return httpx.Response(200, json={"data": [{"id": "frontier"}]})
+            return httpx.Response(404)
+
+        with override_transport(httpx.MockTransport(handle)):
+            data = client.get("/v1/models").json()
         for model in data["data"]:
-            assert model["owned_by"] == "maistro"
+            assert model["owned_by"] == "gateway"
