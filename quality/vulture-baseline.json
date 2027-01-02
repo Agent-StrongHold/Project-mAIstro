@@ -133,7 +133,6 @@
         "packages/maistro-core/src/maistro/builders/contracts.py::unused variable 'logs'",
         "packages/maistro-core/src/maistro/builders/grants.py::unused attribute 'ticks'",
         "packages/maistro-core/src/maistro/builders/grants.py::unused variable 'ticks'",
-        "packages/maistro-core/src/maistro/builders/hunk_apply.py::unused variable 'REJECT'",
         "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'AUTH_ENSURE'",
         "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'CONTEXT_COMPACT'",
         "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'PACK_RESOLVE'",
