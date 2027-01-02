@@ -37,10 +37,13 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from maistro.goals import GoalRevisionDraft, InMemoryGoalStore
+from maistro.goals.store import GoalStore
 from maistro.graph import Graph, Node
 from maistro.graph.definitions import Edge
 from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
+    GoalStoreLineage,
     HitlAuthorization,
     InMemoryDurableRunStore,
     InMemoryGraphContinuationStore,
@@ -51,6 +54,7 @@ from maistro.graph.durable_runs import (
 from maistro.graph.durable_runs.fence import (
     InMemoryGoalRevisionRedirector,
     accept_fence,
+    mint_goal_revision,
     park_fence,
     redirect_fence,
 )
@@ -229,10 +233,15 @@ class _GoalAuthority(_InMemoryGoalRevisionCatalog):
 
 
 class _World:
-    """Project-scoped Goal/Rubric/Run stores shared by every fence test."""
+    """Project-scoped Goal/Rubric/Run stores shared by every fence test.
 
-    def __init__(self) -> None:
-        self.goals = _GoalAuthority()
+    ``goals`` defaults to the test-local stand-in. Pass a
+    :class:`GoalStoreLineage` over a real ``maistro.goals`` store to prove a
+    redirect-goal against a revision catalog a reviewer can look up.
+    """
+
+    def __init__(self, goals: _GoalAuthority | GoalStoreLineage | None = None) -> None:
+        self.goals = goals if goals is not None else _GoalAuthority()
         self.rubrics = RubricStore(InMemoryOntology(), self.goals)
         # The redirect port and the liveness seam are the same authority —
         # one Goal identity, no second store.
@@ -240,14 +249,17 @@ class _World:
         self.project_id = ""
 
     async def setup(self) -> None:
-        self.goals.register_goal(
-            GoalRevisionSnapshot(
-                goal_id=GOAL_ID,
-                goal_revision=GOAL_REVISION,
-                workspace_id=WORKSPACE_ID,
-                project_id=self.project_id,
+        if isinstance(self.goals, GoalStoreLineage):
+            await self.goals.adopt(GOAL_ID)
+        else:
+            self.goals.register_goal(
+                GoalRevisionSnapshot(
+                    goal_id=GOAL_ID,
+                    goal_revision=GOAL_REVISION,
+                    workspace_id=WORKSPACE_ID,
+                    project_id=self.project_id,
+                )
             )
-        )
         await self.rubrics.create(
             workspace_id=WORKSPACE_ID,
             project_id=self.project_id,
@@ -785,6 +797,230 @@ class TestRedirectGoal:
         assert fence_decisions_of(still_waiting) == ()
 
 
+# --- #2959: redirect-goal mints through the canonical maistro.goals catalog ---
+
+
+def _seeded_goal_drafts() -> list[GoalRevisionDraft]:
+    """Three accepted drafts so the Run binds revision 3 like every other fence test."""
+    return [
+        GoalRevisionDraft(desired_state="launch a single-SKU store page", author="fence-operator"),
+        GoalRevisionDraft(
+            desired_state="launch a single-SKU store page with one claim",
+            author="fence-operator",
+        ),
+        GoalRevisionDraft(
+            desired_state="launch a single-SKU store page with one evidence-backed claim",
+            author="fence-operator",
+        ),
+    ]
+
+
+async def _canonical_goal_store(backend: str, *, project_id: str) -> tuple[GoalStore, Any]:
+    """A real ``maistro.goals`` store holding the loop Goal at revision 3.
+
+    Returns the store and a handle the caller closes in ``finally`` (the
+    SQLite connection; ``None`` for memory).
+    """
+    drafts = _seeded_goal_drafts()
+    handle: Any = None
+    if backend == "memory":
+        goals: GoalStore = InMemoryGoalStore()
+    else:
+        import aiosqlite
+
+        from maistro.goals.sqlite_store import SqliteGoalStore
+
+        handle = await aiosqlite.connect(":memory:")
+        goals = SqliteGoalStore(handle)
+        await goals.ensure_schema()
+    await goals.create_goal(
+        workspace_id=WORKSPACE_ID,
+        project_id=project_id,
+        agent_id="agent-794",
+        draft=drafts[0],
+        goal_id=GOAL_ID,
+    )
+    for expected, draft in enumerate(drafts[1:], start=1):
+        await goals.append_revision(GOAL_ID, draft, expected_revision=expected)
+    return goals, handle
+
+
+REDIRECTED_DESIRED_STATE = "launch a two-SKU store page with one evidence-backed claim per SKU"
+
+
+class TestRedirectGoalThroughCanonicalGoalStore:
+    """#2959: a redirect-goal mints a new Goal revision — proven by looking the
+    revision up in the canonical ``maistro.goals`` catalog, not a stand-in."""
+
+    @pytest.mark.parametrize("backend", ["memory", "sqlite"])
+    @pytest.mark.asyncio
+    async def test_redirect_goal_mints_a_revision_the_goal_catalog_lists(
+        self, backend: str
+    ) -> None:
+        projects = InMemoryProjectScopeStore()
+        root = await projects.create_root(WORKSPACE_ID)
+        goal_store, handle = await _canonical_goal_store(backend, project_id=root.project_id)
+        try:
+            lineage = GoalStoreLineage(
+                goal_store,
+                draft=GoalRevisionDraft(
+                    desired_state=REDIRECTED_DESIRED_STATE,
+                    author="fence-operator",
+                ),
+            )
+            world = _World(goals=lineage)
+            world.project_id = root.project_id
+            await world.setup()
+            run_store = InMemoryRunStore(project_store=projects)
+            store = InMemoryDurableRunStore()
+
+            before = await goal_store.list_goal_revisions(GOAL_ID)
+            assert [revision.revision for revision in before] == [1, 2, 3]
+
+            paused = await _run_to_fence(store, run_store, world)
+            await _seed_eval_evidence(run_store, paused)
+
+            redirected = await redirect_fence(
+                store,
+                paused.run_id,
+                NODE_FENCE,
+                target=FenceRedirectTarget.GOAL,
+                authorization=_authorization(),
+                goals=world.goal_redirector,
+                rubrics=world.rubrics,
+            )
+
+            # The revision catalog lookup: the canonical store lists the new
+            # revision after every prior one, and revision 3 is untouched.
+            catalog = await goal_store.list_goal_revisions(GOAL_ID)
+            assert [revision.revision for revision in catalog] == [1, 2, 3, 4]
+            assert catalog[:3] == before
+            assert catalog[3].desired_state == REDIRECTED_DESIRED_STATE
+            goal = await goal_store.get_goal(GOAL_ID)
+            assert goal is not None
+            # Goal identity never changed; only the pointer moved.
+            assert goal.goal_id == GOAL_ID
+            assert goal.current_revision == 4
+
+            # The decision and the Run name what the store did.
+            decision = fence_decisions_of(redirected)[-1]
+            assert decision.decision is FenceDecisionKind.REDIRECT
+            assert decision.redirect_target is FenceRedirectTarget.GOAL
+            assert decision.goal_revision == GOAL_REVISION
+            assert decision.new_goal_revision == 4
+            assert redirected.run.provenance["goal_id"] == GOAL_ID
+            assert redirected.run.provenance["goal_revision"] == 4
+            # The Rubric cascade re-bound onto the new Goal revision through
+            # the same lineage answering the Rubric store's liveness seam.
+            revised_rubric = await world.rubrics.get_revision(RUBRIC_ID, 2)
+            assert revised_rubric is not None and revised_rubric.goal_revision == 4
+
+            # The loop resumes on the same Run and completes.
+            assert redirected.status is RunStatus.QUEUED
+            resumed = await resume_durable_graph(
+                paused.run_id, store=store, node_resolver=_fence_resolver
+            )
+            assert resumed.status is RunStatus.COMPLETED
+        finally:
+            if handle is not None:
+                await handle.close()
+
+    @pytest.mark.asyncio
+    async def test_redirect_goal_refused_when_the_run_names_a_stale_goal_revision(
+        self,
+    ) -> None:
+        """A Goal that moved on under the Run cannot be dragged backwards.
+
+        The Run is bound to revision 3; revision 4 is minted out-of-band. The
+        fence must refuse, write no decision, and leave the catalog untouched.
+        """
+        projects = InMemoryProjectScopeStore()
+        root = await projects.create_root(WORKSPACE_ID)
+        goal_store, handle = await _canonical_goal_store("memory", project_id=root.project_id)
+        try:
+            lineage = GoalStoreLineage(
+                goal_store,
+                draft=GoalRevisionDraft(
+                    desired_state=REDIRECTED_DESIRED_STATE,
+                    author="fence-operator",
+                ),
+            )
+            world = _World(goals=lineage)
+            world.project_id = root.project_id
+            await world.setup()
+            run_store = InMemoryRunStore(project_store=projects)
+            store = InMemoryDurableRunStore()
+            paused = await _run_to_fence(store, run_store, world)
+
+            await goal_store.append_revision(
+                GOAL_ID,
+                GoalRevisionDraft(desired_state="minted by someone else", author="other"),
+                expected_revision=GOAL_REVISION,
+            )
+
+            with pytest.raises(FenceError, match="mints from the live revision"):
+                await redirect_fence(
+                    store,
+                    paused.run_id,
+                    NODE_FENCE,
+                    target=FenceRedirectTarget.GOAL,
+                    authorization=_authorization(),
+                    goals=world.goal_redirector,
+                    rubrics=world.rubrics,
+                )
+
+            catalog = await goal_store.list_goal_revisions(GOAL_ID)
+            assert [revision.revision for revision in catalog] == [1, 2, 3, 4]
+            assert catalog[3].desired_state == "minted by someone else"
+            assert await world.rubrics.get_revision(RUBRIC_ID, 2) is None
+            still_waiting = await store.get(paused.run_id)
+            assert still_waiting is not None and still_waiting.status is RunStatus.PAUSED
+            assert fence_decisions_of(still_waiting) == ()
+        finally:
+            if handle is not None:
+                await handle.close()
+
+    @pytest.mark.asyncio
+    async def test_lineage_refuses_to_mint_outside_the_goals_scope(self) -> None:
+        goal_store, handle = await _canonical_goal_store("memory", project_id="project-794")
+        try:
+            lineage = GoalStoreLineage(
+                goal_store,
+                draft=GoalRevisionDraft(
+                    desired_state=REDIRECTED_DESIRED_STATE, author="fence-operator"
+                ),
+            )
+            await lineage.adopt(GOAL_ID)
+            with pytest.raises(FenceError, match="not live in"):
+                await mint_goal_revision(
+                    lineage,
+                    GOAL_ID,
+                    prior_revision=GOAL_REVISION,
+                    workspace_id="another-workspace",
+                    project_id="project-794",
+                )
+            with pytest.raises(FenceError, match="not live in"):
+                await mint_goal_revision(
+                    lineage,
+                    GOAL_ID,
+                    prior_revision=GOAL_REVISION,
+                    workspace_id=WORKSPACE_ID,
+                    project_id="another-project",
+                )
+            with pytest.raises(FenceError, match="does not exist"):
+                await mint_goal_revision(
+                    lineage,
+                    "goal-never-created",
+                    prior_revision=1,
+                    workspace_id=WORKSPACE_ID,
+                    project_id="project-794",
+                )
+            assert [r.revision for r in await goal_store.list_goal_revisions(GOAL_ID)] == [1, 2, 3]
+        finally:
+            if handle is not None:
+                await handle.close()
+
+
 # --- AC-4: redirect-rubric rebinds scoring on the same Goal revision -----------
 
 
@@ -816,6 +1052,12 @@ class TestRedirectRubric:
         # Scoring changed; the desired outcome did not.
         assert revised.goal_revision == GOAL_REVISION
         assert revised.dimensions[0].weight == 2.0
+        # The revision that scored the Run before the redirect is immutable
+        # and still queryable — history was not rewritten (#2959).
+        original = await world.rubrics.get_revision(RUBRIC_ID, 1)
+        assert original is not None
+        assert original.goal_revision == GOAL_REVISION
+        assert original.dimensions[0].weight == 1.0
         assert redirected.run.provenance["goal_revision"] == GOAL_REVISION
         assert redirected.run.provenance["rubric_revision"] == 2
         assert redirected.run.provenance["brief_version"] == 1

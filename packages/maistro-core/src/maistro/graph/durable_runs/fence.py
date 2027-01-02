@@ -28,6 +28,7 @@ scored:
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
@@ -45,7 +46,14 @@ from .types import DurableRunRecord
 
 
 class GoalRevisionRedirector(Protocol):
-    """The Goal-lineage port a redirect-goal mints through (#458 seam)."""
+    """The Goal-lineage port a redirect-goal mints through (#458 seam).
+
+    Implementations may be synchronous (the boot/test stand-in below) or
+    asynchronous; the plan awaits either through :func:`mint_goal_revision`.
+    The canonical implementation is
+    :class:`~maistro.graph.durable_runs.goal_lineage.GoalStoreLineage` over
+    ``maistro.goals.GoalStore``.
+    """
 
     def mint_revision(
         self,
@@ -64,8 +72,10 @@ class InMemoryGoalRevisionRedirector:
 
     Deliberately minimal: it answers exactly the redirect question — what is
     the next live revision of this Goal in this Project — and never becomes a
-    Goal store. Canonical Goal persistence (#458) replaces it by implementing
-    :class:`GoalRevisionRedirector`.
+    Goal store. Production wires
+    :class:`~maistro.graph.durable_runs.goal_lineage.GoalStoreLineage` over the
+    canonical ``maistro.goals.GoalStore`` instead; this stand-in is for boots
+    and tests that have no Goal store in scope.
     """
 
     def __init__(self) -> None:
@@ -96,6 +106,27 @@ class InMemoryGoalRevisionRedirector:
         next_revision = prior_revision + 1
         self._goals[(goal_id, next_revision)] = (workspace_id, project_id)
         return next_revision
+
+
+async def mint_goal_revision(
+    goals: GoalRevisionRedirector,
+    goal_id: str,
+    *,
+    prior_revision: int,
+    workspace_id: str,
+    project_id: str,
+) -> int:
+    """Mint through a redirect port that may be sync (the boot stand-in) or
+    async (the canonical ``GoalStoreLineage`` over ``maistro.goals``)."""
+    minted: Any = goals.mint_revision(
+        goal_id,
+        prior_revision=prior_revision,
+        workspace_id=workspace_id,
+        project_id=project_id,
+    )
+    if inspect.isawaitable(minted):
+        minted = await minted
+    return int(minted)
 
 
 @runtime_checkable
@@ -143,7 +174,8 @@ async def _plan_redirect(
             raise FenceError("redirect-goal requires a GoalRevisionRedirector")
         if rubrics is None:
             raise FenceError("redirect-goal re-binds the Rubric and requires a RubricReviser")
-        new_goal = goals.mint_revision(
+        new_goal = await mint_goal_revision(
+            goals,
             str(binding["goal_id"]),
             prior_revision=int(binding["goal_revision"]),
             workspace_id=record.run.workspace_id,
