@@ -69,9 +69,11 @@ from maistro_server.api import (
     runs,
     self_improvement,
     strikes,
+    system_workers,
     tasks,
     user_model,
     webhooks,
+    workspace_missions,
     workspaces,
     ws,
 )
@@ -882,6 +884,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    workspace_missions.configure_workspace_missions(_provider_data_dir() / "missions.json")
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
@@ -953,6 +956,9 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # leave every lapsed lease orphaned in RUNNING forever — the exact
     # 2026-12-04 outage. ADR-019 keeps maistro-core from asserting about its
     # own scheduling, so the deployment asserts here instead.
+    from maistro.system_workers import WorkerControl
+
+    system_workers.configure_system_workers(WorkerControl(container.capability_effects.event_store))
     if not start_abandoned_attempt_recovery(container):
         raise RuntimeError(
             "abandoned-Attempt recovery cadence failed to start; lapsed "
@@ -1022,10 +1028,12 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_invocation_store(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        workspace_missions.configure_workspace_missions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
+        system_workers.configure_system_workers(None)
 
         # Imported here, not at module scope: the sandbox MCP server is the
         # one import in this module's graph that pulls the optional fastmcp
@@ -1228,6 +1236,7 @@ API_V1_PREFIX = "/v1"
 app.include_router(tasks.router, prefix=API_V1_PREFIX)
 app.include_router(runs.router, prefix=API_V1_PREFIX)
 app.include_router(strikes.router, prefix=API_V1_PREFIX)
+app.include_router(system_workers.router, prefix=API_V1_PREFIX)
 # Keep the admin handlers reachable for static analysis: include_router alone
 # does not count as a use of the decorated callables (#2315). Same for the
 # adoption surface's handlers (#2725).
@@ -1235,10 +1244,21 @@ _ = (
     strikes.unlock_strikes,
     strikes.enable_strikes,
     strikes.remove_strikes,
+    system_workers.list_system_workers,
+    system_workers.pause_system_worker,
+    system_workers.resume_system_worker,
     adoption.register_settlement,
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    workspace_missions.list_workspace_missions,
+    workspace_missions.create_workspace_mission,
+    workspace_missions.clear_workspace_missions,
+    workspace_missions.get_workspace_mission,
+    workspace_missions.list_workspace_mission_steps,
+    workspace_missions.update_workspace_mission_status,
+    workspace_missions.delete_workspace_mission,
+    workspace_missions.record_workspace_mission_guidance,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)

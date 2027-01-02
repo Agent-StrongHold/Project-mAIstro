@@ -206,6 +206,7 @@ class RunStoreBoundary:
         initial_status: RunStatus | None = None,
         goal_id: str | None = None,
         goal_revision: int | None = None,
+        user_requested: bool = False,
     ) -> Run:
         """Admit a canonical Run for either a manual actor or a delegated Workshop Agent.
 
@@ -265,6 +266,7 @@ class RunStoreBoundary:
                 initial_status=effective_status,
                 goal_id=goal_id,
                 goal_revision=goal_revision,
+                user_requested=user_requested,
             )
         except AgentAuthorityRefused as exc:
             await self._record_refusal(
@@ -291,6 +293,7 @@ class RunStoreBoundary:
         initial_status: RunStatus,
         goal_id: str | None,
         goal_revision: int | None,
+        user_requested: bool,
     ) -> Run:
         grant, resolved_auth = await self.resolve_workshop_agent_authorization(
             workspace_id=graph.workspace_id,
@@ -298,6 +301,11 @@ class RunStoreBoundary:
             agent_principal_id=delegated_agent_principal_id,
             cached_grant=cached_grant,
         )
+        if is_agent_id(delegated_agent_principal_id) and not user_requested:
+            raise AgentAuthorityRefused(
+                "no agent authority",
+                "starting a graph requires the user to ask",
+            )
         from maistro.workspaces.agent_delegation.capability import (
             ACTION_ADMIT_RUN,
             admission_digest,
