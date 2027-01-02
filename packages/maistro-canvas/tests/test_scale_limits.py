@@ -476,7 +476,6 @@ def _client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     app.include_router(
         _make_canvas_router(
             store=store,  # type: ignore[arg-type]
-            executor=object(),  # type: ignore[arg-type]
             compositor=object(),  # type: ignore[arg-type]
         ),
         prefix="/api/canvas",
@@ -586,7 +585,6 @@ class TestRouteTypedRejection:
         app.include_router(
             _make_canvas_router(
                 store=store,  # type: ignore[arg-type]
-                executor=object(),  # type: ignore[arg-type]
                 compositor=compositor,  # type: ignore[arg-type]
             ),
             prefix="/api/canvas",

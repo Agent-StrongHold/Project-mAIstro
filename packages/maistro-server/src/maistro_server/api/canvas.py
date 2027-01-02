@@ -58,7 +58,9 @@ soft-delete), after which GET returns 404.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+import logging
 from dataclasses import asdict, is_dataclass
 from typing import Annotated, Any, Protocol, runtime_checkable
 
@@ -83,6 +85,7 @@ from maistro_server.api.workspace_access import (
 )
 
 router = APIRouter(prefix="/v2/canvas", tags=["canvas"])
+logger = logging.getLogger("maistro_server.api.canvas")
 
 # ── Content negotiation (canvas-local; see maistro.api_versioning for the
 # ── repository-wide ADR-076 mechanism) ──────────────────────────────────
@@ -737,48 +740,120 @@ async def canvas_chat(request: Request, body: CanvasChatRequest, auth: RequireAu
     )
 
 
-@router.post("/image")
+def _image_admission_refusal(exc: Exception) -> HTTPException:
+    """Map a refused image admission onto the route's HTTP answer."""
+    if isinstance(exc, WorkspaceAuthorizationDenied):
+        return workspace_denial(exc)
+    if isinstance(exc, HookScopeDenied):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, HookInputInvalid):
+        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, RunConcurrencyExceeded):
+        return HTTPException(status_code=429, detail=str(exc))
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+def _schedule_generation(app: Any, hooks: Any, admission: Any) -> None:
+    """Execute an admitted image Run after the request has returned."""
+    from maistro_canvas.canvas.generation_hook import execute_generation
+
+    async def finish() -> None:
+        try:
+            await execute_generation(hooks, admission)
+        except Exception:
+            logger.exception("canvas_image_run_failed run_id=%s", admission.run_id)
+
+    task = asyncio.create_task(finish(), name=f"canvas-image:{admission.run_id}")
+    tasks = getattr(app.state, "canvas_generation_tasks", None)
+    if tasks is None:
+        tasks = set()
+        app.state.canvas_generation_tasks = tasks
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+
+
+@router.post("/image", status_code=status.HTTP_202_ACCEPTED)
 async def canvas_image(
     request: Request, body: CanvasImageRequest, auth: RequireAuth
 ) -> JSONResponse:
-    """Run Canvas image generation as a ``canvas.image`` hook on a canonical Run."""
+    """Admit Canvas image generation as a background ``canvas.image`` Run."""
     _store(request)
-    from maistro_canvas.canvas.generation_hook import first_image_data_url, image_output_refs
+    from maistro_canvas.canvas.generation_hook import admit_generation, generated_asset_id
 
+    hooks, _runtime = _generation_hooks(request)
+    caller = _owner_id(auth)
+    admitted = await _export_workspace(request, caller, body.workspace_id)
     model = body.model or body.model_id
-    result = await _run_generation(
-        request,
-        auth,
-        "canvas.image",
-        {
-            "prompt": body.prompt,
-            "model": model,
-            "size": body.size,
-            "n": body.n,
-            "quality": body.quality,
-        },
-        body.workspace_id,
-        body.project_id,
-    )
-    _hooks, runtime = _generation_hooks(request)
-    output = result.output or {}
-    blob_refs, media_types = image_output_refs(output)
-    image = await first_image_data_url(runtime.blobs, blob_refs)
-    if not image:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="generated image bytes are unavailable",
-            headers={"X-Maistro-Run-Id": result.run_id},
+    try:
+        admission = await admit_generation(
+            hooks,
+            "canvas.image",
+            {
+                "prompt": body.prompt,
+                "model": model,
+                "size": body.size,
+                "n": body.n,
+                "quality": body.quality,
+            },
+            workspace_id=admitted,
+            project_id=body.project_id,
+            actor_principal_id=caller,
         )
+    except (
+        WorkspaceAuthorizationDenied,
+        HookScopeDenied,
+        HookInputInvalid,
+        RunConcurrencyExceeded,
+        HookError,
+    ) as exc:
+        raise _image_admission_refusal(exc) from exc
+    _schedule_generation(request.app, hooks, admission)
+    asset_id = generated_asset_id(admission.run_id)
     return JSONResponse(
         {
-            "image": image,
-            "run_id": result.run_id,
-            "invocation_id": output.get("invocation_id", ""),
-            "blob_refs": blob_refs,
-            "media_types": media_types,
+            "run_id": admission.run_id,
+            "asset_id": asset_id,
+            "workspace_id": admitted,
+            "status": "queued",
         },
-        headers={"X-Maistro-Run-Id": result.run_id},
+        status_code=status.HTTP_202_ACCEPTED,
+        headers={"X-Maistro-Run-Id": admission.run_id},
+    )
+
+
+@router.get("/generated-assets/{asset_id}")
+async def get_generated_asset(
+    request: Request,
+    asset_id: str,
+    auth: RequireAuth,
+    workspace_id: Annotated[str, Query(min_length=1)],
+) -> JSONResponse:
+    """Return one generated asset to a current member of its Workspace."""
+    try:
+        await require_workspace_membership(get_workspace_store(), workspace_id, user_id(auth))
+    except HTTPException:
+        raise
+    store = getattr(request.app.state, "canvas_asset_store", None)
+    if store is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Canvas asset store is not configured",
+        )
+    sheet = await store.get_sheet(asset_id, org_id=workspace_id)
+    if sheet is None or sheet.generation_params.get("workspace_id") != workspace_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    blob_ref = sheet.sheet_image
+    return JSONResponse(
+        {
+            "asset_id": sheet.asset_id,
+            "revision": sheet.revision,
+            "run_id": sheet.generation_params.get("run_id", ""),
+            "workspace_id": workspace_id,
+            "project_id": sheet.generation_params.get("project_id", ""),
+            "invocation_id": sheet.generation_params.get("invocation_id", ""),
+            "blob_ref": blob_ref,
+            "image_url": f"/v2/canvas/blobs/{blob_ref}",
+        }
     )
 
 
@@ -990,6 +1065,7 @@ __all__ = [
     "get_canvas_blob",
     "get_design",
     "get_design_export",
+    "get_generated_asset",
     "list_assets",
     "list_design_exports",
     "list_designs",

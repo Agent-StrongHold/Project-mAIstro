@@ -166,7 +166,7 @@
       "steps": [
         {
           "name": "xenon (per-function \u2264 B; per-module \u2264 B; project avg \u2264 A \u2014 ratchet)",
-          "sha256": "4b6b3272e78ae509400185be0ce7082cfbdc86f426b2d111763dccc531a8b0d4"
+          "sha256": "713a796cb5ecc1ecd134b6536ef628ae5c363a96292d4beff930230a260f875d"
         }
       ]
     },

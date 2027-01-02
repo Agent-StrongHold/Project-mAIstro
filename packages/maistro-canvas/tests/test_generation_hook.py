@@ -31,6 +31,7 @@ from maistro.providers.types import ModelMetadata
 from maistro.runs.model import RunStatus
 from maistro.security.warden.detector import Warden
 from maistro.types import AgentConfig
+from maistro_canvas.canvas.asset_store import InMemoryAssetStore
 from maistro_canvas.canvas.generation_hook import (
     CANVAS_CHAT_HOOK,
     CANVAS_IMAGE_HOOK,
@@ -45,7 +46,9 @@ from maistro_canvas.canvas.generation_hook import (
     canvas_image_binding_id,
     canvas_image_hook,
     first_image_data_url,
+    generated_asset_id,
     image_output_refs,
+    record_generated_image,
     trigger_generation,
 )
 
@@ -189,6 +192,7 @@ async def env(gateway: Gateway) -> AsyncIterator[Env]:
         scan=_scan,
         chat_binding_ids=("canvas-chat",),
         default_image_model="flux-dev",
+        assets=InMemoryAssetStore(),
     )
     container.hook_services.provide(CANVAS_CHAT_HOOK, runtime)
     hooks = await GraphHooks.from_container(container)
@@ -534,3 +538,53 @@ async def test_signed_delegate_runs_generation(env: Env) -> None:
     assert result.owner_principal_id == "alice"
     run = await env.container.run_store.get_run(result.run_id)
     assert run.actor_principal_id == "bot"
+
+
+async def test_generated_image_refuses_a_missing_store_or_bytes() -> None:
+    with pytest.raises(ExportError, match="store is not configured"):
+        await record_generated_image(
+            None,
+            run_id="run-1",
+            workspace_id="ws",
+            project_id="proj",
+            prompt="a fox",
+            blob_refs=["blob-1"],
+            invocation_id="inv-1",
+        )
+    store = InMemoryAssetStore()
+    with pytest.raises(ExportError, match="no stored bytes"):
+        await record_generated_image(
+            store,
+            run_id="run-1",
+            workspace_id="ws",
+            project_id="proj",
+            prompt="a fox",
+            blob_refs=[],
+            invocation_id="inv-1",
+        )
+
+
+async def test_generated_image_replay_keeps_the_recorded_revision() -> None:
+    store = InMemoryAssetStore()
+    first = await record_generated_image(
+        store,
+        run_id="run-replay",
+        workspace_id="ws",
+        project_id="proj",
+        prompt="a fox",
+        blob_refs=["blob-1"],
+        invocation_id="inv-1",
+    )
+    again = await record_generated_image(
+        store,
+        run_id="run-replay",
+        workspace_id="ws",
+        project_id="proj",
+        prompt="a fox",
+        blob_refs=["blob-1"],
+        invocation_id="inv-1",
+    )
+    assert first.revision == 1
+    assert again.revision == 1
+    assert again.asset_id == generated_asset_id("run-replay")
+    assert await store.get_sheet(again.asset_id, org_id="other") is None

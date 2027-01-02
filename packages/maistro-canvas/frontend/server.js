@@ -568,6 +568,46 @@ async function forwardGeneration(path, body) {
   }
 }
 
+async function settleGeneratedImage(forwarded) {
+  if (!forwarded.ok || forwarded.data?.image || forwarded.status !== 202) return forwarded;
+  const assetId = forwarded.data?.asset_id;
+  const workspaceId = forwarded.data?.workspace_id;
+  if (!assetId || !workspaceId) return forwarded;
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    const assetResponse = await fetch(
+      `${MAISTRO_SERVER_URL}/v2/canvas/generated-assets/${encodeURIComponent(assetId)}?workspace_id=${encodeURIComponent(workspaceId)}`,
+      { headers: { Authorization: `Bearer ${MAISTRO_API_KEY}` }, signal: AbortSignal.timeout(15000) },
+    );
+    if (assetResponse.status === 200) {
+      const asset = await assetResponse.json();
+      const blob = await fetch(`${MAISTRO_SERVER_URL}${asset.image_url}`, {
+        headers: { Authorization: `Bearer ${MAISTRO_API_KEY}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!blob.ok) return { ok: false, status: blob.status, data: { error: "generated image bytes are unavailable" } };
+      const bytes = Buffer.from(await blob.arrayBuffer());
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          image: `data:image/png;base64,${bytes.toString("base64")}`,
+          run_id: asset.run_id,
+          asset_id: asset.asset_id,
+          revision: asset.revision,
+        },
+      };
+    }
+    if (assetResponse.status !== 404) {
+      return { ok: false, status: assetResponse.status, data: { error: `generation ${assetResponse.status}` } };
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  const error = new Error("Generation outcome unknown; automatic retry suppressed");
+  error.name = "TimeoutError";
+  throw new GenerationOutcomeUnknown(error);
+}
+
 function sendForwarded(res, forwarded) {
   if (!forwarded.ok) {
     const detail = forwarded.data?.detail;
@@ -592,7 +632,7 @@ app.post("/api/llm/image", async (req, res) => {
   const body = req.body || {};
   if (!body.prompt) return res.status(400).json({ error: "prompt required" });
   try {
-    return sendForwarded(res, await forwardGeneration("/v2/canvas/image", body));
+    return sendForwarded(res, await settleGeneratedImage(await forwardGeneration("/v2/canvas/image", body)));
   } catch (error) {
     if (error instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, error);
     return res.status(error.status || 502).json({ error: error.message });
@@ -607,7 +647,7 @@ app.post("/api/llm/pipeline-image", async (req, res) => {
   if (body.tier === "draft" && !body.size) body.size = "512x512";
   delete body.tier;
   try {
-    return sendForwarded(res, await forwardGeneration("/v2/canvas/image", body));
+    return sendForwarded(res, await settleGeneratedImage(await forwardGeneration("/v2/canvas/image", body)));
   } catch (error) {
     if (error instanceof GenerationOutcomeUnknown) return unknownGenerationResponse(res, error);
     return res.status(error.status || 502).json({ error: error.message });

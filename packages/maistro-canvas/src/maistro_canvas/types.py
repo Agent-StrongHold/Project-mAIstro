@@ -40,28 +40,10 @@ class BlendMode(StrEnum):
     LIGHTEN = "lighten"
 
 
-class JobAction(StrEnum):
-    GENERATE = "generate"
-    REFINE = "refine"
-    REFERENCE = "reference"
-    COMPOSITE = "composite"
-    TEXT = "text"
-
-
-class JobStatus(StrEnum):
-    PENDING = "pending"
-    RUNNING = "running"
-    DONE = "done"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
-
 class CanvasTier(StrEnum):
     DRAFT = "draft"
     PROOF = "proof"
 
-
-_IMAGE_GEN_ACTIONS = frozenset({JobAction.GENERATE, JobAction.REFINE, JobAction.REFERENCE})
 
 # ─────────────────────────────────────────────────────────────────────
 # POC addition: per-page layer with version history
@@ -246,112 +228,6 @@ class LayerRecord:
 
 
 @dataclass
-class GenerationJobRecord:
-    id: str
-    layer_id: str
-    canvas_id: str
-    action: str = JobAction.GENERATE
-    status: str = JobStatus.PENDING
-    model_id: str = ""
-    prompt: str = ""
-    params: dict[str, Any] = field(default_factory=dict)
-    result_paths: list[str] = field(default_factory=list)
-    selected_index: int | None = None
-    error_message: str | None = None
-    started_at: datetime | None = None
-    completed_at: datetime | None = None
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-    # SPEC-203: lease/retry fields
-    attempts: int = 0
-    max_attempts: int = 3
-    leased_by: str | None = None
-    lease_expires_at: datetime | None = None
-    # Issue #398: earliest instant the runner may re-claim this receipt after a
-    # requeue. Set by the requeueing writer (runner failure path or the lease
-    # reaper) from the shared retry policy, cleared by the claim that finally
-    # takes the attempt; NULL on a never-failed job. Durable so a requeued job
-    # whose worker dies cannot lose its backoff and hammer the provider.
-    next_retry_at: datetime | None = None
-    # The soft org scope this job belongs to (#857). The route stamps it from
-    # the authenticated principal when the job is admitted; the background
-    # runner reads it back off the claimed record so execution resolves the
-    # same scope the request did, rather than a global one. Empty on legacy
-    # records claimed before scope was threaded; those rows still cannot be
-    # read through any route, which now predicate on the canvas's org.
-    org_id: str = ""
-
-    def is_terminal(self) -> bool:
-        return self.status in (JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED)
-
-    def is_active(self) -> bool:
-        return self.status in (JobStatus.PENDING, JobStatus.RUNNING)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "layer_id": self.layer_id,
-            "canvas_id": self.canvas_id,
-            "action": self.action,
-            "status": self.status,
-            "model_id": self.model_id,
-            "prompt": self.prompt,
-            "params": self.params,
-            "result_paths": self.result_paths,
-            "selected_index": self.selected_index,
-            "error_message": self.error_message,
-            "started_at": self.started_at.isoformat() if self.started_at else None,
-            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
-            "created_at": self.created_at.isoformat(),
-            "attempts": self.attempts,
-            "max_attempts": self.max_attempts,
-            "leased_by": self.leased_by,
-            "lease_expires_at": (
-                self.lease_expires_at.isoformat() if self.lease_expires_at else None
-            ),
-            "next_retry_at": self.next_retry_at.isoformat() if self.next_retry_at else None,
-            "org_id": self.org_id,
-        }
-
-
-@dataclass(frozen=True)
-class JobQueueStats:
-    """Point-in-time health counts for one org's generation-job queue (#398).
-
-    The three states the issue names, plus the two ordinary ones they are
-    measured against:
-
-    - ``stuck`` — ``running`` whose lease has already expired: a worker died
-      (or stalled past ``max_execution_seconds``) mid-attempt and no reaper
-      sweep has run since. Sustained non-zero ``stuck`` means the reaper is
-      not keeping up or workers keep dying.
-    - ``retrying`` — ``pending`` with at least one charged attempt: failures
-      currently waiting out their backoff, not fresh work. Growth here means
-      the provider (or the prompt) is failing systematically.
-    - ``exhausted`` — out of attempt budget but not yet terminal: the reaper
-      has surfaced them and canonical reconciliation still owes them a
-      terminal write. A non-zero value that never drains means
-      ``fail_job_execution`` is failing for those receipts.
-    """
-
-    org_id: str
-    pending: int
-    running: int
-    stuck: int
-    retrying: int
-    exhausted: int
-
-    def to_dict(self) -> dict[str, int | str]:
-        return {
-            "org_id": self.org_id,
-            "pending": self.pending,
-            "running": self.running,
-            "stuck": self.stuck,
-            "retrying": self.retrying,
-            "exhausted": self.exhausted,
-        }
-
-
-@dataclass
 class CompositeResult:
     canvas_id: str
     image_bytes: bytes
@@ -367,26 +243,38 @@ class CompositeResult:
 
 
 class CanvasError(AgentError):
+    """Base error for Canvas domain failures."""
+
     code = "CANVAS_ERROR"
 
 
 class CanvasNotFoundError(CanvasError):
+    """The requested Canvas does not exist in this scope."""
+
     code = "CANVAS_NOT_FOUND"
 
 
 class CanvasArchivedError(CanvasError):
+    """The Canvas is archived and cannot be changed."""
+
     code = "CANVAS_ARCHIVED"
 
 
 class CanvasHasLayersError(CanvasError):
+    """The Canvas still has layers and cannot be removed."""
+
     code = "CANVAS_HAS_LAYERS"
 
 
 class LayerNotFoundError(CanvasError):
+    """The requested layer does not exist on this Canvas."""
+
     code = "LAYER_NOT_FOUND"
 
 
 class LayerLimitExceededError(CanvasError):
+    """The Canvas already holds the maximum number of layers."""
+
     code = "LAYER_LIMIT_EXCEEDED"
 
 
@@ -400,56 +288,6 @@ class DuplicateZIndexError(CanvasError):
 
 class IncompleteReorderError(CanvasError):
     code = "INCOMPLETE_REORDER"
-
-
-class JobNotFoundError(CanvasError):
-    code = "JOB_NOT_FOUND"
-
-
-class JobInProgressError(CanvasError):
-    code = "JOB_IN_PROGRESS"
-
-
-class JobNotDoneError(CanvasError):
-    code = "JOB_NOT_DONE"
-
-
-class JobAlreadyTerminalError(CanvasError):
-    code = "JOB_ALREADY_TERMINAL"
-
-
-class JobLeaseLostError(CanvasError):
-    """A fenced job write lost the race to a newer writer.
-
-    Raised by ``CanvasStore.update_job`` when a given ``expected_leased_by`` /
-    ``expected_attempts`` / ``expected_status`` no longer matches the row: the
-    lease expired and the job was reclaimed (possibly under the same worker
-    id, as a new claim generation), or a concurrent terminal write such as a
-    user cancellation landed first. The caller's result is stale and must be
-    discarded rather than persisted over the newer state.
-    """
-
-    code = "JOB_LEASE_LOST"
-
-
-class TextLayerNoGenError(CanvasError):
-    code = "TEXT_LAYER_NO_GEN"
-
-
-class UnknownModelError(CanvasError):
-    code = "UNKNOWN_MODEL"
-
-
-class PromptBlockedError(CanvasError):
-    code = "PROMPT_BLOCKED"
-
-
-class RefineNoSourceError(CanvasError):
-    code = "REFINE_NO_SOURCE"
-
-
-class VariantIndexOutOfRangeError(CanvasError):
-    code = "VARIANT_INDEX_OUT_OF_RANGE"
 
 
 class UnsupportedFormatError(CanvasError):

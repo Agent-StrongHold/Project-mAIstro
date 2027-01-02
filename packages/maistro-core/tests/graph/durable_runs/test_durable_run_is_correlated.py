@@ -107,6 +107,7 @@ class TestADurableRunNamesItself:
         [seen] = _Watching.seen
         assert seen.workspace_id == "ws-1"
         assert seen.project_id == "proj-1"
+        assert seen.actor_id == DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
     async def test_an_event_inside_the_run_fills_its_project_from_the_context(self) -> None:
         """`correlated()` is the reader that makes the scope binding real."""

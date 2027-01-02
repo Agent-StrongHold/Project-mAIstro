@@ -1,11 +1,13 @@
 """Canvas asset store — persistence for the ADR-039 layer model.
 
-Two implementations:
+Three implementations:
 
 - ``InMemoryAssetStore``: ephemeral, used by tests. The whole module is
   importable without sqlalchemy.
-- ``PostgresAssetStore``: production. Raw SQL via ``sqlalchemy.text()``,
-  async, matching the existing canvas ``store.py`` pattern.
+- ``PostgresAssetStore``: raw SQL via ``sqlalchemy.text()``, async, matching
+  the existing canvas ``store.py`` pattern. Needs a request-scoped session.
+- ``DurableAssetStore``: production adapter over an engine. Each call opens
+  a session and commits, so a restart reads the previous process's row.
 
 Both expose the same shape, and both take a required keyword-only ``org_id``
 on every read and write (#857): rows live in the org that created them, and
@@ -1237,8 +1239,58 @@ def _coerce_instance(row: Any) -> AssetInstance:
     )
 
 
+class DurableAssetStore:
+    """Engine-backed asset store. Each call commits its own session.
+
+    ``PostgresAssetStore`` borrows a session and does not commit. The default
+    server has an engine, not a request session, so production mounts this
+    adapter: the next process, and a caller in another org, see the committed
+    row and nothing else.
+    """
+
+    _METHODS = frozenset(
+        {
+            "register_definition",
+            "get_definition",
+            "list_definitions_by_kind",
+            "update_definition",
+            "upsert_sheet",
+            "get_sheet",
+            "regenerate_sheet",
+            "upsert_instance",
+            "get_instance",
+            "list_instances",
+            "remove_instance",
+            "upsert_profile",
+            "get_profile",
+            "create_book",
+            "get_book",
+            "update_book",
+        }
+    )
+
+    def __init__(self, engine: Any) -> None:
+        self.engine = engine
+
+    def __getattr__(self, name: str) -> Any:
+        if name not in self._METHODS:
+            raise AttributeError(name)
+
+        async def call(*args: Any, **kwargs: Any) -> Any:
+            from sqlalchemy.ext.asyncio import AsyncSession
+
+            async with AsyncSession(self.engine) as session:
+                store = PostgresAssetStore(session)
+                result = await getattr(store, name)(*args, **kwargs)
+                await session.commit()
+                return result
+
+        return call
+
+
 __all__ = [
     "Book",
+    "DurableAssetStore",
     "InMemoryAssetStore",
     "PostgresAssetStore",
 ]

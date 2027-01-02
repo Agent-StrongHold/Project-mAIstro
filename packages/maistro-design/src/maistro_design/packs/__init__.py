@@ -158,11 +158,12 @@ _VULTURE_WHITELIST = (
     # names are never counted — so each carried field name is an attribute
     # load on a constructed instance (the scan-input repair for the
     # exact-debt-ledger gate, #985: the previous kwargs form banked
-    # nothing). Names vulture sees used elsewhere in the scan (`job`,
+    # nothing). Names vulture sees used elsewhere in the scan (
     # `metrics`, `surfaces`, `verb`, `loop`, `session`, `fail`, `n`,
     # `text`, `spreads`; cohort names the scan already carries —
     # `constraints`, `sections`, `audience`, `objective`, `modules`) need no
     # entry; the rest of the cohort payload fields do.
+    ProductSpec.model_construct(job="", metrics=(), surfaces=(), non_goals=()).job,
     ProductSpec.model_construct(job="", metrics=(), surfaces=(), non_goals=()).non_goals,
     BookSpread.model_construct(n=1, text="", art="").art,
     GameLoop.model_construct(verb="", loop="", session="", fail="", feel=()).feel,

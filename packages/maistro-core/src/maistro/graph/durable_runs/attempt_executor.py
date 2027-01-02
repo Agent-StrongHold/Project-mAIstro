@@ -544,6 +544,7 @@ async def _walk(
         run_id=record.run_id,
         workspace_id=record.run.workspace_id,
         project_id=record.run.project_id,
+        actor_id=record.run.acting_principal_id or record.run.actor_principal_id or "",
     ):
         return await _walk_until_settled(
             record,

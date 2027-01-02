@@ -43,76 +43,6 @@
       "rationale": "Newly visible when the complexity ratchet widened from packages/maistro-core/src to every shipped package (#1682). Recorded at the complexity it already had that day so it cannot get worse; the Boy Scout ratchet is expected to bring it down rather than leave it here."
     },
     {
-      "key": "packages/maistro-canvas/src/maistro_canvas/canvas/canonical_execution.py::CanvasCanonicalExecution._project_receipt",
-      "path": "packages/maistro-canvas/src/maistro_canvas/canvas/canonical_execution.py",
-      "line": 346,
-      "name": "_project_receipt",
-      "classname": "CanvasCanonicalExecution",
-      "rank": "D",
-      "complexity": 27,
-      "rationale": "Newly visible when the complexity ratchet widened from packages/maistro-core/src to every shipped package (#1682). Recorded at the complexity it already had that day so it cannot get worse; the Boy Scout ratchet is expected to bring it down rather than leave it here."
-    },
-    {
-      "key": "packages/maistro-canvas/src/maistro_canvas/canvas/canonical_execution.py::CanvasCanonicalExecution._reconcile_admission",
-      "path": "packages/maistro-canvas/src/maistro_canvas/canvas/canonical_execution.py",
-      "line": 291,
-      "name": "_reconcile_admission",
-      "classname": "CanvasCanonicalExecution",
-      "rank": "C",
-      "complexity": 12,
-      "rationale": "Newly visible when the complexity ratchet widened from packages/maistro-core/src to every shipped package (#1682). Recorded at the complexity it already had that day so it cannot get worse; the Boy Scout ratchet is expected to bring it down rather than leave it here."
-    },
-    {
-      "key": "packages/maistro-canvas/src/maistro_canvas/canvas/canonical_execution.py::CanvasCanonicalExecution.admit",
-      "path": "packages/maistro-canvas/src/maistro_canvas/canvas/canonical_execution.py",
-      "line": 104,
-      "name": "admit",
-      "classname": "CanvasCanonicalExecution",
-      "rank": "C",
-      "complexity": 12,
-      "rationale": "Newly visible when the complexity ratchet widened from packages/maistro-core/src to every shipped package (#1682). Recorded at the complexity it already had that day so it cannot get worse; the Boy Scout ratchet is expected to bring it down rather than leave it here."
-    },
-    {
-      "key": "packages/maistro-canvas/src/maistro_canvas/canvas/canonical_execution.py::CanvasCanonicalExecution.execute_stage",
-      "path": "packages/maistro-canvas/src/maistro_canvas/canvas/canonical_execution.py",
-      "line": 463,
-      "name": "execute_stage",
-      "classname": "CanvasCanonicalExecution",
-      "rank": "C",
-      "complexity": 12,
-      "rationale": "Newly visible when the complexity ratchet widened from packages/maistro-core/src to every shipped package (#1682). Recorded at the complexity it already had that day so it cannot get worse; the Boy Scout ratchet is expected to bring it down rather than leave it here."
-    },
-    {
-      "key": "packages/maistro-canvas/src/maistro_canvas/canvas/executor.py::CanvasExecutor._start_job_locked",
-      "path": "packages/maistro-canvas/src/maistro_canvas/canvas/executor.py",
-      "line": 248,
-      "name": "_start_job_locked",
-      "classname": "CanvasExecutor",
-      "rank": "D",
-      "complexity": 23,
-      "rationale": "Newly visible when the complexity ratchet widened from packages/maistro-core/src to every shipped package (#1682). Recorded at the complexity it already had that day so it cannot get worse; the Boy Scout ratchet is expected to bring it down rather than leave it here."
-    },
-    {
-      "key": "packages/maistro-canvas/src/maistro_canvas/canvas/retry_policy.py::classify_failure",
-      "path": "packages/maistro-canvas/src/maistro_canvas/canvas/retry_policy.py",
-      "line": 57,
-      "name": "classify_failure",
-      "classname": null,
-      "rank": "C",
-      "complexity": 14,
-      "rationale": "Measured on develop when #1684 widened the radon scan to all nine shipped packages. Banked at the complexity it already has -- the ratchet pins it there and the Boy Scout rule takes it down from here."
-    },
-    {
-      "key": "packages/maistro-canvas/src/maistro_canvas/canvas/runner.py::CanvasJobRunner.tick_once",
-      "path": "packages/maistro-canvas/src/maistro_canvas/canvas/runner.py",
-      "line": 141,
-      "name": "tick_once",
-      "classname": "CanvasJobRunner",
-      "rank": "C",
-      "complexity": 11,
-      "rationale": "Measured on develop when #1684 widened the radon scan to all nine shipped packages. Banked at the complexity it already has -- the ratchet pins it there and the Boy Scout rule takes it down from here."
-    },
-    {
       "key": "packages/maistro-canvas/src/maistro_canvas/export.py::export_pptx",
       "path": "packages/maistro-canvas/src/maistro_canvas/export.py",
       "line": 136,
@@ -1000,7 +930,7 @@
       "classname": null,
       "rank": "C",
       "complexity": 18,
-      "rationale": "M5-B stall-intervention change (#111): the per-cycle learnings recall and the intervention-record merge moved into _recall_prior_learnings/_extend_interventions_unique (D(22) -> C(17)), then the autorun-15 policy-state round added the ObjectiveParked step-checkpoint and intervention-merge handling, re-measured at C(18) — still below the merge-base D(22); recorded at the exact measured complexity so the ledger matches the scan."
+      "rationale": "M5-B stall-intervention change (#111): the per-cycle learnings recall and the intervention-record merge moved into _recall_prior_learnings/_extend_interventions_unique (D(22) -> C(17)), then the autorun-15 policy-state round added the ObjectiveParked step-checkpoint and intervention-merge handling, re-measured at C(18) \u2014 still below the merge-base D(22); recorded at the exact measured complexity so the ledger matches the scan."
     },
     {
       "key": "packages/maistro-rsi/src/maistro_rsi/candidate_fitness.py::_uncollectable_tests",

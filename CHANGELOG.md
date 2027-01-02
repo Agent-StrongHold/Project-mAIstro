@@ -45,6 +45,8 @@ or placeholder-only section.
 
 - **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
 
+- **`maistro-canvas` no longer declares `asyncpg` directly (#2311).** The retired worker was the last production import. Canvas stores still open PostgreSQL through SQLAlchemy, and the driver stays installed because `maistro-core` depends on it.
+
 ### Fixed
 
 - **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
@@ -62,6 +64,8 @@ or placeholder-only section.
 ### Changed
 
 - **Hive Conductor direct model and polling calls are recorded as retired at cutover (#2929).** The direct-effect ledger marks those Hive sites `RETIRE` under ADR-122926-89d3. The call sites stay until Hive is removed, and CI still rejects a new undispositioned caller. #2929 stays open.
+
+- **Canvas image generation returns a background Run (#2311, #93).** `POST /v2/canvas/image` admits a `canvas.image` Run and returns immediately. The completed Run leaves a durable, versioned asset that records the producing Run. An authorized caller can retrieve that asset after the store is rewired, and a foreign or revoked caller cannot. The `generation_jobs` queue, `CanvasJobRunner`, `maistro-canvas-worker`, and the `JobStatus` lifecycle are retired. Durable graph execution binds the Run's acting principal, so retiring the Canvas worker path leaves a production `actor_id` correlation producer.
 
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory

@@ -19,7 +19,6 @@ the chain's own schema.
 
 from __future__ import annotations
 
-import dataclasses
 import importlib.util
 import os
 import re
@@ -27,7 +26,6 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -36,15 +34,10 @@ import pytest
 import maistro_canvas.canvas.store as store_module
 from maistro.testing.postgres import postgres_dsn
 from maistro_canvas.canvas.store import PgCanvasStore
-from maistro_canvas.types import (
-    CompositeResult,
-    GenerationJobRecord,
-    JobLeaseLostError,
-    JobStatus,
-)
+from maistro_canvas.types import CompositeResult
 
 ROOT = Path(__file__).resolve().parents[3]
-CANVAS_TABLES = {"canvases", "layers", "generation_jobs", "composite_records", "canvas_blobs"}
+CANVAS_TABLES = {"canvases", "layers", "composite_records", "canvas_blobs"}
 MIGRATION = ROOT / "alembic" / "versions" / "044_canvas_store_tables.py"
 REVISION = "044"
 ORG = "org-migration"
@@ -202,40 +195,6 @@ async def _round_trip(url: str, *, reorder: bool = True) -> None:
                 figure.id,
                 background.id,
             ]
-
-        job = GenerationJobRecord(
-            id=str(uuid.uuid4()),
-            layer_id=background.id,
-            canvas_id=canvas.id,
-            action="generate",
-            status="pending",
-            model_id="probe-model",
-            prompt="a dawn sky",
-            params={"steps": 4},
-        )
-        await store.create_job(job, org_id=ORG)
-        claimed = await store.claim_next_pending("worker-a", lease_seconds=60)
-        assert claimed is not None and claimed.id == job.id
-        assert (claimed.status, claimed.attempts, claimed.leased_by) == ("running", 1, "worker-a")
-        assert claimed.lease_expires_at is not None
-
-        done = dataclasses.replace(
-            claimed,
-            status=JobStatus.DONE,
-            result_paths=["blob://sky"],
-            completed_at=datetime.now(UTC),
-            leased_by=None,
-            lease_expires_at=None,
-        )
-        with pytest.raises(JobLeaseLostError):
-            await store.update_job(
-                done, org_id=ORG, expected_leased_by="worker-b", expected_attempts=1
-            )
-        await store.update_job(done, org_id=ORG, expected_leased_by="worker-a", expected_attempts=1)
-        stored_job = await store.get_job(job.id, org_id=ORG)
-        assert stored_job is not None
-        assert (stored_job.status, stored_job.result_paths) == (JobStatus.DONE, ["blob://sky"])
-        assert stored_job.params == {"steps": 4}
 
         composite = CompositeResult(
             canvas_id=canvas.id,

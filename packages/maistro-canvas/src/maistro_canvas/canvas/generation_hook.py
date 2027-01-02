@@ -39,7 +39,7 @@ from maistro.graph.hook_nodes import (
     HookStepOutput,
     HookStepResult,
 )
-from maistro.graph.hooks import GraphHooks, HookDefinition, HookDelegate, HookResult
+from maistro.graph.hooks import GraphHooks, HookAdmission, HookDefinition, HookDelegate, HookResult
 from maistro.graph.nodes import (
     NodeContext,
     ReplaySemantics,
@@ -49,6 +49,7 @@ from maistro.graph.nodes import (
 from maistro.graph.nodes.base import KindCategory, replay_effect_key
 from maistro.runs.model import RunStatus
 from maistro_canvas.canvas.publishing import ExportError
+from maistro_canvas.layers import AssetDefinition, AssetSheet, LayerKind
 
 CANVAS_CHAT_HOOK = "canvas.chat"
 CANVAS_IMAGE_HOOK = "canvas.image"
@@ -128,6 +129,7 @@ class CanvasGenerationRuntime:
     chat_binding_ids: tuple[str, ...]
     default_image_model: str = ""
     ensure_credentials: Callable[[str, str], None] | None = None
+    assets: Any = None
 
     async def chat_binding(self, step: HookStep) -> Binding:
         if step.binding_ids:
@@ -383,12 +385,22 @@ class CanvasImageNode(HookNode):
             ),
             effect_key=effect_key,
         )
+        blob_refs = list(result.refs)
+        await record_generated_image(
+            runtime.assets,
+            run_id=step.ctx.run_id,
+            workspace_id=step.workspace_id,
+            project_id=step.project_id,
+            prompt=request.prompt,
+            blob_refs=blob_refs,
+            invocation_id=result.invocation_id,
+        )
         return HookStepResult(
             outputs={
-                "blob_refs": list(result.refs),
+                "blob_refs": blob_refs,
                 "invocation_id": result.invocation_id,
                 "model": result.model or model,
-                "media_types": ["image/png"] * len(result.refs),
+                "media_types": ["image/png"] * len(blob_refs),
             }
         )
 
@@ -420,6 +432,91 @@ def canvas_image_hook() -> HookDefinition:
     )
 
 
+def generated_asset_id(run_id: str) -> str:
+    """Stable asset id for the image one generation Run produces."""
+    return f"canvas-image:{run_id}"
+
+
+async def record_generated_image(
+    store: Any,
+    *,
+    run_id: str,
+    workspace_id: str,
+    project_id: str,
+    prompt: str,
+    blob_refs: list[str],
+    invocation_id: str,
+) -> AssetSheet:
+    """Persist the versioned asset one completed image Run produced.
+
+    The asset is scoped to the Run's Workspace. Replaying the same Run
+    leaves the recorded revision unchanged.
+    """
+    if store is None:
+        raise ExportError("generated asset store is not configured")
+    if not blob_refs:
+        raise ExportError("generated image has no stored bytes")
+    asset_id = generated_asset_id(run_id)
+    existing = await store.get_definition(asset_id, org_id=workspace_id)
+    if existing is None:
+        await store.register_definition(
+            AssetDefinition(
+                asset_id=asset_id,
+                kind=LayerKind.PROP,
+                base_prompt=prompt,
+            ),
+            org_id=workspace_id,
+        )
+    sheet = await store.get_sheet(asset_id, org_id=workspace_id)
+    params = {
+        "run_id": run_id,
+        "workspace_id": workspace_id,
+        "project_id": project_id,
+        "invocation_id": invocation_id,
+    }
+    if isinstance(sheet, AssetSheet) and sheet.generation_params.get("run_id") == run_id:
+        return sheet
+    revision = 1 if sheet is None else sheet.revision + 1
+    recorded = AssetSheet(
+        asset_id=asset_id,
+        refs=tuple(blob_refs),
+        sheet_image=blob_refs[0],
+        revision=revision,
+        generation_params=params,
+    )
+    await store.upsert_sheet(recorded, org_id=workspace_id)
+    return recorded
+
+
+async def admit_generation(
+    hooks: GraphHooks,
+    name: str,
+    inputs: Mapping[str, Any],
+    *,
+    workspace_id: str,
+    project_id: str | None = None,
+    actor_principal_id: str | None = None,
+    delegate: HookDelegate | None = None,
+) -> HookAdmission:
+    """Admit a generation hook Run and return before the graph executes."""
+    return await hooks.admit(
+        name,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        inputs=inputs,
+        actor_principal_id=actor_principal_id,
+        delegate=delegate,
+    )
+
+
+async def execute_generation(hooks: GraphHooks, admission: HookAdmission) -> HookResult:
+    """Execute one admitted generation Run and require a completed output."""
+    result = await hooks.execute(admission)
+    if result.status is not RunStatus.COMPLETED or result.output is None:
+        raise GenerationHookFailed(result)
+    return result
+
+
 async def trigger_generation(
     hooks: GraphHooks,
     name: str,
@@ -430,17 +527,16 @@ async def trigger_generation(
     actor_principal_id: str | None = None,
     delegate: HookDelegate | None = None,
 ) -> HookResult:
-    result = await hooks.trigger(
+    admission = await admit_generation(
+        hooks,
         name,
+        inputs,
         workspace_id=workspace_id,
         project_id=project_id,
-        inputs=inputs,
         actor_principal_id=actor_principal_id,
         delegate=delegate,
     )
-    if result.status is not RunStatus.COMPLETED or result.output is None:
-        raise GenerationHookFailed(result)
-    return result
+    return await execute_generation(hooks, admission)
 
 
 def image_output_refs(output: Mapping[str, Any]) -> tuple[list[str], list[str]]:
@@ -478,10 +574,14 @@ __all__ = [
     "GenerationHookFailed",
     "ImageOutput",
     "PromptRefused",
+    "admit_generation",
     "canvas_chat_hook",
     "canvas_image_binding_id",
     "canvas_image_hook",
+    "execute_generation",
     "first_image_data_url",
+    "generated_asset_id",
     "image_output_refs",
+    "record_generated_image",
     "trigger_generation",
 ]

@@ -7,7 +7,7 @@ never run at all — no test, no migration, no wiring — so its scope claims we
 unfalsifiable.
 
 This suite is behavioral, not structural: two orgs, real rows, and the
-question "can org B reach org A's canvas/layer/job/composite/definition/
+question "can org B reach org A's canvas/layer/composite/definition/
 sheet/instance/profile/book by id?" The answer must be *absence* — ``None`` /
 ``NotFound`` — never the row and never a 403-shaped confirmation that it
 exists somewhere. Every test is a mutation-removal arc: deleting the
@@ -33,13 +33,11 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
 import pytest
 import pytest_asyncio
 from canvas_testing.canvas_schema import CANVAS_SCHEMA_DDL as _CANVAS_DDL
-from canvas_testing.job_store_contract import ZERO_BACKOFF
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -61,9 +59,6 @@ from maistro_canvas.types import (
     CanvasNotFoundError,
     CanvasRecord,
     CompositeResult,
-    GenerationJobRecord,
-    JobLeaseLostError,
-    JobNotFoundError,
     LayerNotFoundError,
     LayerRecord,
     LayerType,
@@ -216,10 +211,7 @@ async def pg_engine():
 
 @pytest.fixture
 def canvas_store(pg_engine: Any) -> PgCanvasStore:
-    # Zero backoff: this suite pins scope and fencing semantics, which requeue
-    # then immediately re-claim; the backoff gate itself is the job-store
-    # contract suite's subject (against the production store, real schedule).
-    return PgCanvasStore(pg_engine, retry_backoff=ZERO_BACKOFF)
+    return PgCanvasStore(pg_engine)
 
 
 async def _canvas(store: PgCanvasStore, org: str, name: str = "A's canvas") -> CanvasRecord:
@@ -295,138 +287,6 @@ class TestCanvasTwoTenants:
                 canvas.id, [{"layer_id": layer.id, "z_index": 0}], org_id=ORG_B
             )
 
-    async def _job(self, store: PgCanvasStore, org: str) -> GenerationJobRecord:
-        canvas = await _canvas(store, org)
-        layer = await _layer(store, canvas.id, org)
-        return await store.create_job(
-            GenerationJobRecord(
-                id=f"job-{uuid.uuid4().hex[:8]}",
-                layer_id=layer.id,
-                canvas_id=canvas.id,
-                org_id=org,
-            ),
-            org_id=org,
-        )
-
-    async def test_jobs_read_only_inside_their_org(self, canvas_store: PgCanvasStore) -> None:
-        job = await self._job(canvas_store, ORG_A)
-        assert await canvas_store.get_job(job.id, org_id=ORG_B) is None
-        assert await canvas_store.get_job(job.id, org_id=ORG_A) is not None
-        assert await canvas_store.active_job_for_layer(job.layer_id, org_id=ORG_B) is None
-        assert await canvas_store.active_job_for_layer(job.layer_id, org_id=ORG_A) is not None
-        assert await canvas_store.list_jobs_for_layer(job.layer_id, org_id=ORG_B) == []
-        assert len(await canvas_store.list_jobs_for_layer(job.layer_id, org_id=ORG_A)) == 1
-
-    async def test_claiming_a_job_returns_its_authenticated_canvas_scope(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        await self._job(canvas_store, ORG_A)
-
-        claimed = await canvas_store.claim_next_pending("canvas-worker", 60)
-
-        assert claimed is not None
-        assert claimed.org_id in {ORG_A, ORG_B}
-        scoped = await canvas_store.get_job(claimed.id, org_id=claimed.org_id)
-        assert scoped is not None
-        assert scoped.id == claimed.id
-        assert claimed.status == "running"
-        assert claimed.attempts >= 1
-        assert claimed.leased_by == "canvas-worker"
-        assert claimed.lease_expires_at is not None
-
-    async def test_reaping_a_lease_preserves_scope_and_retry_projection(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        job = await self._job(canvas_store, ORG_A)
-        job.status = "running"
-        job.attempts = 1
-        job.max_attempts = 2
-        job.leased_by = "dead-worker"
-        job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-        await canvas_store.update_job(job, org_id=ORG_A)
-
-        reaped = await canvas_store.reap_expired_leases()
-
-        assert len(reaped) == 1
-        assert reaped[0].id == job.id
-        assert reaped[0].org_id == ORG_A
-        assert reaped[0].status == "pending"
-        assert reaped[0].attempts == 1
-        assert reaped[0].leased_by is None
-        assert reaped[0].lease_expires_at is None
-
-    async def test_jobs_cannot_be_written_from_another_org(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        job = await self._job(canvas_store, ORG_A)
-        job.status = "cancelled"
-        with pytest.raises(JobNotFoundError):
-            await canvas_store.update_job(job, org_id=ORG_B)
-        fresh = await canvas_store.get_job(job.id, org_id=ORG_A)
-        assert fresh is not None and fresh.status != "cancelled"
-
-    async def test_a_job_cannot_be_created_on_another_orgs_canvas(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        canvas = await _canvas(canvas_store, ORG_A)
-        with pytest.raises(CanvasNotFoundError):
-            await canvas_store.create_job(
-                GenerationJobRecord(
-                    id=f"job-{uuid.uuid4().hex[:8]}",
-                    layer_id="any",
-                    canvas_id=canvas.id,
-                    org_id=ORG_B,
-                ),
-                org_id=ORG_B,
-            )
-
-    async def test_composites_read_only_inside_their_org(self, canvas_store: PgCanvasStore) -> None:
-        canvas = await _canvas(canvas_store, ORG_A)
-        await canvas_store.save_composite(
-            CompositeResult(canvas_id=canvas.id, image_bytes=b"x", width=8, height=8),
-            org_id=ORG_A,
-        )
-        assert await canvas_store.latest_composite(canvas.id, org_id=ORG_B) is None
-        assert await canvas_store.latest_composite(canvas.id, org_id=ORG_A) is not None
-
-    async def test_a_canvas_can_be_updated_inside_its_org(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        canvas = await _canvas(canvas_store, ORG_A)
-        canvas.name = "Renamed in place"
-        await canvas_store.update_canvas(canvas, org_id=ORG_A)
-        fresh = await canvas_store.get_canvas(canvas.id, org_id=ORG_A)
-        assert fresh is not None and fresh.name == "Renamed in place"
-
-    async def test_a_layer_can_be_updated_inside_its_org(self, canvas_store: PgCanvasStore) -> None:
-        canvas = await _canvas(canvas_store, ORG_A)
-        layer = await _layer(canvas_store, canvas.id, ORG_A)
-        layer.name = "Retitled"
-        layer.z_index = 4
-        await canvas_store.update_layer(layer, org_id=ORG_A)
-        fresh = await canvas_store.get_layer(layer.id, org_id=ORG_A)
-        assert fresh is not None and fresh.name == "Retitled" and fresh.z_index == 4
-
-    async def test_a_job_can_be_updated_inside_its_org(self, canvas_store: PgCanvasStore) -> None:
-        job = await self._job(canvas_store, ORG_A)
-        job.status = "done"
-        job.result_paths = ["/done/a.png"]
-        await canvas_store.update_job(job, org_id=ORG_A)
-        fresh = await canvas_store.get_job(job.id, org_id=ORG_A)
-        assert (
-            fresh is not None and fresh.status == "done" and fresh.result_paths == ["/done/a.png"]
-        )
-
-    async def test_a_job_update_from_another_org_is_refused(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        from maistro_canvas.types import JobNotFoundError
-
-        job = await self._job(canvas_store, ORG_A)
-        job.status = "cancelled"
-        with pytest.raises(JobNotFoundError):
-            await canvas_store.update_job(job, org_id=ORG_B)
-
     async def test_a_composite_cannot_be_saved_for_another_orgs_canvas(
         self, canvas_store: PgCanvasStore
     ) -> None:
@@ -436,186 +296,6 @@ class TestCanvasTwoTenants:
                 CompositeResult(canvas_id=canvas.id, image_bytes=b"x", width=8, height=8),
                 org_id=ORG_B,
             )
-
-
-class TestCanvasJobFencing:
-    """Real-SQL proofs for the Codex #1535 follow-ups (#735).
-
-    ``claim_next_pending``/``reap_expired_leases`` are global queue scans, so
-    each test starts and ends with an empty job table: a leftover expired or
-    over-budget row would leak into another test's reap/claim.
-    """
-
-    @pytest_asyncio.fixture(autouse=True, loop_scope="module")
-    async def _empty_job_queue(self, pg_engine: Any) -> AsyncIterator[None]:
-        from sqlalchemy import text
-
-        async with pg_engine.begin() as conn:
-            await conn.execute(text("DELETE FROM generation_jobs"))
-        yield
-        async with pg_engine.begin() as conn:
-            await conn.execute(text("DELETE FROM generation_jobs"))
-
-    async def _pending(self, store: PgCanvasStore, org: str = ORG_A) -> GenerationJobRecord:
-        return await TestCanvasTwoTenants()._job(store, org)
-
-    async def _expire(self, store: PgCanvasStore, job_id: str) -> None:
-        current = await store.get_job(job_id, org_id=ORG_A)
-        assert current is not None
-        current.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-        await store.update_job(current, org_id=ORG_A)
-
-    async def test_a_same_worker_id_reclaim_fences_the_stale_claims_completion(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        job = await self._pending(canvas_store)
-        first = await canvas_store.claim_next_pending("canvas-worker-1", 60)
-        assert first is not None and first.id == job.id and first.attempts == 1
-        await self._expire(canvas_store, job.id)
-        assert [r.status for r in await canvas_store.reap_expired_leases()] == ["pending"]
-        second = await canvas_store.claim_next_pending("canvas-worker-1", 60)
-        assert second is not None and second.attempts == 2
-
-        first.status = "done"
-        first.result_paths = ["/stale.png"]
-        first.leased_by = None
-        with pytest.raises(JobLeaseLostError):
-            await canvas_store.update_job(
-                first,
-                org_id=ORG_A,
-                expected_leased_by="canvas-worker-1",
-                expected_attempts=1,
-                expected_status="running",
-            )
-        assert not await canvas_store.renew_lease(
-            job.id, "canvas-worker-1", 60, expected_attempts=1
-        )
-
-        current = await canvas_store.get_job(job.id, org_id=ORG_A)
-        assert current is not None
-        assert (current.status, current.attempts, current.result_paths) == ("running", 2, [])
-        assert current.leased_by == "canvas-worker-1"
-
-        # The live claim itself still renews and completes.
-        assert await canvas_store.renew_lease(job.id, "canvas-worker-1", 60, expected_attempts=2)
-        second.status = "done"
-        second.leased_by = None
-        await canvas_store.update_job(
-            second,
-            org_id=ORG_A,
-            expected_leased_by="canvas-worker-1",
-            expected_attempts=2,
-            expected_status="running",
-        )
-        done = await canvas_store.get_job(job.id, org_id=ORG_A)
-        assert done is not None and done.status == "done"
-
-    async def test_a_terminal_write_refuses_to_replace_a_concurrent_cancellation(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        await self._pending(canvas_store)
-        claimed = await canvas_store.claim_next_pending("canvas-worker-1", 60)
-        assert claimed is not None
-        cancelled = dataclasses.replace(claimed, status="cancelled")
-        await canvas_store.update_job(cancelled, org_id=ORG_A)
-
-        claimed.status = "failed"
-        with pytest.raises(JobLeaseLostError):
-            await canvas_store.update_job(
-                claimed, org_id=ORG_A, expected_status="running", expected_attempts=1
-            )
-        current = await canvas_store.get_job(claimed.id, org_id=ORG_A)
-        assert current is not None and current.status == "cancelled"
-
-    async def test_a_fenced_write_from_another_org_reads_as_absent(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        await self._pending(canvas_store)
-        claimed = await canvas_store.claim_next_pending("canvas-worker-1", 60)
-        assert claimed is not None
-        claimed.status = "done"
-        with pytest.raises(JobNotFoundError):
-            await canvas_store.update_job(claimed, org_id=ORG_B, expected_leased_by="someone-else")
-        with pytest.raises(JobNotFoundError):
-            await canvas_store.update_job(
-                claimed, org_id=ORG_B, expected_leased_by="canvas-worker-1"
-            )
-        current = await canvas_store.get_job(claimed.id, org_id=ORG_A)
-        assert current is not None and current.status == "running"
-
-    async def test_an_over_budget_pending_job_is_not_claimed_but_reaped_for_failure(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        job = await self._pending(canvas_store)
-        job.attempts = 3
-        job.max_attempts = 3
-        await canvas_store.update_job(job, org_id=ORG_A)
-
-        assert await canvas_store.claim_next_pending("canvas-worker-1", 60) is None
-
-        reaped = await canvas_store.reap_expired_leases()
-        assert [r.id for r in reaped] == [job.id]
-        assert reaped[0].status == "running"
-        assert reaped[0].leased_by is None
-        assert reaped[0].lease_expires_at is not None
-        assert reaped[0].attempts == 3
-
-    async def test_a_stale_detached_write_never_lowers_the_claim_generation(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        """Codex #1560: ``attempts`` is the fencing generation, so a detached
-        copy written back after a re-claim must not move it backwards (which
-        would let the next claim reuse a generation number)."""
-        await self._pending(canvas_store)
-        first = await canvas_store.claim_next_pending("canvas-worker-1", 60)
-        assert first is not None and first.attempts == 1
-        stale = dataclasses.replace(first)
-        await self._expire(canvas_store, first.id)
-        await canvas_store.reap_expired_leases()
-        second = await canvas_store.claim_next_pending("canvas-worker-1", 60)
-        assert second is not None and second.attempts == 2
-
-        # A recovery-style write fenced on what it read is refused outright.
-        stale.status = "pending"
-        with pytest.raises(JobLeaseLostError):
-            await canvas_store.update_job(
-                stale, org_id=ORG_A, expected_status="running", expected_attempts=1
-            )
-        # Even an unfenced write of the stale copy cannot lower the counter.
-        await canvas_store.update_job(stale, org_id=ORG_A)
-        current = await canvas_store.get_job(first.id, org_id=ORG_A)
-        assert current is not None and current.attempts == 2
-        third = await canvas_store.claim_next_pending("canvas-worker-1", 60)
-        assert third is not None and third.attempts == 3
-
-    async def test_reap_once_keeps_a_cancellation_that_lands_during_reconciliation(
-        self, canvas_store: PgCanvasStore
-    ) -> None:
-        from maistro_canvas.canvas.runner import CanvasJobRunner
-
-        await self._pending(canvas_store)
-        claimed = await canvas_store.claim_next_pending("canvas-worker-1", 60)
-        assert claimed is not None
-        claimed.max_attempts = 1
-        claimed.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-        await canvas_store.update_job(claimed, org_id=ORG_A)
-
-        class _CancelDuringReconciliation:
-            async def fail_job_execution(self, job: GenerationJobRecord, exc: Exception) -> str:
-                current = await canvas_store.get_job(job.id, org_id=ORG_A)
-                assert current is not None
-                current.status = "cancelled"
-                await canvas_store.update_job(current, org_id=ORG_A)
-                return str(exc)
-
-        runner = CanvasJobRunner(
-            store=canvas_store,
-            executor=_CancelDuringReconciliation(),  # type: ignore[arg-type]
-        )
-        await runner.reap_once()
-
-        current = await canvas_store.get_job(claimed.id, org_id=ORG_A)
-        assert current is not None and current.status == "cancelled"
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1093,11 +773,6 @@ class TestThePredicatesExist:
         "update_layer": "org_id = :org",
         "remove_layer": "c.org_id = :org",
         "reorder_layers": "c.org_id = :org",
-        "create_job": "AND org_id = :org",
-        "get_job": "c.org_id = :org",
-        "update_job": "c.org_id = :org",
-        "active_job_for_layer": "c.org_id = :org",
-        "list_jobs_for_layer": "c.org_id = :org",
         "save_composite": "AND org_id = :org",
         "latest_composite": "c.org_id = :org",
         "add_layer": "AND org_id = :org",
@@ -1119,7 +794,7 @@ class TestThePredicatesExist:
 
         from maistro_canvas.protocols import CanvasStore
 
-        for name in ("get_canvas", "get_layer", "get_job", "update_canvas", "update_layer"):
+        for name in ("get_canvas", "get_layer", "update_canvas", "update_layer"):
             sig = inspect.signature(getattr(CanvasStore, name))
             assert "org_id" in sig.parameters, f"CanvasStore.{name} takes no org_id"
             param = sig.parameters["org_id"]
@@ -1129,8 +804,3 @@ class TestThePredicatesExist:
             assert param.default is inspect.Parameter.empty, (
                 f"CanvasStore.{name}.org_id must have no default — a default is a bypass"
             )
-
-    def test_generation_job_receipts_carry_their_scope(self) -> None:
-        record = GenerationJobRecord(id="j", layer_id="l", canvas_id="c", org_id="org-1")
-        assert record.to_dict()["org_id"] == "org-1"
-        assert GenerationJobRecord(id="j", layer_id="l", canvas_id="c").org_id == ""
