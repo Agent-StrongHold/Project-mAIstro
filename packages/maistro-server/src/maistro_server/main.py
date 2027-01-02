@@ -74,6 +74,7 @@ from maistro_server.api import (
     tasks,
     user_model,
     webhooks,
+    workspace_missions,
     workspaces,
     ws,
 )
@@ -897,6 +898,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    workspace_missions.configure_workspace_missions(_provider_data_dir() / "missions.json")
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
@@ -1040,6 +1042,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        workspace_missions.configure_workspace_missions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
         canvas_quality.configure_canvas_quality_door()
@@ -1263,6 +1266,14 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    workspace_missions.list_workspace_missions,
+    workspace_missions.create_workspace_mission,
+    workspace_missions.clear_workspace_missions,
+    workspace_missions.get_workspace_mission,
+    workspace_missions.list_workspace_mission_steps,
+    workspace_missions.update_workspace_mission_status,
+    workspace_missions.delete_workspace_mission,
+    workspace_missions.record_workspace_mission_guidance,
     canvas_quality.get_canvas_dag,
     canvas_quality.evaluate_canvas_visual,
     canvas_quality.get_canvas_hill_climb_status,
