@@ -3,7 +3,7 @@ id: ADR-003
 title: Agent runtime gap analysis (archived branch resolution)
 repo: maistro-engine
 kind: adr
-status: Accepted
+status: Superseded
 created: 2026-04-26
 substrate:
   - maistro-engine#ADR-095
@@ -13,6 +13,10 @@ related: []  # roadmap doc: the gap→tranche ADR ranges in the body are plannin
              # canvas/substrate 041-046 renumber (now ADR-062..067), so pinning them
              # as machine-readable edges would mis-link this to unrelated canvas ADRs.
 supersedes: []
+superseded-by:
+  - maistro-engine#ADR-092326-7ed7
+  - maistro-engine#ADR-091
+  - maistro-engine#ADR-082126-f69c
 blocks: []
 blocked-by: []
 contracts: []
@@ -25,6 +29,8 @@ history:
     date: 2026-04-26
   - status: Accepted
     date: 2026-04-26
+  - status: Superseded
+    date: 2026-12-20
 ---
 
 # ADR-003: Agent runtime gap analysis (archived branch resolution)
@@ -34,6 +40,20 @@ history:
 **Depends on:** ADR-095
 
 ---
+
+## Supersession (2026-12-20)
+
+The maintainer has retired this historical porting roadmap as an active architectural authority. The Workspace Agent is the successor to the Taskmaster concept; execution remains on the canonical graph/run spine. The following accepted decisions replace the historical roadmap:
+
+| Historical primitive | Current architectural authority |
+|---|---|
+| Soul | [ADR-092326-7ed7](ADR-092326-7ed7-workspace-agent-identity.md): stable Workspace Agent identity |
+| Memory | [ADR-091](ADR-091-memory-model-layers.md): persistent memory and context separation |
+| Context | ADR-091, including context assembly |
+| Heartbeat | [ADR-082126-f69c](ADR-082126-f69c-recurrence-produces-runs.md): scheduled activation through canonical Runs; persistent goal reconciliation remains a Workspace Agent responsibility |
+| Taskmaster | Workspace Agent under ADR-092326-7ed7, with canonical graph execution and governed skill discovery; detailed planning and skill integration remain subject to their own specifications |
+
+This is a lifecycle correction, not a claim that all capabilities are implemented. The Workspace Agent server migration, persistent goal reconciliation and runtime skill discovery remain subject to their current implementation and verification obligations. The historical branch deletion is administrative housekeeping, not runtime acceptance evidence; its completion has not been verified. The original text below is retained for provenance and no longer governs implementation.
 
 ## Context
 
