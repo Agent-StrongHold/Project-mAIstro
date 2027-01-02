@@ -13,9 +13,13 @@ from hashlib import sha256
 from typing import Any, Protocol, runtime_checkable
 
 from maistro.events.envelope import EventEnvelope, EventStore
-from maistro.runs.model import Attempt, AttemptStatus, CancellationCause, NodeRun, Run
+from maistro.runs.model import Attempt, AttemptStatus, CancellationCause, NodeRun, Run, RunStatus
 
 RECOVERY_EVENT_TYPE = "run.recovery_disposition"
+#: NodeRun provenance key holding the recovery event already announced.
+#: The event log may later purge that row; the receipt is what stops a
+#: WAITING Run from resurrecting the fact on the next recovery tick.
+RECOVERY_ANNOUNCEMENT_KEY = "recovery_announcement"
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +150,25 @@ class CanonicalRecoveryEventSink:
             provenance={"legacy_event_category": "system"},
             payload=event.payload(),
         )
-        return await self._events.emit(envelope)
+        emitted = await self._events.emit(envelope)
+        await self._record_parked_announcement(event.node_run_id, envelope.event_id)
+        return emitted
+
+    async def _record_parked_announcement(self, node_run_id: str, event_id: str) -> None:
+        """Remember a parked recovery announcement after the event is stored.
+
+        Terminal dispositions are not rediscovered by the WAITING sweep, and a
+        swapped lookup may not hold the NodeRun at all. Only a live parked
+        NodeRun needs a receipt that outlives event retention.
+        """
+        get_node_run = getattr(self._runs, "get_node_run", None)
+        record = getattr(self._runs, "record_node_run_provenance", None)
+        if get_node_run is None or record is None:
+            return
+        node_run = await get_node_run(node_run_id)
+        if node_run is None or node_run.status is not RunStatus.WAITING:
+            return
+        await record(node_run_id, patch={RECOVERY_ANNOUNCEMENT_KEY: event_id})
 
 
 def disposition_of(attempt: Attempt, cancellation: CancellationCause) -> str:

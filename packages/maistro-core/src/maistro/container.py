@@ -164,6 +164,7 @@ if TYPE_CHECKING:
     from maistro.events.bus import EventBus
     from maistro.events.consumer_cursor import ConsumerCursorStore
     from maistro.events.durable_log import EventLogStore
+    from maistro.events.envelope import EventStore
     from maistro.events.invocations import InvocationStore
     from maistro.events.processing import HandlerCaller
     from maistro.events.trigger_store import TriggerDefinition, TriggerStore
@@ -1590,7 +1591,11 @@ class Container:
         physical reclaim and that first reconciliation (#1863 / #232 P5a): the
         replay half re-finds a typed RECOVERED Attempt its NodeRun still shows
         ``RUNNING`` for, so the stranded Run is parked on the next tick
-        instead of waiting for a reconcile that would never come.
+        instead of waiting for a reconcile that would never come. Parking
+        commits before the recovery event is announced, so a crash or store
+        fault between those writes leaves a WAITING Run whose canonical fact
+        is still missing. The next tick re-announces that parked disposition
+        once the event store can accept it (#3347).
 
         The tick also refreshes the recovery-visibility gauges (#338): how
         many Runs are non-terminal, and how old the oldest one is.
@@ -1602,6 +1607,7 @@ class Container:
 
         reclaimed = await self._reclaim_abandoned_attempts(now=now, limit=limit)
         reconciled = await self._reconcile_unreconciled_terminal_attempts(now=now, limit=limit)
+        await self._reannounce_parked_recoveries(now=now, limit=limit)
         open_runs, oldest_created_at = await self.run_store.non_terminal_run_stats()
         non_terminal_runs.set(open_runs)
         moment = now if now is not None else datetime.now(UTC)
@@ -1907,6 +1913,116 @@ class Container:
         if reconciled:
             logger.info("reconciled %d unreconciled terminal Attempt(s)", reconciled)
         return reconciled
+
+    async def _reannounce_parked_recoveries(self, *, now: datetime | None, limit: int) -> int:
+        """Replay a recovery announcement lost after the Run was already parked.
+
+        The reclaim and replay halves announce only while the Run is still
+        ``RUNNING``, or while a WAITING NodeRun sits under a RUNNING parent.
+        Once both are WAITING, a missing canonical event is invisible to those
+        scans. This pass walks WAITING Runs, skips a disposition whose
+        deterministic event id is already stored, and reconciles the rest so
+        the same announcement lands once (#3347).
+
+        The walk is not capped at ``limit`` rows: parked Runs stay WAITING, so
+        a page bounded by the work limit would keep inspecting the same
+        already-announced rows and never reach a later missing event.
+        ``limit`` bounds how many missing announcements one tick repairs.
+        """
+        from maistro.runs.model import RunStatus
+        from maistro.runs.reconciliation import AttemptLifecycleReconciler
+        from maistro.runs.store import run_cursor_key
+
+        publisher = self.canonical_event_publisher
+        if publisher is None or limit <= 0:
+            return 0
+        moment = now if now is not None else datetime.now(UTC)
+        reconciler = AttemptLifecycleReconciler(
+            self.run_store,
+            events=self._recovery_events(),
+            source="maistro.container.recover_abandoned_attempts",
+        )
+        announced = 0
+        after = None
+        while announced < limit:
+            page = await self.run_store.list_by_status(
+                RunStatus.WAITING,
+                limit=limit,
+                after=after,
+            )
+            if not page:
+                break
+            for run in page:
+                after = run_cursor_key(run)
+                announced += await self._reannounce_run_parked_recoveries(
+                    run.run_id,
+                    reconciler=reconciler,
+                    moment=moment,
+                    store=publisher.store,
+                    remaining=limit - announced,
+                )
+                if announced >= limit:
+                    return announced
+            if len(page) < limit:
+                break
+        if announced:
+            logger.info("re-announced %d parked recovery disposition(s)", announced)
+        return announced
+
+    async def _reannounce_run_parked_recoveries(
+        self,
+        run_id: str,
+        *,
+        reconciler: AttemptLifecycleReconciler,
+        moment: datetime,
+        store: EventStore,
+        remaining: int,
+    ) -> int:
+        """Announce missing recovered dispositions for one WAITING Run."""
+        from maistro.runs.model import CancellationCause, RunStatus
+        from maistro.runs.recovered_disposition import RecoveredDispositionRefused
+        from maistro.runs.recovery_events import (
+            RECOVERY_ANNOUNCEMENT_KEY,
+            _recovery_event_id,
+            recovery_event,
+        )
+        from maistro.runs.store import RunIntegrityError
+
+        done = 0
+        for node_run in await self.run_store.list_node_runs(run_id):
+            if done >= remaining:
+                break
+            if node_run.status is not RunStatus.WAITING:
+                continue
+            attempt = await self._stranded_recovered_attempt(node_run.node_run_id, moment=moment)
+            if attempt is None:
+                continue
+            fact = recovery_event(
+                attempt=attempt,
+                node_run=node_run,
+                cancellation=CancellationCause.RECOVERED,
+                source="maistro.container.recover_abandoned_attempts",
+            )
+            event_id = _recovery_event_id(fact)
+            if node_run.provenance.get(RECOVERY_ANNOUNCEMENT_KEY) == event_id:
+                continue
+            if await store.get(event_id) is not None:
+                await self.run_store.record_node_run_provenance(
+                    node_run.node_run_id,
+                    patch={RECOVERY_ANNOUNCEMENT_KEY: event_id},
+                )
+                continue
+            try:
+                await reconciler.reconcile(attempt)
+            except (RunIntegrityError, RecoveredDispositionRefused):
+                logger.warning(
+                    "parked recovery %s could not be re-announced",
+                    attempt.attempt_id,
+                    exc_info=True,
+                )
+                continue
+            done += 1
+        return done
 
     async def _reconcile_terminal_attempt_progress(
         self, attempt: Attempt, reconciler: AttemptLifecycleReconciler
