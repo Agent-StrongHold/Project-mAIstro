@@ -57,6 +57,7 @@ class _FakeLearningStore:
         team_id: str | None = None,
         user_id: str | None = None,
         agent_id: str | None = None,
+        context: Any = None,
     ) -> list[_Learning]:
         self.promoted_calls.append(
             {
@@ -76,6 +77,7 @@ class _FakeLearningStore:
         user_id: str | None = None,
         team_id: str | None = None,
         org_id: str,
+        context: Any = None,
     ) -> list[_Learning]:
         self.relevant_calls.append(
             {

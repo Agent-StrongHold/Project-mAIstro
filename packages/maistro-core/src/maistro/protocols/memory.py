@@ -18,6 +18,7 @@ if TYPE_CHECKING:
         DecaySweep,
         EpisodicMemory,
         Learning,
+        LearningContext,
         LearningStage,
         Outcome,
         SkillMutation,
@@ -42,8 +43,18 @@ class LearningStore(Protocol):
         team_id: str | None = None,
         org_id: str = "",
         max_results: int = 10,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
-        """Find learnings relevant to the user's message."""
+        """Find learnings relevant to the user's message.
+
+        ``context`` is the execution context of the caller (#2937): when it
+        carries values, every backend applies the shared
+        ``learning_in_context`` predicate, so a row whose ``avoid_in`` matches
+        the context or whose declared ``applicability`` matches nothing is not
+        returned — and therefore not injected into the system prompt. ``None``
+        or a valueless context keeps the pre-M4B behaviour, which is what the
+        promoter's context-free candidate enumeration relies on.
+        """
         ...
 
     async def mark_used(self, learning_ids: list[int]) -> None:
@@ -111,8 +122,15 @@ class LearningStore(Protocol):
         team_id: str | None = None,
         user_id: str | None = None,
         agent_id: str | None = None,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
-        """Get promoted learnings for system prompt injection within scope."""
+        """Get promoted learnings for system prompt injection within scope.
+
+        The positional ``task_type`` filters on the row *category*; the
+        ``context`` keyword is the caller's execution context (#2937) and
+        applies the shared applicability/``avoid_in`` predicate like
+        ``find_relevant`` does.
+        """
         ...
 
     async def list_all(self, org_id: str = "", limit: int = 200) -> list[Learning]:
