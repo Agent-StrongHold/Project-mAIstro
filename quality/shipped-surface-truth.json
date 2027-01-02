@@ -3274,6 +3274,46 @@
       "effect_owner": "Workspace BacklogItem store"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "POST",
+      "route": "/{item_id}/reorder",
+      "handler": "reorder_backlog_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "sets a BacklogItem rank and optional non-blocked status on expected_version (contributor or owner)",
+      "effect_owner": "Workspace BacklogItem store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "POST",
+      "route": "/{item_id}/block",
+      "handler": "block_backlog_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "parks a BacklogItem as blocked and records the required reason in item history",
+      "effect_owner": "Workspace BacklogItem store and history store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "POST",
+      "route": "/{item_id}/unblock",
+      "handler": "unblock_backlog_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears a BacklogItem block and restores the status recorded before the block",
+      "effect_owner": "Workspace BacklogItem store and history store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "POST",
+      "route": "/{item_id}/decompose",
+      "handler": "decompose_backlog_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates child BacklogItems under the parent and records the decomposition",
+      "effect_owner": "Workspace BacklogItem store and history store"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/runs.py",
       "method": "POST",
       "route": "/{run_id}/retry",

@@ -14,7 +14,7 @@ claim state, with no second source of truth.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated, Any, Self
@@ -39,7 +39,14 @@ from maistro.workspaces.backlog import (
     BacklogVersionConflict,
     GoalReference,
 )
+from maistro.workspaces.backlog_history import (
+    BacklogHistoryEventKind,
+    BacklogHistoryStore,
+    BacklogSubject,
+    recording,
+)
 from maistro_server.api.auth import RequireAuth
+from maistro_server.api.backlog_history import get_backlog_history_store
 from maistro_server.api.workspace_access import (
     get_workspace_store,
     require_workspace_membership,
@@ -156,6 +163,64 @@ class ReleaseClaimBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fence_token: int = Field(ge=1)
+
+
+class ReorderBacklogItemBody(BaseModel):
+    """Move an item's rank. A drag cannot enter the blocked status."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    rank: float = Field(allow_inf_nan=False)
+    status: BacklogItemStatus | None = None
+    fence_token: int | None = None  # noqa: V107
+
+
+class BlockBacklogItemBody(BaseModel):
+    """Park an item. The reason is the evidence the block is recorded with."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    reason: str
+    fence_token: int | None = None  # noqa: V107
+
+
+class UnblockBacklogItemBody(BaseModel):
+    """Clear a block and restore the status the item held before it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    fence_token: int | None = None  # noqa: V107
+
+
+class DecomposeChildBody(BaseModel):
+    """One child a decomposition creates under the parent item."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    description: str = ""
+
+
+class DecomposeBacklogItemBody(BaseModel):
+    """Split an item into children. The parent stays as the umbrella."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    children: list[DecomposeChildBody]
+    fence_token: int | None = None  # noqa: V107
+
+
+class DecomposeResult(BaseModel):
+    """The bumped parent and the children the decomposition created."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    parent: BacklogItem
+    children: list[BacklogItem]
 
 
 class UpdateBacklogItemBody(BaseModel):
@@ -284,6 +349,92 @@ async def _require_item(store: BacklogItemStore, workspace_id: str, item_id: str
 
 WorkspaceStoreDep = Annotated[WorkspaceStore, Depends(get_workspace_store)]
 BacklogStoreDep = Annotated[BacklogItemStore, Depends(get_backlog_store)]
+BacklogHistoryStoreDep = Annotated[BacklogHistoryStore, Depends(get_backlog_history_store)]
+
+
+def _refuse_blocked_without_evidence(item_status: BacklogItemStatus | None) -> None:
+    if item_status is BacklogItemStatus.BLOCKED:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Blocking requires a reason; use the block route",
+        )
+
+
+def _subject(item: BacklogItem) -> BacklogSubject:
+    return BacklogSubject(
+        workspace_id=item.workspace_id,
+        project_id=item.project_id,
+        item_id=item.item_id,
+    )
+
+
+async def _update_item(
+    store: BacklogItemStore,
+    item_id: str,
+    *,
+    expected_version: int,
+    changes: dict[str, Any],
+    fence_token: int | None,
+) -> BacklogItem | JSONResponse:
+    try:
+        with _store_errors():
+            return await store.update(
+                item_id,
+                expected_version=expected_version,
+                changes=changes,
+                fence_token=fence_token,
+            )
+    except _Conflict as conflict:
+        return _conflict_response(conflict)
+
+
+async def _status_before_block(
+    history: BacklogHistoryStore, item: BacklogItem
+) -> BacklogItemStatus:
+    events = await history.history_for_item(
+        item.workspace_id,
+        item.item_id,
+        kind=BacklogHistoryEventKind.STATUS_MOVED,
+    )
+    for event in reversed(events):
+        if event.to_status != BacklogItemStatus.BLOCKED.value or not event.from_status:
+            continue
+        try:
+            return BacklogItemStatus(event.from_status)
+        except ValueError:
+            continue
+    return BacklogItemStatus.PROPOSED
+
+
+async def _history_or_restore(
+    store: BacklogItemStore,
+    item_id: str,
+    *,
+    updated: BacklogItem,
+    previous_status: BacklogItemStatus,
+    fence_token: int | None,
+    write: Callable[[], Awaitable[None]],
+) -> None:
+    """Keep the item's status aligned with the history that must accompany it.
+
+    The item store and the history journal commit separately. If the journal
+    write fails after the status change, restore the prior status so a later
+    unblock cannot invent a status the failed request never recorded.
+    """
+    try:
+        await write()
+    except Exception:
+        await _update_item(
+            store,
+            item_id,
+            expected_version=updated.version,
+            changes={"status": previous_status},
+            fence_token=fence_token,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Backlog history could not be recorded",
+        ) from None
 
 
 @router.get("", response_model=list[BacklogItem])  # noqa: V103
@@ -308,6 +459,7 @@ async def create_backlog_item(
     store: BacklogStoreDep,
 ) -> BacklogItem:
     await _require_contributor(workspace_store, workspace_id, auth)
+    _refuse_blocked_without_evidence(body.status)
     with _store_errors():
         item = BacklogItem(workspace_id=workspace_id, **body.model_dump())
         return await store.create(item)
@@ -341,16 +493,14 @@ async def update_backlog_item(
     await _require_contributor(workspace_store, workspace_id, auth)
     await _require_item(store, workspace_id, item_id)
     changes = body.model_dump(exclude_unset=True, exclude={"expected_version", "fence_token"})
-    try:
-        with _store_errors():
-            return await store.update(
-                item_id,
-                expected_version=body.expected_version,
-                changes=changes,
-                fence_token=body.fence_token,
-            )
-    except _Conflict as conflict:
-        return _conflict_response(conflict)
+    _refuse_blocked_without_evidence(body.status)
+    return await _update_item(
+        store,
+        item_id,
+        expected_version=body.expected_version,
+        changes=changes,
+        fence_token=body.fence_token,
+    )
 
 
 @router.put(  # noqa: V103
@@ -379,6 +529,211 @@ async def set_backlog_item_parent(
             )
     except _Conflict as conflict:
         return _conflict_response(conflict)
+
+
+@router.post(  # noqa: V103
+    "/{item_id}/reorder",
+    response_model=BacklogItem,
+    responses={status.HTTP_409_CONFLICT: {"description": "Stale expected_version"}},
+)
+async def reorder_backlog_item(
+    workspace_id: str,
+    item_id: str,
+    body: ReorderBacklogItemBody,
+    auth: RequireAuth,
+    workspace_store: WorkspaceStoreDep,
+    store: BacklogStoreDep,
+) -> BacklogItem | JSONResponse:
+    await _require_contributor(workspace_store, workspace_id, auth)
+    await _require_item(store, workspace_id, item_id)
+    _refuse_blocked_without_evidence(body.status)
+    changes: dict[str, Any] = {"rank": body.rank}
+    if body.status is not None:
+        changes["status"] = body.status
+    return await _update_item(
+        store,
+        item_id,
+        expected_version=body.expected_version,
+        changes=changes,
+        fence_token=body.fence_token,
+    )
+
+
+@router.post(  # noqa: V103
+    "/{item_id}/block",
+    response_model=BacklogItem,
+    responses={status.HTTP_409_CONFLICT: {"description": "Stale expected_version"}},
+)
+async def block_backlog_item(
+    workspace_id: str,
+    item_id: str,
+    body: BlockBacklogItemBody,
+    auth: RequireAuth,
+    workspace_store: WorkspaceStoreDep,
+    store: BacklogStoreDep,
+    history: BacklogHistoryStoreDep,
+) -> BacklogItem | JSONResponse:
+    await _require_contributor(workspace_store, workspace_id, auth)
+    current = await _require_item(store, workspace_id, item_id)
+    reason = body.reason.strip()
+    if not reason:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Blocking requires a reason",
+        )
+    updated = await _update_item(
+        store,
+        item_id,
+        expected_version=body.expected_version,
+        changes={"status": BacklogItemStatus.BLOCKED},
+        fence_token=body.fence_token,
+    )
+    if isinstance(updated, JSONResponse):
+        return updated
+    subject = _subject(updated)
+    actor = user_id(auth)
+
+    async def _record_block() -> None:
+        if current.status is not BacklogItemStatus.BLOCKED:
+            await recording.status_moved(
+                history,
+                subject,
+                from_status=current.status.value,
+                to_status=BacklogItemStatus.BLOCKED.value,
+                reason=reason,
+                actor_principal_id=actor,
+            )
+        await recording.blocker_recorded(
+            history,
+            subject,
+            blocker_reason=reason,
+            actor_principal_id=actor,
+        )
+
+    await _history_or_restore(
+        store,
+        item_id,
+        updated=updated,
+        previous_status=current.status,
+        fence_token=body.fence_token,
+        write=_record_block,
+    )
+    return updated
+
+
+@router.post(  # noqa: V103
+    "/{item_id}/unblock",
+    response_model=BacklogItem,
+    responses={status.HTTP_409_CONFLICT: {"description": "Stale expected_version or not blocked"}},
+)
+async def unblock_backlog_item(
+    workspace_id: str,
+    item_id: str,
+    body: UnblockBacklogItemBody,
+    auth: RequireAuth,
+    workspace_store: WorkspaceStoreDep,
+    store: BacklogStoreDep,
+    history: BacklogHistoryStoreDep,
+) -> BacklogItem | JSONResponse:
+    await _require_contributor(workspace_store, workspace_id, auth)
+    current = await _require_item(store, workspace_id, item_id)
+    if current.status is not BacklogItemStatus.BLOCKED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="BacklogItem is not blocked",
+        )
+    restored = await _status_before_block(history, current)
+    updated = await _update_item(
+        store,
+        item_id,
+        expected_version=body.expected_version,
+        changes={"status": restored},
+        fence_token=body.fence_token,
+    )
+    if isinstance(updated, JSONResponse):
+        return updated
+    subject = _subject(updated)
+    actor = user_id(auth)
+
+    async def _record_unblock() -> None:
+        await recording.status_moved(
+            history,
+            subject,
+            from_status=BacklogItemStatus.BLOCKED.value,
+            to_status=restored.value,
+            actor_principal_id=actor,
+        )
+        await recording.blocker_cleared(history, subject, actor_principal_id=actor)
+
+    await _history_or_restore(
+        store,
+        item_id,
+        updated=updated,
+        previous_status=BacklogItemStatus.BLOCKED,
+        fence_token=body.fence_token,
+        write=_record_unblock,
+    )
+    return updated
+
+
+@router.post(  # noqa: V103
+    "/{item_id}/decompose",
+    response_model=DecomposeResult,
+    responses={status.HTTP_409_CONFLICT: {"description": "Stale expected_version"}},
+)
+async def decompose_backlog_item(
+    workspace_id: str,
+    item_id: str,
+    body: DecomposeBacklogItemBody,
+    auth: RequireAuth,
+    workspace_store: WorkspaceStoreDep,
+    store: BacklogStoreDep,
+    history: BacklogHistoryStoreDep,
+) -> DecomposeResult | JSONResponse:
+    await _require_contributor(workspace_store, workspace_id, auth)
+    parent = await _require_item(store, workspace_id, item_id)
+    titles = [child.title.strip() for child in body.children]
+    if not titles or any(not title for title in titles):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Decomposition needs at least one titled child",
+        )
+    bumped = await _update_item(
+        store,
+        item_id,
+        expected_version=body.expected_version,
+        changes={},
+        fence_token=body.fence_token,
+    )
+    if isinstance(bumped, JSONResponse):
+        return bumped
+    created: list[BacklogItem] = []
+    with _store_errors():
+        for child, title in zip(body.children, titles, strict=True):
+            created.append(
+                await store.create(
+                    BacklogItem(
+                        workspace_id=workspace_id,
+                        project_id=bumped.project_id,
+                        title=title,
+                        description=child.description,
+                        priority=bumped.priority,
+                        source=bumped.source,
+                        autonomy_mode=bumped.autonomy_mode,
+                        allowed_scope=list(bumped.allowed_scope),
+                        protected_scope=list(bumped.protected_scope),
+                        parent_item_id=bumped.item_id,
+                    )
+                )
+            )
+    await recording.decomposition_recorded(
+        history,
+        _subject(bumped),
+        child_item_ids=[child.item_id for child in created],
+        parent_acceptance_refs=parent.acceptance_refs,
+        actor_principal_id=user_id(auth),
+    )
+    return DecomposeResult(parent=bumped, children=created)
 
 
 @router.post(  # noqa: V103
