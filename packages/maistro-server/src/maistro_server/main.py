@@ -66,6 +66,7 @@ from maistro_server.api import (
     metrics,
     model_access,
     models,
+    program_context,
     runs,
     self_improvement,
     strikes,
@@ -883,6 +884,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    program_context.configure_program_context(_provider_data_dir() / "program-context.json")
     workspace_missions.configure_workspace_missions(_provider_data_dir() / "missions.json")
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
@@ -1249,6 +1251,15 @@ _ = (
     adoption.get_receipt,
     adoption.get_offer,
     adoption.post_decision,
+    program_context.get_workspace_program_context,
+    program_context.answer_workspace_interview,
+    program_context.record_workspace_guidance,
+    program_context.pulse_workspace_program,
+    program_context.get_workspace_brief,
+    program_context.start_workspace_brief,
+    program_context.answer_workspace_brief,
+    program_context.draft_workspace_brief,
+    program_context.drop_workspace_brief,
     workspace_missions.list_workspace_missions,
     workspace_missions.create_workspace_mission,
     workspace_missions.clear_workspace_missions,

@@ -3154,6 +3154,76 @@
       "effect_owner": "Workspace BacklogItem store"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/program_context.py",
+      "method": "POST",
+      "route": "/interview/answer",
+      "handler": "answer_workspace_interview",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records one Workspace program interview answer",
+      "effect_owner": "program context file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/program_context.py",
+      "method": "POST",
+      "route": "/guidance",
+      "handler": "record_workspace_guidance",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records guidance on the caller's Workspace program context",
+      "effect_owner": "program context file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/program_context.py",
+      "method": "POST",
+      "route": "/pulse",
+      "handler": "pulse_workspace_program",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a program pulse and starts no work",
+      "effect_owner": "program context file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/program_context.py",
+      "method": "POST",
+      "route": "/brief/start",
+      "handler": "start_workspace_brief",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "opens the caller's Workspace brief interview",
+      "effect_owner": "program context file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/program_context.py",
+      "method": "POST",
+      "route": "/brief/answer",
+      "handler": "answer_workspace_brief",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records one Workspace brief answer",
+      "effect_owner": "program context file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/program_context.py",
+      "method": "POST",
+      "route": "/brief/draft",
+      "handler": "draft_workspace_brief",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "returns a brief draft and writes no Goal",
+      "effect_owner": "program context file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/program_context.py",
+      "method": "DELETE",
+      "route": "/brief",
+      "handler": "drop_workspace_brief",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "drops the caller's open Workspace brief",
+      "effect_owner": "program context file under MAISTRO_DATA_DIR"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
       "method": "PATCH",
       "route": "/{item_id}",
