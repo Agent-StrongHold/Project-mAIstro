@@ -25,6 +25,7 @@ or placeholder-only section.
 
 ### Added
 
+- **Skill records can be managed on `maistro-server` (no linked issue: Hive capability checklist H-35).** `GET /v1/skills` lists stored skills. An administrator can create, update, delete, scan, forge, and toggle them. Writes run the skill content scanner, and records persist under `MAISTRO_DATA_DIR`.
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
 ### Security
