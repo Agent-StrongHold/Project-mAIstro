@@ -38,6 +38,8 @@ Workspaces = Annotated[WorkspaceStore, Depends(get_workspace_store)]
 
 
 class GraphWrite(BaseModel):
+    """A graph name, description, nodes, and edges. Extra fields are refused."""
+
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=200)
@@ -47,6 +49,8 @@ class GraphWrite(BaseModel):
 
 
 class ActivateBody(BaseModel):
+    """The owner reason recorded when a candidate version is activated."""
+
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=1, max_length=2000, pattern=r"\S")
@@ -62,11 +66,13 @@ class GraphPromotionAudit:
         workspace_id: str,
         approval: PromotionApproval,
     ) -> None:
+        """Bind the promotion audit to one Workspace and one approval."""
         self._events = events
         self._workspace_id = workspace_id
         self._approval = approval
 
     async def record(self, event: str, template_id: str, version: int) -> None:
+        """Append the promotion event for this template version."""
         await self._events.append(
             EventEnvelope(
                 type=f"graph_template.{event}",
@@ -86,6 +92,7 @@ class GraphPromotionAudit:
 
 
 def _container(request: Request) -> Any:
+    """Return the app container, or 503 when the server has not attached one."""
     try:
         return request.app.state.container
     except AttributeError as exc:
@@ -96,6 +103,7 @@ def _container(request: Request) -> Any:
 
 
 def get_template_store(request: Request) -> GraphTemplateStore:
+    """Return the graph template store, or 503 when it is not configured."""
     store = getattr(_container(request), "template_store", None)
     if store is None:
         raise HTTPException(
@@ -106,6 +114,7 @@ def get_template_store(request: Request) -> GraphTemplateStore:
 
 
 def get_event_store(request: Request) -> EventStore:
+    """Return the event store used to record graph promotions."""
     container = _container(request)
     store = getattr(container, "event_store", None)
     if store is None:
@@ -124,14 +133,17 @@ Events = Annotated[EventStore, Depends(get_event_store)]
 
 
 def _view(template: GraphTemplate) -> dict[str, Any]:
+    """Return the stored template together with its content hash."""
     return {**template.model_dump(mode="json"), "content_hash": template.content_hash}
 
 
 def _missing() -> HTTPException:
+    """Return the 404 used for a missing graph and for a foreign Workspace."""
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Graph not found")
 
 
 def _require_unique_nodes(nodes: list[Node]) -> None:
+    """Refuse a graph whose node ids are not unique."""
     node_ids = [node.node_id for node in nodes]
     if len(node_ids) != len(set(node_ids)):
         raise HTTPException(
@@ -141,6 +153,7 @@ def _require_unique_nodes(nodes: list[Node]) -> None:
 
 
 def _refuse_hook_template(template_id: str) -> None:
+    """Refuse a hook template, which is authored through the hook API."""
     if template_id.startswith("hook/"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -149,6 +162,7 @@ def _refuse_hook_template(template_id: str) -> None:
 
 
 def _metadata_without_missing_entry(template: GraphTemplate) -> dict[str, Any]:
+    """Drop an entry-node reference that no longer names a node on the graph."""
     metadata = dict(template.metadata)
     present = {node.node_id for node in template.nodes}
     for key in ("entry_node", "entry"):
@@ -159,6 +173,7 @@ def _metadata_without_missing_entry(template: GraphTemplate) -> dict[str, Any]:
 
 
 async def _contributor(store: WorkspaceStore, workspace_id: str, principal: str) -> None:
+    """Require Workspace contributor permission before a graph write."""
     membership = await require_workspace_membership(store, workspace_id, principal)
     if not membership.can_contribute:
         raise HTTPException(
@@ -170,6 +185,7 @@ async def _contributor(store: WorkspaceStore, workspace_id: str, principal: str)
 async def _latest(
     templates: GraphTemplateStore, workspace_id: str, template_id: str
 ) -> GraphTemplate:
+    """Return the latest version of a graph that belongs to this Workspace."""
     versions = await templates.versions(template_id)
     if not versions:
         raise _missing()
@@ -185,6 +201,7 @@ async def _version(
     template_id: str,
     version: int | None,
 ) -> GraphTemplate:
+    """Return one graph version, or the latest version when none is named."""
     if version is None:
         return await _latest(templates, workspace_id, template_id)
     found = await templates.get(template_id, version=version)
@@ -202,6 +219,7 @@ async def _next_candidate(
     nodes: list[Node] | None = None,
     edges: list[Edge] | None = None,
 ) -> GraphTemplate:
+    """Write the next candidate version, and refuse the write if the graph moved."""
     versions = await templates.versions(current.template_id)
     if not versions or versions[-1] != current.version:
         raise HTTPException(
@@ -238,6 +256,7 @@ async def list_graphs(
     workspaces: Workspaces,
     templates: Templates,
 ) -> list[dict[str, Any]]:
+    """List the latest version of each graph in the Workspace."""
     await require_workspace_membership(workspaces, workspace_id, user_id(auth))
     latest: dict[str, GraphTemplate] = {}
     for template in await templates.list_for_workspace(workspace_id):
@@ -255,6 +274,7 @@ async def create_graph(
     workspaces: Workspaces,
     templates: Templates,
 ) -> dict[str, Any]:
+    """Create a candidate graph. A contributor may write; activation is separate."""
     await _contributor(workspaces, workspace_id, user_id(auth))
     _require_unique_nodes(body.nodes)
     try:
@@ -283,6 +303,7 @@ async def get_graph(
     templates: Templates,
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> dict[str, Any]:
+    """Read one graph version from this Workspace."""
     await require_workspace_membership(workspaces, workspace_id, user_id(auth))
     return _view(await _version(templates, workspace_id, template_id, version))
 
@@ -296,6 +317,7 @@ async def update_graph(
     workspaces: Workspaces,
     templates: Templates,
 ) -> dict[str, Any]:
+    """Write the next candidate with a replaced name, nodes, and edges."""
     await _contributor(workspaces, workspace_id, user_id(auth))
     _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
@@ -318,6 +340,7 @@ async def delete_graph(
     workspaces: Workspaces,
     templates: Templates,
 ) -> None:
+    """Refuse deletion. A stored graph version stays immutable."""
     await _contributor(workspaces, workspace_id, user_id(auth))
     _refuse_hook_template(template_id)
     await _latest(templates, workspace_id, template_id)
@@ -336,6 +359,7 @@ async def add_node(
     workspaces: Workspaces,
     templates: Templates,
 ) -> dict[str, Any]:
+    """Add one node by writing the next candidate version."""
     await _contributor(workspaces, workspace_id, user_id(auth))
     _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
@@ -353,6 +377,7 @@ async def remove_node(
     workspaces: Workspaces,
     templates: Templates,
 ) -> dict[str, Any]:
+    """Remove one node and its edges by writing the next candidate version."""
     await _contributor(workspaces, workspace_id, user_id(auth))
     _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
@@ -374,6 +399,7 @@ async def add_edge(
     workspaces: Workspaces,
     templates: Templates,
 ) -> dict[str, Any]:
+    """Add one edge by writing the next candidate version."""
     await _contributor(workspaces, workspace_id, user_id(auth))
     _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
@@ -391,6 +417,7 @@ async def remove_edge(
     workspaces: Workspaces,
     templates: Templates,
 ) -> dict[str, Any]:
+    """Remove one edge by writing the next candidate version."""
     await _contributor(workspaces, workspace_id, user_id(auth))
     _refuse_hook_template(template_id)
     current = await _latest(templates, workspace_id, template_id)
@@ -411,6 +438,7 @@ async def activate_graph(
     templates: Templates,
     events: Events,
 ) -> dict[str, Any]:
+    """Activate one candidate version through the audited promotion gate."""
     principal = user_id(auth)
     await require_workspace_owner(workspaces, workspace_id, principal)
     _refuse_hook_template(template_id)
