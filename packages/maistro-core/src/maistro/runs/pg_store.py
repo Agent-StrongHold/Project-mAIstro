@@ -115,7 +115,7 @@ from maistro.runs.store import (
     validate_effect_claim_parent,
     validate_eval_score_spine,
 )
-from maistro.runs.store_boundary import RunStoreBoundary, require_admitted_actor
+from maistro.runs.store_boundary import RunStoreBoundary
 
 #: The unique index migration 015 creates. Compared against
 #: `UniqueViolationError.constraint_name` so a violation on any *other*
@@ -1047,11 +1047,18 @@ class PgRunStore:
         provenance: dict[str, Any] | None = None,
         retention_expires_at: datetime | None = None,
         initial_status: RunStatus = RunStatus.CREATED,
+        goal_id: str | None = None,
+        goal_revision: int | None = None,
     ) -> RunEffectClaim:
         """Atomically insert or recover one logical effect."""
         if not effect_key:
             raise ValueError("effect_key must be non-empty")
         await self._validate_graph_scope(graph)
+        identities = admission_identity_fields(
+            graph,
+            authorization=None,
+            legacy_actor_principal_id=actor_principal_id,
+        )
         run = Run(
             workspace_id=graph.workspace_id,
             project_id=graph.project_id,
@@ -1059,9 +1066,13 @@ class PgRunStore:
             parent_run_id=parent_run_id,
             parent_node_run_id=parent_node_run_id,
             persona_id=persona_id,
-            actor_principal_id=require_admitted_actor(actor_principal_id),
+            actor_principal_id=identities["actor_principal_id"],
+            initiating_principal_id=identities["initiating_principal_id"],
+            acting_principal_id=identities["acting_principal_id"],
             provenance={**dict(provenance or {}), "effect_key": effect_key},
             retention_expires_at=retention_expires_at,
+            goal_id=goal_id,
+            goal_revision=goal_revision,
         )
         run = admit_in_state(run, initial_status)
         async with self._pool.acquire() as conn, conn.transaction():

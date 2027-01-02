@@ -2,8 +2,8 @@
 
 One delegation protocol behind :class:`A2ABroker`. Phases 1-2 (export surface,
 lifecycle fixes, budgets, local transport) are implemented; the federated
-transport is Phase 3 follow-up. ``WorkerPool``/``TaskLifecycleManager`` are
-experimental (ADR-058 resolved decision 2).
+transport is Phase 3 follow-up. In-installation handoff runs as a child Run
+(#3337); the in-memory delegation queue is gone.
 
 External Agent discovery (M9-D1, #958) exports the descriptor/card adapter and
 the canonical capability projection (:mod:`maistro.a2a.external`): external
@@ -21,7 +21,7 @@ from maistro.a2a.broker import (
     LocalTransport,
     Transport,
 )
-from maistro.a2a.delegate import A2ADelegator, A2ATask, DelegationMode, TaskStatus
+from maistro.a2a.delegate import A2ADelegator, A2ATask, DelegationMode
 from maistro.a2a.delegation_context import (
     DelegationContext,
     DelegationContextError,
@@ -59,7 +59,6 @@ from maistro.a2a.guest_peers import (
     InMemoryAuditLogger,
     PeerTrust,
 )
-from maistro.a2a.lifecycle import TaskLifecycleManager, TaskQueue, WorkerConfig, WorkerPool
 from maistro.a2a.normalize import (
     CancellationProjection,
     CanonicalDelegationTruth,
@@ -120,14 +119,9 @@ __all__ = [
     "RetryDecision",
     "SettlementDecision",
     "SpecialistProjection",
-    "TaskLifecycleManager",
-    "TaskQueue",
-    "TaskStatus",
     "Transport",
     "UnknownExternalAgent",
     "UnsupportedCapability",
-    "WorkerConfig",
-    "WorkerPool",
     "attenuate_scopes",
     "decide_cancellation",
     "decide_retry",

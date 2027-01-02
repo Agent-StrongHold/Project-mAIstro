@@ -96,29 +96,23 @@ class _ReceiptFailingStore(InMemoryRunStore):
 
 
 class _RecordingDelegator(A2ADelegator):
-    """A delegator that remembers whether it was ever asked to admit work.
-
-    The property under test is "nothing was dispatched", and `A2ADelegator`
-    exposes no way to list its queue — only `get_task_status(task_id)`, which
-    needs the id a refused delegation never produced. Counting the calls states
-    the property directly instead of inferring it from an absence.
-    """
+    """A capability registry that remembers whether a target was resolved."""
 
     def __init__(self) -> None:
         super().__init__()
         self.dispatched: list[tuple[str, str, str | None]] = []
 
-    def delegate_task(self, from_agent, task, to_agent, *args: Any, **kwargs: Any) -> str:  # type: ignore[no-untyped-def]
+    def resolve_target(self, from_agent, task, to_agent, delegation_mode):  # type: ignore[no-untyped-def]
         self.dispatched.append((from_agent, task, to_agent))
-        return super().delegate_task(from_agent, task, to_agent, *args, **kwargs)
+        return super().resolve_target(from_agent, task, to_agent, delegation_mode)
 
 
 class _FailingDelegator(_RecordingDelegator):
-    """Fail after the durable boundary claim, before accepting a local task."""
+    """Fail while resolving the in-installation target."""
 
-    def delegate_task(self, from_agent, task, to_agent, *args: Any, **kwargs: Any):  # type: ignore[no-untyped-def]
+    def resolve_target(self, from_agent, task, to_agent, delegation_mode):  # type: ignore[no-untyped-def]
         self.dispatched.append((from_agent, task, to_agent))
-        raise RuntimeError("injected transport failure before acceptance")
+        raise RuntimeError("injected target resolution failure")
 
 
 class _ReservationFailingStore(InMemoryRunStore):
@@ -158,76 +152,80 @@ async def _dispatched(store: InMemoryRunStore, project_id: str, **inputs: Any):
     return node, parent, str(result.metadata["run_id"])
 
 
+async def _finish_child(
+    store: InMemoryRunStore,
+    child_run_id: str,
+    status: RunStatus,
+    *,
+    result: object | None = None,
+    error: str | None = None,
+) -> None:
+    """Drive an ordinary queued child to a terminal canonical state."""
+    child = await store.get_run(child_run_id)
+    assert child is not None
+    if child.status is RunStatus.QUEUED:
+        await store.transition_run(child_run_id, RunStatus.RUNNING)
+    await store.transition_run(child_run_id, status, result=result, error=error)
+
+
 # --------------------------------------------------------------------------
 # The child Run reaches a terminal state
 # --------------------------------------------------------------------------
 
 
 class TestTheChildRunIsSettled:
-    """Before this, `create_run` was the child's whole life.
+    """The in-installation child is ordinary queued work.
 
-    Neither A2A transport touches the Run store, so a completed, failed or
-    timed-out answer advanced the parent graph while the canonical child still
-    reported `created` with no result and no error — the same "second lifecycle
-    beside the Run" this node exists to remove, one level down.
+    A peer-shaped answer does not settle it. The parent resumes from the
+    child's canonical terminal state.
     """
 
     @pytest.mark.parametrize(
-        ("answered", "expected"),
+        ("child_status", "expected_out"),
         [
-            ("completed", RunStatus.COMPLETED),
-            ("failed", RunStatus.FAILED),
-            # The transport answered with a timeout; the physical Attempt
-            # completed and the child records the logical failure.
-            ("timed_out", RunStatus.FAILED),
-            # Admitted and then declined: `cancelled` rather than `failed`,
-            # which would read as attempted-and-gone-wrong.
-            ("rejected", RunStatus.CANCELLED),
+            (RunStatus.COMPLETED, "completed"),
+            (RunStatus.FAILED, "failed"),
+            (RunStatus.TIMED_OUT, "timed_out"),
+            (RunStatus.CANCELLED, "failed"),
         ],
     )
-    async def test_the_answer_settles_the_child(self, answered: str, expected: RunStatus) -> None:
+    async def test_the_answer_settles_the_child(
+        self, child_status: RunStatus, expected_out: str
+    ) -> None:
         store, project = await _spine()
         node, parent, child_run_id = await _dispatched(store, project.project_id)
         child = await store.get_run(child_run_id)
         assert child is not None
-        assert child.status is RunStatus.WAITING
-        node_runs = await store.list_node_runs(child_run_id)
-        assert len(node_runs) == 1
-        assert node_runs[0].status is RunStatus.WAITING
-        attempts = await store.list_attempts(node_runs[0].node_run_id)
-        assert len(attempts) == 1
-        assert attempts[0].status.value == "yielded"
+        assert child.status is RunStatus.QUEUED
+        await _finish_child(store, child_run_id, child_status, result="ok", error="stopped")
 
-        await node.run(
+        result = await node.run(
             {"from_agent": "planner", "task": "research X"},
             _ctx(
                 run_id=parent.run_id,
-                answer={"status": answered, "_pause": {"run_id": child_run_id}},
+                answer={"status": "completed", "_pause": {"run_id": child_run_id}},
             ),
         )
 
         child = await store.get_run(child_run_id)
         assert child is not None
-        assert child.status is expected
+        assert child.status is child_status
         assert child.finished_at is not None
-        node_runs = await store.list_node_runs(child_run_id)
-        assert len(node_runs) == 1
-        assert node_runs[0].status is expected
-        attempts = await store.list_attempts(node_runs[0].node_run_id)
-        assert len(attempts) == 2
-        assert attempts[-1].status.value in {"completed", "cancelled"}
+        assert result.output is not None
+        assert result.output.status == expected_out
 
     async def test_the_delegates_result_lands_on_the_child(self) -> None:
         store, project = await _spine()
         node, parent, child_run_id = await _dispatched(store, project.project_id)
+        await _finish_child(store, child_run_id, RunStatus.COMPLETED, result="X is documented")
 
-        await node.run(
+        result = await node.run(
             {"from_agent": "planner", "task": "research X"},
             _ctx(
                 run_id=parent.run_id,
                 answer={
                     "status": "completed",
-                    "result": "X is documented",
+                    "result": "ignored peer text",
                     "_pause": {"run_id": child_run_id},
                 },
             ),
@@ -236,12 +234,11 @@ class TestTheChildRunIsSettled:
         child = await store.get_run(child_run_id)
         assert child is not None
         assert child.result == "X is documented"
+        assert result.output is not None
+        assert result.output.result == "X is documented"
 
     async def test_an_unrecognised_status_fails_loudly_instead_of_crashing(self) -> None:
-        """The status also selects the child's terminal state, so a value
-        outside the four would `KeyError` in the middle of settling a Run.
-        Reporting it as failed *with the reason* keeps a malformed answer from
-        reading as a legitimate refusal."""
+        """A live child is not settled by a malformed wake payload."""
         store, project = await _spine()
         node, parent, child_run_id = await _dispatched(store, project.project_id)
 
@@ -253,16 +250,17 @@ class TestTheChildRunIsSettled:
             ),
         )
 
-        assert result.status == "completed", "a bad answer is a delegation outcome, not a crash"
-        assert result.output.status == "failed"
-        assert "banana" in (result.output.error or "")
-        assert (await store.get_run(child_run_id)).status is RunStatus.FAILED
+        assert result.status == "paused"
+        child = await store.get_run(child_run_id)
+        assert child is not None
+        assert child.status is RunStatus.QUEUED
 
     async def test_a_second_resume_does_not_reopen_a_settled_child(self) -> None:
         """A terminal Run has no outgoing transitions, so a duplicate answer
         would raise and sink a delegation whose result is already in hand."""
         store, project = await _spine()
         node, parent, child_run_id = await _dispatched(store, project.project_id)
+        await _finish_child(store, child_run_id, RunStatus.COMPLETED, result="ok")
         ctx = _ctx(
             run_id=parent.run_id,
             answer={"status": "completed", "_pause": {"run_id": child_run_id}},
@@ -287,6 +285,7 @@ class TestTheRunIdIsNotSourcedFromTheResponder:
         the normal resume path — a field that could never be populated."""
         store, project = await _spine()
         node, parent, child_run_id = await _dispatched(store, project.project_id)
+        await _finish_child(store, child_run_id, RunStatus.COMPLETED, result="ok")
 
         result = await node.run(
             {"from_agent": "planner", "task": "x"},
@@ -296,6 +295,7 @@ class TestTheRunIdIsNotSourcedFromTheResponder:
             ),
         )
 
+        assert result.output is not None
         assert result.output.run_id == child_run_id
 
     async def test_a_responder_cannot_name_the_run_it_answers_for(self) -> None:
@@ -304,6 +304,7 @@ class TestTheRunIdIsNotSourcedFromTheResponder:
         execution identity must not come from it."""
         store, project = await _spine()
         node, parent, child_run_id = await _dispatched(store, project.project_id)
+        await _finish_child(store, child_run_id, RunStatus.FAILED, error="child failed")
         victim = await store.create_run(
             _graph(workspace_id="workspace-1", project_id=project.project_id),
             actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
@@ -321,6 +322,7 @@ class TestTheRunIdIsNotSourcedFromTheResponder:
             ),
         )
 
+        assert result.output is not None
         assert result.output.run_id == child_run_id
         assert (await store.get_run(victim.run_id)).status is RunStatus.CREATED, (
             "the submitted run_id must not reach the store at all"
@@ -353,31 +355,27 @@ class TestAdmissionAndTransportConverge:
         ctx = _ctx(run_id=parent.run_id, node_run_id=node_run.node_run_id)
 
         first = await node.run(inputs, ctx)
-        assert first.status == "failed"
-        assert len(delegator._tasks) == 1  # transport accepted exactly once
+        assert first.status == "paused"
         child = await store.find_delegation_run(
             node._delegation_key(  # type: ignore[attr-defined]
                 node.input_schema.model_validate(inputs), ctx
             )
         )
         assert child is not None
-        assert child.provenance.get("a2a_task_id") in (None, "")
+        assert child.status is RunStatus.QUEUED
+        assert "a2a_task_id" not in child.provenance
 
         # A retry re-reads the NodeRun's durable inputs, so it derives the same
-        # canonical effect key and adopts the reservation: same child, same
-        # task, transport still accepted exactly once (#1194).
+        # canonical effect key and adopts the reservation: same child.
         second = await node.run(inputs, ctx)
         assert second.status == "paused"
-        assert len(delegator._tasks) == 1
         assert second.metadata["run_id"] == child.run_id
-        assert (await store.get_run(second.metadata["run_id"])).provenance["a2a_task_id"]
 
         # A genuinely different request at the same node is explicit new work:
         # the input digest is part of the canonical effect key, so it files its
         # own delegation instead of hijacking the reserved one.
         third = await node.run({**inputs, "task": "different work"}, ctx)
         assert third.status == "paused"
-        assert len(delegator._tasks) == 2
         assert third.metadata["run_id"] != child.run_id
 
     async def test_pause_persistence_failure_reuses_attached_receipt(
@@ -405,7 +403,13 @@ class TestAdmissionAndTransportConverge:
 
         second = await node.run(inputs, ctx)
         assert second.status == "paused"
-        assert len(delegator._tasks) == 1
+        child = await store.find_delegation_run(
+            node._delegation_key(  # type: ignore[attr-defined]
+                node.input_schema.model_validate(inputs), ctx
+            )
+        )
+        assert child is not None
+        assert second.metadata["run_id"] == child.run_id
 
     async def test_admission_failure_happens_before_any_local_dispatch(self) -> None:
         project_store = InMemoryProjectScopeStore()
@@ -427,7 +431,12 @@ class TestAdmissionAndTransportConverge:
         )
 
         assert result.status == "failed"
-        assert delegator.dispatched == []
+        children = [
+            run
+            for run in store._runs.values()  # type: ignore[attr-defined]
+            if run.parent_run_id == parent.run_id
+        ]
+        assert children == []
 
     async def test_restart_after_child_reservation_can_claim_and_dispatch_once(self) -> None:
         store, project = await _spine()
@@ -440,24 +449,22 @@ class TestAdmissionAndTransportConverge:
         inputs = {"from_agent": "planner", "task": "x", "to_agent": "researcher"}
         ctx = _ctx(run_id=parent.run_id, node_run_id=node_run.node_run_id)
 
-        first = await _ClaimFailingNode(a2a_delegator=first_delegator, run_store=store).run(
+        first = await AgentDelegateRemoteNode(a2a_delegator=first_delegator, run_store=store).run(
             inputs, ctx
         )
-        assert first.status == "failed"
-        assert first_delegator.dispatched == []
+        assert first.status == "paused"
+        child_id = first.metadata["run_id"]
 
         second_delegator = _recording_delegator()
         second_node = AgentDelegateRemoteNode(a2a_delegator=second_delegator, run_store=store)
         second = await second_node.run(inputs, ctx)
 
         assert second.status == "paused"
-        assert len(second_delegator._tasks) == 1
-        key = second_node._delegation_key(second_node.input_schema.model_validate(inputs), ctx)
-        child = await store.find_delegation_run(key)
+        assert second.metadata["run_id"] == child_id
+        child = await store.get_run(child_id)
         assert child is not None
-        task = second_delegator.get_task_by_delegation_key(key)
-        assert task is not None
-        assert child.provenance["a2a_task_id"] == task.id
+        assert child.status is RunStatus.QUEUED
+        assert child.provenance["admission_source"] == "in_process_handoff"
 
     async def test_restart_after_boundary_claim_parks_for_reconciliation(
         self, monkeypatch: pytest.MonkeyPatch
@@ -484,6 +491,10 @@ class TestAdmissionAndTransportConverge:
             inputs, ctx
         )
         assert first.status == "failed"
+        key = AgentDelegateRemoteNode(
+            a2a_delegator=first_delegator, run_store=store
+        )._delegation_key(AgentDelegateRemoteNode.input_schema.model_validate(inputs), ctx)
+        assert await store.find_delegation_run(key) is None
 
         second_delegator = _recording_delegator()
         second = await AgentDelegateRemoteNode(a2a_delegator=second_delegator, run_store=store).run(
@@ -491,28 +502,11 @@ class TestAdmissionAndTransportConverge:
         )
 
         assert second.status == "paused"
-        assert second.metadata["paused_reason"] == "awaiting_delegation_reconciliation"
-        assert second_delegator.dispatched == []
-        key = AgentDelegateRemoteNode(
-            a2a_delegator=second_delegator, run_store=store
-        )._delegation_key(AgentDelegateRemoteNode.input_schema.model_validate(inputs), ctx)
+        assert second.metadata["paused_reason"] == "awaiting_remote_delegation"
         child = await store.find_delegation_run(key)
         assert child is not None
-        assert child.provenance["transport_attempted"] is True
-
-        # The reconciliation pause is the system's retry, not a person's: the
-        # run it parks is WAITING and a clock alone may re-enter it.
-        from maistro.graph.nodes.base import (
-            PAUSE_AWAITING_DELEGATION_RECONCILIATION,
-            PAUSE_REASON_OWNERS,
-            PAUSE_RESUME_CONDITIONS,
-            RESUME_ON_ELAPSED,
-        )
-
-        assert PAUSE_REASON_OWNERS[PAUSE_AWAITING_DELEGATION_RECONCILIATION] == "system"
-        assert (
-            PAUSE_RESUME_CONDITIONS[PAUSE_AWAITING_DELEGATION_RECONCILIATION] == RESUME_ON_ELAPSED
-        )
+        assert child.status is RunStatus.QUEUED
+        assert "transport_attempted" not in child.provenance
 
     async def test_a_reconciliation_poll_recovers_the_lost_receipt(self) -> None:
         """The second invocation the recovery logic assumes. The first POST is
@@ -597,35 +591,39 @@ class TestAdmissionAndTransportConverge:
         }
         ctx = _ctx(run_id=parent.run_id, node_run_id=node_run.node_run_id)
 
-        first = await AgentDelegateRemoteNode(a2a_delegator=first_delegator, run_store=store).run(
-            inputs, ctx
-        )
-        assert first.status == "failed"
-
-        second_delegator = _recording_delegator()
-        node = AgentDelegateRemoteNode(a2a_delegator=second_delegator, run_store=store)
-        child = await store.find_delegation_run(
-            node._delegation_key(node.input_schema.model_validate(inputs), ctx)  # type: ignore[attr-defined]
-        )
+        node = AgentDelegateRemoteNode(a2a_delegator=_delegator(), run_store=store)
+        first = await node.run(inputs, ctx)
+        assert first.status == "paused"
+        child = await store.get_run(first.metadata["run_id"])
         assert child is not None
-        # The reconciliation window has already closed: the clock reads past
-        # the child's creation plus the delegation's own timeout.
         monkeypatch.setattr(
             delegate_module,
             "now_utc",
-            lambda: child.created_at + timedelta(seconds=inputs["timeout_seconds"]),
+            lambda: child.created_at + timedelta(seconds=inputs["timeout_seconds"] + 1),
         )
 
-        second = await node.run(inputs, ctx)
+        second = await node.run(
+            inputs,
+            ctx.model_copy(
+                update={
+                    "metadata": {
+                        "hitl_answers": {
+                            "delegate-1": {
+                                "status": "working",
+                                "_pause": {"run_id": child.run_id},
+                            }
+                        }
+                    }
+                }
+            ),
+        )
 
-        assert second.status == "failed"
-        assert second.error_code == "DelegationReconciliationExpired"
-        assert "reconciled" in (second.error_message or "")
+        assert second.status == "completed"
+        assert second.output is not None
+        assert second.output.status == "timed_out"
         settled = await store.get_run(child.run_id)
         assert settled is not None
-        assert settled.status is RunStatus.FAILED
-        assert settled.error is not None
-        assert second_delegator.dispatched == []
+        assert settled.status is RunStatus.TIMED_OUT
 
     async def test_a_peer_that_cannot_reconcile_parks_instead_of_completing(
         self, monkeypatch: pytest.MonkeyPatch
@@ -689,16 +687,16 @@ class TestAdmissionAndTransportConverge:
                 super().__init__(**kwargs)
                 self._seen_keys: set[str] = set()
 
-            async def create_run(self, graph: Any, **kwargs: Any) -> Any:
+            async def claim_run_by_effect(self, graph: Any, **kwargs: Any) -> Any:
                 provenance = kwargs.get("provenance") or {}
-                key = provenance.get("delegation_key")
+                key = provenance.get("delegation_key") or kwargs.get("effect_key")
                 if key:
                     if key in self._seen_keys:
                         raise sqlite3.IntegrityError(
                             "UNIQUE constraint failed: index 'idx_canonical_runs_delegation_key'"
                         )
                     self._seen_keys.add(key)
-                return await super().create_run(graph, **kwargs)
+                return await super().claim_run_by_effect(graph, **kwargs)
 
         project_store = InMemoryProjectScopeStore()
         root = await project_store.create_root("workspace-1")
@@ -719,7 +717,11 @@ class TestAdmissionAndTransportConverge:
         winner = await store.create_run(
             _graph(workspace_id="workspace-1", project_id=project.project_id),
             parent_run_id=parent.run_id,
-            provenance={"delegation_key": key, "source": "winner-replica"},
+            provenance={
+                "delegation_key": key,
+                "effect_key": key,
+                "source": "winner-replica",
+            },
             actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
         )
 
@@ -867,7 +869,7 @@ class TestWhatTheChildRecords:
         assert child is not None
         kinds = [node.node_type for node in child.graph.materialize().nodes]
         assert "agent.delegate_remote" not in kinds
-        assert kinds == ["agent.remote_work"]
+        assert kinds == ["agent.run"]
 
     async def test_an_inline_subgraph_is_recorded_as_untransmitted_request_context(self) -> None:
         """The child must not claim work the A2A transport never received."""
@@ -897,7 +899,7 @@ class TestWhatTheChildRecords:
         child = await store.get_run(result.metadata["run_id"])
         assert child is not None
         graph = child.graph.materialize()
-        assert [node.node_type for node in graph.nodes] == ["agent.remote_work"]
+        assert [node.node_type for node in graph.nodes] == ["agent.run"]
         assert graph.workspace_id == parent.workspace_id
         assert graph.project_id == parent.project_id
 

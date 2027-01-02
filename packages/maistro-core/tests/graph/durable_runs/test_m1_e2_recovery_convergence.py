@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from maistro.a2a.delegate import A2ATask, DelegationMode, TaskStatus
+from maistro.a2a.delegate import A2ATask, DelegationMode
 from maistro.a2a.guest_peers import DelegationResult
 from maistro.container import Container
 from maistro.graph import Graph, Node
@@ -1255,7 +1255,7 @@ async def test_terminal_a2a_receipt_reaches_the_canonical_external_waker() -> No
         from_agent="planner",
         to_agent="coder",
         task="work",
-        status=TaskStatus.COMPLETED,
+        status="completed",
         created_at=datetime.now(UTC),
         assigned_at=None,
         completed_at=datetime.now(UTC),

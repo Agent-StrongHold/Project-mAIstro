@@ -16,18 +16,18 @@ TEST_ACTOR_PRINCIPAL_ID = DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 def _default_builders_actor_principal(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default missing principals for compatibility canonical entrypoints in builders."""
     import maistro.runs.access as run_access
-    import maistro.runs.store as run_store
+    import maistro.runs.store_boundary as store_boundary
 
-    original = run_store.require_admitted_actor
+    original = store_boundary.require_admitted_actor
 
     def _require(actor_principal_id: str | None) -> str:
         if actor_principal_id is None or not str(actor_principal_id).strip():
             return DEFAULT_TEST_ACTOR_PRINCIPAL_ID
         return original(actor_principal_id)
 
-    monkeypatch.setattr(run_store, "require_admitted_actor", _require)
-    # create_run resolves admission identity through the access seam (#1152),
-    # whose binding of require_admitted_actor must default the same way.
+    # create_run resolves admission identity through the access seam, which
+    # reads require_admitted_actor from the store boundary.
+    monkeypatch.setattr(store_boundary, "require_admitted_actor", _require)
     monkeypatch.setattr(run_access, "require_admitted_actor", _require)
 
 

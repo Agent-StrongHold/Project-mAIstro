@@ -31,11 +31,6 @@
       "rationale": "The task queue's own work states. #41 makes submission yield a canonical run_id and demotes the queue to an admission receipt; the Run then owns terminal truth.",
       "converged_by": "#41"
     },
-    "maistro.a2a.delegate::TaskStatus": {
-      "classification": "CONVERGE",
-      "rationale": "Delegation's own queued/assigned/running/completed/failed ladder, driven by a worker pool. #47 makes delegation create child Runs with durable parent correlation.",
-      "converged_by": "#47"
-    },
     "maistro.builders.contracts::RunStatus": {
       "classification": "DOMAIN",
       "rationale": "Builders workflow-result states remain a domain receipt for the reusable five-stage strategy. The shipped interactive ReAct turn is admitted and terminalized by canonical Run/NodeRun/Attempt; this enum is not its execution authority."
@@ -48,11 +43,6 @@
       "classification": "CONVERGE",
       "rationale": "Canvas generation job states, driven by canvas.runner's claim/lease/reap loop. #52 makes canvas stages canonical NodeRuns and retries Attempts.",
       "converged_by": "#52"
-    },
-    "maistro.graph.nodes.agent_delegate_remote::DelegationStatus": {
-      "classification": "CONVERGE",
-      "rationale": "Delegation's Literal status ladder is a worker-owned execution debt, not canonical Run truth. #47 moves delegation onto child Runs with durable parent correlation.",
-      "converged_by": "#47"
     },
     "services.rsi::RunStatus": {
       "classification": "CONVERGE",

@@ -55,6 +55,8 @@ or placeholder-only section.
 
 - **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
 
+- **In-installation handoff fails closed and resumes parked parents (#3337).** A failed or blocked target agent fails the child Run. The child executes as the admitted caller with the canonical Run bound, a multi-node parent still finds its delegation pause, settlement pages past unrelated parked Runs, and a transient resume error reparks the parent.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
@@ -62,6 +64,8 @@ or placeholder-only section.
 ### Changed
 
 - **Hive Conductor direct model and polling calls are recorded as retired at cutover (#2929).** The direct-effect ledger marks those Hive sites `RETIRE` under ADR-122926-89d3. The call sites stay until Hive is removed, and CI still rejects a new undispositioned caller. #2929 stays open.
+
+- **In-installation agent handoff runs as an ordinary child Run (#3337).** Handing part of a job to another agent in the same installation admits a queued child Run, executes it on the regular consumer, and resumes the parent with the child result. The child stays in the parent project, records the parent as budget owner, and times out. `POST /a2a/tasks/create` stays unavailable until cross-installation delegation. The in-memory delegation queue and its competing lifecycle entries are gone.
 
 - **Delegated agent effects check the live authority record (#3374).** A
   Workshop Agent effect outside its permissions, tools, resources or memory
@@ -3592,6 +3596,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.

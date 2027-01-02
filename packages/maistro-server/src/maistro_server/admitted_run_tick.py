@@ -1,0 +1,107 @@
+"""Tick ``Container.execute_admitted_runs`` for this process (#3337).
+
+Hive already drives the admitted-Run consumer. ``maistro-server`` did not, so
+an in-installation handoff child admitted QUEUED had no executor on the
+server path. The same tick settles parents whose child Run has finished.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import inspect
+import logging
+from typing import Any
+
+logger = logging.getLogger("maistro_server.admitted_run_tick")
+
+_INTERVAL_S = 5.0
+_STOP_TIMEOUT_S = 5.0
+_LIMIT = 100
+_task: asyncio.Task[None] | None = None
+_stopping: asyncio.Event | None = None
+
+
+async def tick_admitted_runs(container: Any, *, limit: int = _LIMIT) -> int:
+    """Run one admitted-Run tick; log failures so the next tick can retry."""
+    execute = getattr(container, "execute_admitted_runs", None)
+    if execute is None:
+        return 0
+    result = execute(limit=limit)
+    if not inspect.isawaitable(result):
+        return 0
+    try:
+        processed = await result
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("admitted_run_tick_failed")
+        return 0
+    settle = getattr(container, "settle_in_process_handoffs", None)
+    if callable(settle):
+        settled = settle(limit=limit)
+        if inspect.isawaitable(settled):
+            try:
+                await settled
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("admitted_run_handoff_settle_failed")
+    return int(processed or 0)
+
+
+async def _run(container: Any, stopping: asyncio.Event) -> None:
+    while not stopping.is_set():
+        await tick_admitted_runs(container)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stopping.wait(), timeout=_INTERVAL_S)
+
+
+def start_admitted_run_tick(container: Any) -> bool:
+    """Start one process-local cadence. Idempotent. True when it is live."""
+    global _task, _stopping
+    if _task is not None and not _task.done():
+        return True
+    _stopping = asyncio.Event()
+    _task = asyncio.create_task(_run(container, _stopping), name="maistro-admitted-run-tick")
+    return not _task.done()
+
+
+async def stop_admitted_run_tick() -> None:
+    """Wake the cadence and join it; cancel a tick that exceeds the deadline."""
+    global _task, _stopping
+    task, stopping = _task, _stopping
+    if task is None:
+        return
+
+    def clear_join_state() -> None:
+        global _task, _stopping
+        if _task is task:
+            _task = _stopping = None
+
+    if task.done():
+        clear_join_state()
+        return
+    if stopping is not None:
+        stopping.set()
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout=_STOP_TIMEOUT_S)
+    except asyncio.CancelledError:
+        if task.cancelled():
+            clear_join_state()
+        else:
+            raise
+    except TimeoutError:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        clear_join_state()
+    else:
+        clear_join_state()
+
+
+__all__ = [
+    "start_admitted_run_tick",
+    "stop_admitted_run_tick",
+    "tick_admitted_runs",
+]

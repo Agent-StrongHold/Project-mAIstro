@@ -504,23 +504,27 @@ class TestCreateAgentsFilesystem:
 
         await create_agents(**_create_agents_kwargs(tmp_path, a2a_delegator=delegator))
 
-        task_id = delegator.delegate_task(
-            "planner",
-            "research X",
-            "researcher",
-            delegation_mode=DelegationMode.ALLOW_LIST,
+        assert (
+            delegator.resolve_target(
+                "planner",
+                "research X",
+                "researcher",
+                DelegationMode.ALLOW_LIST,
+            )
+            == "researcher"
         )
-        assert delegator.get_task_status(task_id) is not None
 
         # Direct task/chat admissions use a reserved system principal rather
         # than an empty ``from_agent``; the same roster bounds its targets.
-        direct_task_id = delegator.delegate_task(
-            DIRECT_SUBMISSION_AGENT,
-            "research X",
-            "researcher",
-            delegation_mode=DelegationMode.ALLOW_LIST,
+        assert (
+            delegator.resolve_target(
+                DIRECT_SUBMISSION_AGENT,
+                "research X",
+                "researcher",
+                DelegationMode.ALLOW_LIST,
+            )
+            == "researcher"
         )
-        assert delegator.get_task_status(direct_task_id) is not None
 
     async def test_goal_pursuit_delegation_is_bounded_by_the_loaded_roster(
         self, tmp_path: Path
@@ -533,12 +537,11 @@ class TestCreateAgentsFilesystem:
         await create_agents(**_create_agents_kwargs(tmp_path, a2a_delegator=delegator))
 
         def delegate(target: str) -> str:
-            return delegator.delegate_task(
+            return delegator.resolve_target(
                 GOAL_RECONCILIATION_AGENT, "pursue goal", target, DelegationMode.ALLOW_LIST
             )
 
-        receipt = delegator.get_task_status(delegate("researcher"))
-        assert receipt is not None and receipt.to_agent == "researcher"
+        assert delegate("researcher") == "researcher"
         with pytest.raises(ValueError, match="cannot delegate to"):
             delegate("not-in-roster")
 
@@ -583,11 +586,11 @@ class TestCreateAgentsFilesystem:
         assert agents == {}
 
         with pytest.raises(ValueError, match="no delegation capabilities"):
-            delegator.delegate_task(
+            delegator.resolve_target(
                 DIRECT_SUBMISSION_AGENT,
                 "research X",
                 "planner",
-                delegation_mode=DelegationMode.ALLOW_LIST,
+                DelegationMode.ALLOW_LIST,
             )
 
     async def test_persist_registry_invoked_when_engine_present(

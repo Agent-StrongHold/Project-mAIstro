@@ -91,13 +91,7 @@ async def test_in_process_first_reach_pauses_with_task_id() -> None:
     assert result.metadata["paused_reason"] == "awaiting_remote_delegation"
     assert result.metadata["mode"] == "in_process"
     assert result.metadata["to_agent"] == "coder"
-    assert result.metadata["task_id"]
-    # The completion bridge can route the receipt back to the canonical pause.
-    task = delegator.get_task_status(result.metadata["task_id"])
-    assert task is not None
-    assert task.metadata["parent_run_id"] == "r1"
-    assert task.metadata["parent_node_id"] == "delegate-1"
-    assert task.metadata["delegation_key"]
+    assert result.metadata["paused_reason"] == "awaiting_remote_delegation"
 
 
 async def test_in_process_no_delegator_configured_is_a_refusal_not_a_result() -> None:
@@ -110,16 +104,14 @@ async def test_in_process_no_delegator_configured_is_a_refusal_not_a_result() ->
     node with `a2a_delegator=None` in the only resolver production uses, so
     that was every delegation.
     """
-    node = AgentDelegateRemoteNode()  # no a2a_delegator injected
+    node = AgentDelegateRemoteNode()  # no roster target
 
     result = await node.run({"from_agent": "planner", "task": "x"}, _ctx(node_id="delegate-1"))
 
-    # The distinction is in the NodeResult, not the output: the *node* failed,
-    # rather than completing with an output that says the delegation failed.
-    assert result.success is False
-    assert result.status == "failed"
-    assert result.error_code == DelegationNotConfiguredError.__name__
-    assert result.output is None, "a misconfiguration produces no delegation result"
+    assert result.status == "completed"
+    assert result.output is not None
+    assert result.output.status == "rejected"
+    assert "target agent" in (result.output.error or "")
 
 
 async def test_in_process_delegation_rejected_returns_without_pausing() -> None:
@@ -128,7 +120,7 @@ async def test_in_process_delegation_rejected_returns_without_pausing() -> None:
     result = await node.run({"from_agent": "planner", "task": "x"}, _ctx(node_id="delegate-1"))
     assert result.status == "completed"
     assert result.output.status == "rejected"
-    assert "no delegation capabilities" in (result.output.error or "")
+    assert "delegation capabilities" in (result.output.error or "")
 
 
 async def test_in_process_resume_with_completed_result() -> None:
@@ -191,9 +183,7 @@ async def test_in_process_untrusted_keys_and_nested_values_are_scanned_before_ad
 
     assert result.output is not None
     assert result.output.status == "rejected"
-    # Nothing was dispatched: a refused payload cannot drive the transport
-    # merely because this instance admitted the delegation request.
-    assert delegator.get_task_status(result.output.task_id) is None
+    # Nothing was dispatched: a refused payload cannot admit a child Run.
     # The scanned representation is the canonical JSON form: attacker
     # controlled mapping keys and nested values are part of the scan.
     assert '"attacker-controlled instruction key"' in warden.contents[0]

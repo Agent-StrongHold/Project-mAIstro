@@ -9,8 +9,9 @@ Two delegation paths, matching the two delegation models already in
 `maistro.a2a` (intentionally not introducing a third):
 
   - **In-process**: `peer_name` is unset, `subgraph`/`task` describe work for
-    another agent in the same Conductor instance. Dispatched via the
-    injected `A2ADelegator` (`a2a/delegate.py`).
+    another agent in the same installation. The node admits an ordinary child
+    Run (`agent.run`) on the regular queue; the capability registry only
+    names the target.
   - **Cross-instance**: `peer_name` is set, resolved against the injected
     `GuestPeerManager`'s registered `PeerTrust`s (`a2a/guest_peers.py`), and
     dispatched over HTTP to the remote Conductor/session.
@@ -60,6 +61,7 @@ from maistro.a2a.normalize import (
     SettlementDecision,
     decide_cancellation,
     decide_settlement,
+    normalize_remote_state,
     record_progress,
 )
 from maistro.capabilities.binding import Binding, ResolvedCapabilityProvider
@@ -100,6 +102,7 @@ from .base import (
     now_utc,
     pause_until,
     replay_effect_key,
+    resumed_pause,
 )
 
 if TYPE_CHECKING:
@@ -159,7 +162,7 @@ _RECONCILIATION_POLL = timedelta(seconds=60)
 #: M9-D3 remote-lifecycle normalizer, together with every protocol synonym)
 #: cannot drift apart. A remote status outside this contract is normalized —
 #: never guessed into a completion — before it settles a child Run.
-DelegationStatus = Literal["completed", "failed", "rejected", "timed_out", "uncertain"]
+DelegationOutcome = Literal["completed", "failed", "rejected", "timed_out", "uncertain"]
 
 #: Delegation outcomes whose next move belongs to the delegating *actor*, not
 #: to the graph (epic M4-I). A refusal, a timeout or an unresolved answer
@@ -168,6 +171,23 @@ DelegationStatus = Literal["completed", "failed", "rejected", "timed_out", "unce
 #: state. ``failed`` is deliberately absent: a failed delegation ran, its
 #: evidence is durable, and the graph may branch on the status on its own.
 _ACTOR_OWNED_DELEGATION_STATUSES = frozenset({"rejected", "timed_out", "uncertain"})
+
+
+def _handoff_result_text(result: Any) -> str | None:
+    """The parent-facing text of a completed child Run."""
+    if result is None:
+        return None
+    if isinstance(result, str):
+        return result
+    if isinstance(result, Mapping):
+        for key in ("result", "content", "output"):
+            value = result.get(key)
+            if isinstance(value, str) and value:
+                return value
+        nested = result.get("output")
+        if isinstance(nested, Mapping):
+            return _handoff_result_text(nested)
+    return str(result)
 
 
 class _PeerAdmissionRefused(Exception):
@@ -259,7 +279,7 @@ class DelegateRemoteIn(BaseModel):
 class DelegateRemoteOut(BaseModel):
     """Result of a delegated task once the remote session resumes or fails."""
 
-    status: DelegationStatus = "completed"
+    status: str = "completed"
     task_id: str = ""
     #: The canonical child Run. `task_id` stays a receipt of the A2A transport;
     #: this is the execution identity the resumed result correlates to.
@@ -275,7 +295,7 @@ class DelegateRemoteOut(BaseModel):
 class RemoteWorkOut(BaseModel):
     """Output schema for the externally executed opaque work node."""
 
-    status: DelegationStatus = "completed"
+    status: str = "completed"
     result: str | None = None
 
 
@@ -325,6 +345,7 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
         "a2a_delegator": "a2a_delegator",
         "guest_peers": "guest_peers",
         "run_store": "run_store",
+        "agents": "agents",
         "effect_context": "effect_context",
         # The inbound A2A warden and the security audit trail (#1137). The
         # warden is optional so bare test constructions keep working; the
@@ -353,6 +374,7 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
         effect_context: CapabilityEffectContext | None = None,
         warden: InboundWarden | object | None = _WARDEN_UNSET,
         audit_log: Any = None,
+        agents: Mapping[str, Any] | None = None,
     ) -> None:
         """Wire in the delegator, the guest-peer manager, the Run store and
         the canonical effect authority.
@@ -379,6 +401,7 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
             default_warden() if warden is _WARDEN_UNSET else cast(InboundWarden | None, warden)
         )
         self._audit_log = audit_log
+        self._agents = agents if agents is not None else {}
 
     async def _execute(self, inputs: DelegateRemoteIn, ctx: NodeContext) -> DelegateRemoteOut:
         """Dispatch on first run, or return the resumed delegation result.
@@ -388,24 +411,44 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
         form -- keys included -- before either transport can carry it, and a
         refusal is attributed to the delegating lineage without dispatching.
         """
+        resumed = self._resume_payload(inputs, ctx)
+        if resumed is not None:
+            if inputs.peer_name is None:
+                out = await self._resume_in_process(inputs, ctx, resumed)
+            else:
+                out = await self._resume(inputs, ctx, resumed)
+        else:
+            out = await self._dispatch_or_refuse(inputs, ctx)
+        self._declare_result_state(ctx, out)
+        return out
+
+    def _resume_payload(self, inputs: DelegateRemoteIn, ctx: NodeContext) -> Any:
         answers = (ctx.metadata or {}).get("hitl_answers") or {}
         resumed = answers.get(ctx.node_id)
         if resumed is not None:
-            out = await self._resume(inputs, ctx, resumed)
-        else:
-            verdict = await scan_inbound(self._warden, inputs.model_dump(mode="json"))
-            if not verdict.clean:
-                await self._record_scan(inputs, ctx, verdict=verdict, decision="denied")
-                out = DelegateRemoteOut(
-                    status="rejected",
-                    error="inbound A2A content refused by Warden",
-                )
-            elif inputs.peer_name is not None:
-                out = await self._dispatch_cross_instance(inputs, ctx, verdict)
-            else:
-                out = await self._dispatch_in_process(inputs, ctx, verdict)
-        self._declare_result_state(ctx, out)
-        return out
+            return resumed
+        carried = resumed_pause(ctx)
+        if carried.get("run_id") and not carried.get("peer_name") and inputs.peer_name is None:
+            return {
+                "status": "completed",
+                "run_id": carried.get("run_id"),
+                "_pause": {"metadata": carried, "run_id": carried.get("run_id")},
+            }
+        return None
+
+    async def _dispatch_or_refuse(
+        self, inputs: DelegateRemoteIn, ctx: NodeContext
+    ) -> DelegateRemoteOut:
+        verdict = await scan_inbound(self._warden, inputs.model_dump(mode="json"))
+        if not verdict.clean:
+            await self._record_scan(inputs, ctx, verdict=verdict, decision="denied")
+            return DelegateRemoteOut(
+                status="rejected",
+                error="inbound A2A content refused by Warden",
+            )
+        if inputs.peer_name is not None:
+            return await self._dispatch_cross_instance(inputs, ctx, verdict)
+        return await self._dispatch_in_process(inputs, ctx, verdict)
 
     @staticmethod
     def _declare_result_state(ctx: NodeContext, out: DelegateRemoteOut) -> None:
@@ -473,7 +516,8 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
             # defect: the parent paused on a child with zero NodeRuns, a shape
             # no answer could ever settle because there was nothing to attach
             # the answer's Attempt to.
-            await self._ensure_child_evidence(existing.run_id)
+            if existing.provenance.get("delegation_mode") != "in_process":
+                await self._ensure_child_evidence(existing.run_id)
             return existing.run_id
 
     async def _release_unaccepted_child(self, run_id: str) -> None:
@@ -591,7 +635,7 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
         assert decision.outcome_status is not None
         renamed = decision.outcome_status != raw_status.strip().lower()
         out = DelegateRemoteOut(
-            status=cast(DelegationStatus, decision.outcome_status),
+            status=str(decision.outcome_status),
             task_id=task_id,
             run_id=run_id,
             # Remote Agent provenance (issue #959), when the answering peer
@@ -1598,57 +1642,23 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
             "protocol_version": result.protocol_version,
         }
 
-    async def _recover_in_process(
-        self, inputs: DelegateRemoteIn, key: str, child_id: str
-    ) -> DelegateRemoteOut:
-        """Reconcile a claimed boundary against the local task map.
-
-        A durable claim without a receipt means another worker may have
-        accepted work and died before attaching it. The local task map is
-        the only receipt authority available; absent that, stay
-        explicitly uncertain instead of admitting a second task.
-        """
-        assert self._a2a_delegator is not None
-        task = self._a2a_delegator.get_task_by_delegation_key(key)
-        if task is None:
-            await self._pause_for_reconciliation(
-                inputs,
-                child_id,
-                error="transport acceptance is uncertain; reconcile required",
-            )
-        await self._attach_receipt(child_id, task.id, target=task.to_agent)
-        self._pause(inputs, task_id=task.id, mode="in_process", run_id=child_id)
-        return DelegateRemoteOut()
-
     async def _dispatch_in_process(
         self, inputs: DelegateRemoteIn, ctx: NodeContext, verdict: Any
     ) -> DelegateRemoteOut:
-        """Delegate to another agent in the same Conductor instance, then pause."""
-        if self._a2a_delegator is None:
-            msg = (
-                "agent.delegate_remote reached an in-process dispatch with no "
-                "a2a_delegator. This is a wiring fault in this instance, not a "
-                "refusal by the target agent -- see build_node_resolver (#147)."
-            )
-            raise DelegationNotConfiguredError(msg)
-
+        """Admit an ordinary child Run for in-installation handoff, then pause."""
         parent = await self._preflight_child_scope(inputs, ctx)
         key = self._delegation_key(inputs, ctx)
-        # In-process delegation is not an external call, so it needs no
-        # Binding/Invocation seam -- the child Run is the admission. It still
-        # carries the canonical identity/Goal binding on its provenance when
-        # the delegating Run is known (issue #959), so both delegation paths
-        # leave the same traceability record.
         context = self._in_process_context(inputs, ctx, parent=parent)
         child = await self._existing_child(key)
         if child is None:
-            try:
-                target = self._a2a_delegator.resolve_target(
-                    inputs.from_agent,
-                    inputs.task,
-                    inputs.to_agent,
-                    self._mode_for(inputs),
+            if self._run_store is not None and parent is not None and not ctx.node_run_id:
+                from maistro.runs.store import RunIntegrityError
+
+                raise RunIntegrityError(
+                    "agent.delegate_remote requires node_run_id to create a correlated child Run"
                 )
+            try:
+                target = self._resolve_in_process_target(inputs)
             except ValueError as exc:
                 return DelegateRemoteOut(status="rejected", error=str(exc))
             child_id = await self._reserve_child(
@@ -1656,65 +1666,179 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
             )
         else:
             child_id = child.run_id
-            if await self._pause_on_existing_receipt(inputs, child, child_id, mode="in_process"):
-                return DelegateRemoteOut()
-            await self._ensure_child_evidence(child_id)
-
-        claimed = await self._claim_transport_attempt(child_id)
-        if not claimed:
-            return await self._recover_in_process(inputs, key, child_id)
-
-        try:
-            # This local admission is synchronous and deduplicates by effect
-            # key itself, so validating it before claiming the canonical child
-            # cannot create an ambiguous external effect.
-            task_id = self._a2a_delegator.delegate_task(
-                inputs.from_agent,
-                inputs.task,
-                inputs.to_agent,
-                delegation_mode=self._mode_for(inputs),
-                metadata={
-                    "delegation_key": key,
-                    "parent_run_id": ctx.run_id,
-                    "parent_node_id": ctx.node_id,
-                },
-            )
-        except ValueError as exc:
-            await self._release_unaccepted_child(child_id)
-            return DelegateRemoteOut(status="rejected", error=str(exc))
-
-        admitted_target = self._admitted_target(task_id, inputs)
-        await self._attach_receipt(child_id, task_id, target=admitted_target)
         await self._record_scan(
             inputs,
             ctx,
             verdict=verdict,
             decision="allowed",
-            task_id=task_id,
+            task_id=child_id,
             child_run_id=child_id,
         )
-        self._pause(inputs, task_id=task_id, mode="in_process", run_id=child_id)
+        self._pause(inputs, task_id=child_id, mode="in_process", run_id=child_id)
         return DelegateRemoteOut()  # unreachable
 
-    def _admitted_target(self, task_id: str, inputs: DelegateRemoteIn) -> str:
-        """The agent the delegator actually chose, not the request that was made.
-
-        With `to_agent=None`, `A2ADelegator.delegate_task` selects a concrete
-        agent from the delegator's capabilities. Recording the literal `"auto"`
-        left the child's name and `provenance["target_agent"]` disagreeing with
-        the admitted `A2ATask.to_agent`, so audit and routing analysis were
-        wrong for *every* automatic delegation -- the case the field is most
-        needed for.
-
-        Falls back to the requested value if the task cannot be read back: a
-        delegator that does not expose its queue is a weaker record, not a
-        reason to refuse work that has already been admitted.
-        """
+    def _resolve_in_process_target(self, inputs: DelegateRemoteIn) -> str:
+        """The roster agent that will execute the child Run."""
+        target = (inputs.to_agent or "").strip()
         if self._a2a_delegator is not None:
-            task = self._a2a_delegator.get_task_status(task_id)
-            if task is not None and task.to_agent:
-                return str(task.to_agent)
-        return inputs.to_agent or "auto"
+            target = self._a2a_delegator.resolve_target(
+                inputs.from_agent,
+                inputs.task,
+                inputs.to_agent,
+                self._mode_for(inputs),
+            )
+        elif not target:
+            if len(self._agents) == 1:
+                target = next(iter(self._agents))
+            else:
+                raise ValueError("in-installation handoff requires a target agent")
+        if self._agents and target not in self._agents:
+            raise ValueError(
+                f"handoff target agent {target!r} is not on this installation's roster"
+            )
+        return target
+
+    async def _resume_in_process(
+        self, inputs: DelegateRemoteIn, ctx: NodeContext, resumed: Any
+    ) -> DelegateRemoteOut:
+        """Resume the parent from the child Run's canonical result."""
+        if not isinstance(resumed, dict):
+            verdict = await scan_inbound(self._warden, resumed)
+            await self._record_scan(inputs, ctx, verdict=verdict, decision="denied")
+            return DelegateRemoteOut(
+                status="rejected",
+                error="inbound A2A result has an invalid representation",
+            )
+        peer_answer = {key: value for key, value in resumed.items() if key != "_pause"}
+        verdict = await scan_inbound(self._warden, peer_answer)
+        run_id, pause_metadata = self._resume_pause_identity(resumed)
+        if not verdict.clean:
+            return await self._refuse_in_process_answer(
+                inputs, ctx, resumed, run_id, pause_metadata, verdict
+            )
+        child = await self._child_run(run_id)
+        if child is None:
+            return self._resume_missing_in_process_child(inputs, resumed, run_id)
+        if child.status not in TERMINAL_RUN_STATUSES:
+            timed_out = await self._timeout_live_in_process_child(child, run_id)
+            if timed_out is not None:
+                return timed_out
+            self._pause(
+                inputs,
+                task_id=str(pause_metadata.get("task_id") or run_id),
+                mode="in_process",
+                run_id=run_id,
+            )
+            return DelegateRemoteOut()
+        return await self._in_process_child_outcome(child, run_id)
+
+    async def _refuse_in_process_answer(
+        self,
+        inputs: DelegateRemoteIn,
+        ctx: NodeContext,
+        resumed: dict[str, Any],
+        run_id: str,
+        pause_metadata: Mapping[str, Any],
+        verdict: Any,
+    ) -> DelegateRemoteOut:
+        task_id = str(resumed.get("task_id") or run_id)
+        await self._record_scan(
+            inputs,
+            ctx,
+            verdict=verdict,
+            decision="denied",
+            task_id=task_id,
+            child_run_id=run_id,
+        )
+        child = await self._child_run(run_id)
+        if self._run_store is not None and (
+            child is None or child.status not in TERMINAL_RUN_STATUSES
+        ):
+            self._pause(
+                inputs,
+                task_id=str(pause_metadata.get("task_id") or run_id),
+                mode="in_process",
+                run_id=run_id,
+            )
+            return DelegateRemoteOut()
+        return DelegateRemoteOut(
+            status="rejected",
+            task_id=task_id,
+            run_id=run_id,
+            error="inbound A2A result refused by Warden",
+        )
+
+    def _resume_missing_in_process_child(
+        self, inputs: DelegateRemoteIn, resumed: dict[str, Any], run_id: str
+    ) -> DelegateRemoteOut:
+        if self._run_store is None:
+            status = str(resumed.get("status") or "completed")
+            if normalize_remote_state(status).is_progress:
+                self._pause(
+                    inputs,
+                    task_id=str(resumed.get("task_id") or run_id),
+                    mode="in_process",
+                    run_id=run_id,
+                )
+                return DelegateRemoteOut()
+            return DelegateRemoteOut(
+                status=status,
+                task_id=str(resumed.get("task_id") or run_id),
+                run_id=run_id,
+                result=resumed.get("result") if isinstance(resumed.get("result"), str) else None,
+                error=str(resumed.get("error") or "") or None,
+                timed_out=bool(resumed.get("timed_out") or status == "timed_out"),
+            )
+        self._pause(inputs, task_id=run_id, mode="in_process", run_id=run_id)
+        return DelegateRemoteOut()
+
+    async def _timeout_live_in_process_child(
+        self, child: Run, run_id: str
+    ) -> DelegateRemoteOut | None:
+        deadline_raw = str(child.provenance.get("handoff_deadline_at") or "")
+        if not deadline_raw:
+            return None
+        try:
+            deadline = datetime.fromisoformat(deadline_raw)
+        except ValueError:
+            return None
+        if deadline.tzinfo is None or now_utc() < deadline:
+            return None
+        if self._run_store is not None:
+            await self._run_store.transition_run(
+                child.run_id,
+                RunStatus.TIMED_OUT,
+                error="in-installation handoff deadline elapsed",
+            )
+        return DelegateRemoteOut(
+            status="timed_out",
+            task_id=run_id,
+            run_id=run_id,
+            timed_out=True,
+            error="in-installation handoff deadline elapsed",
+        )
+
+    async def _in_process_child_outcome(self, child: Run, run_id: str) -> DelegateRemoteOut:
+        if child.status is RunStatus.COMPLETED:
+            result = child.result
+            if result is None and self._run_store is not None:
+                nodes = await self._run_store.list_node_runs(child.run_id)
+                if nodes:
+                    result = nodes[0].result
+            return DelegateRemoteOut(
+                status="completed",
+                task_id=run_id,
+                run_id=run_id,
+                result=_handoff_result_text(result),
+            )
+        status = "timed_out" if child.status is RunStatus.TIMED_OUT else "failed"
+        return DelegateRemoteOut(
+            status=status,
+            task_id=run_id,
+            run_id=run_id,
+            timed_out=child.status is RunStatus.TIMED_OUT,
+            error=child.error or f"child Run ended {child.status.value}",
+        )
 
     async def _preflight_child_scope(
         self, inputs: DelegateRemoteIn, ctx: NodeContext
@@ -1819,7 +1943,11 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
                 f"{parent.run_id!r}"
             )
 
-        graph = self._child_graph(inputs, parent=parent, target=target)
+        graph = self._child_graph(inputs, parent=parent, target=target, mode=mode)
+        if mode == "in_process":
+            return await self._admit_in_process_child(
+                inputs, ctx, parent=parent, graph=graph, target=target, context=context
+            )
         child = await self._run_store.create_run(
             graph,
             parent_run_id=ctx.run_id,
@@ -1872,6 +2000,47 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
         )
         await self._write_child_evidence(child.run_id, graph.nodes, mode=mode)
         return child.run_id
+
+    async def _admit_in_process_child(
+        self,
+        inputs: DelegateRemoteIn,
+        ctx: NodeContext,
+        *,
+        parent: Run,
+        graph: Graph,
+        target: str,
+        context: DelegationContext | None,
+    ) -> str:
+        """Admit the handoff child as ordinary queued work."""
+        assert self._run_store is not None
+        from maistro.runs.sources import IN_PROCESS_HANDOFF_SOURCE
+
+        deadline = now_utc() + timedelta(seconds=inputs.timeout_seconds)
+        key = self._delegation_key(inputs, ctx)
+        claim = await self._run_store.claim_run_by_effect(
+            graph,
+            effect_key=key,
+            parent_run_id=ctx.run_id,
+            parent_node_run_id=ctx.node_run_id,
+            persona_id=parent.persona_id,
+            actor_principal_id=parent.actor_principal_id,
+            provenance={
+                "admission_source": IN_PROCESS_HANDOFF_SOURCE,
+                "delegation_key": key,
+                "effect_key": key,
+                "delegation_mode": "in_process",
+                "delegating_agent": inputs.from_agent,
+                "target_agent": target,
+                "handoff_deadline_at": deadline.isoformat(),
+                "parent_project_id": parent.project_id,
+                "budget_owner_run_id": parent.run_id,
+                **({"delegation_context": context.as_payload()} if context is not None else {}),
+            },
+            initial_status=RunStatus.QUEUED,
+            goal_id=parent.goal_id,
+            goal_revision=parent.goal_revision,
+        )
+        return claim.run.run_id
 
     def _registered_peer_url(self, peer_name: str | None) -> str:
         """The endpoint a registered peer names, or nothing when it is not one."""
@@ -1980,22 +2149,40 @@ class AgentDelegateRemoteNode(BaseNode[DelegateRemoteIn, DelegateRemoteOut]):
         )
         await lifecycle.reconcile(attempt)
 
-    def _child_graph(self, inputs: DelegateRemoteIn, *, parent: Run, target: str) -> Graph:
-        """Snapshot the delegated request without inventing executable work.
+    def _child_graph(
+        self, inputs: DelegateRemoteIn, *, parent: Run, target: str, mode: str = "in_process"
+    ) -> Graph:
+        """Snapshot the delegated request as the child's executable graph.
 
-        The A2A transports in this node accept only the text task (and the
-        cross-instance transport sends only its message list). An inline
-        ``subgraph`` therefore cannot be treated as work that the peer ran:
-        doing so would make the child Run claim evidence for a graph that was
-        never sent. Preserve the request as opaque node inputs instead; a
-        transport that later supports graph payloads can add a distinct
-        admission path without changing this record's meaning.
+        In-installation handoff is ordinary work: the child Run's node is
+        ``agent.run``, which the admitted-Run consumer executes. Cross-instance
+        delegation stays an opaque projection of work at a peer.
         """
         from maistro.graph.definitions import Graph, Node
+        from maistro.graph.nodes.agent_run import AgentRunNode
 
         workspace_id = inputs.to_workspace_id or parent.workspace_id
         project_id = inputs.to_project_id or parent.project_id
         name = f"delegation:{inputs.from_agent or 'unknown'}->{target or 'unknown'}"
+
+        if mode == "in_process":
+            return Graph(
+                workspace_id=workspace_id,
+                project_id=project_id,
+                name=name,
+                nodes=[
+                    Node(
+                        node_type=AgentRunNode.kind,
+                        name=target,
+                        inputs={
+                            "task": inputs.task,
+                            "from_agent": inputs.from_agent,
+                            "to_agent": target,
+                            "timeout_seconds": inputs.timeout_seconds,
+                        },
+                    )
+                ],
+            )
 
         # Resolve through the registered projection class rather than keeping
         # the class write-only; the same symbol defines the catalog kind and the

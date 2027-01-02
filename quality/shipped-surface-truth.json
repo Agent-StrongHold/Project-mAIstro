@@ -2688,10 +2688,10 @@
       "method": "POST",
       "route": "/tasks/create",
       "handler": "create_a2a_task",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "durably admits one idempotent remote A2A delegation as a canonical Run (ADR-058, SPEC-182)",
-      "effect_owner": "maistro.runs.store.RunStore.claim_run_by_effect (idempotent canonical Run admission)"
+      "disposition": "disabled",
+      "production_enabled": false,
+      "owner_issue": 3337,
+      "reason": "truthful refusal until cross-installation delegation: POST /a2a/tasks/create raises HTTP 503 ('cross-installation delegation is unavailable') and admits no Run; pinned by packages/maistro-server/tests/api/test_a2a_api.py test_inbound_a2a_create_is_unavailable"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/adoption.py",

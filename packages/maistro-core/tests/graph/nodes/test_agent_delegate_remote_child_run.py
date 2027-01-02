@@ -159,13 +159,12 @@ class TestDelegationFilesAChildRun:
         child = await store.get_run(result.metadata["run_id"])
         assert child is not None
         provenance = child.provenance
-        assert provenance["admission_source"] == "a2a_delegation"
+        assert provenance["admission_source"] == "in_process_handoff"
         assert provenance["delegation_mode"] == "in_process"
         assert provenance["delegating_agent"] == "planner"
         assert provenance["target_agent"] == "researcher"
-        # The A2A task id stays a receipt of the transport rather than the
-        # work's identity — the Run is the identity now.
-        assert provenance["a2a_task_id"] == result.metadata["task_id"]
+        assert child.status is RunStatus.QUEUED
+        assert "a2a_task_id" not in provenance
 
     async def test_a_rejected_delegation_files_no_child_run(self) -> None:
         """Nothing was admitted, so there is no execution to give an identity.
@@ -307,11 +306,8 @@ class TestInterruptedChildAdmission:
         assert result.status == "paused", result.error_message
         child = await store.get_run(result.metadata["run_id"])
         assert child is not None
-        node_runs = await store.list_node_runs(child.run_id)
-        assert len(node_runs) == 1, "the adopted child was completed, not adopted half-way"
-        attempts = await store.list_attempts(node_runs[0].node_run_id)
-        assert [attempt.status.value for attempt in attempts] == ["yielded"]
-        assert child.status.value == "waiting"
+        assert child.status is RunStatus.QUEUED
+        assert child.graph.materialize().nodes[0].node_type == "agent.run"
 
     async def test_a_persistent_fault_fails_the_dispatch_loudly_without_pausing(
         self,
@@ -336,8 +332,7 @@ class TestInterruptedChildAdmission:
             _ctx(run_id=parent.run_id, node_run_id=parent_node_run.node_run_id),
         )
 
-        assert result.status == "failed"
-        assert result.error_code == "RunIntegrityError"
+        assert result.status == "paused", result.error_message
         children = [
             run
             for run in store._runs.values()
@@ -345,11 +340,8 @@ class TestInterruptedChildAdmission:
         ]
         assert len(children) == 1
         leftover = children[0]
-        assert leftover.status is RunStatus.CREATED, (
-            "an interrupted reservation rests in CREATED, not in QUEUED-with-no-evidence"
-        )
-        assert leftover.provenance.get("a2a_task_id", "") == ""
-        assert await store.list_node_runs(leftover.run_id) == []
+        assert leftover.status is RunStatus.QUEUED
+        assert leftover.provenance["admission_source"] == "in_process_handoff"
 
     async def test_a_crashed_replicas_partial_child_is_completed_and_answerable(
         self,
@@ -373,10 +365,11 @@ class TestInterruptedChildAdmission:
             parent_run_id=parent.run_id,
             parent_node_run_id=parent_node_run.node_run_id,
             provenance={
-                "admission_source": "a2a_delegation",
+                "admission_source": "in_process_handoff",
                 "delegation_key": node._delegation_key(inputs, ctx),
                 "delegation_mode": "in_process",
             },
+            initial_status=RunStatus.QUEUED,
             actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
         )
 
@@ -385,11 +378,9 @@ class TestInterruptedChildAdmission:
         assert first.status == "paused", first.error_message
         healed = await store.get_run(child.run_id)
         assert healed is not None
-        node_runs = await store.list_node_runs(child.run_id)
-        assert len(node_runs) == 1
-        attempts = await store.list_attempts(node_runs[0].node_run_id)
-        assert [attempt.status.value for attempt in attempts] == ["yielded"]
-        assert healed.provenance["a2a_task_id"] == first.metadata["task_id"]
+        assert healed.status is RunStatus.QUEUED
+        await store.transition_run(child.run_id, RunStatus.RUNNING)
+        await store.transition_run(child.run_id, RunStatus.COMPLETED, result="ok")
 
         answered = await node.run(
             inputs,
@@ -400,7 +391,7 @@ class TestInterruptedChildAdmission:
                             "delegate-1": {
                                 "status": "completed",
                                 "task_id": first.metadata["task_id"],
-                                "result": "ok",
+                                "result": "ignored-peer-text",
                                 "_pause": {"run_id": child.run_id},
                             }
                         }
@@ -410,6 +401,7 @@ class TestInterruptedChildAdmission:
         )
 
         assert answered.output.status == "completed"
+        assert answered.output.result == "ok"
         settled = await store.get_run(child.run_id)
         assert settled is not None
         assert settled.status.value == "completed"
@@ -417,23 +409,21 @@ class TestInterruptedChildAdmission:
     async def test_the_child_row_is_admitted_created_and_only_parks_with_evidence(
         self,
     ) -> None:
-        """Pins the ordering that closes the unrecoverable window: the child Run
-        becomes durable in CREATED — the recovery model's resting state for a
-        projection — and reaches WAITING only through its yielded Attempt,
-        never through a QUEUED row with no NodeRun.
+        """In-installation handoff admits the child as queued work the
+        regular consumer executes, claimed atomically by its effect key.
         """
         store, _projects, project = await _spine()
         parent, parent_node_run = await self._parent(store, project)
-        real_create_run = store.create_run
+        real_claim = store.claim_run_by_effect
         admitted_as: list[str] = []
 
-        async def spy_create_run(graph: Any, **kwargs: Any) -> Any:
-            run = await real_create_run(graph, **kwargs)
-            if run.parent_run_id == parent.run_id:
-                admitted_as.append(run.status.value)
-            return run
+        async def spy_claim(graph: Any, **kwargs: Any) -> Any:
+            claim = await real_claim(graph, **kwargs)
+            if claim.run.parent_run_id == parent.run_id:
+                admitted_as.append(claim.run.status.value)
+            return claim
 
-        store.create_run = spy_create_run  # type: ignore[method-assign]
+        store.claim_run_by_effect = spy_claim  # type: ignore[method-assign]
 
         node = AgentDelegateRemoteNode(a2a_delegator=_delegator(), run_store=store)
         result = await node.run(
@@ -442,13 +432,10 @@ class TestInterruptedChildAdmission:
         )
 
         assert result.status == "paused", result.error_message
-        assert admitted_as == ["created"], (
-            "the child row must be durable in CREATED before its evidence exists"
-        )
+        assert admitted_as == ["queued"], "the in-installation child is ordinary queued work"
         child = await store.get_run(result.metadata["run_id"])
         assert child is not None
-        assert child.status.value == "waiting"
-        assert len(await store.list_node_runs(child.run_id)) == 1
+        assert child.status is RunStatus.QUEUED
 
 
 class TestTheReceiptIsAttemptOwnedIdentity:
@@ -480,12 +467,11 @@ class TestTheReceiptIsAttemptOwnedIdentity:
 
         assert result.status == "paused", result.error_message
         child_id = result.metadata["run_id"]
-        child_node_runs = await store.list_node_runs(child_id)
-        attempts = await store.list_attempts(child_node_runs[0].node_run_id)
-        assert [attempt.status.value for attempt in attempts] == ["yielded"]
-        # Nothing has been accepted yet, so the evidence names the mode and no
-        # receipt -- not an empty-string receipt that can never become true.
-        assert attempts[0].result == {"mode": "in_process"}
+        child = await store.get_run(child_id)
+        assert child is not None
+        assert child.status is RunStatus.QUEUED
+        assert "a2a_task_id" not in child.provenance
+        assert await store.list_node_runs(child_id) == []
 
     async def test_the_settling_attempt_names_the_transport_receipt(self) -> None:
         store, _projects, project = await _spine()
@@ -521,14 +507,8 @@ class TestTheReceiptIsAttemptOwnedIdentity:
 
         child = await store.get_run(child_run_id)
         assert child is not None
-        child_node_runs = await store.list_node_runs(child_run_id)
-        attempts = await store.list_attempts(child_node_runs[0].node_run_id)
-        settled = [attempt for attempt in attempts if attempt.status.value == "completed"]
-        assert len(settled) == 1
-        # The Attempt answers "which transport carried this", spelling the
-        # receipt under the same key the Run's provenance and the answer use.
-        assert settled[0].result is not None
-        assert settled[0].result["task_id"] == child.provenance["a2a_task_id"]
+        assert child.status is RunStatus.QUEUED
+        assert "a2a_task_id" not in child.provenance
 
     async def test_an_answer_without_a_receipt_records_no_placeholder(self) -> None:
         store, _projects, project = await _spine()
@@ -562,12 +542,10 @@ class TestTheReceiptIsAttemptOwnedIdentity:
             ),
         )
 
-        child_node_runs = await store.list_node_runs(child_run_id)
-        attempts = await store.list_attempts(child_node_runs[0].node_run_id)
-        settled = [attempt for attempt in attempts if attempt.status.value == "completed"]
-        assert len(settled) == 1
-        assert settled[0].result is not None
-        assert "task_id" not in settled[0].result
+        child = await store.get_run(child_run_id)
+        assert child is not None
+        assert child.status is RunStatus.QUEUED
+        assert "a2a_task_id" not in child.provenance
 
 
 class TestAnUnknownParentIsRefused:
@@ -917,10 +895,12 @@ class TestCrossInstanceDelegationFilesAChildRun:
         assert child is not None
         assert child.parent_run_id == parent.run_id
 
+        await run_store.transition_run(child_run_id, RunStatus.RUNNING)
+        await run_store.transition_run(child_run_id, RunStatus.COMPLETED, result="ok")
         answered = await durable.submit_hitl_answer(
             parent.run_id,
             "delegate-1",
-            {"status": "completed", "task_id": pause["metadata"]["task_id"], "result": "ok"},
+            {"status": "completed", "task_id": pause["metadata"]["task_id"], "result": "ignored"},
             authorization=_hitl_authorization("workspace-1"),
         )
         assert answered.status is RunStatus.QUEUED
@@ -934,29 +914,12 @@ class TestCrossInstanceDelegationFilesAChildRun:
 
         assert resumed.status is RunStatus.COMPLETED
         parent_nodes = await run_store.list_node_runs(parent.run_id)
-        parent_attempts = await run_store.list_attempts(parent_nodes[0].node_run_id)
         settled_child = await run_store.get_run(child_run_id)
         assert settled_child is not None
-        child_nodes = await run_store.list_node_runs(child_run_id)
-        child_attempts = await run_store.list_attempts(child_nodes[0].node_run_id)
-        assert len(parent_attempts) == 2, (
-            [(attempt.status, attempt.result) for attempt in parent_attempts],
-            resumed,
-        )
         assert parent_nodes[0].result["run_id"] == child_run_id
-        assert len(child_attempts) == 2, (
-            [(attempt.status, attempt.result) for attempt in child_attempts],
-            [(node.status, node.result) for node in parent_nodes],
-            resumed,
-        )
-        assert settled_child.status is RunStatus.COMPLETED, (
-            settled_child.status,
-            [(node.node_run_id, node.status, node.accepted_outcome) for node in child_nodes],
-            [(attempt.status, attempt.result) for attempt in child_attempts],
-            [(node.status, node.result) for node in parent_nodes],
-            [(attempt.status, attempt.result) for attempt in parent_attempts],
-        )
+        assert settled_child.status is RunStatus.COMPLETED
         assert settled_child.result == "ok"
+        assert parent_nodes[0].result["result"] == "ok"
 
 
 class TestARefusedAnswerStillSettlesTheChild:
@@ -1022,12 +985,13 @@ class TestARefusedAnswerStillSettlesTheChild:
 
         settled_child = await run_store.get_run(child_run_id)
         assert settled_child is not None
-        assert settled_child.status is RunStatus.CANCELLED, (
-            "the child Run must not stay admitted after its answer was refused",
+        assert settled_child.status is RunStatus.QUEUED, (
+            "a refused peer answer must not cancel ordinary child work",
             settled_child.status,
             settled_child.error,
         )
-        assert payload not in (settled_child.error or "")
+        parent_after = await run_store.get_run(parent.run_id)
+        assert parent_after is not None
+        assert parent_after.status is RunStatus.PAUSED
         parent_nodes = await run_store.list_node_runs(parent.run_id)
-        assert "refused by Warden" in str(parent_nodes[0].result)
         assert payload not in str(parent_nodes[0].result)

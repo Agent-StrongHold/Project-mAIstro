@@ -71,7 +71,7 @@ from maistro.runs.sources import (
     TASK_QUEUE_SOURCE,
     occurrence_key,
 )
-from maistro.runs.store_boundary import RunStoreBoundary, require_admitted_actor
+from maistro.runs.store_boundary import RunStoreBoundary
 
 #: How many lapsed Attempts one reclaim sweep settles. Bounded for the same
 #: reason the retention sweep is: a recovery pass must not become a long
@@ -641,6 +641,8 @@ class RunStore(Protocol):
         provenance: dict[str, Any] | None = None,
         retention_expires_at: datetime | None = None,
         initial_status: RunStatus = RunStatus.CREATED,
+        goal_id: str | None = None,
+        goal_revision: int | None = None,
     ) -> RunEffectClaim: ...
 
     async def find_occurrence_run(
@@ -1500,6 +1502,8 @@ class InMemoryRunStore:
         provenance: dict[str, Any] | None = None,
         retention_expires_at: datetime | None = None,
         initial_status: RunStatus = RunStatus.CREATED,
+        goal_id: str | None = None,
+        goal_revision: int | None = None,
     ) -> RunEffectClaim:
         """Atomically claim a logical effect in the reference store.
 
@@ -1529,6 +1533,11 @@ class InMemoryRunStore:
             project_id=graph.project_id,
             allow_cross_project=allow_cross_project,
         )
+        identities = admission_identity_fields(
+            graph,
+            authorization=None,
+            legacy_actor_principal_id=actor_principal_id,
+        )
         run = admit_in_state(
             Run(
                 workspace_id=graph.workspace_id,
@@ -1537,9 +1546,13 @@ class InMemoryRunStore:
                 parent_run_id=parent_run_id,
                 parent_node_run_id=parent_node_run_id,
                 persona_id=persona_id,
-                actor_principal_id=require_admitted_actor(actor_principal_id),
+                actor_principal_id=identities["actor_principal_id"],
+                initiating_principal_id=identities["initiating_principal_id"],
+                acting_principal_id=identities["acting_principal_id"],
                 provenance={**dict(provenance or {}), "effect_key": effect_key},
                 retention_expires_at=retention_expires_at,
+                goal_id=goal_id,
+                goal_revision=goal_revision,
             ),
             initial_status,
         )
