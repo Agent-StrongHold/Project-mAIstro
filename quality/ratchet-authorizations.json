@@ -108,6 +108,31 @@
     }
   },
   "vulture": {
+    "packages/maistro-core/src/maistro/graph/nodes/agent_subagent.py::unused class 'AgentSubagentNode'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3382",
+      "reason": "agent.subagent is registered by the @register_node decorator when the node package imports agent_subagent. Vulture reports the class as unused at 60% confidence because that registration is invisible to its name scan, the same blind spot as the other graph node classes already banked under core-public-api-surface. This grant lands before the node so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-core/tests/graph/nodes/test_agent_subagent.py."
+    },
+    "packages/maistro-server/src/maistro_server/api/subagents.py::unused function 'delete_subagent_definition'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3382",
+      "reason": "DELETE /workspaces/{workspace_id}/subagent-definitions/{definition_id} lets the Workspace owner remove one Subagent definition. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.delete decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_subagent_definitions_api.py."
+    },
+    "packages/maistro-server/src/maistro_server/api/subagents.py::unused function 'get_subagent_definition'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3382",
+      "reason": "GET /workspaces/{workspace_id}/subagent-definitions/{definition_id} returns one Subagent definition to a Workspace member. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.get decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_subagent_definitions_api.py."
+    },
+    "packages/maistro-server/src/maistro_server/api/subagents.py::unused function 'list_subagent_definitions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3382",
+      "reason": "GET /workspaces/{workspace_id}/subagent-definitions lists the Subagent definitions in a Workspace the caller belongs to. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.get decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_subagent_definitions_api.py."
+    },
+    "packages/maistro-server/src/maistro_server/api/subagents.py::unused function 'put_subagent_definition'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3382",
+      "reason": "PUT /workspaces/{workspace_id}/subagent-definitions/{definition_id} lets the Workspace owner create or replace one Subagent definition. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.put decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_subagent_definitions_api.py."
+    },
     "packages/maistro-server/src/maistro_server/api/runs.py::unused function 'retry_run'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#3336",
