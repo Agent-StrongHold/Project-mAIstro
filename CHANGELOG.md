@@ -47,6 +47,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Settings locking loads on Windows (no linked issue: Hive capability checklist H-43).** The settings store no longer imports POSIX `fcntl` when `maistro-server` starts.
+
 - **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
 
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
@@ -82,6 +84,7 @@ or placeholder-only section.
 
 - **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
 
+- **Settings can be read and updated on maistro-server (no linked issue: Hive capability checklist H-43).** Authenticated callers can read durable settings, features, and preview overrides. Admin writes are acknowledged only after the store reads the same record back. A write that is not confirmed is 503. Preview overrides stay off the durable record. Reload re-reads the file and refuses an unreadable store.
 - **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can

@@ -273,7 +273,6 @@
         "packages/maistro-core/src/maistro/personas/model.py::unused variable 'source_template_version'",
         "packages/maistro-core/src/maistro/personas/model.py::unused variable 'style_guidance'",
         "packages/maistro-core/src/maistro/personas/model.py::unused variable 'taste'",
-        "packages/maistro-core/src/maistro/personas/model.py::unused variable 'theme'",
         "packages/maistro-core/src/maistro/personas/schema.py::unused variable 'brand'",
         "packages/maistro-core/src/maistro/personas/schema.py::unused variable 'business_model'",
         "packages/maistro-core/src/maistro/personas/schema.py::unused variable 'interview'",

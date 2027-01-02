@@ -282,3 +282,14 @@ fb322ab221607c0ea6fb0be541f4087c9f1839e8:tests/migrations/test_task_admission_ge
 # test_setup_cards.py @ 2e4c1ca8: synthetic placeholder used to assert that setup
 # question text is not stored. Never a real credential; replaced at HEAD.
 2e4c1ca80af2788107b8587dd1f454de237c0422:packages/maistro-core/tests/decisions/test_setup_cards.py:generic-api-key:14
+
+# ---- #3473: synthetic Slack fixture in the settings scanner test ----
+# The settings door refuses scanner credential types, so the test must submit a
+# Slack-token-shaped value. The literal is a placeholder assembled for the
+# assertion and authenticates to nothing. HEAD now joins the segments at
+# runtime, matching the rest of the tree. `gitleaks git` still scans the
+# introducing commit's own patch, which is immutable history on this branch,
+# so this fingerprint covers only that commit, path, rule, and line. Later
+# edits to the test file remain fully scanned. Paraphrased deliberately:
+# quoting the fixture verbatim here would trip the same rule in this file.
+a0d803c3b10cc04441b5f25b046ae5b371b71397:packages/maistro-server/tests/api/test_settings_api.py:slack-bot-token:350
