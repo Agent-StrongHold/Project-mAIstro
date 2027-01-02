@@ -78,6 +78,10 @@ CORE_PUBLIC_SURFACE = [
     "maistro.branding",
     "maistro.builders",
     "maistro.capabilities",
+    # Chat-turn tool selection (#3126): a model-facing name is resolved to one
+    # registered operation after policy, before any credential read. Pure
+    # library surface (stdlib only), so a bare install imports it.
+    "maistro.chat",
     "maistro.classifier",
     # Connector/source SDK (ADR-100526-be49, #963): the public surface out-of-tree
     # connectors import. Pure-library surface; httpx is a base dependency, so

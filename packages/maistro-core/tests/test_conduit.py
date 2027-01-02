@@ -211,6 +211,17 @@ def test_stop_response_keyword_only_and_as_response_shapes() -> None:
     plain = _as_response("plain text")
     assert plain["choices"][0]["message"]["content"] == "plain text"
 
+    called = _as_response(
+        AgentResponse(
+            content="use the tool",
+            tool_calls=({"id": "call-1", "name": "memory_search", "arguments": {}},),
+        )
+    )
+    assert called["choices"][0]["message"]["tool_calls"] == [
+        {"id": "call-1", "name": "memory_search", "arguments": {}}
+    ]
+    assert called["choices"][0]["finish_reason"] == "tool_calls"
+
 
 def test_apply_intent_hint_matching_empty_and_unknown_warnings(
     caplog: pytest.LogCaptureFixture,

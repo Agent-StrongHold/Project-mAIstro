@@ -88,6 +88,7 @@ Every subsystem is importable. Consumers add `maistro-core` to their requirement
 | **Scheduling** | `maistro.scheduling` | Scheduling |
 | **Prompts** | `maistro.prompts` | Prompt templates |
 | **Capabilities** | `maistro.capabilities` | Slots, providers, registry, and discovery; SPEC-184/188 self-repair remains proposed |
+| **Chat** | `maistro.chat` | Chat-turn tool selection: one registered operation after policy, before any credential read |
 | **Credentials** | `maistro.credentials` | Per-user encrypted credentials for PM integrations |
 | **Projects** | `maistro.projects` | User workspaces: domains, meta-DAGs, PM Fleet, Canvas/Engineering |
 | **Testing** | `maistro.testing` | Shared test utilities/fixtures |
