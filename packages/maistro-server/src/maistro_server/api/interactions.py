@@ -8,14 +8,14 @@ Two route groups, each with its own authentication model:
 
 **External routes** (``/v1/interactions/external/``):
     No workspace membership required. Authenticate by opaque invite token
-    plus ``X-External-Identity`` header. The token is the only proof of
-    authorization; there is no session, no workspace grant, and no global
-    listing.
+    in the ``X-Interaction-Invitation`` header plus ``X-External-Identity``.
+    The token is the only proof of authorization; there is no session, no
+    workspace grant, and no global listing. A token in the URL is ignored.
 
 Security properties at the HTTP layer:
-    * Tokens appear only in URL path/query parameters; never in response
-      bodies (the invite token is returned to the member who created it,
-      once, on creation).
+    * The invite token is a header credential, never a URL path or query
+      segment, and never a response body (the invite token is returned to
+      the member who created it, once, on creation).
     * Member routes reach the gateway and never its store, so the workspace
       binding on an invite id lives in exactly one place.
     * External routes enforce CSRF via ``X-External-Request`` header on
@@ -61,6 +61,10 @@ EXTERNAL_CSRF_HEADER = "X-External-Request"
 
 #: Header carrying the external identity claim.
 EXTERNAL_IDENTITY_HEADER = "X-External-Identity"
+
+#: Header carrying the invite token. The credential stays out of the URL so
+#: access logs, proxies, and browser history never record it.
+EXTERNAL_INVITATION_HEADER = "X-Interaction-Invitation"
 
 # ---------------------------------------------------------------------------
 # Module-level gateway wiring (configured at startup)
@@ -177,10 +181,10 @@ def _gateway_error_to_http(exc: InteractionGatewayError) -> HTTPException:
 def _require_external_csrf(request: Request, csrf_header: str | None) -> None:
     """Reject a state-changing external request without the CSRF header.
 
-    The interaction token is in the URL, not a cookie, so a cross-site
-    form cannot read it. But a link to the settle endpoint could be
-    embedded on a hostile page; the custom header proves intentional
-    API invocation rather than link-following.
+    The interaction token is a request header, not a cookie or a URL
+    segment, so a cross-site form cannot read it. A link to the settle
+    endpoint could still be embedded on a hostile page; the custom header
+    proves intentional API invocation rather than link-following.
 
     The decision reads the handler's declared ``Header()`` argument instead
     of reaching into ``request.headers`` a second time: FastAPI's header
@@ -349,16 +353,19 @@ async def revoke_invite(
     summary="View assigned interaction details (external, token-gated)",
 )
 async def external_view(
-    token: str,
     x_external_identity: Annotated[str, Header()] = "",
+    x_interaction_invitation: Annotated[str, Header()] = "",
 ) -> ExternalInteractionView:
     """Resolve an invite token and return the scoped interaction.
 
     Requires the ``X-External-Identity`` header to match the invite's
-    external_identity. No workspace membership or session required.
+    external_identity, and the invite token in
+    ``X-Interaction-Invitation``. A ``token`` query parameter is not read.
+    No workspace membership or session required.
     """
     gateway = get_gateway()
     identity = x_external_identity
+    invitation = x_interaction_invitation
 
     if not identity:
         raise HTTPException(
@@ -367,7 +374,7 @@ async def external_view(
         )
 
     try:
-        resolved = await gateway.resolve(token, identity)
+        resolved = await gateway.resolve(invitation, identity)
     except InteractionGatewayError as exc:
         raise _gateway_error_to_http(exc) from exc
 
@@ -386,15 +393,17 @@ async def external_view(
 )
 async def external_settle(
     request: Request,
-    token: str,
     body: SettleRequest,
     x_external_identity: Annotated[str, Header()] = "",
     x_external_request: Annotated[str | None, Header()] = None,
+    x_interaction_invitation: Annotated[str, Header()] = "",
 ) -> SettleResponse:
     """Validate the token, check the CSRF header, and record settlement.
 
-    The payload's ``interaction_id`` is derived from the invite, not
-    from the body — the body carries only the data payload.
+    The invite token is read from ``X-Interaction-Invitation``. A ``token``
+    query parameter is not read. The payload's ``interaction_id`` is derived
+    from the invite, not from the body — the body carries only the data
+    payload.
     """
     gateway = get_gateway()
 
@@ -402,6 +411,7 @@ async def external_settle(
     _require_external_csrf(request, x_external_request)
 
     identity = x_external_identity
+    invitation = x_interaction_invitation
     if not identity:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -410,7 +420,7 @@ async def external_settle(
 
     # Resolve the token first to get the interaction_id
     try:
-        resolved = await gateway.resolve(token, identity)
+        resolved = await gateway.resolve(invitation, identity)
     except InteractionGatewayError as exc:
         raise _gateway_error_to_http(exc) from exc
 
@@ -421,13 +431,13 @@ async def external_settle(
     )
 
     try:
-        settlement = await gateway.settle(token, identity, payload)
+        settlement = await gateway.settle(invitation, identity, payload)
     except InteractionGatewayError as exc:
         raise _gateway_error_to_http(exc) from exc
 
     # The one external write on this surface gets an audit line, and the
     # credential it names is the token's digest rather than the token: a log
-    # that reproduced the query-string value would move it out of the request
+    # that reproduced the header value would move it out of the request
     # and into every shipper the deployment runs. Pinned by
     # test_settlement_audit_log_names_hash_not_token.
     # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- the format string names the field `token_hash`, never a credential: the value logged is `sha256(token).hexdigest()` (maistro.interactions.gateway._token_hash), which is one-way and is the same digest the settlement record stores. Same reviewed-sink convention as `maistro/credentials/store.py:199`
@@ -448,6 +458,7 @@ async def external_settle(
 __all__ = [
     "EXTERNAL_CSRF_HEADER",
     "EXTERNAL_IDENTITY_HEADER",
+    "EXTERNAL_INVITATION_HEADER",
     "configure_gateway",
     # FastAPI registers these from the decorators, which static import
     # scanning cannot see (the same statement a2a.py and catalog.py make).
