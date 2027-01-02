@@ -32,6 +32,7 @@ def _limits(**changes: Any) -> dict[str, Any]:
         "model_budget_cents": None,
         "may_delegate": True,
         "expires_at": None,
+        "autonomy_level": 0,
     }
     return {**base, **changes}
 
@@ -72,6 +73,7 @@ async def test_owner_manages_agents(api: Api) -> None:
     assert root["workspace_id"] is None and root["user_id"] == OWNER
     agent = await api.call("POST", "/persistent", json={"workspace_id": api.ws})
     path = f"/{agent['agent_id']}"
+    assert agent["limits"]["autonomy_level"] == 0
     assert await api.call("GET", path) == agent
 
     body = {"expected_revision": 1, "limits": _limits()}

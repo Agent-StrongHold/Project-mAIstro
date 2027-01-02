@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
 import time
 
 from maistro.container import create_container
+from maistro.scheduling.model import Schedule
 from maistro.types.config import AgentConfig
 
 
@@ -91,3 +94,45 @@ async def test_sqlite_backend_session_store_write_then_read_back() -> None:
     )
     history = await container.session_store.get_history("session-1")
     assert history == [{"role": "user", "content": "hello"}]
+
+
+async def test_schedule_put_waits_out_a_writer_that_holds_the_lock(tmp_path) -> None:
+    """Two processes starting together must not lose a schedule to a short lock.
+
+    The default driver timeout is 5 seconds. A startup that holds the write
+    lock longer than that used to fail the import with ``database is locked``
+    and leave the canonical row unwritten. The container connection waits
+    long enough for the other writer to finish.
+    """
+    path = tmp_path / "lock-wait.db"
+    container = await create_container(
+        AgentConfig(router_api_key="test-key", database_url=f"sqlite:///{path}")
+    )
+    holder = sqlite3.connect(path, timeout=0)
+    holder.execute("BEGIN IMMEDIATE")
+    holder.execute("CREATE TABLE IF NOT EXISTS lock_probe (id INTEGER)")
+
+    async def release() -> None:
+        await asyncio.sleep(6.5)
+        holder.rollback()
+        holder.close()
+
+    releaser = asyncio.create_task(release())
+    try:
+        stored = await container.schedule_store.put(
+            Schedule(
+                schedule_id="s-lock-wait",
+                workspace_id="w",
+                project_id="p",
+                name="legacy",
+                cron="0 3 * * *",
+                graph_template_id="tpl",
+            )
+        )
+        assert stored.schedule_id == "s-lock-wait"
+        loaded = await container.schedule_store.get("s-lock-wait")
+        assert loaded is not None
+        assert loaded.name == "legacy"
+    finally:
+        await releaser
+        await container.aclose()
