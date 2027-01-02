@@ -59,6 +59,7 @@ from maistro_server.api import (
     canvas,
     catalog,
     chat_completions,
+    containers,
     decisions,
     extensions,
     health,
@@ -1257,7 +1258,17 @@ _ = (
     workspace_missions.update_workspace_mission_status,
     workspace_missions.delete_workspace_mission,
     workspace_missions.record_workspace_mission_guidance,
+    containers.list_managed_containers,
+    containers.get_managed_container,
+    containers.get_managed_container_logs,
+    containers.start_managed_container,
+    containers.stop_managed_container,
+    containers.restart_managed_container,
+    containers.delete_managed_container,
+    containers.build_managed_container,
+    containers.suggest_managed_dockerfile,
 )
+app.include_router(containers.router, prefix=API_V1_PREFIX)
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
 app.include_router(agent_custody.router, prefix=API_V1_PREFIX)
@@ -1296,5 +1307,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(containers.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.

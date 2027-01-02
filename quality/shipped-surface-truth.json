@@ -2734,6 +2734,66 @@
       "effect_owner": "in-memory settlement index + receipt token derivation"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/containers.py",
+      "method": "POST",
+      "route": "/build",
+      "handler": "build_managed_container",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-50: refuses a container image build with 501; no build is started",
+      "effect_owner": "maistro-server container door"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/containers.py",
+      "method": "POST",
+      "route": "/suggest",
+      "handler": "suggest_managed_dockerfile",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "H-50: refuses Dockerfile suggestion with 501; nothing is generated",
+      "effect_owner": "maistro-server container door"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/containers.py",
+      "method": "POST",
+      "route": "/{container_id}/start",
+      "handler": "start_managed_container",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "H-50: starts one validated host container for a deployment administrator",
+      "effect_owner": "Docker Engine API over DOCKER_SOCKET"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/containers.py",
+      "method": "POST",
+      "route": "/{container_id}/stop",
+      "handler": "stop_managed_container",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "H-50: stops one validated host container for a deployment administrator",
+      "effect_owner": "Docker Engine API over DOCKER_SOCKET"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/containers.py",
+      "method": "POST",
+      "route": "/{container_id}/restart",
+      "handler": "restart_managed_container",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "H-50: restarts one validated host container for a deployment administrator",
+      "effect_owner": "Docker Engine API over DOCKER_SOCKET"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/containers.py",
+      "method": "DELETE",
+      "route": "/{container_id}",
+      "handler": "delete_managed_container",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "H-50: deletes one validated host container for a deployment administrator",
+      "effect_owner": "Docker Engine API over DOCKER_SOCKET"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
       "method": "POST",
       "route": "/chat",
