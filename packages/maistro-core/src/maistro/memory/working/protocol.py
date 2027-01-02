@@ -12,9 +12,11 @@ holds the working graph. The invariants the protocol carries:
   constructed per workspace id; there is no operation that addresses two
   workspaces at once, so cross-Workspace traversal is structurally impossible
   rather than merely forbidden.
-* **Scope-preserving.** Recall takes the same scope axes the durable stores
-  take and answers with the same :func:`~maistro.memory.scopes.matches_scope`
-  predicate — a hot index can rank faster, never see wider.
+* **Scope-preserving.** Recall takes the same access context the durable
+  stores take and answers with the same
+  :func:`~maistro.memory.scopes.matches_scope` predicate — a hot index can
+  rank faster, never see wider. An absent or unresolved access context
+  answers nothing, exactly as the durable stores' `FALSE` predicate does.
 * **Explicitly degraded.** Every implementation reports
   :attr:`WorkingMemoryStats.vector_ready` and a ``degraded_reason``, so a
   caller never claims graph or vector recall is active when it is not.
@@ -25,6 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
+from maistro.memory.scopes import MemoryAccess
 from maistro.types.memory import EpisodicMemory
 
 if TYPE_CHECKING:
@@ -201,18 +204,14 @@ class WorkingMemory(Protocol):
         self,
         query: str,
         *,
-        agent_id: str | None = None,
-        user_id: str | None = None,
-        team_id: str | None = None,
-        org_id: str | None = None,
-        project_id: str | None = None,
+        access: MemoryAccess | None = None,
         min_weight: float = 0.0,
         limit: int = 10,
     ) -> list[ScoredWorkingMemory]:
         """Hybrid hot recall: indexed BM25 lexical term + stored-vector term.
 
-        Scope axes mean exactly what :meth:`EpisodicStore.list_by_scope`'s
-        mean, and the same predicate decides visibility. The query is embedded
+        The access context means exactly what :meth:`EpisodicStore.list_by_scope`'s
+        means, and the same predicate decides visibility. The query is embedded
         at most once; candidate embeddings were stored at write time and are
         never recomputed during a read.
         """
@@ -222,11 +221,7 @@ class WorkingMemory(Protocol):
         self,
         query: str,
         *,
-        agent_id: str | None = None,
-        user_id: str | None = None,
-        team_id: str | None = None,
-        org_id: str | None = None,
-        project_id: str | None = None,
+        access: MemoryAccess | None = None,
         min_weight: float = 0.0,
         limit: int = 10,
     ) -> list[ScoredWorkingMemory]:
@@ -237,11 +232,7 @@ class WorkingMemory(Protocol):
         self,
         query_embedding: list[float],
         *,
-        agent_id: str | None = None,
-        user_id: str | None = None,
-        team_id: str | None = None,
-        org_id: str | None = None,
-        project_id: str | None = None,
+        access: MemoryAccess | None = None,
         min_weight: float = 0.0,
         limit: int = 10,
     ) -> list[ScoredWorkingMemory]:

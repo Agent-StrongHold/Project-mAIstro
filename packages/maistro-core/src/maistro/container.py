@@ -21,8 +21,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 from maistro.a2a.delegate import A2ADelegator
 from maistro.a2a.guest_peers import GuestPeerManager
+from maistro.agent_session.store import AgentSessionStore
+from maistro.agent_session.wiring import wire_agent_session_store
 from maistro.agents.context_builder import ContextBuilder
 from maistro.agents.intents import IntentRegistry, build_intent_registry
+from maistro.agents.persistent.store import PersistentAgentStore
+from maistro.agents.persistent.wiring import wire_persistent_agent_store
 from maistro.archive.wiring import build_archive_store
 from maistro.capabilities.binding import Binding
 from maistro.capabilities.effect_context import (
@@ -125,6 +129,8 @@ from maistro.tasks.admission import WorkspaceRoutingAdmitter
 from maistro.tasks.idempotency import TaskIdempotencyStore, wire_task_idempotency
 from maistro.types.config import AgentConfig
 from maistro.types.errors import AgentError, ConfigError
+from maistro.users.store import UserStore
+from maistro.users.wiring import wire_user_store
 from maistro.workspaces.agent_delegation.store import WorkshopAgentGrantStore
 from maistro.workspaces.agent_delegation.wiring import wire_workshop_agent_grant_store
 from maistro.workspaces.backlog.store import BacklogItemStore
@@ -330,6 +336,12 @@ class Container:
     #: it lives in the `goal_reader` seam below, over the canonical Workspace
     #: authorization path (#1150).
     goal_store: GoalStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Canonical user records. The persistent Agent validates its owner against this store.
+    user_store: UserStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Durable Agent session state, separate from Agent identity.
+    agent_session_store: AgentSessionStore = None  # type: ignore[assignment]  # wired in create_container
+    #: One persistent Agent identity per user, on the same backend as the user store.
+    persistent_agent_store: PersistentAgentStore = None  # type: ignore[assignment]  # wired in create_container
     #: Durable referral provenance/attribution records (#2717, M7-B5), on the
     #: deployment's selected backend. Raw store on purpose: the acceptance
     #: rules (one attribution per customer, no self-referral, expiry) live in
@@ -832,6 +844,19 @@ class Container:
             principal = str(principal).strip() or None
         return principal
 
+    async def _chat_memory_agent_id(self, auth: Any) -> str:
+        """The personal Agent that owns this caller's memories, or blank.
+
+        A lookup does not mint an Agent. A turn with no personal Agent
+        hydrates no episodic memories.
+        """
+        principal = self._chat_actor_principal(auth)
+        store = self.persistent_agent_store
+        if principal is None or store is None:
+            return ""
+        agent = await store.get_personal_agent(principal)
+        return "" if agent is None else agent.agent_id
+
     async def _chat_run_authorization(self, auth: Any) -> RunAuthorization | None:
         """Build the Run admission identity from the authenticated caller.
 
@@ -995,7 +1020,10 @@ class Container:
         # sees the state of its working memory instead of a confident blank;
         # durable truth is untouched either way.
         working_block = await working_memory_context_message(
-            self.working_memory, run.workspace_id, messages
+            self.working_memory,
+            run.workspace_id,
+            messages,
+            agent_id=await self._chat_memory_agent_id(auth),
         )
         context_messages = (working_block,) if working_block is not None else ()
 
@@ -3555,6 +3583,11 @@ async def create_container(
         # #804 activation seam) so committed changes reach the reconciliation
         # control plane; the admitter below keeps the raw authority on purpose.
         goal_store = await wire_goal_store(db_pool, pg_pool=pg_pool)
+        user_store = await wire_user_store(db_pool, pg_pool=pg_pool)
+        agent_session_store = await wire_agent_session_store(db_pool, pg_pool=pg_pool)
+        persistent_agent_store = await wire_persistent_agent_store(
+            user_store, db_pool, pg_pool=pg_pool
+        )
         # Referral attribution rides the same backend decision (#2717, M7-B5):
         # a PostgreSQL pool selects the durable PgReferralAttributionStore,
         # creating the migration-076 table at wiring when the chain has not
@@ -4079,6 +4112,9 @@ async def create_container(
             backlog_history_store=backlog_history_store,
             campaign_store=campaign_store,
             goal_store=goal_store,
+            user_store=user_store,
+            agent_session_store=agent_session_store,
+            persistent_agent_store=persistent_agent_store,
             referral_attribution_store=referral_attribution_store,
             workshop_agent_grant_store=workshop_agent_grant_store,
             delegation_custody=delegation_custody,

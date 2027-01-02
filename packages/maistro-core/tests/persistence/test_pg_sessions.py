@@ -41,6 +41,9 @@ class FakeConnection:
         self._fetchrow_results: list[FakeRecord | None] = []
         self.transaction_entries = 0
         self.transaction_exits = 0
+        self.owner_row: dict[str, str] | None = {"owner_id": "", "workspace_id": ""}
+        self.owner_bound = True
+        self.turn_seen = False
 
     def queue_fetch(self, rows: list[dict[str, Any]]) -> None:
         self._fetch_results.append([FakeRecord(r) for r in rows])
@@ -57,7 +60,17 @@ class FakeConnection:
 
     async def fetchrow(self, query: str, *args: Any) -> FakeRecord | None:
         self.calls.append(Call("fetchrow", query, args))
+        if "session_owners" in query:
+            return None if self.owner_row is None else FakeRecord(self.owner_row)
         return self._fetchrow_results.pop(0) if self._fetchrow_results else None
+
+    async def fetchval(self, query: str, *args: Any) -> Any:
+        self.calls.append(Call("fetchval", query, args))
+        if "session_owners" in query:
+            return 1 if self.owner_bound else None
+        if "session_turns" in query:
+            return 1 if self.turn_seen else None
+        return None
 
     async def execute(self, query: str, *args: Any) -> str:
         self.calls.append(Call("execute", query, args))
@@ -111,7 +124,7 @@ async def test_get_history_uses_defaults_and_reverses_desc_rows(
     call = conn.calls[0]
     assert call.method == "fetch"
     assert call.args[0] == "s1"
-    assert call.args[2] == 20
+    assert call.args[-1] == 20
 
 
 @pytest.mark.asyncio
@@ -121,7 +134,7 @@ async def test_get_history_overrides_max_messages_and_ttl(
     conn.queue_fetch([])
     await store.get_history("s1", max_messages=5, ttl_seconds=60)
     call = conn.calls[0]
-    assert call.args[2] == 5
+    assert call.args[-1] == 5
 
 
 @pytest.mark.asyncio
@@ -188,7 +201,9 @@ async def test_append_messages_locks_and_inserts_one_atomic_batch(
     assert conn.transaction_entries == 1
     assert conn.transaction_exits == 1
     lock_calls = [c for c in conn.calls if "pg_advisory_xact_lock" in c.query]
-    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    insert_calls = [
+        c for c in conn.calls if c.method == "execute" and "INSERT INTO sessions" in c.query
+    ]
     purge_calls = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
     assert len(lock_calls) == 1
     assert lock_calls[0].args == ("s1",)
@@ -200,7 +215,9 @@ async def test_append_messages_locks_and_inserts_one_atomic_batch(
     assert insert_calls[0].args == ("s1", 3, "user", "hi")
     assert insert_calls[1].args == ("s1", 4, "assistant", "hello")
     assert conn.calls.index(lock_calls[0]) < next(
-        index for index, call in enumerate(conn.calls) if call.method == "fetchrow"
+        index
+        for index, call in enumerate(conn.calls)
+        if call.method == "fetchrow" and "MAX(seq)" in call.query
     )
 
 
@@ -216,7 +233,9 @@ async def test_append_messages_drops_non_user_assistant_roles_without_consuming_
             {"role": "user", "content": "kept"},
         ],
     )
-    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    insert_calls = [
+        c for c in conn.calls if c.method == "execute" and "INSERT INTO sessions" in c.query
+    ]
     purge_calls = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
     assert [_purged_table(c.query) for c in purge_calls] == ["sessions", "session_turns"]
     assert len(insert_calls) == 1
@@ -229,7 +248,9 @@ async def test_append_messages_defaults_missing_role_and_content_to_empty(
 ) -> None:
     conn.queue_fetchrow({"next_seq": 0})
     await store.append_messages("s1", [{}])
-    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    insert_calls = [
+        c for c in conn.calls if c.method == "execute" and "INSERT INTO sessions" in c.query
+    ]
     purge_calls = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
     assert [_purged_table(c.query) for c in purge_calls] == ["sessions", "session_turns"]
     assert insert_calls == []
@@ -241,13 +262,78 @@ async def test_append_messages_no_existing_rows_starts_seq_at_default(
 ) -> None:
     conn.queue_fetchrow(None)
     await store.append_messages("s1", [{"role": "user", "content": "hi"}])
-    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    insert_calls = [
+        c for c in conn.calls if c.method == "execute" and "INSERT INTO sessions" in c.query
+    ]
     purge_calls = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
     assert [_purged_table(c.query) for c in purge_calls] == ["sessions", "session_turns"]
     assert insert_calls[0].args == ("s1", 0, "user", "hi")
 
 
 @pytest.mark.asyncio
+async def test_append_records_a_turn_and_ignores_a_repeat(
+    store: PgSessionStore, conn: FakeConnection
+) -> None:
+    conn.queue_fetchrow({"next_seq": 0})
+    await store.append_messages("s1", [{"role": "user", "content": "hi"}], turn_id="turn-1")
+    inserts = [
+        call.query
+        for call in conn.calls
+        if call.method == "execute" and "session_turns" in call.query
+    ]
+    assert inserts
+
+    conn.calls.clear()
+    conn.turn_seen = True
+    await store.append_messages("s1", [{"role": "user", "content": "again"}], turn_id="turn-1")
+    repeats = [
+        call
+        for call in conn.calls
+        if call.method == "execute" and "INSERT INTO sessions" in call.query
+    ]
+    assert repeats == []
+
+
+async def test_produced_runs_reads_the_owner_scoped_turns(
+    store: PgSessionStore, conn: FakeConnection
+) -> None:
+    conn.queue_fetch([{"run_id": "run-1"}])
+    assert await store.produced_runs("s1", owner_id="alice", workspace_id="ws-a") == ["run-1"]
+
+
+async def test_ensure_schema_creates_the_owner_binding_table(
+    store: PgSessionStore, conn: FakeConnection
+) -> None:
+    await store.ensure_schema()
+    queries = [call.query for call in conn.calls if call.method == "execute"]
+    assert any("pg_advisory_xact_lock" in query for query in queries)
+    assert any("CREATE TABLE IF NOT EXISTS session_owners" in query for query in queries)
+
+
+async def test_append_refuses_a_session_bound_to_another_owner(
+    store: PgSessionStore, conn: FakeConnection
+) -> None:
+    from maistro.sessions.turns import SessionNotOwned
+
+    conn.owner_row = {"owner_id": "alice", "workspace_id": "ws-a"}
+    with pytest.raises(SessionNotOwned):
+        await store.append_messages(
+            "s1",
+            [{"role": "user", "content": "hi"}],
+            owner_id="bob",
+            workspace_id="ws-a",
+        )
+
+
+async def test_delete_session_leaves_a_foreign_session_alone(
+    store: PgSessionStore, conn: FakeConnection
+) -> None:
+    conn.owner_bound = False
+    await store.delete_session("s1", owner_id="bob", workspace_id="ws-a")
+    deletes = [call for call in conn.calls if call.method == "execute" and "DELETE" in call.query]
+    assert deletes == []
+
+
 async def test_delete_session_uses_the_same_session_lock(
     store: PgSessionStore, conn: FakeConnection
 ) -> None:

@@ -155,6 +155,7 @@ class BlogProducer:
             source="i_did",
             weight=0.7,
             intent="blog post",
+            agent_id=self._self_id,
         )
         return f"# {title}\n\n{body}"
 
@@ -236,6 +237,7 @@ class SelfReflectionProducer:
             source="i_did",
             weight=0.4,
             intent="self-reflection",
+            agent_id=self._self_id,
         )
         return reply
 
@@ -294,6 +296,7 @@ class CuriosityProducer:
             source="i_did",
             weight=0.6,
             intent="curiosity research",
+            agent_id=self._self_id,
         )
         return content
 
@@ -364,5 +367,6 @@ class EmotionalProducer:
             source="i_did",
             weight=0.5,
             intent=f"emotional response ({drive_name})",
+            agent_id=self._self_id,
         )
         return content

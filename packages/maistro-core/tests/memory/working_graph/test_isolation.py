@@ -30,7 +30,7 @@ from maistro.memory.working_graph.types import (
 
 from .conftest import WORKSPACE_A, WORKSPACE_B, make_memory
 
-SCOPE = ScopeSelection(org_id="org-1", team_id="team-1", user_id="user-1")
+SCOPE = ScopeSelection(org_id="org-1", team_id="team-1", user_id="user-1", agent_id="agent-1")
 
 
 def _memory_node(memory_id: str, workspace_id: str, label: str) -> WorkingGraphNode:

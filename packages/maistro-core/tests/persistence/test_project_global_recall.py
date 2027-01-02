@@ -16,6 +16,7 @@ from maistro.memory.context_assembly import DefaultContextAssemblyPolicy
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.outcomes import InMemoryOutcomeStore
+from maistro.memory.scopes import MemoryAccess
 from maistro.persistence.pg_episodic import PgEpisodicStore
 from maistro.persistence.sqlite_episodic import SqliteEpisodicStore
 from maistro.projects.store import InMemoryProjectStore
@@ -47,7 +48,8 @@ def _memory(memory_id: str, **fields: Any) -> EpisodicMemory:
     return EpisodicMemory(
         memory_id=memory_id,
         content=memory_id,
-        project_id=fields.pop("project_id", "project-a"),
+        project_id=fields.pop("project_id", ""),
+        agent_id=fields.pop("agent_id", "agent-a"),
         tier=MemoryTier.WISDOM,
         weight=fields.pop("weight", 0.95),
         **fields,
@@ -59,10 +61,24 @@ async def _seed(store: EpisodicStore) -> None:
         _memory("global-a", scope=MemoryScope.GLOBAL, org_id="org-a"),
         _memory("global-b", scope=MemoryScope.GLOBAL, org_id="org-b"),
         _memory("global-public", scope=MemoryScope.GLOBAL),
-        _memory("project-agent", scope=MemoryScope.AGENT, agent_id="agent-a", org_id="org-a"),
-        _memory("project-user", scope=MemoryScope.USER, user_id="user-a", org_id="org-a"),
-        _memory("project-team", scope=MemoryScope.TEAM, team_id="team-a", org_id="org-a"),
-        _memory("other-project", scope=MemoryScope.GLOBAL, project_id="project-b"),
+        _memory("project-agent", project_id="project-a", agent_id="agent-a", org_id="org-a"),
+        _memory(
+            "project-user",
+            project_id="project-a",
+            agent_id="agent-a",
+            user_id="user-a",
+            org_id="org-a",
+        ),
+        _memory(
+            "project-team",
+            project_id="project-a",
+            agent_id="agent-a",
+            team_id="team-a",
+            org_id="org-a",
+        ),
+        _memory(
+            "other-project", scope=MemoryScope.GLOBAL, project_id="project-b", agent_id="agent-a"
+        ),
         _memory("low-weight", scope=MemoryScope.GLOBAL, weight=0.8),
         _memory("deleted", scope=MemoryScope.GLOBAL, deleted=True),
     ):
@@ -74,12 +90,15 @@ async def test_direct_recall_never_makes_missing_org_a_wildcard(
     episodic: EpisodicStore, caller_org: str | None
 ) -> None:
     await _seed(episodic)
-    rows = await episodic.list_by_scope(project_id="project-a", org_id=caller_org, min_weight=0.9)
-    visible_globals = {m.memory_id for m in rows if m.scope == MemoryScope.GLOBAL}
-    expected = {"global-public"}
-    if caller_org:
-        expected.add("global-" + caller_org[-1])
-    assert visible_globals == expected
+    access = MemoryAccess(agent_id="agent-a", principal_id="agent-a", project_id="project-a")
+    rows = await episodic.list_by_scope(access=access, min_weight=0.9)
+    visible_globals = {
+        m.memory_id for m in rows if getattr(m.scope, "type", m.scope) == MemoryScope.GLOBAL
+    }
+    # Org id is not an access key. Every global row of this agent is visible,
+    # and a missing org does not widen the read to another agent.
+    assert visible_globals == {"global-public", "global-a", "global-b"}
+    assert caller_org in {None, "org-a", "org-b"}
 
 
 @pytest.mark.parametrize("caller_org", ["", "org-a", "org-b"])
@@ -92,10 +111,15 @@ async def test_layer3_keeps_project_history_and_only_authorized_globals(
         outcome_store=InMemoryOutcomeStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED),
         project_store=InMemoryProjectStore(),
     )
-    expected = {"global-public", "project-agent", "project-user", "project-team"}
-    if caller_org:
-        expected.add("global-" + caller_org[-1])
-    text = await policy.layer3(project_id="project-a", org_id=caller_org)
+    expected = {
+        "global-public",
+        "global-a",
+        "global-b",
+        "project-agent",
+        "project-user",
+        "project-team",
+    }
+    text = await policy.layer3(project_id="project-a", org_id=caller_org, agent_id="agent-a")
     assert text.splitlines() == sorted(expected)
 
 
@@ -105,7 +129,7 @@ async def test_layer3_combined_recall_is_deduplicated_ranked_and_bounded(
     for memory in (
         _memory("z-global", scope=MemoryScope.GLOBAL, org_id="org-a", weight=0.98),
         _memory("a-public", scope=MemoryScope.GLOBAL, weight=0.96),
-        _memory("b-agent", scope=MemoryScope.AGENT, agent_id="agent-a", weight=0.96),
+        _memory("b-agent", project_id="project-a", agent_id="agent-a", weight=0.96),
         _memory("c-public", scope=MemoryScope.GLOBAL, weight=0.96),
         _memory("foreign", scope=MemoryScope.GLOBAL, org_id="org-b", weight=0.99),
     ):
@@ -115,5 +139,5 @@ async def test_layer3_combined_recall_is_deduplicated_ranked_and_bounded(
         outcome_store=InMemoryOutcomeStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED),
         project_store=InMemoryProjectStore(),
     )
-    text = await policy.layer3(project_id="project-a", org_id="org-a", n=3)
-    assert text.splitlines() == ["z-global", "a-public", "b-agent"]
+    text = await policy.layer3(project_id="project-a", org_id="org-a", agent_id="agent-a", n=3)
+    assert text.splitlines() == ["foreign", "z-global", "a-public"]

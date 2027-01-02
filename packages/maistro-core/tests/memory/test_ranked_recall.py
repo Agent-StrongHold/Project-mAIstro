@@ -24,6 +24,7 @@ from maistro.memory.episodic.retrieval import ScoredEpisodicRetrieval
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.outcomes import InMemoryOutcomeStore
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.types import EpisodicMemory, MemoryScope, MemoryTier, Outcome
 from maistro.projects.store import InMemoryProjectStore
 from maistro.types.agent import AgentIdentity
@@ -41,6 +42,9 @@ def _mem(content: str, weight: float, memory_id: str) -> EpisodicMemory:
         scope=MemoryScope.AGENT,
         project_id="p1",
     )
+
+
+ACCESS = MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id="p1")
 
 
 class _ListOnlyEpisodicStore:
@@ -111,7 +115,11 @@ class TestRelevanceDecidesRatherThanInsertionOrder:
         await policy.episodic_store.store(_mem("the deploy script needs sudo", 0.4, "second"))
 
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="deploy script"
+            run_id="r1",
+            agent_id="agent-1",
+            session_id="s1",
+            query="deploy script",
+            project_id="p1",
         )
 
         assert text == "the deploy script needs sudo"
@@ -126,7 +134,11 @@ class TestRelevanceDecidesRatherThanInsertionOrder:
         await policy.episodic_store.store(_mem("kubernetes ingress routing", 0.4, "first"))
 
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="deploy script"
+            run_id="r1",
+            agent_id="agent-1",
+            session_id="s1",
+            query="deploy script",
+            project_id="p1",
         )
 
         assert text == "the deploy script needs sudo"
@@ -143,7 +155,7 @@ class TestRankingGoesThroughTheProtocol:
         ]
         store = _ListOnlyEpisodicStore(rows)
 
-        result = await ScoredEpisodicRetrieval(store).retrieve("deploy script", agent_id="agent-1")
+        result = await ScoredEpisodicRetrieval(store).retrieve("deploy script", access=ACCESS)
 
         assert [m.memory_id for m in result] == ["b"]
 
@@ -153,15 +165,10 @@ class TestRankingGoesThroughTheProtocol:
         the test above while asking a durable store for the whole table."""
         store = _ListOnlyEpisodicStore([_mem("deploy script", 0.4, "a")])
 
-        await ScoredEpisodicRetrieval(store).retrieve(
-            "deploy", agent_id="agent-1", user_id="u1", team_id="t1", org_id="o1", min_weight=0.3
-        )
+        await ScoredEpisodicRetrieval(store).retrieve("deploy", access=ACCESS, min_weight=0.3)
 
         call = store.scope_calls[0]
-        assert call["agent_id"] == "agent-1"
-        assert call["user_id"] == "u1"
-        assert call["team_id"] == "t1"
-        assert call["org_id"] == "o1"
+        assert call["access"] == ACCESS
         assert call["min_weight"] == 0.3
 
     @pytest.mark.parametrize("query", ["", "deploy"])
@@ -184,8 +191,8 @@ class TestRankingGoesThroughTheProtocol:
         )
 
         layer1_call = store.scope_calls[0]
-        assert layer1_call["agent_id"] == "agent-1"
-        assert layer1_call["project_id"] == "p1"
+        assert layer1_call["access"].agent_id == "agent-1"
+        assert layer1_call["access"].project_id == "p1"
 
 
 class TestTheBudgetDropsWholeMemories:
@@ -199,7 +206,12 @@ class TestTheBudgetDropsWholeMemories:
 
         # Room for the short memory and nowhere near the long one.
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="deploy", budget_tokens=5
+            run_id="r1",
+            agent_id="agent-1",
+            session_id="s1",
+            query="deploy",
+            budget_tokens=5,
+            project_id="p1",
         )
 
         assert text == "deploy quickly"
@@ -214,7 +226,12 @@ class TestTheBudgetDropsWholeMemories:
         await policy.episodic_store.store(_mem("deploy quickly", 0.4, "b"))
 
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="deploy", budget_tokens=10_000
+            run_id="r1",
+            agent_id="agent-1",
+            session_id="s1",
+            query="deploy",
+            budget_tokens=10_000,
+            project_id="p1",
         )
 
         assert "deploy slowly" in text
@@ -231,7 +248,12 @@ class TestTheWeightBandsAreInvariants:
         await policy.episodic_store.store(_mem("deploy destroys prod", 0.95, "wisdom"))
 
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="deploy", budget_tokens=0
+            run_id="r1",
+            agent_id="agent-1",
+            session_id="s1",
+            query="deploy",
+            budget_tokens=0,
+            project_id="p1",
         )
 
         assert text == "deploy destroys prod"
@@ -246,7 +268,12 @@ class TestTheWeightBandsAreInvariants:
         await policy.episodic_store.store(_mem("deploy", below, "observation"))
 
         text = await policy.layer1(
-            run_id="r1", agent_id="agent-1", session_id="s1", query="deploy", budget_tokens=10_000
+            run_id="r1",
+            agent_id="agent-1",
+            session_id="s1",
+            query="deploy",
+            budget_tokens=10_000,
+            project_id="p1",
         )
 
         assert text == ""
@@ -281,7 +308,7 @@ class TestOneFormula:
         )
 
         result = await ScoredEpisodicRetrieval(store, embeddings).retrieve(
-            "restart the crashed worker", agent_id="agent-1"
+            "restart the crashed worker", access=ACCESS
         )
 
         # The query has four distinct words and the two memories share no
@@ -304,10 +331,8 @@ class TestOneFormula:
         ):
             await store.store(row)
 
-        by_store = await store.retrieve("deploy script", agent_id="agent-1")
-        by_reranker = await ScoredEpisodicRetrieval(store).retrieve(
-            "deploy script", agent_id="agent-1"
-        )
+        by_store = await store.retrieve("deploy script", access=ACCESS)
+        by_reranker = await ScoredEpisodicRetrieval(store).retrieve("deploy script", access=ACCESS)
 
         assert [m.memory_id for m in by_store] == [m.memory_id for m in by_reranker] == ["relevant"]
 
@@ -374,8 +399,10 @@ class TestLayer3SpendsItsBudgetOnWholeUnits:
             _outcome("the deploy needs a database migration first", "p1")
         )
 
-        generous = await policy.layer3("p1", budget_tokens=10_000, org_id="org-1")
-        stingy = await policy.layer3("p1", budget_tokens=1, org_id="org-1")
+        generous = await policy.layer3(
+            "p1", budget_tokens=10_000, org_id="org-1", agent_id="agent-1"
+        )
+        stingy = await policy.layer3("p1", budget_tokens=1, org_id="org-1", agent_id="agent-1")
 
         assert "migration" in generous
         assert stingy == ""
@@ -390,7 +417,7 @@ class TestLayer3SpendsItsBudgetOnWholeUnits:
         await policy.outcome_store.record(_outcome("some experience", "p1"))
         await policy.episodic_store.store(_mem("never deploy on a Friday", 0.95, "wisdom"))
 
-        text = await policy.layer3("p1", budget_tokens=2, org_id="org-1")
+        text = await policy.layer3("p1", budget_tokens=2, org_id="org-1", agent_id="agent-1")
 
         assert "never deploy on a Friday" in text
 
@@ -403,7 +430,7 @@ class TestLayer3SpendsItsBudgetOnWholeUnits:
         await policy.outcome_store.record(_outcome("some experience", "p1"))
         await policy.episodic_store.store(_mem("never deploy on a Friday", 0.95, "wisdom"))
 
-        text = await policy.layer3("p1", org_id="org-1")
+        text = await policy.layer3("p1", org_id="org-1", agent_id="agent-1")
 
         assert "some experience" in text
         assert "never deploy on a Friday" in text

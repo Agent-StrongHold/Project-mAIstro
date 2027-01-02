@@ -883,6 +883,11 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # Startup resolves the canonical user, Agent session, and persistent Agent
+    # stores. Holding them on the app makes the Container wiring observable.
+    app.state.user_store = container.user_store
+    app.state.agent_session_store = container.agent_session_store
+    app.state.persistent_agent_store = container.persistent_agent_store
     workspace_missions.configure_workspace_missions(_provider_data_dir() / "missions.json")
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).

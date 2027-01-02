@@ -1,182 +1,133 @@
-"""I30: Memory Scope Isolation — Hypothesis property-based tests."""
+"""I30: Memory scope isolation under the agent-ownership rule.
+
+W1 (#3231) answers an episodic read for one resolved ``MemoryAccess``.
+Visibility is owner AND scope: the record's ``agent_id`` must match, and the
+scope must be the owner's global or system memory, or the same project. A
+missing access context matches nothing. Org, user, and team ids are not
+access keys.
+"""
 
 from __future__ import annotations
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
-from maistro.memory.scopes import build_scope_filter, matches_scope
-from maistro.memory.types import EpisodicMemory, MemoryScope
+from maistro.memory.scopes import MemoryAccess, matches_scope
+from maistro.memory.types import EpisodicMemory, MemoryScope, MemoryScopeRef
 
 
-def _make_memory(scope, agent_id=None, user_id=None, team_id=None, org_id=None):
-    return EpisodicMemory(
-        scope=scope,
-        agent_id=agent_id,
-        user_id=user_id,
-        team_id=team_id,
-        org_id=org_id,
-    )
+def _memory(
+    *,
+    agent_id: str,
+    scope: MemoryScope = MemoryScope.GLOBAL,
+    project_id: str | None = None,
+) -> EpisodicMemory:
+    if scope == MemoryScope.PROJECT:
+        ref = MemoryScopeRef(type=MemoryScope.PROJECT, project_id=project_id or "proj-a")
+    else:
+        ref = MemoryScopeRef(type=scope)
+    return EpisodicMemory(agent_id=agent_id, scope=ref, content="scoped")
+
+
+def _access(agent_id: str, project_id: str | None = None) -> MemoryAccess:
+    return MemoryAccess(agent_id=agent_id, principal_id=agent_id, project_id=project_id)
 
 
 class ScopeIsolationMachine(RuleBasedStateMachine):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self.global_mem = _make_memory(MemoryScope.GLOBAL)
-        self.org_mem = _make_memory(MemoryScope.ORGANIZATION, org_id="org1")
-        self.team_mem = _make_memory(MemoryScope.TEAM, team_id="team1", org_id="org1")
-        self.user_mem = _make_memory(MemoryScope.USER, user_id="user1")
-        self.agent_mem = _make_memory(MemoryScope.AGENT, agent_id="agent1")
+        self.global_mem = _memory(agent_id="agent1")
+        self.project_mem = _memory(agent_id="agent1", scope=MemoryScope.PROJECT, project_id="proj-a")
+        self.system_mem = _memory(agent_id="agent1", scope=MemoryScope.SYSTEM)
+        self.foreign_mem = _memory(agent_id="agent2")
 
-    @rule(
-        agent_id=st.none(),
-        user_id=st.none(),
-        team_id=st.none(),
-        org_id=st.none(),
-    )
-    def check_global_visible_to_all(self, agent_id, user_id, team_id, org_id):
-        filters = build_scope_filter(agent_id, user_id, team_id, org_id)
-        assert matches_scope(self.global_mem, filters)
-
-    @rule(
-        org_id=st.sampled_from(["org1", "org2"]),
-    )
-    def check_org_isolation(self, org_id):
-        filters = build_scope_filter(org_id=org_id)
-        if org_id == "org1":
-            assert matches_scope(self.org_mem, filters)
-        else:
-            assert not matches_scope(self.org_mem, filters)
-
-    @rule(
-        org_id=st.sampled_from(["org1", "org2"]),
-    )
-    def check_team_requires_same_org(self, org_id):
-        filters = build_scope_filter(team_id="team1", org_id=org_id)
-        if org_id == "org1":
-            assert matches_scope(self.team_mem, filters)
-        else:
-            assert not matches_scope(self.team_mem, filters)
-
-    @rule(
-        user_id=st.sampled_from(["user1", "user2"]),
-    )
-    def check_user_isolation(self, user_id):
-        filters = build_scope_filter(user_id=user_id)
-        if user_id == "user1":
-            assert matches_scope(self.user_mem, filters)
-        else:
-            assert not matches_scope(self.user_mem, filters)
-
-    @rule(
-        agent_id=st.sampled_from(["agent1", "agent2"]),
-    )
-    def check_agent_isolation(self, agent_id):
-        filters = build_scope_filter(agent_id=agent_id)
+    @rule(agent_id=st.sampled_from(["agent1", "agent2"]))
+    def check_owner_sees_own_global(self, agent_id: str) -> None:
+        access = _access(agent_id)
         if agent_id == "agent1":
-            assert matches_scope(self.agent_mem, filters)
+            assert matches_scope(self.global_mem, access)
         else:
-            assert not matches_scope(self.agent_mem, filters)
+            assert not matches_scope(self.global_mem, access)
+
+    @rule(project_id=st.sampled_from(["proj-a", "proj-b"]))
+    def check_project_requires_the_same_project(self, project_id: str) -> None:
+        access = _access("agent1", project_id)
+        if project_id == "proj-a":
+            assert matches_scope(self.project_mem, access)
+        else:
+            assert not matches_scope(self.project_mem, access)
+
+    @rule(agent_id=st.sampled_from(["agent1", "agent2"]))
+    def check_system_memory_stays_with_its_owner(self, agent_id: str) -> None:
+        access = _access(agent_id)
+        if agent_id == "agent1":
+            assert matches_scope(self.system_mem, access)
+        else:
+            assert not matches_scope(self.system_mem, access)
 
     @invariant()
-    def global_always_visible(self):
-        filters = build_scope_filter()
-        assert matches_scope(self.global_mem, filters)
+    def missing_access_matches_nothing(self) -> None:
+        assert not matches_scope(self.global_mem, None)
+        assert not matches_scope(self.project_mem, None)
+        assert not matches_scope(self.foreign_mem, _access(""))
 
     @invariant()
-    def global_with_org_restricted(self):
-        restricted_mem = _make_memory(MemoryScope.GLOBAL, org_id="org_secret")
-        same_org_filters = build_scope_filter(org_id="org_secret")
-        assert matches_scope(restricted_mem, same_org_filters)
-        diff_org_filters = build_scope_filter(org_id="org_other")
-        assert not matches_scope(restricted_mem, diff_org_filters)
+    def project_memory_is_hidden_without_a_project(self) -> None:
+        assert not matches_scope(self.project_mem, _access("agent1"))
 
 
 TestScopeIsolationMachine = ScopeIsolationMachine.TestCase
 
 
-def test_global_visible_to_everyone():
-    mem = _make_memory(MemoryScope.GLOBAL)
-    filters = build_scope_filter()
-    assert matches_scope(mem, filters)
+def test_owner_sees_own_global_memory() -> None:
+    mem = _memory(agent_id="agent1")
+    assert matches_scope(mem, _access("agent1"))
 
 
-def test_org_memory_visible_to_same_org():
-    mem = _make_memory(MemoryScope.ORGANIZATION, org_id="org1")
-    filters = build_scope_filter(org_id="org1")
-    assert matches_scope(mem, filters)
+def test_other_agent_cannot_see_global_memory() -> None:
+    mem = _memory(agent_id="agent1")
+    assert not matches_scope(mem, _access("agent2"))
 
 
-def test_org_memory_hidden_from_other_org():
-    mem = _make_memory(MemoryScope.ORGANIZATION, org_id="org1")
-    filters = build_scope_filter(org_id="org2")
-    assert not matches_scope(mem, filters)
+def test_project_memory_requires_matching_project() -> None:
+    mem = _memory(agent_id="agent1", scope=MemoryScope.PROJECT, project_id="proj-a")
+    assert matches_scope(mem, _access("agent1", "proj-a"))
+    assert not matches_scope(mem, _access("agent1", "proj-b"))
+    assert not matches_scope(mem, _access("agent1"))
 
 
-def test_team_memory_requires_matching_team_and_org():
-    mem = _make_memory(MemoryScope.TEAM, team_id="t1", org_id="org1")
-    filters_same = build_scope_filter(team_id="t1", org_id="org1")
-    assert matches_scope(mem, filters_same)
-    filters_diff_org = build_scope_filter(team_id="t1", org_id="org2")
-    assert not matches_scope(mem, filters_diff_org)
+def test_unresolved_access_fails_closed() -> None:
+    mem = _memory(agent_id="agent1")
+    assert not matches_scope(mem, None)
+    assert not matches_scope(mem, MemoryAccess(agent_id="agent1", principal_id=""))
 
 
-def test_user_memory_visible_to_same_user():
-    mem = _make_memory(MemoryScope.USER, user_id="u1")
-    filters = build_scope_filter(user_id="u1")
-    assert matches_scope(mem, filters)
+def test_ownerless_memory_is_invisible() -> None:
+    mem = EpisodicMemory(content="unowned", scope=MemoryScopeRef(type=MemoryScope.GLOBAL))
+    assert not matches_scope(mem, _access("agent1"))
 
 
-def test_user_memory_hidden_from_other_user():
-    mem = _make_memory(MemoryScope.USER, user_id="u1")
-    filters = build_scope_filter(user_id="u2")
-    assert not matches_scope(mem, filters)
-
-
-def test_agent_memory_visible_to_same_agent():
-    mem = _make_memory(MemoryScope.AGENT, agent_id="a1")
-    filters = build_scope_filter(agent_id="a1")
-    assert matches_scope(mem, filters)
-
-
-def test_agent_memory_hidden_from_other_agent():
-    mem = _make_memory(MemoryScope.AGENT, agent_id="a1")
-    filters = build_scope_filter(agent_id="a2")
-    assert not matches_scope(mem, filters)
-
-
-def test_global_with_org_visible_to_same_org():
-    mem = _make_memory(MemoryScope.GLOBAL, org_id="org1")
-    filters = build_scope_filter(org_id="org1")
-    assert matches_scope(mem, filters)
-
-
-def test_global_with_org_hidden_from_different_org():
-    mem = _make_memory(MemoryScope.GLOBAL, org_id="org1")
-    filters = build_scope_filter(org_id="org2")
-    assert not matches_scope(mem, filters)
-
-
-def test_build_scope_filter_always_includes_global():
-    filters = build_scope_filter()
-    scopes = [s for s, _ in filters]
-    assert MemoryScope.GLOBAL in scopes
+def test_org_id_is_not_an_access_key() -> None:
+    mem = EpisodicMemory(
+        agent_id="agent1",
+        org_id="org1",
+        scope=MemoryScopeRef(type=MemoryScope.GLOBAL),
+        content="owned",
+    )
+    assert matches_scope(mem, _access("agent1"))
+    assert not matches_scope(mem, _access("agent2"))
 
 
 @given(
-    scope=st.sampled_from([s for s in MemoryScope if s != MemoryScope.SESSION]),
-    agent_id=st.text(min_size=1, max_size=10),
-    user_id=st.text(min_size=1, max_size=10),
-    team_id=st.text(min_size=1, max_size=10),
-    org_id=st.text(min_size=1, max_size=10),
+    owner=st.text(min_size=1, max_size=12).filter(str.strip),
+    reader=st.text(min_size=1, max_size=12).filter(str.strip),
+    project=st.one_of(st.none(), st.text(min_size=1, max_size=12).filter(str.strip)),
 )
-@settings(max_examples=30)
-def test_scope_filter_isolation_property(scope, agent_id, user_id, team_id, org_id):
-    mem = _make_memory(scope, agent_id=agent_id, user_id=user_id, team_id=team_id, org_id=org_id)
-    filters = build_scope_filter(
-        agent_id=agent_id if scope == MemoryScope.AGENT else None,
-        user_id=user_id if scope == MemoryScope.USER else None,
-        team_id=team_id if scope == MemoryScope.TEAM else None,
-        org_id=org_id if scope in (MemoryScope.ORGANIZATION, MemoryScope.TEAM, MemoryScope.GLOBAL) else None,
-    )
-    assert matches_scope(mem, filters)
+@settings(max_examples=40)
+def test_visibility_is_owner_and_scope(owner: str, reader: str, project: str | None) -> None:
+    global_mem = _memory(agent_id=owner)
+    project_mem = _memory(agent_id=owner, scope=MemoryScope.PROJECT, project_id="proj-a")
+    access = _access(reader, project)
+    assert matches_scope(global_mem, access) is (reader == owner)
+    expected_project = reader == owner and project == "proj-a"
+    assert matches_scope(project_mem, access) is expected_project

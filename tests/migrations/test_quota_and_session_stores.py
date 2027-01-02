@@ -110,7 +110,11 @@ async def _recreate_scratch_database(url: str) -> None:
 #: `PgQuotaTracker` now also touches `quota_usage_events` (the durable event
 #: identities that make `record_usage` retries harmless), which 039 creates and
 #: 023 knows nothing about.
-_TARGET_REVISION = "039_quota_usage_event_identity"
+#:
+#: Moved 039 -> 082 by #3379. `PgSessionStore` now binds every session in
+#: `session_owners`, which 082 creates and 039 knows nothing about. The pin
+#: stays a name rather than `head`, so a later migration is not acquired here.
+_TARGET_REVISION = "082"
 
 
 def test_the_pinned_revision_is_the_one_this_suite_covers() -> None:
@@ -131,9 +135,9 @@ def test_the_pinned_revision_is_the_one_this_suite_covers() -> None:
 def migrated_url() -> str:
     """A scratch database with the revision that creates these tables applied.
 
-    That revision is `039_quota_usage_event_identity` as of #1204, `023` as of
-    #327, and was `005` before it -- not the `004_quota_sessions` this suite was
-    written against. #122 landed `005_engine_runtime_tables` first and it creates
+    That revision is `082` as of #3379, `039_quota_usage_event_identity` as of
+    #1204, `023` as of #327, and was `005` before it -- not the
+    `004_quota_sessions` this suite was written against. #122 landed `005_engine_runtime_tables` first and it creates
     `quota_usage` and `sessions` with the same shapes, so this branch's own
     migration became a duplicate that failed with `DuplicateTable` and has been
     deleted. The suite is the part worth keeping — it exercises the *stores*

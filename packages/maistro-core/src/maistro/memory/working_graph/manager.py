@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from maistro.memory.working_graph.backend import (
     BackendFactory,
@@ -56,29 +56,47 @@ class WorkspaceWorkingMemoryManager:
         sources: Sequence[WorkingMemorySource],
         backend_factory: BackendFactory | None = None,
         max_active_graphs: int = 64,
+        source_factory: Callable[[str], Sequence[WorkingMemorySource]] | None = None,
     ) -> None:
         if max_active_graphs < 1:
             raise ValueError("max_active_graphs must be at least 1")
         self._sources = list(sources)
+        self._source_factory = source_factory
         self._backend_factory = backend_factory or _embedded_factory
         self._max_active_graphs = max_active_graphs
         self._graphs: OrderedDict[str, WorkspaceWorkingMemory] = OrderedDict()
 
-    async def graph(self, workspace_id: str) -> WorkspaceWorkingMemory:
-        """The one working graph for ``workspace_id``, created on first use."""
+    @staticmethod
+    def _graph_key(workspace_id: str, agent_id: str) -> str:
+        owner = agent_id.strip()
+        return workspace_id if not owner else f"{workspace_id}\x1f{owner}"
+
+    def _sources_for(self, agent_id: str) -> list[WorkingMemorySource]:
+        if self._source_factory is None:
+            return self._sources
+        return list(self._source_factory(agent_id.strip()))
+
+    async def graph(self, workspace_id: str, *, agent_id: str = "") -> WorkspaceWorkingMemory:
+        """The working graph for ``workspace_id``, created on first use.
+
+        A non-empty ``agent_id`` keeps that owner's projection separate from
+        another owner of the same Workspace. A blank owner uses the sources
+        the manager was built with.
+        """
         if not workspace_id.strip():
             raise WorkingMemoryError("workspace_id must be a non-empty string")
-        existing = self._graphs.get(workspace_id)
+        key = self._graph_key(workspace_id, agent_id)
+        existing = self._graphs.get(key)
         if existing is not None:
-            self._graphs.move_to_end(workspace_id)
+            self._graphs.move_to_end(key)
             return existing
         await self._evict_overflow()
         graph = WorkspaceWorkingMemory(
             workspace_id=workspace_id,
             backend=self._backend_factory(workspace_id),
-            sources=self._sources,
+            sources=self._sources_for(agent_id),
         )
-        self._graphs[workspace_id] = graph
+        self._graphs[key] = graph
         return graph
 
     async def context(
@@ -88,6 +106,7 @@ class WorkspaceWorkingMemoryManager:
         *,
         limit: int = 8,
         hops: int = 1,
+        agent_id: str = "",
     ) -> GraphContext:
         """Convenience read: the Workspace Agent's one call into the seam.
 
@@ -96,7 +115,7 @@ class WorkspaceWorkingMemoryManager:
         logged here, so operators see that working memory — never durable
         truth — is the impaired side.
         """
-        graph = await self.graph(workspace_id)
+        graph = await self.graph(workspace_id, agent_id=agent_id)
         context = await graph.context(query, limit=limit, hops=hops)
         if context.health is not WorkingMemoryHealth.HEALTHY:
             logger.warning(
@@ -107,24 +126,35 @@ class WorkspaceWorkingMemoryManager:
             )
         return context
 
+    def _keys_for(self, workspace_id: str) -> list[str]:
+        prefix = f"{workspace_id}\x1f"
+        return [key for key in self._graphs if key == workspace_id or key.startswith(prefix)]
+
     async def status(self, workspace_id: str) -> WorkingMemoryStatus | None:
         """Status without creating a graph for a Workspace that has none."""
-        graph = self._graphs.get(workspace_id)
-        if graph is None:
+        keys = self._keys_for(workspace_id)
+        if not keys:
             return None
-        return await graph.status()
+        return await self._graphs[keys[-1]].status()
 
     async def discard(self, workspace_id: str) -> WorkingMemoryStatus:
         """Discard one Workspace's projection (it may be rebuilt at will)."""
-        graph = self._graphs.pop(workspace_id, None)
-        if graph is None:
+        keys = self._keys_for(workspace_id)
+        if not keys:
             return WorkingMemoryStatus(
                 workspace_id=workspace_id,
                 health=WorkingMemoryHealth.COLD,
                 backend="none",
             )
-        status = await graph.discard()
-        await graph.close()
+        status = WorkingMemoryStatus(
+            workspace_id=workspace_id,
+            health=WorkingMemoryHealth.COLD,
+            backend="none",
+        )
+        for key in keys:
+            graph = self._graphs.pop(key)
+            status = await graph.discard()
+            await graph.close()
         return status
 
     async def _evict_overflow(self) -> None:

@@ -40,7 +40,7 @@ health state rather than as silence (ADR-082226-5104 §5, #776).
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, Final
 
 from maistro.memory.working_graph.hydration import (
@@ -99,17 +99,19 @@ class WorkspaceProjectMemorySource:
         episodic: EpisodicStore,
         projects: ProjectScopeStore,
         max_projects: int = MAX_PROJECTS_PER_HYDRATION,
+        agent_id: str = "",
     ) -> None:
         self._episodic = episodic
         self._projects = projects
         self._max_projects = max_projects
+        self._agent_id = agent_id
 
     async def collect(self, workspace_id: str, *, limit: int) -> WorkingMemorySnapshot:
         merged = WorkingMemorySnapshot(workspace_id=workspace_id)
         for project_id in await self._workspace_project_ids(workspace_id):
             source = DurableMemorySource(
                 episodic=self._episodic,
-                scope=ScopeSelection(project_id=project_id),
+                scope=ScopeSelection(project_id=project_id, agent_id=self._agent_id or None),
             )
             snapshot = await source.collect(workspace_id, limit=limit)
             merged.nodes.extend(snapshot.nodes)
@@ -210,6 +212,7 @@ def build_workspace_working_memory(
     projects: ProjectScopeStore,
     runs: RunStore,
     max_active_graphs: int = 64,
+    agent_id: str = "",
 ) -> WorkspaceWorkingMemoryManager:
     """The Container's working-memory manager: one graph per active Workspace.
 
@@ -219,11 +222,21 @@ def build_workspace_working_memory(
     demand and LadybugDB's adapter will replace per-Workspace in kind
     (ADR-082226-5104 §5).
     """
-    sources: list[WorkingMemorySource] = [
-        WorkspaceProjectMemorySource(episodic=episodic, projects=projects),
-        RunProvenanceHydrationSource(WorkspaceRunStoreProvenanceSource(runs=runs)),
-    ]
-    return WorkspaceWorkingMemoryManager(sources=sources, max_active_graphs=max_active_graphs)
+
+    def _sources_for_owner(owner: str) -> list[WorkingMemorySource]:
+        return [
+            WorkspaceProjectMemorySource(
+                episodic=episodic, projects=projects, agent_id=owner or agent_id
+            ),
+            RunProvenanceHydrationSource(WorkspaceRunStoreProvenanceSource(runs=runs)),
+        ]
+
+    factory: Callable[[str], Sequence[WorkingMemorySource]] = _sources_for_owner
+    return WorkspaceWorkingMemoryManager(
+        sources=_sources_for_owner(agent_id),
+        max_active_graphs=max_active_graphs,
+        source_factory=factory,
+    )
 
 
 _BLOCK_LIMIT: Final = 6
@@ -268,6 +281,8 @@ async def working_memory_context_message(
     manager: WorkspaceWorkingMemoryManager | None,
     workspace_id: str,
     messages: Sequence[dict[str, Any]],
+    *,
+    agent_id: str = "",
 ) -> dict[str, str] | None:
     """The working-memory system message for one chat turn, or ``None``.
 
@@ -292,7 +307,7 @@ async def working_memory_context_message(
     # turn — the read below answers UNAVAILABLE honestly either way. The
     # freshness/cost trade is the M3 floor's; tuning is #301/M4.
     try:
-        graph = await manager.graph(workspace_id)
+        graph = await manager.graph(workspace_id, agent_id=agent_id)
         await graph.hydrate()
     except Exception:
         logger.warning(
@@ -300,7 +315,9 @@ async def working_memory_context_message(
             workspace_id,
             exc_info=True,
         )
-    context = await manager.context(workspace_id, query, limit=_QUERY_LIMIT, hops=_CONTEXT_HOPS)
+    context = await manager.context(
+        workspace_id, query, limit=_QUERY_LIMIT, hops=_CONTEXT_HOPS, agent_id=agent_id
+    )
     return {"role": "system", "content": render_working_memory_block(context)}
 
 

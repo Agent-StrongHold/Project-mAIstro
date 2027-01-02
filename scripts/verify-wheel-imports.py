@@ -56,6 +56,7 @@ CORE_PUBLIC_SURFACE = [
     # in this repository drives it directly until a downstream product wires
     # the canonical settlement path (#2721 seam).
     "maistro.adoption",
+    "maistro.agent_session",
     "maistro.agents",
     "maistro.agents.intents",
     # ADR-076 API-wide HTTP version negotiation (shared by maistro-server and
@@ -138,6 +139,7 @@ CORE_PUBLIC_SURFACE = [
     "maistro.system_workers",
     "maistro.testing",
     "maistro.types",
+    "maistro.users",
     # Workshop core protocols and models (#2861, ADR-121326-2861): template
     # store, importer/exporter, widget registry, composition runtime and
     # durable layout boundary. Pure-library surface (pydantic + stdlib;

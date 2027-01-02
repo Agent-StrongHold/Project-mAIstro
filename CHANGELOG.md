@@ -25,9 +25,13 @@ or placeholder-only section.
 
 ### Added
 
+- Canonical user records, Agent session stores, and persistent Agent identity stores, with PostgreSQL migrations `082`, `083`, and `084`. The persistent-agent specification is updated so later owner decisions govern where the 2026-12-21 text disagrees. (#3379, #3282)
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
+
 ### Security
+
+- **Episodic memory reads require the owning Agent (#3302, #3301).** A memory write without an `agent_id` is refused, and a read without a resolved owner returns nothing. Project memories stay inside the matching project. Turing chat capture and producers record the runtime's agent id as that owner.
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
 
@@ -44,6 +48,10 @@ or placeholder-only section.
 - **minimatch 11.0.31 clears GHSA-p9q2-3w37-w9wr (#3414).** The Hive Conductor and Canvas frontends lock `minimatch` at 11.0.31, the first line that includes the 11.0.25 fix. `npm audit` reports no remaining findings on those lockfiles.
 
 ### Fixed
+
+- **User and Agent session writes keep concurrent changes (#3379).** A password change no longer restores older settings, a focus update no longer clears a pause, a refused SQLite user write no longer holds the store lock, and PostgreSQL `produced_runs` binds the owner pair it queries.
+
+- **Session-store migration checks include owner bindings (#3379).** The quota and session migration suite now applies revision `082`, and the chain-head checks follow `084`. The six new durable tables are inventoried for retention. Session-store tests seed or fake the owner binding those reads now require.
 
 - **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
 

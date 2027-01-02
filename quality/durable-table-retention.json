@@ -41,6 +41,45 @@
       "notes": "One row per registered agent; no delete path."
     },
     {
+      "table": "agent_actions",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/agent_session/pg_store.py",
+      "data_class": "audit",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Append-only Agent action receipts (#3379, alembic 084). INSERT and SELECT only; no deletion path yet."
+    },
+    {
+      "table": "agent_run_ledger",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/agent_session/pg_store.py",
+      "data_class": "execution_state",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Append-only record of which graph candidate an Agent session promoted or discarded (#3379, alembic 084). No deletion path yet."
+    },
+    {
+      "table": "agent_sessions",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/agent_session/pg_store.py",
+      "data_class": "execution_state",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Durable Agent session records (#3379, alembic 084). Status changes stay on the row; no deletion path yet."
+    },
+    {
       "table": "asset_definitions",
       "backends": [
         "postgres"
@@ -461,6 +500,19 @@
       "deletion_path": "maistro.workspaces.sqlite_store:SqliteWorkspaceStore.delete",
       "issue": "#325",
       "notes": "Deleted only on an explicit DELETE /workspaces/{id}; lives as long as the tenant wants it. Needs an explicit indefinite_by_decision."
+    },
+    {
+      "table": "canonical_users",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/users/pg_store.py",
+      "data_class": "customer_pii",
+      "retention": "undecided",
+      "deletion_path": "maistro.users.pg_store:PgUserStore.delete",
+      "issue": "#325",
+      "notes": "Canonical user records (#3379, alembic 082). Deleted only by an explicit user-store delete; no retention sweep."
     },
     {
       "table": "canvas_blobs",
@@ -1412,6 +1464,19 @@
       "notes": "Optional SQLite shadow-evaluation sample log for ShadowRecorder (SPEC-121626-52fd); stores hashed inputs, live/candidate JSON outputs, and agreement counts for offline cutover inspection. No automated retention sweep yet; tracked under #325."
     },
     {
+      "table": "session_owners",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/persistence/pg_sessions.py",
+      "data_class": "conversation_history",
+      "retention": "undecided",
+      "deletion_path": "maistro.persistence.pg_sessions:PgSessionStore.delete_session",
+      "issue": "#325",
+      "notes": "One owner binding per conversation session (#3379, alembic 082). An explicit delete_session removes the binding with the session. The TTL purge deletes expired messages and turn markers and leaves the binding, so a later append still has to match the original owner."
+    },
+    {
       "table": "story_templates",
       "backends": [
         "postgres"
@@ -1707,6 +1772,19 @@
       "deletion_path": null,
       "issue": "#98",
       "notes": "One row per Workspace BacklogItem. No delete path yet, and Workspace deletion does not purge them; the PostgreSQL slice of #98 decides retention (likely bounded_by_parent on canonical_workspaces)."
+    },
+    {
+      "table": "persistent_agents",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/agents/persistent/pg_store.py",
+      "data_class": "configuration",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Persistent Agent identity (#3282, alembic 083). Status can change; no deletion path yet."
     },
     {
       "table": "canonical_workspace_deletions",

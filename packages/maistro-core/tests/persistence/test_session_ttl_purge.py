@@ -42,6 +42,11 @@ async def _row_count(store: SqliteSessionStore) -> int:
 
 async def _insert_at(store: SqliteSessionStore, session_id: str, seq: int, ts: float) -> None:
     await store._conn.execute(
+        "INSERT OR IGNORE INTO session_owners (session_id, owner_id, workspace_id, bound_at) "
+        "VALUES (?, '', '', ?)",
+        (session_id, ts),
+    )
+    await store._conn.execute(
         "INSERT INTO sessions (session_id, seq, role, content, timestamp) VALUES (?, ?, ?, ?, ?)",
         (session_id, seq, "user", "secret message", ts),
     )
@@ -232,6 +237,8 @@ class _HealthFakePool:
                 return _Acquire()
 
             async def fetchrow(self, query: str, *args: object) -> Any:
+                if "session_owners" in query:
+                    return {"owner_id": "", "workspace_id": ""}
                 if "MAX(seq)" in query:
                     return {"next_seq": 0}
                 if "to_regclass" in query:

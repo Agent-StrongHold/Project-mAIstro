@@ -12,6 +12,7 @@ import logging
 import pytest
 
 from maistro.memory.episodic.store import InMemoryEpisodicStore
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.working_graph import (
     DurableMemorySource,
     EmbeddedGraphBackend,
@@ -26,7 +27,7 @@ from maistro.memory.working_graph.types import (
 
 from .conftest import WORKSPACE_A, ExplodingSource, make_memory
 
-SCOPE = ScopeSelection(org_id="org-1", team_id="team-1", user_id="user-1")
+SCOPE = ScopeSelection(org_id="org-1", team_id="team-1", user_id="user-1", agent_id="agent-1")
 
 
 class BrokenBackend(EmbeddedGraphBackend):
@@ -45,7 +46,11 @@ async def test_discard_and_rebuild_loses_no_durable_data(
     )
     before = await manager.context(WORKSPACE_A, "poster")
     assert len(before.nodes) == 1
-    durable_before = await episodic.list_by_scope(org_id="org-1", limit=10)
+    durable_before = await episodic.list_by_scope(
+        access=MemoryAccess(agent_id="agent-1", principal_id="agent-1"),
+        limit=10,
+    )
+    assert [m.memory_id for m in durable_before] == ["mem-1"]
 
     graph = await manager.graph(WORKSPACE_A)
     discarded = await graph.discard()
@@ -53,7 +58,10 @@ async def test_discard_and_rebuild_loses_no_durable_data(
     assert discarded.node_count == 0
 
     # Durable truth is untouched by discarding the projection.
-    durable_after_discard = await episodic.list_by_scope(org_id="org-1", limit=10)
+    durable_after_discard = await episodic.list_by_scope(
+        access=MemoryAccess(agent_id="agent-1", principal_id="agent-1"),
+        limit=10,
+    )
     assert [m.memory_id for m in durable_after_discard] == [m.memory_id for m in durable_before]
 
     rebuilt = await graph.hydrate(force=True)
@@ -85,7 +93,10 @@ async def test_unavailable_backend_reports_degraded_state_and_durable_intact(
     )
 
     # The durable system of record is intact and still serves reads.
-    durable = await episodic.list_by_scope(org_id="org-1", user_id="user-1", limit=10)
+    durable = await episodic.list_by_scope(
+        access=MemoryAccess(agent_id="agent-1", principal_id="user-1"),
+        limit=10,
+    )
     assert [m.memory_id for m in durable] == ["mem-1"]
 
 

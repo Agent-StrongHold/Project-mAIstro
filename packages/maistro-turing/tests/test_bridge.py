@@ -27,17 +27,17 @@ class FakeEpisodicStore:
     def __init__(self) -> None:
         self.stored: list[Any] = []
         self.last_user_id: str | None = None
+        self.last_agent_id: str | None = None
 
     async def store(self, memory: Any) -> str:
         self.stored.append(memory)
         return "mem-1"
 
-    async def retrieve(
-        self, query: str, *, user_id: str | None = None, limit: int = 5
-    ) -> list[Any]:
+    async def retrieve(self, query: str, *, access: Any = None, limit: int = 5) -> list[Any]:
         from maistro.types.memory import EpisodicMemory, MemoryTier
 
-        self.last_user_id = user_id
+        self.last_user_id = None if access is None else access.principal_id
+        self.last_agent_id = None if access is None else access.agent_id
 
         return [
             EpisodicMemory(
@@ -45,7 +45,8 @@ class FakeEpisodicStore:
                 tier=MemoryTier.OBSERVATION,
                 content=f"{query}-{i}",
                 weight=0.3,
-                user_id=user_id,
+                user_id=self.last_user_id,
+                agent_id=self.last_agent_id or "",
             )
             for i in range(min(limit, 2))
         ]
@@ -214,15 +215,19 @@ class TestTuringMemoryBridge:
     async def test_retrieve_episodes_delegates_and_shapes_output(self) -> None:
         store = FakeEpisodicStore()
         bridge = TuringMemoryBridge(episodic_store=store)
-        result = await bridge.retrieve_episodes("query", limit=2)
+        result = await bridge.retrieve_episodes("query", limit=2, agent_id="agent-7")
         assert len(result) == 2
         assert result[0]["memory_id"] == "mem-0"
         assert result[0]["content"] == "query-0"
         assert result[0]["tier"] == "observation"
         assert result[0]["weight"] == 0.3
         assert isinstance(result[0]["created_at"], str)
-        # Unscoped retrieval does not claim a scope filter.
-        assert store.last_user_id is None
+        assert store.last_agent_id == "agent-7"
+
+        # A read with no owning Agent returns nothing and does not query again.
+        store.last_agent_id = None
+        assert await bridge.retrieve_episodes("query") == []
+        assert store.last_agent_id is None
 
     async def test_store_episode_carries_principal_provenance(self) -> None:
         """Scoped writes persist the caller's identity on the row (#859).
@@ -260,9 +265,10 @@ class TestTuringMemoryBridge:
         store = FakeEpisodicStore()
         bridge = TuringMemoryBridge(episodic_store=store)
 
-        result = await bridge.retrieve_episodes("query", user_id="user-7")
+        result = await bridge.retrieve_episodes("query", user_id="user-7", agent_id="agent-7")
         assert len(result) == 2
         assert store.last_user_id == "user-7"
+        assert store.last_agent_id == "agent-7"
         assert all(item["content"].startswith("query") for item in result)
 
     async def test_store_learning_with_no_store_returns_zero(self) -> None:

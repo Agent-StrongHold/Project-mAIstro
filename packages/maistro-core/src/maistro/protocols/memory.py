@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from maistro.memory.learnings.lifecycle import StageTransition
+    from maistro.memory.scopes import MemoryAccess
     from maistro.memory.user_model.types import UserModelFact
     from maistro.persistence.audit_pages import AuditPage
     from maistro.types.memory import (
@@ -264,23 +265,36 @@ class LearningExtractor(Protocol):
 
 @runtime_checkable
 class EpisodicStore(Protocol):
-    """7-tier episodic memory with weight-bounded tiers."""
+    """7-tier episodic memory with weight-bounded tiers.
+
+    W1 (#3231, spec §4.2/§4.3): reads answer one resolved
+    :class:`~maistro.memory.scopes.MemoryAccess` -- owner AND scope, never
+    widened. A caller with no access context gets ``[]``; there is no
+    unscoped read. Writes without an authoritative ``agent_id`` owner are
+    refused at the store boundary (AC-52).
+    """
 
     async def store(self, memory: EpisodicMemory) -> str:
-        """Store a memory. Returns memory_id."""
+        """Store a memory. Returns memory_id.
+
+        A memory with a blank ``agent_id`` is refused
+        (:class:`~maistro.types.memory.MemoryOwnerRequired`), never assigned
+        an owner by guesswork (AC-52).
+        """
         ...
 
     async def retrieve(
         self,
         query: str,
         *,
-        agent_id: str | None = None,
-        user_id: str | None = None,
-        team_id: str | None = None,
-        org_id: str | None = None,
+        access: MemoryAccess | None = None,
         limit: int = 5,
     ) -> list[EpisodicMemory]:
-        """Retrieve relevant memories, scope-filtered."""
+        """Retrieve the memories inside `access`, ranked against `query`.
+
+        Scope runs before ranking (§4.2), so relevance cannot expand access
+        (AC-28); an absent or unresolved access context retrieves nothing.
+        """
         ...
 
     async def reinforce(self, memory_id: str, delta: float = REINFORCE_DELTA) -> None:
@@ -290,21 +304,54 @@ class EpisodicStore(Protocol):
     async def list_by_scope(
         self,
         *,
-        agent_id: str | None = None,
-        user_id: str | None = None,
-        team_id: str | None = None,
-        org_id: str | None = None,
-        project_id: str | None = None,
+        access: MemoryAccess | None = None,
         min_weight: float = 0.0,
         limit: int = 50,
     ) -> list[EpisodicMemory]:
-        """Scope-filtered memories at or above min_weight, no content matching.
+        """The memories inside `access` at or above min_weight, no content
+        matching -- what a reranker wants.
 
-        `user_id` is one of the scope axes root CLAUDE.md decision 7 / ADR-068
-        names (global -> org -> team -> user -> agent -> session), and
-        `retrieve` above has always accepted it. It was missing here, so a
-        caller that wanted the scoped set *without* content matching -- which is
-        what a reranker wants -- could not express a user scope at all (#622).
+        The access context composes owner AND scope (§4.3): the owning
+        agent's global memory, the system namespace, and project-scoped
+        memory under the same project id. An absent or unresolved context
+        returns nothing -- there is no unscoped read and no identity-less
+        widening (#622's axis list is superseded by the ownership model).
+        """
+        ...
+
+    async def list_owned(
+        self, agent_id: str, *, min_weight: float = 0.0, limit: int = 1000
+    ) -> list[EpisodicMemory]:
+        """Every live memory this agent owns, across all of its scopes.
+
+        The owner-wide read — the retrieval-side twin of ``claim_unowned``
+        — and the one legitimate way to read an agent's *whole* memory set:
+        its global rows plus every project's. Authorization is by ownership
+        (the caller names the owner), not by an access context, because this
+        is a derived-artifact hydration source (spec §4.4: a working-memory
+        projection carries its owner and is filled from what the owner may
+        read), not a retrieval. Per-read scope still applies on top: what a
+        *recall* may surface is decided by ``matches_scope`` against the
+        caller's access, never by this set. A blank agent id returns nothing.
+        """
+        ...
+
+    async def claim_unowned(
+        self, agent_id: str, *, project_id: str | None = None, limit: int = 1000
+    ) -> int:
+        """Maintenance: give unowned rows an authoritative owner.
+
+        The row-level answer to migration 084's "rows with neither user nor
+        agent are left NULL": a maintenance caller claims them. Authorization
+        is the caller's responsibility. Returns how many rows were claimed.
+        """
+        ...
+
+    async def delete_contributions(self, principal_id: str) -> int:
+        """Remove one principal's attribution from every row citing them.
+
+        The §4.5 data-subject path: contributions gone, records intact.
+        Returns how many rows were touched.
         """
         ...
 
@@ -449,27 +496,50 @@ class RCAExtractor(Protocol):
 
 @runtime_checkable
 class SessionStore(Protocol):
-    """Conversation history storage."""
+    """Conversation history storage, owned by the principal that created it.
+
+    Every method takes optional keywords ``owner_id`` and ``workspace_id`` —
+    the authenticated principal's ``user_id`` and the Workspace the turn runs
+    in (empty for an anonymous caller / no Workspace). A session is bound to
+    that pair on first write and never re-bound: reads filter on the owner
+    so a foreign session id answers exactly like a missing one (the read is
+    never an existence oracle), and a later append under a different owner is
+    refused with ``SessionNotOwned`` rather than silently attaching a
+    stranger's history to someone else's conversation. Until this contract
+    landed, ``get_history(session_id)`` took no caller at all and a client-
+    supplied id injected any user's retained messages into the caller's turn.
+    """
 
     async def get_history(
         self,
         session_id: str,
         max_messages: int | None = None,
         ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
-        """Retrieve conversation history, pruning expired messages."""
+        """Retrieve conversation history, pruning expired messages.
+
+        With ``owner_id`` the read is scoped to that owner; a session the owner
+        did not create returns ``[]``.
+        """
         ...
 
     async def transcript(
         self,
         session_id: str,
         ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
         """Return every retained message, oldest first.
 
         Not clipped to the model-context ``max_messages`` window: retention
         is the TTL alone. Search/aggregation callers (ADR-048) read this
-        rather than the bounded context history.
+        rather than the bounded context history. ``owner_id`` scopes as on
+        :meth:`get_history`.
         """
         ...
 
@@ -478,6 +548,9 @@ class SessionStore(Protocol):
         session_id: str,
         messages: list[dict[str, str]],
         turn_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> None:
         """Append messages to session history, at most once per turn identity.
 
@@ -486,10 +559,21 @@ class SessionStore(Protocol):
         recorded for the session is a retry: nothing is written, nothing is
         raised. Omitting it leaves the append unchanged, which is what every
         caller that does not know it is retrying should do.
+
+        ``owner_id``/``workspace_id`` bind the session on its first write. A
+        subsequent append naming a different pair raises ``SessionNotOwned``:
+        the session already belongs to someone, and a client-supplied id must
+        not become a way to write into their history either.
         """
         ...
 
-    async def produced_runs(self, session_id: str) -> list[str]:
+    async def produced_runs(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> list[str]:
         """The canonical Runs that produced this session's turns, oldest first.
 
         The session-to-Run direction, which until ADR-083026-56ee existed only
@@ -499,8 +583,15 @@ class SessionStore(Protocol):
         """
         ...
 
-    async def delete_session(self, session_id: str) -> None:
-        """Delete a session."""
+    async def delete_session(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> None:
+        """Delete a session. With the owner pair, a foreign session is a no-op
+        (the caller learns nothing about whether it exists)."""
         ...
 
 

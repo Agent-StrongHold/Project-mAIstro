@@ -15,6 +15,7 @@ import pytest
 
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
+from maistro.memory.scopes import MemoryAccess
 from maistro.persistence.pg_episodic import _scoped_list_query
 from maistro.types.memory import EpisodicMemory, MemoryScope
 
@@ -26,8 +27,14 @@ pytestmark = [pytest.mark.contract("behavioral")]
 
 def _memory(memory_id: str, **fields: Any) -> EpisodicMemory:
     fields.setdefault("content", memory_id)
-    fields.setdefault("project_id", "proj-1")
+    fields.setdefault("agent_id", "agent-1")
     fields.setdefault("weight", 0.9)
+    # A named project id re-keys a legacy scope onto project scope. Globals
+    # stay global; the project row is the one that carries a project id.
+    if fields.get("scope") is MemoryScope.GLOBAL or fields.get("scope") == "global":
+        fields.pop("project_id", None)
+    else:
+        fields.setdefault("project_id", "proj-1")
     return EpisodicMemory(memory_id=memory_id, **fields)
 
 
@@ -41,21 +48,18 @@ def _corpus() -> list[EpisodicMemory]:
 
 
 async def test_unscoped_recall_hides_org_bound_globals() -> None:
-    """A caller with no org sees unbound globals and project rows, not org-bound globals."""
+    """An episodic read answers one owning agent. Org id does not widen it,
+    and a missing access context returns nothing."""
     volatile = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
     for memory in _corpus():
         await volatile.store(memory)
 
-    unscoped = {memory.memory_id for memory in await volatile.list_by_scope(project_id="proj-1")}
-    assert unscoped == {"open", "changelog"}
-
-    scoped = {
-        memory.memory_id
-        for memory in await volatile.list_by_scope(org_id="org-a", project_id="proj-1")
-    }
-    assert "bound" in scoped
-    assert "other" not in scoped
-    assert "open" in scoped
+    access = MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id="proj-1")
+    visible = {memory.memory_id for memory in await volatile.list_by_scope(access=access)}
+    assert visible == {"bound", "open", "changelog", "other"}
+    assert await volatile.list_by_scope() == []
+    foreign = MemoryAccess(agent_id="agent-2", principal_id="agent-2", project_id="proj-1")
+    assert await volatile.list_by_scope(access=foreign) == []
 
     conn = await aiosqlite.connect(":memory:")
     try:
@@ -65,39 +69,18 @@ async def test_unscoped_recall_hides_org_bound_globals() -> None:
         await durable.ensure_schema()
         for memory in _corpus():
             await durable.store(memory)
-        durable_ids = {
-            memory.memory_id for memory in await durable.list_by_scope(project_id="proj-1")
-        }
-        assert durable_ids == {"open", "changelog"}
-        durable_scoped = {
-            memory.memory_id
-            for memory in await durable.list_by_scope(org_id="org-a", project_id="proj-1")
-        }
-        assert "bound" in durable_scoped
-        assert "other" not in durable_scoped
+        durable_ids = {memory.memory_id for memory in await durable.list_by_scope(access=access)}
+        assert durable_ids == {"bound", "open", "changelog", "other"}
+        assert await durable.list_by_scope() == []
     finally:
         await conn.close()
 
-    sql, params = _scoped_list_query(
-        agent_id=None,
-        user_id=None,
-        team_id=None,
-        org_id=None,
-        project_id="proj-1",
-        min_weight=0.0,
-        limit=50,
-    )
-    assert "scope != 'global' OR (scope = 'global' AND org_id = '')" in sql
-    assert params == [0.0, "proj-1", 50]
+    sql, params = _scoped_list_query(access=access, min_weight=0.0, limit=50)
+    assert "agent_id" in sql
+    assert "deleted = FALSE" in sql
+    assert params[0] == "agent-1"
+    assert "proj-1" in params
 
-    scoped_sql, scoped_params = _scoped_list_query(
-        agent_id=None,
-        user_id=None,
-        team_id=None,
-        org_id="org-a",
-        project_id=None,
-        min_weight=0.0,
-        limit=50,
-    )
-    assert "scope != 'global' OR" not in scoped_sql
-    assert "org-a" in scoped_params
+    closed_sql, closed_params = _scoped_list_query(access=None, min_weight=0.0, limit=50)
+    assert "FALSE" in closed_sql
+    assert "agent-1" not in closed_params

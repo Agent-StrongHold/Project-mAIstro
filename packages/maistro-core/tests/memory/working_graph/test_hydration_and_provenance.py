@@ -45,7 +45,7 @@ from .conftest import (
     make_memory,
 )
 
-SCOPE = ScopeSelection(org_id="org-1", team_id="team-1", user_id="user-1")
+SCOPE = ScopeSelection(org_id="org-1", team_id="team-1", user_id="user-1", agent_id="agent-1")
 
 
 class BoundedDurableSource(DurableMemorySource):
@@ -92,7 +92,18 @@ async def test_retrieved_context_retains_canonical_references(
         )
     )
     manager = WorkspaceWorkingMemoryManager(
-        sources=[DurableMemorySource(episodic=episodic, scope=SCOPE)]
+        sources=[
+            DurableMemorySource(
+                episodic=episodic,
+                scope=ScopeSelection(
+                    org_id="org-1",
+                    team_id="team-1",
+                    user_id="user-1",
+                    agent_id="agent-1",
+                    project_id="proj-1",
+                ),
+            )
+        ]
     )
     context = await manager.context(WORKSPACE_A, "hero shots")
 

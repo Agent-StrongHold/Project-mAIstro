@@ -1,4 +1,16 @@
-"""Session store: in-memory conversation history with TTL pruning."""
+"""Session store: in-memory conversation history with TTL pruning.
+
+This is the reference implementation of the :class:`SessionStore` protocol —
+the definition of the contract the SQLite and PostgreSQL twins are held to by
+``tests/sessions/``. That contract gained its most important rule on
+2026-12-20: **a session is owned.** Before that, ``get_history(session_id)``
+took no caller and a client-supplied id could read anyone's retained
+conversation (the IDOR documented in ``docs/architecture/DATA-OWNERSHIP-AND-
+LINKAGE.md`` §3). Now every read and write carries the ``(owner_id,
+workspace_id)`` pair the session was first written under; a session that
+belongs to a different pair answers exactly like a missing one, and a write
+under a different pair is refused with ``SessionNotOwned``.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +19,12 @@ import time
 from collections import defaultdict
 
 from maistro.observability.correlation import ExecutionProvenance, observed_provenance
-from maistro.sessions.turns import reject_blank_turn_id
+from maistro.sessions.turns import (
+    SessionNotOwned,
+    owner_key,
+    reject_blank_turn_id,
+    resolve_owner_id,
+)
 from maistro.types.session import SessionConfig
 
 logger = logging.getLogger("maistro.sessions.store")
@@ -26,14 +43,59 @@ class InMemorySessionStore:
         # Run that produced it (ADR-083026-56ee). One dict rather than two: a
         # parallel map is a map the sweep can forget to purge.
         self._turns: dict[tuple[str, str], tuple[float, ExecutionProvenance]] = {}
+        # session_id -> the (owner, workspace) pair it was first written under.
+        # Binding happens on first write and is never re-bound; this is the one
+        # place ownership lives, so a read cannot disagree with a write about
+        # who a session belongs to.
+        self._owners: dict[str, tuple[str, str]] = {}
+
+    # -- ownership ----------------------------------------------------------
+
+    def _owned_by(self, session_id: str, owner_id: str | None, workspace_id: str | None) -> bool:
+        """Whether this caller may see the session under the owner pair.
+
+        An unbound (never-written) session is owned by nobody, which reads as
+        ``False`` for a read and is *bound* on the first write. A bound session
+        matches only the exact pair it was written under.
+        """
+        bound = self._owners.get(session_id)
+        if bound is None:
+            return False
+        return bound == owner_key(owner_id, workspace_id)
+
+    def _bind_or_refuse(
+        self, session_id: str, owner_id: str | None, workspace_id: str | None
+    ) -> None:
+        """Bind a session on its first write, or refuse a foreign write.
+
+        The refusal is a *write* refusal only; reads of a foreign session are
+        simply empty so the read is never an existence oracle.
+        """
+        key = owner_key(owner_id, workspace_id)
+        bound = self._owners.get(session_id)
+        if bound is None:
+            self._owners[session_id] = key
+            return
+        if bound != key:
+            raise SessionNotOwned(session_id, key[0])
+
+    # -- protocol -----------------------------------------------------------
 
     async def get_history(
         self,
         session_id: str,
         max_messages: int | None = None,
         ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
-        """Retrieve conversation history, pruning expired messages."""
+        """Retrieve conversation history, pruning expired messages.
+
+        Scoped to the owner pair: a session the caller did not create is empty.
+        """
+        if not self._owned_by(session_id, owner_id, workspace_id):
+            return []
         max_msgs = max_messages or self._config.max_messages
         ttl = ttl_seconds or self._config.ttl_seconds
         cutoff = time.time() - ttl
@@ -49,14 +111,20 @@ class InMemorySessionStore:
         self,
         session_id: str,
         ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
         """Return every retained message, oldest first.
 
         Unlike ``get_history`` this is not clipped to the model-context
         ``max_messages`` window: retention is the TTL alone. Callers that
         aggregate over the whole session (ADR-048 search) need the full
-        retained body, not the truncated context the model sees.
+        retained body, not the truncated context the model sees. Scoped to the
+        owner pair like every read.
         """
+        if not self._owned_by(session_id, owner_id, workspace_id):
+            return []
         ttl = ttl_seconds or self._config.ttl_seconds
         cutoff = time.time() - ttl
         valid = sorted(
@@ -70,6 +138,9 @@ class InMemorySessionStore:
         session_id: str,
         messages: list[dict[str, str]],
         turn_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> None:
         """Append messages to session history, at most once per turn identity.
 
@@ -77,8 +148,13 @@ class InMemorySessionStore:
         (ADR-083026-5fab). Held here too rather than ignored: a test double
         that cannot reproduce a retry is a test double that hides one. The
         producing execution (ADR-083026-56ee) is recorded for the same reason.
+
+        Ownership is bound on the first write and refused on a later write
+        under a different pair (``SessionNotOwned``) — before anything is
+        recorded, so a refused append leaves the turn marker unspent too.
         """
         reject_blank_turn_id(turn_id)
+        self._bind_or_refuse(session_id, owner_id, workspace_id)
         now = time.time()
         if turn_id is not None:
             if (session_id, turn_id) in self._turns:
@@ -128,14 +204,23 @@ class InMemorySessionStore:
         }
         return removed
 
-    async def produced_runs(self, session_id: str) -> list[str]:
+    async def produced_runs(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> list[str]:
         """The canonical Runs that produced this session's turns, oldest first.
 
         The session-to-Run direction, which until ADR-083026-56ee existed only
         as a coincidence of one call site passing a Run id as an opaque turn
         identity. Distinct, and never blank: a turn appended with no execution
-        in scope contributes nothing rather than an empty name.
+        in scope contributes nothing rather than an empty name. Scoped to the
+        owner pair: a foreign session has no runs the caller may see.
         """
+        if not self._owned_by(session_id, owner_id, workspace_id):
+            return []
         seen: dict[str, None] = {}
         for (turn_session, _), (_, produced_by) in sorted(
             self._turns.items(), key=lambda item: item[1][0]
@@ -151,17 +236,35 @@ class InMemorySessionStore:
         conformance tests issue directly against the row; the twin has no row
         to select, and a test that could read the marker on two backends out of
         three would be a test that proves the twin holds the fact only where it
-        is easiest to hold.
+        is easiest to hold. Not owner-scoped: a test's direct probe, not a
+        caller-facing read.
         """
         recorded = self._turns.get((session_id, turn_id))
         return None if recorded is None else recorded[1]
 
-    async def delete_session(self, session_id: str) -> None:
-        """Delete a session."""
+    async def delete_session(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> None:
+        """Delete a session.
+
+        Scoped to the owner pair: a foreign session is a no-op, so the caller
+        learns nothing about whether it exists. Deleting also releases the
+        binding, so the id is free to be claimed by its next writer.
+        """
+        if not self._owned_by(session_id, owner_id, workspace_id):
+            return
         self._sessions.pop(session_id, None)
         self._next_seq.pop(session_id, None)
+        self._owners.pop(session_id, None)
         # A session recreated under a reused id must not have its first turn
         # silently swallowed by the deleted one's marker.
         self._turns = {
             key: recorded for key, recorded in self._turns.items() if key[0] != session_id
         }
+
+
+__all__ = ["InMemorySessionStore", "resolve_owner_id"]
