@@ -3294,6 +3294,16 @@
       "effect_owner": "maistro.runs.service.RunExecutionService.cancel_run (Run transition + physical Attempt cancellation)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_runs.py",
+      "method": "POST",
+      "route": "/{run_id}/time-travel/{sequence}/fork",
+      "handler": "fork_time_travel",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "forks a queued child Run from one durable Graph sequence; the source Run is not written and no work starts (H-28)",
+      "effect_owner": "maistro.graph.durable_runs.canonical_store.CanonicalDurableRunStore.fork_from_state"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/tasks.py",
       "method": "DELETE",
       "route": "/{task_id}",
