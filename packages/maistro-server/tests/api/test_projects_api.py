@@ -675,21 +675,22 @@ async def test_a_read_racing_a_membership_revocation_is_not_a_500(api, monkeypat
     404 an unknown Project id gets, so the refusal is neither a 500 nor an
     existence oracle.
     """
-    app, client, workspaces, _projects = api
+    app, client, workspaces, projects = api
     workspace = await workspaces.create(creator_user_id="alice", name="Auth")
     await workspaces.set_membership(
         workspace.workspace_id, user_id="bob", role=WorkspaceRole.CONTRIBUTOR
     )
     _as_user(app, "bob")
 
-    async def _removed_after_the_route_check(*args: object, **kwargs: object) -> None:
-        # The requester leaves the Workspace between the route's membership
-        # check and the store's boundary authorization.
-        await workspaces.remove_membership(workspace.workspace_id, user_id="bob")
+    original_root = projects.root_for_workspace
 
-    monkeypatch.setattr(
-        projects_api, "require_workspace_membership", _removed_after_the_route_check
-    )
+    async def _removed_before_the_store_read(*args: object, **kwargs: object) -> object:
+        # The requester leaves the Workspace between the operation's
+        # membership check and the store's boundary authorization.
+        await workspaces.remove_membership(workspace.workspace_id, user_id="bob")
+        return await original_root(*args, **kwargs)
+
+    monkeypatch.setattr(projects, "root_for_workspace", _removed_before_the_store_read)
 
     response = client.get(f"/workspaces/{workspace.workspace_id}/projects/root")
 

@@ -308,16 +308,28 @@ async def test_a_read_refusal_at_the_boundary_is_a_404_not_a_500(
     workspace_id = client.post("/workspaces", json={"name": "Shared"}).json()["workspace_id"]
     client.put(f"/workspaces/{workspace_id}/members/bob", json={"role": "owner"})
 
-    async def _membership_revoked_after_the_route_check(*args: object, **kwargs: object) -> None:
-        # The requester leaves the Workspace between the route's membership
-        # check and the store's boundary authorization.
-        await store.remove_membership(workspace_id, user_id="alice")
+    original_get = store.get
 
-    monkeypatch.setattr(
-        workspace_api, "require_workspace_membership", _membership_revoked_after_the_route_check
-    )
+    async def _membership_revoked_before_the_store_read(*args: object, **kwargs: object) -> object:
+        # The requester leaves the Workspace between the operation's
+        # membership check and the store's boundary authorization.
+        await store.remove_membership(workspace_id, user_id="alice")
+        return await original_get(*args, **kwargs)
+
+    monkeypatch.setattr(store, "get", _membership_revoked_before_the_store_read)
 
     fetched = client.get(f"/workspaces/{workspace_id}")
+
+    original_list = store.list_memberships
+
+    async def _membership_revoked_before_the_member_list(*args: object, **kwargs: object) -> object:
+        # The requester leaves the Workspace between the operation's
+        # membership check and the store's boundary authorization.
+        await store.remove_membership(workspace_id, user_id="alice")
+        return await original_list(*args, **kwargs)
+
+    await store.set_membership(workspace_id, user_id="alice", role=WorkspaceRole.OWNER)
+    monkeypatch.setattr(store, "list_memberships", _membership_revoked_before_the_member_list)
     listed = client.get(f"/workspaces/{workspace_id}/members")
 
     assert fetched.status_code == 404

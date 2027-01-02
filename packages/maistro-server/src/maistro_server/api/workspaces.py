@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from maistro.operations import OperationCall, execute_operation
 from maistro.workspaces import (
     Workspace,
     WorkspaceAccessDenied,
@@ -121,7 +122,18 @@ async def list_workspaces(
     Scoped to the caller rather than filtered after the fact: membership is the
     read boundary, so a Workspace the caller cannot see is never fetched.
     """
-    return await store.list_for_user(authenticated_user_id(auth))
+    result = await execute_operation(
+        OperationCall(
+            name="workspaces.list",
+            version="1",
+            principal_id=authenticated_user_id(auth),
+            payload={},
+        ),
+        workspace_store=store,
+    )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return [Workspace.model_validate(item) for item in result.body["workspaces"]]
 
 
 @router.get("/{workspace_id}", response_model=Workspace)
@@ -136,11 +148,18 @@ async def get_workspace(
     error rather than a 404 that would confirm the Workspace exists.
     """
     requester = authenticated_user_id(auth)
-    await require_workspace_membership(store, workspace_id, requester)
-    workspace = await authorized(store.get(workspace_id, principal_id=requester))
-    if workspace is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
-    return workspace
+    result = await execute_operation(
+        OperationCall(
+            name="workspaces.get",
+            version="1",
+            principal_id=requester,
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=store,
+    )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return Workspace.model_validate(result.body)
 
 
 @router.patch("/{workspace_id}", response_model=Workspace)
@@ -200,8 +219,18 @@ async def list_members(
     Members can see who else belongs; changing membership is owner-only.
     """
     requester = authenticated_user_id(auth)
-    await require_workspace_membership(store, workspace_id, requester)
-    return await authorized(store.list_memberships(workspace_id, principal_id=requester))
+    result = await execute_operation(
+        OperationCall(
+            name="workspaces.members",
+            version="1",
+            principal_id=requester,
+            payload={"workspace_id": workspace_id},
+        ),
+        workspace_store=store,
+    )
+    if result.status != 200:
+        raise HTTPException(status_code=result.status, detail=result.body["detail"])
+    return [WorkspaceMembership.model_validate(item) for item in result.body["members"]]
 
 
 @router.put("/{workspace_id}/members/{user_id}", response_model=WorkspaceMembership)

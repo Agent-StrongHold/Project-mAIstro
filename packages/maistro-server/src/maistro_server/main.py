@@ -66,6 +66,7 @@ from maistro_server.api import (
     metrics,
     model_access,
     models,
+    operations,
     runs,
     self_improvement,
     strikes,
@@ -883,6 +884,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    operations.configure_operation_stores(container.workspace_store, container.project_scope_store)
     workspace_missions.configure_workspace_missions(_provider_data_dir() / "missions.json")
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
@@ -1026,6 +1028,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        operations.configure_operation_stores(None, None)
         workspace_missions.configure_workspace_missions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
@@ -1271,6 +1274,7 @@ app.include_router(chat_completions.router)
 app.include_router(models.router)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
+app.include_router(operations.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
 app.include_router(decisions.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
@@ -1295,6 +1299,7 @@ app.include_router(runs.router)
 app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
+app.include_router(operations.router)
 app.include_router(user_model.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.
