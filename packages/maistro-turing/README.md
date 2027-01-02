@@ -54,6 +54,20 @@ identity. Rotation/revocation is an env or secret-file
 (`TURING_SERVICE_KEY_FILE`) change plus a restart — never a source or image
 change.
 
+### Autonomous-layer controls envelope (#27)
+
+The proactive layer (`maistro_turing.controls`) runs only under an explicit,
+recorded operator activation — who, why, when, and optionally until when;
+an expired or absent activation admits nothing. What runs inside it is
+bounded: a per-activation budget (producer runs, episodic memory writes,
+wall-clock deadline) charged before each action and refused at the bound, and
+a sandbox (closed producer vocabulary plus a model output-token ceiling
+enforced at the provider seam). It is reversible: the self-edit expansion
+uninstalls back to the base envelope on the same gate instance, autonomy
+stops deterministically when the activation ends, and every admitted run
+lands in a bounded audit journal. Nothing here reopens the #54 dormancy seam
+or introduces a second runtime, store, or credential.
+
 ## Tests
 
 ```bash

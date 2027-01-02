@@ -28,10 +28,16 @@ What installation can never do, by construction:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 
 from maistro.agents.self_edit import BASE_DOMAINS, SelfEditEnvelope, SelfEditGate
 from maistro.graph.editing import GraphEditor
+
+
+def _require_aware(value: datetime, what: str) -> None:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{what} must be timezone-aware, got a naive datetime")
 
 
 class TuringCapability(StrEnum):
@@ -98,6 +104,30 @@ def capability_notes(
 
 
 @dataclass(frozen=True)
+class TuringSelfEditUninstall:
+    """The record of one operator reversal of a Turing self-edit expansion.
+
+    Reversibility is part of the Turing envelope (#27 slice
+    ``turing-activation-budget-sandbox-controls``): what an install switched
+    on, an operator can switch off — recorded with the same discipline as the
+    install itself (who, why, when). The record carries the install it
+    reverted, so an auditor can read the closed capability set without
+    reconstructing it.
+    """
+
+    install: TuringSelfEditInstall
+    uninstalled_by: str
+    reason: str
+    uninstalled_at: datetime
+
+    def __post_init__(self) -> None:
+        # Audit timestamps are unambiguous: the same discipline the activation
+        # envelope applies to every datetime it records. A naive timestamp
+        # cannot round-trip its instant across timezones.
+        _require_aware(self.uninstalled_at, "uninstalled_at")
+
+
+@dataclass(frozen=True)
 class TuringSelfEditInstall:
     """The record of one Turing self-edit installation.
 
@@ -126,6 +156,71 @@ class TuringSelfEditInstall:
     def __post_init__(self) -> None:
         if not self.capabilities:
             raise ValueError("a Turing install with no capabilities is not an install")
+
+    # --- reversibility ------------------------------------------------------
+
+    def uninstall(
+        self,
+        *,
+        uninstalled_by: str,
+        reason: str,
+        at: datetime | None = None,
+    ) -> TuringSelfEditUninstall:
+        """Restore the base envelope on the *same* gate instance; record it.
+
+        The operator's reversal of the expansion: the gate this install
+        reconfigured is reconfigured back to the base envelope — same object,
+        so every self-edit request the root Agent routes through it is
+        evaluated against the base policy again. Expanded prompt sections and
+        operator-granted additional bindings are refused from here on, and
+        the Persona-confirmation and Warden-scan gates were never touched to
+        begin with.
+
+        Recorded like the install: an uninstall without operator facts is not
+        constructed. Idempotent at the policy level — uninstalling an already
+        uninstalled install re-configures the same base envelope and returns
+        a fresh record.
+
+        Known residual, by canonical ruling: the graph editor's expanded
+        *depth bound* is not lowered here. ``GraphEditor.expand_operation_bound``
+        can only ever raise a bound — an install must never silently tighten
+        what the wiring granted — and this module honors that ruling rather
+        than reaching into editor internals. A strict reversal rewires a
+        fresh editor at the base bound; the gate-level policy reversal here
+        is complete regardless, because the base envelope's own checks are
+        what decide which self-edits pass at all.
+        """
+        operator = uninstalled_by.strip()
+        why = reason.strip()
+        if not operator or not why:
+            raise ValueError("an uninstall must name the reversing operator and the reason")
+        moment = at if at is not None else datetime.now(UTC)
+        self.gate.configure(self.base)
+        return TuringSelfEditUninstall(
+            install=self,
+            uninstalled_by=operator,
+            reason=why,
+            uninstalled_at=moment,
+        )
+
+
+def uninstall_turing_self_edit(
+    install: TuringSelfEditInstall,
+    *,
+    uninstalled_by: str,
+    reason: str,
+    at: datetime | None = None,
+) -> TuringSelfEditUninstall:
+    """Record the operator's reversal of a Turing self-edit expansion.
+
+    The module-level counterpart of :func:`install_turing_self_edit`, for the
+    surfaces that hold an install record rather than the install object's
+    internals. The reversal itself — restoring the base envelope on the same
+    gate instance — is the install's :meth:`TuringSelfEditInstall.uninstall`;
+    this wrapper adds no policy of its own and refuses nothing the method
+    would not.
+    """
+    return install.uninstall(uninstalled_by=uninstalled_by, reason=reason, at=at)
 
 
 def install_turing_self_edit(
@@ -187,6 +282,8 @@ __all__ = [
     "TURING_MAX_GRAPH_OPS",
     "TuringCapability",
     "TuringSelfEditInstall",
+    "TuringSelfEditUninstall",
     "capability_notes",
     "install_turing_self_edit",
+    "uninstall_turing_self_edit",
 ]
