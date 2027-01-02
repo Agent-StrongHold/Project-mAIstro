@@ -187,6 +187,36 @@ async def test_a_durable_lease_is_renewed_and_keeps_its_token() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_durable_lease_stops_renewing_after_the_run_is_cancelled() -> None:
+    from datetime import timedelta
+
+    from maistro.runs.lifecycle import InvalidLifecycleTransition
+
+    store, record, node_run_id = await _durable_running_node()
+    execution_store = DurableRunExecutionStore(store, run_id=record.run_id)
+    attempt = await execution_store.create_attempt(
+        node_run_id, lease_holder="graph-worker", lease_ttl=timedelta(seconds=30)
+    )
+    lease = attempt.execution_lease
+    assert lease is not None and lease.expires_at is not None
+    await execution_store.transition_attempt(
+        attempt.attempt_id, AttemptStatus.RUNNING, fencing_token=lease.fencing_token
+    )
+    await execution_store.transition_run(record.run_id, RunStatus.CANCELLED, error="cancelled")
+
+    with pytest.raises(InvalidLifecycleTransition, match="Run was cancelled"):
+        await execution_store.renew_lease(
+            attempt.attempt_id,
+            fencing_token=lease.fencing_token,
+            ttl=timedelta(seconds=60),
+        )
+
+    persisted = await execution_store.get_attempt(attempt.attempt_id)
+    assert persisted is not None and persisted.execution_lease is not None
+    assert persisted.execution_lease.expires_at == lease.expires_at
+
+
+@pytest.mark.asyncio
 async def test_a_durable_lease_that_lapses_is_reclaimed() -> None:
     from datetime import timedelta
 

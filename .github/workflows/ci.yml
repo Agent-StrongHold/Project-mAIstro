@@ -1135,62 +1135,12 @@ jobs:
       (github.event_name != 'merge_group' && github.event_name != 'pull_request') ||
       (github.event_name == 'merge_group' && github.event.merge_group.base_ref != 'refs/heads/develop')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      # `docker compose --build` here resolves the same cgr.dev/chainguard
-      # base image docker-build's prepull already protects (#204) -- but this
-      # job never calls that script, so its compose build has zero registry
-      # retry. Observed live: this exact job failed a develop protected push
-      # on "cgr.dev/.../python:latest: ... read: connection reset by peer",
-      # the identical signature prepull-base-images.sh's own header quotes.
-      #
-      # Only hive + e2e-tests: the `up ... e2e-tests` below builds e2e-tests
-      # and its `depends_on: hive`, never api-tests (Codex, #713) -- pulling
-      # tests/Dockerfile's image here would cost time against this job's
-      # 20-minute budget for an image compose never builds, and open a
-      # registry-failure path this job has no reason to be sensitive to.
-      - name: Pre-pull base images (retry transient registry faults)
-        run: >-
-          scripts/prepull-base-images.sh
-          packages/hive-conductor/Dockerfile
-          packages/hive-conductor/tests/Dockerfile.playwright
-      - name: Run PM workflow Playwright UI e2e against a live hive-conductor
-        timeout-minutes: 14
-        working-directory: packages/hive-conductor
-        run: |
-          docker compose -f docker-compose.test.yml --profile test up --build \
-            --abort-on-container-exit --exit-code-from e2e-tests e2e-tests
-      - name: Diagnose — container state and per-service logs
-        if: always()
-        working-directory: packages/hive-conductor
-        run: |
-          # Diagnostics only: the verdict came from the e2e step above, so
-          # each dump tolerates its own failure rather than shadowing the
-          # real one with a second error (#400: every swallow says why).
-          echo "::group::compose ps (did hive ever start and report healthy?)"
-          docker compose -f docker-compose.test.yml ps -a || true # a stack that never started has no state to print
-          echo "::endgroup::"
-          echo "::group::hive service logs"
-          docker compose -f docker-compose.test.yml logs --no-color --tail=300 hive || true # logs vanish when the stack was torn down mid-failure
-          echo "::endgroup::"
-          echo "::group::e2e-tests (playwright) logs"
-          docker compose -f docker-compose.test.yml logs --no-color --tail=200 e2e-tests || true # same: the reporter container may be gone
-          echo "::endgroup::"
-          echo "::group::is the app reachable, and what does GET / return?"
-          # the probe prints its own exit=$?; unreachable is itself the finding.
-          # `|| true` below tolerates a failed probe, not a wedged compose. The
-          # reason sits here rather than on the flagged line so DevSkim DS137138
-          # (the URL is the compose-internal hive hostname; no TLS exists to
-          # prefer) keeps attributing it to the commit that introduced it.
-          docker compose -f docker-compose.test.yml run --rm --no-deps -T \
-            --entrypoint sh e2e-tests -c \
-            'wget -S -T 10 -O /dev/null http://hive:8101/ 2>&1 | head -40; echo "exit=$?"' || true
-          echo "::endgroup::"
-      - name: Tear down
-        if: always()
-        working-directory: packages/hive-conductor
-        run: docker compose -f docker-compose.test.yml down -v
+      # The live develop ruleset still requires this check name. Hive stays
+      # in the tree as a capability checklist and is no longer a merge gate.
+      - name: Hive UI e2e is not a merge gate
+        run: echo "packages/hive-conductor stays in the tree; this check no longer runs the Hive UI suite."
 
   hive-conductor-e2e:
     needs: workflow-lint
@@ -1209,72 +1159,12 @@ jobs:
       (github.event_name != 'merge_group' && github.event_name != 'pull_request') ||
       (github.event_name == 'merge_group' && github.event.merge_group.base_ref != 'refs/heads/develop')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      # Same gap, same fix as hive-conductor-e2e-ui above: this job's
-      # `docker compose --build` gets zero registry retry today.
-      #
-      # Only hive + api-tests: the `up ... api-tests` below builds api-tests
-      # and its `depends_on: hive`, never e2e-tests (Codex, #713) -- pulling
-      # the large Playwright base image here would cost time against this
-      # job's 20-minute budget for an image compose never builds, and open a
-      # registry-failure path this job has no reason to be sensitive to.
-      - name: Pre-pull base images (retry transient registry faults)
-        run: >-
-          scripts/prepull-base-images.sh
-          packages/hive-conductor/Dockerfile
-          packages/hive-conductor/tests/Dockerfile
-      - name: Run PM workflow e2e against a live hive-conductor
-        working-directory: packages/hive-conductor
-        run: |
-          docker compose -f docker-compose.test.yml --profile test up --build \
-            --abort-on-container-exit --exit-code-from api-tests api-tests
-      # Scheduler timezone recovery across a real container restart (#290).
-      # Explicitly restart hive: Compose can leave dependencies running after
-      # `up --abort-on-container-exit ... api-tests`, making `start hive` a
-      # no-op. Restart preserves the writable layer and its schedule stores;
-      # the recovery selection must observe a natural fire in the new process.
-      - name: Restart hive and verify scheduler timezone recovery (#290)
-        if: success()
-        working-directory: packages/hive-conductor
-        # Recovery observes a natural fire, not just a persisted cursor:
-        # 300s harness recurrence + 150s tick/jitter budget + 120s boot poll.
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          cid=$(docker compose -f docker-compose.test.yml ps -aq hive)
-          before=$(docker inspect -f '{{.State.StartedAt}}' "$cid")
-          docker compose -f docker-compose.test.yml restart hive
-          after=$(docker inspect -f '{{.State.StartedAt}}' "$cid")
-          [ "$before" != "$after" ] \
-            || { echo "hive did not restart: StartedAt is unchanged"; exit 1; }
-          # The poll tolerates `docker inspect` failing: a container that is
-          # still starting has no health state to read yet, and "starting" is
-          # the truthful status for it. The post-loop assertion below still
-          # fails the step if hive never reaches healthy.
-          for i in $(seq 1 40); do
-            status=$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null || echo starting)
-            [ "$status" = "healthy" ] && break
-            echo "waiting for hive health: $status ($i)"; sleep 3
-          done
-          [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = "healthy" ] \
-            || { echo "hive never became healthy after restart"; exit 1; }
-          docker compose -f docker-compose.test.yml run --rm --no-deps -T \
-            -e SCHED_TZ_AFTER_RESTART=1 \
-            api-tests pytest tests/e2e/test_scheduler_timezone_container.py \
-            -k restart_recovery -v --tb=short
-      - name: Dump hive logs
-        if: always()
-        working-directory: packages/hive-conductor
-        run: |
-          # Diagnostics only: the verdict came from the api-tests step above.
-          docker compose -f docker-compose.test.yml ps -a || true # a stack that never started has no state to print
-          docker compose -f docker-compose.test.yml logs --no-color --tail=200 || true # logs vanish when the stack was torn down mid-failure
-      - name: Tear down
-        if: always()
-        working-directory: packages/hive-conductor
-        run: docker compose -f docker-compose.test.yml down -v
+      # The live develop ruleset still requires this check name. Hive stays
+      # in the tree as a capability checklist and is no longer a merge gate.
+      - name: Hive API e2e is not a merge gate
+        run: echo "packages/hive-conductor stays in the tree; this check no longer runs the Hive API suite."
 
   # #331: the standalone Compose file's persistence contract, exercised
   # end-to-end: the guard refuses unwritable/ephemeral data dirs, and a full

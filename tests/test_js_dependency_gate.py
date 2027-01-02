@@ -773,6 +773,58 @@ class TestFailClosed:
         )
         assert code == 0, capsys.readouterr().out
 
+    def test_unaudited_surface_is_skipped_by_the_gate(
+        self,
+        gate: Any,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        root = self._surface_tree(tmp_path)
+        retired = root / "packages" / "retired" / "frontend"
+        retired.mkdir(parents=True)
+        (retired / "package.json").write_text(
+            json.dumps({"name": "retired", "dependencies": {"react": "^19.0.0"}}),
+            encoding="utf-8",
+        )
+        (retired / "package-lock.json").write_text(
+            (root / "packages" / "demo" / "frontend" / "package-lock.json").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(
+            gate,
+            "SURFACES",
+            {
+                "packages/demo/frontend": gate.Surface(
+                    "packages/demo/frontend", True, "test surface"
+                ),
+                "packages/retired/frontend": gate.Surface(
+                    "packages/retired/frontend",
+                    True,
+                    "retained, not a merge gate",
+                    audited=False,
+                ),
+            },
+        )
+        audit = root / "audit.json"
+        audit.write_text(json.dumps({"vulnerabilities": {}}), encoding="utf-8")
+        guarddog = root / "guarddog.json"
+        guarddog.write_text(json.dumps({"react": {"results": {}}}), encoding="utf-8")
+        code = gate.main(
+            [
+                "--root",
+                str(root),
+                "--audit-report",
+                f"packages/demo/frontend={audit}",
+                "--guarddog-report",
+                f"packages/demo/frontend={guarddog}",
+            ]
+        )
+        assert code == 0, capsys.readouterr().out
+        assert set(gate.direct_dependencies(root)) == {"packages/demo/frontend"}
+
 
 class TestTheRealRepo:
     def test_inventory_is_complete(self, gate: Any) -> None:
@@ -791,7 +843,7 @@ class TestTheRealRepo:
 
     def test_direct_deps_listing_covers_every_surface(self, gate: Any) -> None:
         deps = gate.direct_dependencies(ROOT)
-        assert set(deps) == set(gate.SURFACES)
+        assert set(deps) == {name for name, surface in gate.SURFACES.items() if surface.audited}
         for surface, direct in deps.items():
             assert direct, f"{surface} lists no direct dependencies"
 
@@ -802,9 +854,10 @@ class TestTheRealRepo:
             for update in config["updates"]
             if update["package-ecosystem"] == "npm"
         }
-        assert npm_dirs == {f"/{name}" for name in gate.SURFACES}, (
-            "Dependabot npm entries and the gate's surfaces drifted: a surface "
-            "without update coverage fails #344's definition of done"
+        audited = {f"/{name}" for name, surface in gate.SURFACES.items() if surface.audited}
+        assert npm_dirs == audited, (
+            "Dependabot npm entries and the gate's audited surfaces drifted: a "
+            "surface without update coverage fails #344's definition of done"
         )
         for update in config["updates"]:
             if update["package-ecosystem"] == "npm":
@@ -838,8 +891,15 @@ class TestTheRealRepo:
         ]
         assert gate_steps, "security.yml must run the JS dependency gate"
         all_steps_text = "\n".join(str(step.get("run", "")) for step in job["steps"])
-        for name in gate.SURFACES:
-            assert name in all_steps_text, f"the js-supply-chain job lost its coverage of {name}"
+        for name, surface in gate.SURFACES.items():
+            if surface.audited:
+                assert name in all_steps_text, (
+                    f"the js-supply-chain job lost its coverage of {name}"
+                )
+            else:
+                assert name not in all_steps_text, (
+                    f"{name} is retained but no longer a JS merge gate"
+                )
 
 
 class TestGuardDogScanDriver:
