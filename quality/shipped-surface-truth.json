@@ -2814,6 +2814,26 @@
       "effect_owner": "maistro.graph.hooks.GraphHooks.trigger"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_graph_runs.py",
+      "method": "POST",
+      "route": "/graph-runs",
+      "handler": "start_graph_run",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admits and executes the active GraphTemplate as a canonical Run (H-27)",
+      "effect_owner": "maistro.runs.store_boundary.RunStoreBoundary.create_run + durable Graph executor"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_graph_runs.py",
+      "method": "POST",
+      "route": "/champion-runs",
+      "handler": "start_champion_run",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admits and executes the Workspace champion GraphTemplate as a canonical Run (H-27)",
+      "effect_owner": "maistro.runs.store_boundary.RunStoreBoundary.create_run + durable Graph executor"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
       "method": "PUT",
       "route": "/designs/{design_id}",

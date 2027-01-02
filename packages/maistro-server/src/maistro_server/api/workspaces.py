@@ -29,6 +29,7 @@ from maistro_server.api import (
     projects,
     self_improvement,
     workshop_agent_grants,
+    workspace_graph_runs,
     workspace_missions,
 )
 from maistro_server.api.auth import RequireAuth
@@ -60,6 +61,8 @@ router.include_router(campaigns.router)
 router.include_router(workshop_agent_grants.router)
 # Graph hooks (#94) under /{workspace_id}/hooks.
 router.include_router(graph_hooks.router)
+# Start an active GraphTemplate, including the Workspace champion (H-27).
+router.include_router(workspace_graph_runs.router)
 router.include_router(self_improvement.router)
 router.include_router(model_access.router)
 # Mission queue (H-24): the id is the canonical Run id. Status stays on the Run.
