@@ -62,6 +62,7 @@ from maistro_server.api import (
     decisions,
     extensions,
     health,
+    install,
     interactions,
     metrics,
     model_access,
@@ -1257,7 +1258,10 @@ _ = (
     workspace_missions.update_workspace_mission_status,
     workspace_missions.delete_workspace_mission,
     workspace_missions.record_workspace_mission_guidance,
+    install.get_install_session,
+    install.merge_install_session,
 )
+app.include_router(install.router, prefix=API_V1_PREFIX)
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
 app.include_router(agent_custody.router, prefix=API_V1_PREFIX)
