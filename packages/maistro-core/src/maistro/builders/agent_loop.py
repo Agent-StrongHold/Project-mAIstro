@@ -226,13 +226,10 @@ class TurnRunner:
 
     def _get_llm(self) -> Callable[..., dict[str, Any]]:
         if self._llm is None:
-            from maistro.builders.responses_callable import LiteLLMCallable
+            from maistro.builders.errors import BuildersModelCallsDisabled
 
-            self._llm = LiteLLMCallable(model=self._config.resolved_model())
-            logger.info(
-                "auto-wired LiteLLM model=%s worker=%s",
-                self._config.resolved_model(),
-                self._config.worker,
+            raise BuildersModelCallsDisabled(
+                "Builders model calls are disabled until the client uses maistro-server (#3385)."
             )
         return self._llm
 

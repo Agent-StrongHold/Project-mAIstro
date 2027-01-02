@@ -59,6 +59,8 @@ or placeholder-only section.
 
 ### Changed
 
+- **Builders no longer attaches a direct model client (#56).** The shipped `maistro builders` turn still admits a canonical Run, and the runner starts with no gateway callable. A turn without an injected client fails before any model HTTP. RSI still injects its own deferred callable. #3385 reconnects the Builders client to maistro-server. #56 stays open.
+
 - **Hive Conductor direct model and polling calls are recorded as retired at cutover (#2929).** The direct-effect ledger marks those Hive sites `RETIRE` under ADR-122926-89d3. The call sites stay until Hive is removed, and CI still rejects a new undispositioned caller. #2929 stays open.
 
 - **Delegated agent effects check the live authority record (#3374).** A

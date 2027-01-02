@@ -392,9 +392,10 @@ def test_session_add_and_clear(sandbox: LocalWorktreeSandbox) -> None:
 async def test_turn_runner_no_llm(sandbox: LocalWorktreeSandbox) -> None:
     session = BuilderSession(sandbox=sandbox)
     runner = TurnRunner(session=session, config=AgentLoopConfig())
-    result = await runner.execute_turn(messages=[{"role": "user", "content": "hi"}])
-    # With no gateway configured, LiteLLMCallable returns a stub message.
-    assert "LiteLLM" in result["content"] or "no LLM" in result["content"]
+    from maistro.builders.errors import BuildersModelCallsDisabled
+
+    with pytest.raises(BuildersModelCallsDisabled, match="#3385"):
+        await runner.execute_turn(messages=[{"role": "user", "content": "hi"}])
 
 
 # ---------------------------------------------------------------------------

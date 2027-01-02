@@ -179,7 +179,6 @@ class CodingScreen(Vertical):
         event.input.value = ""
         chat = self.query_one("#chat-log", RichLog)
         chat.write(f"\n[bold cyan]you:[/bold cyan] {text}")
-        chat.write("[dim]agent is thinking...[/dim]")
         self._run_agent_turn(text)
 
     def _session_bar_text(self) -> str:
@@ -192,7 +191,6 @@ class CodingScreen(Vertical):
     async def _get_execution(self) -> tuple[object, object]:
         if self._builder_session is None or self._turn_runner is None:
             from maistro.builders.agent_loop import AgentLoopConfig, TurnRunner
-            from maistro.builders.responses_callable import ResponsesAPICallable
             from maistro.builders.sandbox import LocalWorktreeSandbox
             from maistro.builders.session import BuilderSession
             from maistro.builders.tool_dispatch import turn_context_from_env
@@ -202,7 +200,8 @@ class CodingScreen(Vertical):
                 session=session,
                 config=AgentLoopConfig(turn_context=turn_context_from_env()),
             )
-            runner.set_llm(ResponsesAPICallable())  # type: ignore[arg-type]
+            # Builders left M1. The turn runner stays without a model client
+            # until #3385 reconnects the client to maistro-server.
             self._builder_session = session
             self._turn_runner = runner
 
@@ -243,7 +242,7 @@ class CodingScreen(Vertical):
             record_session_run(self.session_id, result.run_id)
             self.query_one("#session-bar", Static).update(self._session_bar_text())
             if result.status is not RunStatus.COMPLETED:
-                chat.write(f"[red]Canonical run {result.run_id} failed: {result.error}[/red]")
+                self._write_failed_turn(chat, result.run_id, result.error)
                 return
             chat.write(f"\n[bold green]agent:[/bold green] {result.output or 'done'}")
             self._refresh_pending_diff(session)  # type: ignore[arg-type]
@@ -252,6 +251,15 @@ class CodingScreen(Vertical):
             chat.write(f"[dim]You said: {text}[/dim]")
         except Exception as exc:
             chat.write(f"[red]Error: {exc}[/red]")
+
+    def _write_failed_turn(self, chat: RichLog, run_id: str, error: str) -> None:
+        if "#3385" in error:
+            chat.write(
+                "[yellow]Builders model calls are disabled until the client uses "
+                "maistro-server (#3385).[/yellow]"
+            )
+            return
+        chat.write(f"[red]Canonical run {run_id} failed: {error}[/red]")
 
     def _refresh_pending_diff(self, session: object) -> None:
         sandbox = getattr(session, "sandbox", None)
