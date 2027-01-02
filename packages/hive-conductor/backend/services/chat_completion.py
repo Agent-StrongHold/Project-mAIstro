@@ -12,7 +12,9 @@ import contextvars
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from dataclasses import dataclass
 from typing import Any
 
 from adapters.llm_http import HttpOpenAIProtocolLLM
@@ -37,11 +39,15 @@ from services.agent_materialization import (
 )
 from services.airtable_cache import get_airtable_base_tables_json, get_airtable_records_json
 from services.chat_gate import (
+    TOOL_EFFECT_MUTATE,
+    TOOL_EFFECTS,
     _workflow_request_digest,
     gate_tool_dispatch,
     gate_untrusted,
     new_gate_id,
     refusal_content,
+    register_tool_effect,
+    tool_effect,
 )
 from services.chat_runs import RETRY_AFTER_SECONDS
 from services.owned_records import Owner, owned_memory_entries
@@ -2523,19 +2529,22 @@ def _with_jira_credential(
     async def invoke(args: dict[str, Any], user_id: str, _credential: str | None) -> dict[str, Any]:
         return await handler(args, user_id, _get_jira_pat(user_id))
 
+    # The census reports each registered callable by its qualified name. The
+    # credential scope is a wrapper, not the operation, so it takes the
+    # wrapped handler's name: without this every Jira read reported the same
+    # `_with_jira_credential.<locals>.invoke` string and the artifact's
+    # `distinct_handlers` count (40) contradicted its own handler column (37).
+    invoke.__name__ = getattr(handler, "__name__", invoke.__name__)
+    invoke.__qualname__ = getattr(handler, "__qualname__", invoke.__qualname__)
     return invoke
 
 
 _TOOL_HANDLERS: dict[str, Any] = {
     "poll_jira": _with_jira_credential(_tool_poll_jira),
-    "fetch_program_state": _with_jira_credential(_tool_poll_jira),
     "search_jira": _with_jira_credential(_tool_search_jira),
     "get_issue": _with_jira_credential(_tool_get_issue),
-    "get_jira_issue": _with_jira_credential(_tool_get_issue),
     "generate_exec_summary": _tool_generate_exec_summary,
     "check_blockers": _with_jira_credential(_tool_check_blockers),
-    "detect_blockers": _with_jira_credential(_tool_check_blockers),
-    "scan_risks": _with_jira_credential(_tool_check_blockers),
     "search_confluence": _tool_search_confluence,
     "web_search": _tool_web_search,
     "browse_url": _tool_browse_url,
@@ -2573,11 +2582,347 @@ _TOOL_HANDLERS: dict[str, Any] = {
     "set_workspace_agent_persona": _tool_set_workspace_agent_persona,
 }
 
-# Add hill-climbing and structural mutation from substrate tools
+#: Compatibility aliases kept for consumer-facing capability vocabulary
+#: (#3133). `fetch_program_state` and `scan_risks` are recorded on
+#: materialized agent definitions and asserted by the dispatch contract test;
+#: `detect_blockers` is an autonomous capability in maistro-core's PM persona
+#: policy (`maistro.agents.pm_capabilities.AUTONOMOUS_CAPABILITIES`) and a
+#: skill of the delivery persona in `pm_fleet.yaml`. Consumer-facing IDs stay
+#: stable while pinned work exists (SPEC-121926-f807). Each alias resolves to
+#: its canonical handler under the same policy class.
+TOOL_ALIASES: dict[str, str] = {
+    "fetch_program_state": "poll_jira",
+    "scan_risks": "check_blockers",
+    "detect_blockers": "check_blockers",
+}
+_TOOL_HANDLERS["fetch_program_state"] = _TOOL_HANDLERS["poll_jira"]
+_TOOL_HANDLERS["scan_risks"] = _TOOL_HANDLERS["check_blockers"]
+_TOOL_HANDLERS["detect_blockers"] = _TOOL_HANDLERS["check_blockers"]
+
+#: Aliases retired by the #3133 census, with the consumer evidence that
+#: allowed the removal (AC: no retired alias has consumers). The first pass
+#: also retired `detect_blockers`, but a wider grep caught its consumers in
+#: maistro-core's persona policy — it is retained above, not retired.
+_RETIRED_ALIASES: list[dict[str, str]] = [
+    {
+        "name": "get_jira_issue",
+        "canonical": "get_issue",
+        "consumers": (
+            "none at census revision 0857318467 — repo-wide source grep over "
+            "packages/, scripts/, docs/, tests/ (all file types) found the name "
+            "only in the host tables themselves and the census records"
+        ),
+    },
+]
+
+#: The five disposition forms the census uses (issue #3133: "Disposition
+#: every handler and alias as host-service wrapper, declarative package,
+#: composed skill, isolated adapter or retired").
+DISPOSITION_FORMS: tuple[str, ...] = (
+    "host-service wrapper",
+    "declarative package",
+    "composed skill",
+    "isolated adapter",
+    "retired",
+)
+
+
+@dataclass(frozen=True)
+class ChatToolDisposition:
+    """One shipped tool's census disposition (#3133).
+
+    `family` groups the tool into a migration family, `disposition` is the
+    selected contribution form per SPEC-121926-f807 ("Select a package, saved
+    query, graph, signed adapter or host service wrapper for each"), and
+    `credential_owner` names whoever holds the credential the tool needs.
+    """
+
+    family: str
+    disposition: str
+    credential_owner: str = "none"
+    note: str = ""
+
+
+#: The census disposition of every shipped canonical tool. Aliases inherit
+#: their canonical's row; substrate tools register through the door below and
+#: carry their row with them.
+TOOL_DISPOSITIONS: dict[str, ChatToolDisposition] = {
+    # Jira reads — selected form: declarative package. The #3131 package
+    # migration owns the move; today the family resolves the caller's Jira
+    # PAT through the host credential store and materializes the provider
+    # request itself.
+    "poll_jira": ChatToolDisposition(
+        "jira", "declarative package", "jira PAT (host credential store)"
+    ),
+    "search_jira": ChatToolDisposition(
+        "jira", "declarative package", "jira PAT (host credential store)"
+    ),
+    "get_issue": ChatToolDisposition(
+        "jira", "declarative package", "jira PAT (host credential store)"
+    ),
+    "check_blockers": ChatToolDisposition(
+        "jira", "declarative package", "jira PAT (host credential store)"
+    ),
+    "generate_exec_summary": ChatToolDisposition(
+        "jira",
+        "composed skill",
+        "inherits the composed Jira reads",
+        "composes poll_jira + check_blockers results; no credential of its own",
+    ),
+    # Confluence — selected form: declarative package (read.v1 profile). The
+    # handler still carries the vendor base URL and PAT resolution in the
+    # host, which is exactly the coupling this slice starts from.
+    "search_confluence": ChatToolDisposition(
+        "confluence", "declarative package", "confluence PAT (host credential store)"
+    ),
+    # Web research — selected form: isolated adapter. Execution already
+    # crosses the governed tool contract (Binding -> Invocation) shared with
+    # the DAG node surface (services.tool_executor.TOOLS).
+    "web_search": ChatToolDisposition(
+        "web", "isolated adapter", "operator Binding (governed tool contract)"
+    ),
+    "browse_url": ChatToolDisposition(
+        "web", "isolated adapter", "operator Binding (governed tool contract)"
+    ),
+    # Airtable reads — selected form: declarative package (#3131).
+    "airtable_query": ChatToolDisposition(
+        "airtable", "declarative package", "airtable key (host credential store)"
+    ),
+    "airtable_describe": ChatToolDisposition(
+        "airtable", "declarative package", "airtable key (host credential store)"
+    ),
+    # Saved agent roster — the materialization service is the one writer for
+    # stores.agents, so the family stays a host-service wrapper.
+    "save_as_action": ChatToolDisposition("agent-roster", "host-service wrapper"),
+    "create_agent_button": ChatToolDisposition("agent-roster", "host-service wrapper"),
+    "modify_agent_button": ChatToolDisposition("agent-roster", "host-service wrapper"),
+    "remove_agent_button": ChatToolDisposition("agent-roster", "host-service wrapper"),
+    "list_agent_buttons": ChatToolDisposition("agent-roster", "host-service wrapper"),
+    # Dashboard product service.
+    "query_metrics": ChatToolDisposition("dashboard", "host-service wrapper"),
+    "create_dashboard_widget": ChatToolDisposition("dashboard", "host-service wrapper"),
+    "suggest_widgets": ChatToolDisposition("dashboard", "host-service wrapper"),
+    "analyze_dashboard": ChatToolDisposition("dashboard", "host-service wrapper"),
+    # Authoritative memory — preserved per the issue: the memory services own
+    # retention and the tools only project them into the chat catalog.
+    "memory_add": ChatToolDisposition("memory", "host-service wrapper"),
+    "memory_search": ChatToolDisposition("memory", "host-service wrapper"),
+    "memory_delete": ChatToolDisposition("memory", "host-service wrapper"),
+    "memory_edit": ChatToolDisposition("memory", "host-service wrapper"),
+    # Workflow store services — product reads/writes over the same stores the
+    # HTTP routes serve.
+    "create_workflow": ChatToolDisposition("workflow", "host-service wrapper"),
+    "list_workflows": ChatToolDisposition("workflow", "host-service wrapper"),
+    "suggest_workflows": ChatToolDisposition("workflow", "host-service wrapper"),
+    "update_eval": ChatToolDisposition("workflow", "host-service wrapper"),
+    # Graph execution — canonical graph and Run authorities own execution.
+    "run_workflow": ChatToolDisposition(
+        "workflow",
+        "composed skill",
+        note="executes through execute_dag under the canonical Run authority",
+    ),
+    # Workspace Home (#1048) — preserved host services.
+    "compose_home_adaptive": ChatToolDisposition("home", "host-service wrapper"),
+    "dismiss_home_adaptive": ChatToolDisposition("home", "host-service wrapper"),
+    # Project composition (#2556) — preserved project services.
+    "project_composition_context": ChatToolDisposition("project", "host-service wrapper"),
+    "compose_project_adaptive": ChatToolDisposition("project", "host-service wrapper"),
+    "record_project_module_preference": ChatToolDisposition("project", "host-service wrapper"),
+    # Workspace Agent persona (#2277).
+    "set_workspace_agent_persona": ChatToolDisposition("persona", "host-service wrapper"),
+    # Profile store — one writer, read-through on every call.
+    "profile_get": ChatToolDisposition("profile", "host-service wrapper"),
+    "profile_set": ChatToolDisposition("profile", "host-service wrapper"),
+    "profile_delete": ChatToolDisposition("profile", "host-service wrapper"),
+    # Model curation.
+    "favorite_model": ChatToolDisposition("model-prefs", "host-service wrapper"),
+}
+
+#: Contributions added through `register_chat_tool`, kept so
+#: `unregister_chat_tool` can remove exactly what a package added.
+_CONTRIBUTED_TOOLS: dict[str, dict[str, Any]] = {}
+
+
+def _validate_tool_schema(name: str, schema: dict[str, Any]) -> None:
+    """Refuse anything that is not an OpenAI function schema naming `name`."""
+    function = schema.get("function") if isinstance(schema, dict) else None
+    if (
+        schema.get("type") != "function"
+        or not isinstance(function, dict)
+        or function.get("name") != name
+        or not isinstance(function.get("parameters"), dict)
+    ):
+        raise ValueError(
+            f"schema for {name!r} must be an OpenAI function schema whose function.name is {name!r}"
+        )
+
+
+def _validate_contribution_names(name: str, aliases: Collection[str]) -> None:
+    """Refuse bad or colliding names before any table is touched."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        raise ValueError(f"invalid tool name {name!r}")
+    if name in _TOOL_HANDLERS or name in TOOL_ALIASES or name in TOOL_DISPOSITIONS:
+        raise ValueError(f"tool {name!r} is already registered")
+    for alias in aliases:
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", alias):
+            raise ValueError(f"invalid alias name {alias!r}")
+        if alias in _TOOL_HANDLERS or alias in TOOL_ALIASES:
+            raise ValueError(f"alias {alias!r} is already registered")
+
+
+def register_chat_tool(
+    name: str,
+    handler: Callable[..., Awaitable[dict[str, Any]]],
+    *,
+    effect: str,
+    schema: dict[str, Any] | None = None,
+    aliases: Collection[str] = (),
+    family: str = "contributed",
+    disposition: str = "declarative package",
+    credential_owner: str = "none",
+    note: str = "",
+    shipped: bool = False,
+) -> None:
+    """Contribute one chat tool without editing the host dispatch code (#3133).
+
+    The single door by which the three host tables grow together: the callable
+    handler joins `_TOOL_HANDLERS`, the policy class joins the gate's effect
+    table through `register_tool_effect`, and a visible schema joins
+    `PM_TOOLS`. First-party tools register through this same door, so a
+    third-party package contributes with zero host edits and cannot invent a
+    weaker effect class, re-classify a shipped tool, or shadow an existing
+    name. Every refusal happens before any table is touched, so a refused
+    contribution leaves no half-registered tool behind. Removal is
+    `unregister_chat_tool`; unknown names keep failing closed in the gate.
+    `shipped` marks a first-party registration that the release owns: it can
+    never be unregistered, so a package's cleanup cannot remove a host tool.
+    """
+    if disposition not in DISPOSITION_FORMS or disposition == "retired":
+        raise ValueError(
+            f"invalid disposition {disposition!r} for a contributed tool; "
+            f"expected one of {DISPOSITION_FORMS[:-1]}"
+        )
+    if not callable(handler):
+        raise ValueError("chat tool handler must be callable")
+    _validate_contribution_names(name, aliases)
+    if schema is not None:
+        _validate_tool_schema(name, schema)
+    register_tool_effect(name, effect)
+    for alias in aliases:
+        register_tool_effect(alias, effect)
+    _TOOL_HANDLERS[name] = handler
+    for alias in aliases:
+        TOOL_ALIASES[alias] = name
+        _TOOL_HANDLERS[alias] = handler
+    if schema is not None:
+        PM_TOOLS.append(schema)
+    TOOL_DISPOSITIONS[name] = ChatToolDisposition(
+        family=family,
+        disposition=disposition,
+        credential_owner=credential_owner,
+        note=note,
+    )
+    _CONTRIBUTED_TOOLS[name] = {"aliases": tuple(aliases), "schema": schema, "shipped": shipped}
+
+
+def unregister_chat_tool(name: str) -> None:
+    """Remove one contributed tool and its aliases, leaving the rest intact.
+
+    The package-removal path behind the acceptance criterion that removing an
+    optional package cannot break unrelated services: exactly the rows the
+    contribution added are dropped, and unrelated tools are untouched.
+    Shipped tools refuse: anything not added through `register_chat_tool`, and
+    any first-party registration marked `shipped`, because the shipped tables
+    are the release, not scratch state a package's cleanup may edit.
+    """
+    contribution = _CONTRIBUTED_TOOLS.get(name)
+    if contribution is None:
+        raise ValueError(f"tool {name!r} was not registered through register_chat_tool")
+    if contribution.get("shipped"):
+        raise ValueError(f"tool {name!r} is a shipped chat tool and cannot be unregistered")
+    del _CONTRIBUTED_TOOLS[name]
+    for alias in contribution["aliases"]:
+        _TOOL_HANDLERS.pop(alias, None)
+        TOOL_EFFECTS.pop(alias, None)
+        TOOL_ALIASES.pop(alias, None)
+    _TOOL_HANDLERS.pop(name, None)
+    TOOL_EFFECTS.pop(name, None)
+    TOOL_DISPOSITIONS.pop(name, None)
+    if contribution["schema"] is not None:
+        with contextlib.suppress(ValueError):
+            PM_TOOLS.remove(contribution["schema"])
+
+
+def chat_tool_census() -> dict[str, Any]:
+    """The machine-readable census of the chat tool surface (#3133).
+
+    Derived from the live tables at call time so a checked-in artifact can be
+    compared against what would actually dispatch: every registry name, its
+    canonical handler, the gate's policy class, whether a model-visible
+    schema exists, which scopes list it, and its #3133 disposition.
+    """
+    schema_names = {
+        tool.get("function", {}).get("name")
+        for tool in PM_TOOLS
+        if isinstance(tool, dict) and isinstance(tool.get("function"), dict)
+    }
+    tools = []
+    for name in sorted(_TOOL_HANDLERS):
+        canonical = TOOL_ALIASES.get(name)
+        row = TOOL_DISPOSITIONS.get(canonical or name)
+        tools.append(
+            {
+                "name": name,
+                "canonical": canonical,
+                "handler": getattr(
+                    _TOOL_HANDLERS[name], "__qualname__", repr(_TOOL_HANDLERS[name])
+                ),
+                "effect": tool_effect(name),
+                "visible_schema": name in schema_names,
+                "scopes": sorted(
+                    scope for scope, names in TOOL_SCOPES.items() if names and name in names
+                ),
+                "family": row.family if row else None,
+                "disposition": row.disposition if row else None,
+                "credential_owner": row.credential_owner if row else None,
+            }
+        )
+    return {
+        "counts": {
+            "registry_names": len(_TOOL_HANDLERS),
+            "distinct_handlers": len(_TOOL_HANDLERS) - len(TOOL_ALIASES),
+            "visible_schemas": len(schema_names),
+            "policy_entries": len(TOOL_EFFECTS),
+            "retired_aliases": len(_RETIRED_ALIASES),
+        },
+        "tools": tools,
+        "retired_aliases": _RETIRED_ALIASES,
+    }
+
+
+# Add hill-climbing and structural mutation from substrate tools. They
+# register through the same contribution door a third-party package uses, so
+# the door is exercised by shipped code, not only by tests.
 from services.substrate_tools import tool_hill_climb, tool_mutate_workflow  # noqa: E402
 
-_TOOL_HANDLERS["hill_climb"] = tool_hill_climb
-_TOOL_HANDLERS["mutate_workflow"] = tool_mutate_workflow
+register_chat_tool(
+    "hill_climb",
+    tool_hill_climb,
+    effect=TOOL_EFFECT_MUTATE,
+    family="workflow",
+    disposition="composed skill",
+    note="substrate DAG optimizer; hidden from the model catalog (no schema)",
+    shipped=True,
+)
+register_chat_tool(
+    "mutate_workflow",
+    tool_mutate_workflow,
+    effect=TOOL_EFFECT_MUTATE,
+    family="workflow",
+    disposition="composed skill",
+    note="substrate structural mutation; hidden from the model catalog (no schema)",
+    shipped=True,
+)
 
 
 def _serialize_tool_result(result: object) -> str:
@@ -3646,9 +3991,9 @@ TOOL_SCOPES: dict[str, list[str] | None] = {
         "query_metrics",
         "memory_search",
         "profile_get",
-        "create_widget",
-        "remove_widget",
-        "explain_widget",
+        # create_widget / remove_widget / explain_widget were retired by the
+        # #3133 census: no schema and no handler ever existed under those
+        # names, so `get_scoped_tools` silently dropped them on every request.
         "create_dashboard_widget",
         "suggest_widgets",
         "analyze_dashboard",

@@ -14,7 +14,9 @@ import asyncio
 import json
 import logging
 import os
+import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from maistro.agents.tool_dispatch import ToolCallExecutor
@@ -337,45 +339,99 @@ async def _tavily_search(query: str, max_results: int, api_key: str) -> dict[str
         }
 
 
-# Tool registry — nodes declare which tools they need
-TOOLS = {
-    "web_search": web_search,
-    "browse_url": browse_url,
-    "clarify": clarify,
+# Tool registry — nodes declare which tools they need. Each entry is a
+#: declarative spec, not a branch: dispatch below never names a tool, so a
+#: registered tool needs no dispatcher edit (#3133: no vendor dispatch).
+@dataclass(frozen=True)
+class DagToolSpec:
+    """One DAG-surface tool: how to shape its arguments and reach its body.
+
+    `resolve` is called at dispatch time and reads the module global, so a
+    test (or a host override) that patches the module attribute is honored;
+    a frozen reference to the function object would bypass it.
+    """
+
+    name: str
+    resolve: Callable[[], Callable[..., Awaitable[Any]]]
+    build_args: Callable[[dict[str, Any]], tuple[Any, ...]]
+    wants_model_call: bool = False
+
+
+def _web_search_args(tool_args: dict[str, Any]) -> tuple[Any, ...]:
+    return (str(tool_args.get("query", "")), int(tool_args.get("max_results", 5) or 5))
+
+
+def _browse_url_args(tool_args: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        str(tool_args.get("url", "")),
+        str(tool_args.get("task", "Extract key facts and quotes")),
+    )
+
+
+def _clarify_args(tool_args: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        list(tool_args.get("questions", []) or []),
+        dict(tool_args.get("context", {}) or {}),
+    )
+
+
+TOOLS: dict[str, DagToolSpec] = {
+    "web_search": DagToolSpec(
+        "web_search", lambda: web_search, _web_search_args, wants_model_call=True
+    ),
+    "browse_url": DagToolSpec("browse_url", lambda: browse_url, _browse_url_args),
+    "clarify": DagToolSpec("clarify", lambda: clarify, _clarify_args, wants_model_call=True),
 }
+
+_DAG_TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def register_dag_tool(spec: DagToolSpec) -> None:
+    """Contribute one DAG-surface tool without editing the dispatcher (#3133).
+
+    Same door discipline as the chat surface's `register_chat_tool`: the name
+    must be a tool name, a colliding name is refused, and the spec must
+    actually resolve and shape arguments. Unknown tools still refuse at
+    dispatch; nothing here grants authorization, which stays with the caller
+    (`legacy_dag_node` crosses the canonical policy context,
+    `services.governed_tools` owns the Binding -> Invocation seam).
+    """
+    if not _DAG_TOOL_NAME.match(spec.name):
+        raise ValueError(f"invalid DAG tool name {spec.name!r}")
+    if spec.name in TOOLS:
+        raise ValueError(f"DAG tool {spec.name!r} is already registered")
+    if not callable(spec.resolve) or not callable(spec.build_args):
+        raise ValueError(f"DAG tool {spec.name!r} needs callable resolve and build_args")
+    TOOLS[spec.name] = spec
+
+
+def unregister_dag_tool(name: str) -> None:
+    """Remove one contributed DAG tool, leaving the shipped tools intact."""
+    if name not in TOOLS:
+        raise ValueError(f"DAG tool {name!r} is not registered")
+    del TOOLS[name]
 
 
 async def dispatch_tool(
     tool_name: str, tool_args: dict[str, Any], *, model_call: ModelCall | None = None
 ) -> Any:
-    """Dispatch supported tools, with model admission supplied by the caller."""
+    """Dispatch registered tools through their declarative specs.
+
+    The former ``if tool_name == …`` chain is gone (#3133): the registry is
+    the dispatch. Argument coercion stays the only recoverable failure here;
+    a ValueError from malformed provider JSON after dispatch may have left
+    the Invocation UNKNOWN, and must stop the strategy rather than invite
+    another model effect under a new key.
+    """
+    spec = TOOLS.get(tool_name)
+    if spec is None:
+        return f"Tool '{tool_name}' not available"
     try:
-        if tool_name == "web_search":
-            function: Callable[..., Awaitable[Any]] = web_search
-            arguments: tuple[Any, ...] = (
-                str(tool_args.get("query", "")),
-                int(tool_args.get("max_results", 5) or 5),
-            )
-        elif tool_name == "browse_url":
-            function = browse_url
-            arguments = (
-                str(tool_args.get("url", "")),
-                str(tool_args.get("task", "Extract key facts and quotes")),
-            )
-        elif tool_name == "clarify":
-            function = clarify
-            arguments = (
-                list(tool_args.get("questions", []) or []),
-                dict(tool_args.get("context", {}) or {}),
-            )
-        else:
-            return f"Tool '{tool_name}' not available"
+        arguments = spec.build_args(dict(tool_args or {}))
     except (TypeError, ValueError) as exc:
         return f"Error: bad arguments for tool '{tool_name}': {exc}"
-    # Only argument coercion is recoverable here. A ValueError from malformed
-    # provider JSON after dispatch may have left the Invocation UNKNOWN; it
-    # must stop the strategy, not invite another model effect under a new key.
-    if tool_name in {"clarify", "web_search"}:
+    function = spec.resolve()
+    if spec.wants_model_call:
         return await cast(Callable[..., Awaitable[Any]], function)(
             *arguments, model_call=model_call
         )

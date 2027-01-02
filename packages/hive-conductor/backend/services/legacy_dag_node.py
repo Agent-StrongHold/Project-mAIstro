@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar
 
 import httpx
@@ -312,6 +312,19 @@ def _legacy_tool_effect(tool_name: str) -> str:
     return "mutate" if tool_name in _MUTATING_LEGACY_TOOLS else "network"
 
 
+#: Per-tool node adapters (#3133). The mapping — not an if/elif chain in the
+#: dispatcher — is what makes the legacy tool node extensible: a tool either
+#: declares an adapter here or uses the generic single-argument convention
+#: below, and neither path edits `_call_tool_node`.
+_TOOL_NODE_INVOKERS: dict[str, Callable[..., Awaitable[str]]] = {
+    "web_search": lambda cfg, parents, task, mc: _tool_web_search(
+        cfg, parents, task, model_call=mc
+    ),
+    "clarify": lambda cfg, parents, task, mc: _tool_clarify(cfg, task, model_call=mc),
+    "browse_url": lambda cfg, parents, task, mc: _tool_browse_url(cfg),
+}
+
+
 async def _call_tool_node(
     node: dict[str, Any],
     nid: str,
@@ -325,8 +338,8 @@ async def _call_tool_node(
     tool_name = str(node.get("tool") or "")
     from services.tool_executor import TOOLS
 
-    tool_fn: Callable[[str], Any] | None = TOOLS.get(tool_name)
-    if tool_fn is None:
+    spec = TOOLS.get(tool_name)
+    if spec is None:
         raise LookupError(f"Unknown tool: {tool_name}")
     tool_config = node.get("tool_config", {})
     if not isinstance(tool_config, dict):
@@ -336,13 +349,10 @@ async def _call_tool_node(
         for pid in inbound.get(nid, set())
         if pid in results and results[pid].get("success")
     }
-    if tool_name == "web_search":
-        return await _tool_web_search(tool_config, parent_outputs, task_desc, model_call=model_call)
-    if tool_name == "clarify":
-        return await _tool_clarify(tool_config, task_desc, model_call=model_call)
-    if tool_name == "browse_url":
-        return await _tool_browse_url(tool_config)
-    result = await tool_fn(task_desc)
+    invoker = _TOOL_NODE_INVOKERS.get(tool_name)
+    if invoker is not None:
+        return await invoker(tool_config, parent_outputs, task_desc, model_call)
+    result = await spec.resolve()(task_desc)
     return json.dumps(result) if isinstance(result, dict) else str(result)
 
 

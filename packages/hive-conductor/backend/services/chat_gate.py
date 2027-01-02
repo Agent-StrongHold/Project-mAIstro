@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -53,8 +54,10 @@ from maistro.capabilities.slots.approval import ApprovalDecision, ApprovalReques
 
 #: Bumped whenever the policy below changes shape — new refusal reason,
 #: changed timeout, changed tool classification — so every recorded decision
-#: names the rules it was judged by.
-POLICY_VERSION = "chat-gate/3"
+#: names the rules it was judged by. chat-gate/4: every callable chat tool now
+#: carries an explicit effect classification (#3133 census) and contributions
+#: register through `register_tool_effect` instead of hand-editing the table.
+POLICY_VERSION = "chat-gate/4"
 
 #: How long one scan may run before the turn fails closed.
 SCAN_TIMEOUT_SECONDS = 10.0
@@ -238,12 +241,14 @@ TOOL_EFFECTS: dict[str, str] = {
     "list_workflows": TOOL_EFFECT_READ,
     "suggest_widgets": TOOL_EFFECT_READ,
     "suggest_workflows": TOOL_EFFECT_READ,
-    # network — a principal is the authorization
+    # network — a principal is the authorization. `get_jira_issue` is gone:
+    # the #3133 census retired it as a zero-consumer alias of get_issue.
+    # `detect_blockers` stays: maistro-core's PM persona policy and fleet
+    # template consume the name (AUTONOMOUS_CAPABILITIES, delivery persona).
     "poll_jira": TOOL_EFFECT_NETWORK,
     "fetch_program_state": TOOL_EFFECT_NETWORK,
     "search_jira": TOOL_EFFECT_NETWORK,
     "get_issue": TOOL_EFFECT_NETWORK,
-    "get_jira_issue": TOOL_EFFECT_NETWORK,
     "check_blockers": TOOL_EFFECT_NETWORK,
     "detect_blockers": TOOL_EFFECT_NETWORK,
     "scan_risks": TOOL_EFFECT_NETWORK,
@@ -268,8 +273,10 @@ TOOL_EFFECTS: dict[str, str] = {
     "create_workflow": TOOL_EFFECT_MUTATE,
     "update_eval": TOOL_EFFECT_MUTATE,
     "favorite_model": TOOL_EFFECT_MUTATE,
-    "hill_climb": TOOL_EFFECT_MUTATE,
-    "mutate_workflow": TOOL_EFFECT_MUTATE,
+    # hill_climb / mutate_workflow arrive through `register_tool_effect` at
+    # chat-module import (they are substrate tools registered via the
+    # #3133 contribution door), so the shipped table does not pre-classify
+    # them — the door is the one place their classification lives.
     # Workspace Home (#1048): composing the unpinned space and recording an
     # adaptive dismissal both write durable Home state through the canonical
     # services, so they are mutations with the same authorization bar as the
@@ -284,11 +291,45 @@ TOOL_EFFECTS: dict[str, str] = {
     "project_composition_context": TOOL_EFFECT_READ,
     "compose_project_adaptive": TOOL_EFFECT_MUTATE,
     "record_project_module_preference": TOOL_EFFECT_MUTATE,
+    # Workspace Agent persona (#2277): same write door as PUT …/agent. The
+    # #3133 census found this callable handler missing from the table, so it
+    # silently rode the strictest-class fallback; it is the same approval-
+    # gated write the other preference writes are.
+    "set_workspace_agent_persona": TOOL_EFFECT_MUTATE,
     # destroy — privileged effect, approval independent of the model required
     "remove_agent_button": TOOL_EFFECT_DESTROY,
     "memory_delete": TOOL_EFFECT_DESTROY,
     "profile_delete": TOOL_EFFECT_DESTROY,
 }
+
+#: The effect classes a dispatch policy can carry. `register_tool_effect`
+#: refuses anything else, so a contribution can add a tool but cannot invent
+#: a weaker class than the host ships.
+TOOL_EFFECT_CLASSES: frozenset[str] = frozenset(
+    {TOOL_EFFECT_DESTROY, TOOL_EFFECT_MUTATE, TOOL_EFFECT_NETWORK, TOOL_EFFECT_READ}
+)
+
+_TOOL_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def register_tool_effect(name: str, effect: str) -> None:
+    """Classify one contributed tool name under the host dispatch policy.
+
+    The single door by which `TOOL_EFFECTS` grows at runtime (#3133): the
+    effect class must be one the host ships, the name must be a tool name,
+    and an already-classified name is refused so a contribution can never
+    re-classify a shipped tool. Unknown names keep the fail-closed
+    strictest-class default in `tool_effect`.
+    """
+    if effect not in TOOL_EFFECT_CLASSES:
+        raise ValueError(
+            f"unknown tool effect class {effect!r}; expected one of {sorted(TOOL_EFFECT_CLASSES)}"
+        )
+    if not _TOOL_NAME_PATTERN.match(name):
+        raise ValueError(f"invalid tool name {name!r}")
+    if name in TOOL_EFFECTS:
+        raise ValueError(f"tool {name!r} already carries a policy classification")
+    TOOL_EFFECTS[name] = effect
 
 
 def tool_effect(tool_name: str) -> str:
