@@ -56,6 +56,7 @@ from maistro_server.api import (
     adoption,
     agent_authority,
     agent_custody,
+    audit,
     canvas,
     catalog,
     chat_completions,
@@ -890,6 +891,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
+    audit.configure_audit_door(container.audit_log)
     model_access.configure_model_access(access)
     # External interaction gateway: scoped non-member access (#2719).
     #
@@ -1029,6 +1031,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_missions.configure_workspace_missions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        audit.configure_audit_door(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
         system_workers.configure_system_workers(None)
@@ -1257,6 +1260,11 @@ _ = (
     workspace_missions.update_workspace_mission_status,
     workspace_missions.delete_workspace_mission,
     workspace_missions.record_workspace_mission_guidance,
+    audit.list_audit_entries,
+    audit.export_audit_entries,
+    audit.audit_retention,
+    audit.append_audit_entry,
+    audit.list_settings_audit,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
@@ -1269,6 +1277,8 @@ app.include_router(catalog.router, prefix=API_V1_PREFIX)
 # `/v1/v1/chat/completions` and `/v1/v1/models` (#3360).
 app.include_router(chat_completions.router)
 app.include_router(models.router)
+app.include_router(audit.router, prefix=API_V1_PREFIX)
+app.include_router(audit.settings_router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
@@ -1293,6 +1303,8 @@ app.include_router(canvas.router)
 app.include_router(tasks.router)
 app.include_router(runs.router)
 app.include_router(workspaces.router)
+app.include_router(audit.router)
+app.include_router(audit.settings_router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
