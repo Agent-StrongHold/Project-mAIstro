@@ -45,6 +45,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Queued schedule Graphs recover with the inputs admission recorded (#3381).** Schedule admission stores `Schedule.inputs` as `schedule_inputs`. Recovery now rebuilds checkpoint 1 from those inputs when no `durable_graph_launch` snapshot exists, and refuses a snapshot that disagrees with them. #3381 stays open.
+
 - **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
 
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
