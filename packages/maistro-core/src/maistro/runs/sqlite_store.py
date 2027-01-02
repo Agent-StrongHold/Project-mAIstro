@@ -73,6 +73,7 @@ from maistro.runs.store import (
     RunNotFound,
     StaleExecutionFence,
     admit_in_state,
+    attempt_fence_for_node_transition,
     is_purgeable,
     matches_chat_admission_snapshot,
     outcome_embeds_attempt,
@@ -1467,7 +1468,8 @@ class SqliteRunStore:
         async with self._write_lock:
             node_run = await self._require_node_run(node_run_id)
             await self._refuse_under_terminal_run(node_run)
-            if expected_current_attempt_id is not None:
+            fence = attempt_fence_for_node_transition(expected_current_attempt_id, accepted_outcome)
+            if fence is not None:
                 cursor = await self._conn.execute(
                     """SELECT attempt_id FROM canonical_attempts
                        WHERE node_run_id = ? ORDER BY ordinal DESC LIMIT 1""",
@@ -1475,13 +1477,9 @@ class SqliteRunStore:
                 )
                 row = await cursor.fetchone()
                 current_attempt_id = row[0] if row is not None else None
-                if (
-                    current_attempt_id is not None
-                    and current_attempt_id != expected_current_attempt_id
-                ):
+                if current_attempt_id is not None and current_attempt_id != fence:
                     raise RunIntegrityError(
-                        f"Attempt {expected_current_attempt_id!r} was superseded by "
-                        f"{current_attempt_id!r}"
+                        f"Attempt {fence!r} was superseded by {current_attempt_id!r}"
                     )
             if accepted_outcome is not None:
                 if accepted_outcome.node_run_id != node_run_id:
