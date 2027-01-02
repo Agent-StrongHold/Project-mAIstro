@@ -74,7 +74,7 @@ RUN npm run build
 # 1.27.4 in the Container scan gate (security.yml run 49950069748 job
 # 153959445807, 2026-12-16), so the builder moved to 1.27.5-alpine.
 # Digest-pinned (#349); golang:1.27.5-alpine resolved to this index digest 2026-12-16.
-FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS agebuild
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS agebuild
 ARG AGE_VERSION=1.3.1
 ARG AGE_COMMIT_SHORT=b8564ad
 RUN apk add --no-cache git && \
