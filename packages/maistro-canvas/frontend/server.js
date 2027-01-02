@@ -518,6 +518,15 @@ app.post("/api/export", async (req, res) => {
 
 const MAISTRO_SERVER_URL = (process.env.MAISTRO_SERVER_URL || "").replace(/\/$/, "");
 const MAISTRO_API_KEY = process.env.MAISTRO_API_KEY || "";
+const GENERATION_TIMEOUT_MS = (() => {
+  const raw = process.env.MAISTRO_GENERATION_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return 120000;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error("MAISTRO_GENERATION_TIMEOUT_MS must be a positive integer");
+  }
+  return parsed;
+})();
 
 class GenerationOutcomeUnknown extends Error {
   constructor(cause) {
@@ -548,7 +557,7 @@ async function forwardGeneration(path, body) {
         Authorization: `Bearer ${MAISTRO_API_KEY}`,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(120000),
+      signal: AbortSignal.timeout(GENERATION_TIMEOUT_MS),
     });
     const text = await response.text();
     let data = {};

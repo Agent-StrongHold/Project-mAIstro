@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
+
 ### Security
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
@@ -41,9 +45,13 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
+
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
 
 - **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
+
+- **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
@@ -75,6 +83,8 @@ or placeholder-only section.
 - **Workshop Music video slice 1 — compositor-first template data (#3493).** New `packages/maistro-workshop` UI with shared primitives and a catalog of reusable widgets. Music video is template data: which widgets to place, and each one’s size and position. One Workshop screen reads that data and draws the canvas. For Music video, the canvas compositor is the main stage with an asset shelf, because that work is images and video; every other Music video tool creates assets for that shelf. Settled A/B rules now govern how that screen applies the data: Move unlocks drag and resize, Pin owns position and size, unpinned widgets are laid out by the Agent when a new one lands, Add/Find/Create run as bar interviews, empty pages stay blank, fill stays in the bar, zoom fills the canvas, context links stay hidden until asked, and a saved combo is a viewport page. A high-confidence on-page suggestion is placed after five ignored page visits, with a bar note and Undo; a bottom-bar recommendation never auto-accepts. Zoomlink open and Back use a short zoom, and reduced motion jumps. Layout, filled text, and saved pages stay after a reload. Failures and generator unavailability stay in the bar, never on tool faces. Empty widgets show their own controls. The Lyrics planner does not require a chorus, bridge, or hook: the user adds the parts this song uses, writes each part, and sets the order, including repeating a part. Unpinned widgets have − and + to shrink and grow. Selecting an unpinned widget grows it to the size its content needs. If linked or marked widgets sit far apart, the Agent opens a temporary layout of just those widgets above the dimmed page. If one widget is blocked by a pinned widget, the Agent asks in the bar before opening that temporary layout. Escape goes back and stays on the page until you select again. Extra height alone stays on the page and can scroll. Pinned widgets stay the same size. The Agent can shrink or grow an unpinned widget by name. The page does not hardcode which widgets belong together. Double-click still zooms one widget to fill the canvas.
 
 - **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
+
+- **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
