@@ -231,6 +231,15 @@ class PgInvocationStore:
             )
         ]
 
+    async def list_for_run(self, run_id: str) -> list[Invocation]:
+        rows = await self._pool.fetch(
+            """SELECT payload, scope_kind FROM capability_invocations
+               WHERE run_id=$1
+               ORDER BY created_at ASC, invocation_id ASC""",
+            run_id,
+        )
+        return [_row_to_invocation(row) for row in rows]
+
     async def _find_effect(self, invocation: Invocation) -> Invocation | None:
         row = await self._pool.fetchrow(
             """SELECT payload, scope_kind FROM capability_invocations

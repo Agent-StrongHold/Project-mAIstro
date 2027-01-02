@@ -429,6 +429,10 @@ class InvocationStore(Protocol):
 
     async def list_ambiguous(self, *, stale_before: datetime) -> list[Invocation]: ...
 
+    async def list_for_run(self, run_id: str) -> list[Invocation]:
+        """Invocations recorded for one Run, oldest first."""
+        ...
+
 
 @runtime_checkable
 class EffectClaimStore(Protocol):
@@ -519,6 +523,16 @@ class InMemoryInvocationStore:
                 item.status in {InvocationStatus.CREATED, InvocationStatus.RUNNING}
                 and (item.started_at or item.created_at) <= stale_before
             )
+        ]
+
+    async def list_for_run(self, run_id: str) -> list[Invocation]:
+        return [
+            item.model_copy(deep=True)
+            for item in sorted(
+                self._items.values(),
+                key=lambda candidate: (candidate.created_at, candidate.invocation_id),
+            )
+            if item.run_id == run_id
         ]
 
     async def claim(self, invocation: Invocation) -> Invocation:

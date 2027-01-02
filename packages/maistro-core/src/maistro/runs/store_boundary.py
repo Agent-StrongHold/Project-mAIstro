@@ -63,6 +63,13 @@ class RunStoreBoundary:
     async def require_run(self, run_id: str, *, principal_id: str) -> Run:
         return await self._reader().get_run(run_id, principal_id=principal_id)
 
+    async def list_recent_runs(
+        self, workspace_id: str, *, principal_id: str, limit: int = 100
+    ) -> list[Run]:
+        return await self._reader().list_recent_runs(
+            workspace_id, principal_id=principal_id, limit=limit
+        )
+
     async def require_run_mutation(self, run_id: str, *, principal_id: str) -> Run:
         """Admit a lifecycle mutation on one visible Run.
 
@@ -75,6 +82,30 @@ class RunStoreBoundary:
         run = await self.require_run(run_id, principal_id=principal_id)
         if run.actor_principal_id == principal_id:
             return run
+        from maistro.runs.scoped_reads import RunNotVisible
+        from maistro.workspaces.authorization import (
+            WorkspaceAction,
+            WorkspaceAuthorizationDenied,
+            WorkspaceAuthorizer,
+        )
+
+        try:
+            await WorkspaceAuthorizer(self._workspace_store).require(
+                principal_id, run.workspace_id, WorkspaceAction.ADMINISTER
+            )
+        except WorkspaceAuthorizationDenied:
+            raise RunNotVisible from None
+        return run
+
+    async def require_invocation_payload(self, run_id: str, *, principal_id: str) -> Run:
+        """Admit a payload read on one visible Run.
+
+        Summaries are a Workspace membership read. Request and result payloads
+        need Workspace administration (#1036). The Run's initiator does not
+        receive that permission by having started the Run. A refusal is the
+        read seam's `RunNotVisible`, so the route keeps answering 404.
+        """
+        run = await self.require_run(run_id, principal_id=principal_id)
         from maistro.runs.scoped_reads import RunNotVisible
         from maistro.workspaces.authorization import (
             WorkspaceAction,

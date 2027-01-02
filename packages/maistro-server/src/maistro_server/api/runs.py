@@ -12,12 +12,16 @@ canonical state and put us back where #41 started.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, status
+from starlette.websockets import WebSocketDisconnect
 
+from maistro.capabilities.invocation import Invocation, InvocationStore
+from maistro.config.settings import Settings, get_settings
 from maistro.runs.chat_execution import ATTEMPT_AGENT_KEY, CHAT_EXECUTOR_ID
-from maistro.runs.model import Attempt
+from maistro.runs.model import TERMINAL_RUN_STATUSES, Attempt, Run
 from maistro.runs.scoped_reads import RunNotVisible
 from maistro.runs.service import RunExecutionService
 from maistro.runs.sources import ADMISSION_SOURCE
@@ -33,16 +37,22 @@ from maistro_server.api.delegation import resolve_delegated_identity
 from maistro_server.api.schemas import (
     AttemptCancellationSummary,
     AttemptSummary,
+    InvocationPayload,
+    InvocationSummary,
     NodeRunSummary,
     RunCancellationResponse,
     RunSummary,
 )
+from maistro_server.api.ws import _authorize_ws
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 _run_store: RunStore | None = None
 _run_boundary: RunStoreBoundary | None = None
 _retry_container: Any = None
+_invocation_store: InvocationStore | None = None
+_SUBSCRIBE_INTERVAL_S = 0.5
+_subscribe_interval_s = _SUBSCRIBE_INTERVAL_S
 
 
 def configure_run_store(store: RunStore | None) -> None:
@@ -55,6 +65,12 @@ def configure_run_retry(container: Any) -> None:
     """Install the Container that retries an interrupted Run on request."""
     global _retry_container
     _retry_container = container
+
+
+def configure_invocation_store(store: InvocationStore | None) -> None:
+    """Install the Invocation store Run inspection summarizes."""
+    global _invocation_store
+    _invocation_store = store
 
 
 def configure_run_boundary(boundary: RunStoreBoundary | None) -> None:
@@ -76,6 +92,15 @@ def get_run_store() -> RunStore:
             detail="No Run store is configured",
         )
     return _run_store
+
+
+def get_invocation_store() -> InvocationStore:
+    if _invocation_store is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No Invocation store is configured",
+        )
+    return _invocation_store
 
 
 def get_run_boundary() -> RunStoreBoundary:
@@ -103,16 +128,7 @@ async def _require_visible_run(run_id: str, owner: str) -> Any:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
 
 
-@router.get("/{run_id}")
-async def get_run(
-    run_id: str,
-    auth: RequireAuth,
-    store: Annotated[RunStore, Depends(get_run_store)],
-    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
-) -> RunSummary:
-    """The canonical execution state behind a submitted task."""
-    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
-    run = await _require_visible_run(run_id, owner)
+def _run_summary(run: Run) -> RunSummary:
     return RunSummary(
         run_id=run.run_id,
         status=run.status.value,
@@ -125,6 +141,56 @@ async def get_run(
         result=run.result,
         error=run.error,
     )
+
+
+def _invocation_summary(invocation: Invocation, run: Run) -> InvocationSummary:
+    usage = invocation.usage
+    acting = invocation.actor_id or run.acting_principal_id
+    authorizing = run.initiating_principal_id or run.actor_principal_id
+    return InvocationSummary(
+        invocation_id=invocation.invocation_id,
+        operation=invocation.binding.capability,
+        model="" if usage is None else usage.model,
+        authorizing_principal=authorizing,
+        acting_principal=acting or None,
+        status=invocation.status.value,
+        created_at=invocation.created_at,
+        started_at=invocation.started_at,
+        finished_at=invocation.finished_at,
+        cost_cents=None if usage is None else usage.cost_cents,
+    )
+
+
+@router.get("")
+async def list_runs(
+    auth: RequireAuth,
+    workspace_id: Annotated[str, Query(min_length=1)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> list[RunSummary]:
+    """Recent canonical Runs in one Workspace the caller may see."""
+    get_run_store()
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    try:
+        runs = await get_run_boundary().list_recent_runs(
+            workspace_id, principal_id=owner, limit=limit
+        )
+    except RunNotVisible:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
+    return [_run_summary(run) for run in runs]
+
+
+@router.get("/{run_id}")
+async def get_run(
+    run_id: str,
+    auth: RequireAuth,
+    store: Annotated[RunStore, Depends(get_run_store)],
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> RunSummary:
+    """The canonical execution state behind a submitted task."""
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    run = await _require_visible_run(run_id, owner)
+    return _run_summary(run)
 
 
 @router.post("/{run_id}/retry")
@@ -157,18 +223,7 @@ async def retry_run(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
-    return RunSummary(
-        run_id=run.run_id,
-        status=run.status.value,
-        workspace_id=run.workspace_id,
-        project_id=run.project_id,
-        graph_id=run.graph.graph_id,
-        provenance=dict(run.provenance),
-        created_at=run.created_at,
-        finished_at=run.finished_at,
-        result=run.result,
-        error=run.error,
-    )
+    return _run_summary(run)
 
 
 @router.post("/{run_id}/cancel")
@@ -285,6 +340,138 @@ async def list_node_runs(
         )
         for node_run in await store.list_node_runs(run_id)
     ]
+
+
+@router.get("/{run_id}/invocations")
+async def list_run_invocations(
+    run_id: str,
+    auth: RequireAuth,
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> list[InvocationSummary]:
+    """Invocation summaries for one visible Run. Payloads stay off this route."""
+    get_run_store()
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    run = await _require_visible_run(run_id, owner)
+    store = get_invocation_store()
+    return [_invocation_summary(item, run) for item in await store.list_for_run(run.run_id)]
+
+
+@router.get("/{run_id}/invocations/{invocation_id}")
+async def get_run_invocation_payload(
+    run_id: str,
+    invocation_id: str,
+    auth: RequireAuth,
+    delegation: str | None = Header(default=None, alias=DELEGATION_HEADER),
+) -> InvocationPayload:
+    """Request and result for one Invocation. Workspace administration is required."""
+    get_run_store()
+    owner, _, _, _ = resolve_delegated_identity(auth, delegation)
+    try:
+        run = await get_run_boundary().require_invocation_payload(run_id, principal_id=owner)
+    except RunNotVisible:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found") from None
+    invocation = await get_invocation_store().get(invocation_id)
+    if invocation is None or invocation.run_id != run.run_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    return InvocationPayload(
+        invocation_id=invocation.invocation_id,
+        request=invocation.request,
+        result=invocation.result,
+    )
+
+
+@router.websocket("/{run_id}/subscribe")
+async def subscribe_run(
+    websocket: WebSocket,
+    run_id: str,
+    settings: Annotated[Settings, Depends(get_settings)],
+    token: str | None = Query(None),
+) -> None:
+    """Stream canonical Run state until the Run ends or membership ends."""
+    owner_id = await _authorize_ws(websocket, token, settings)
+    if owner_id is None or _run_store is None or _run_boundary is None:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    try:
+        run = await _run_boundary.require_run(run_id, principal_id=owner_id)
+    except RunNotVisible:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    await websocket.accept()
+    await _stream_run(websocket, run, run_id=run_id, owner_id=owner_id)
+
+
+async def _publish_run_snapshot(websocket: WebSocket, run: Run, last: str) -> str:
+    """Send the Run snapshot when it changed, and return the text last sent."""
+    payload = _run_summary(run).model_dump(mode="json")
+    encoded = str(payload)
+    if encoded != last:
+        await websocket.send_json(payload)
+        return encoded
+    return last
+
+
+async def _subscribe_client_event(
+    websocket: WebSocket,
+    receive_task: asyncio.Task[Any] | None,
+) -> tuple[asyncio.Task[Any] | None, str]:
+    """Wait for a client frame or the poll interval.
+
+    Returns the receive task to keep, plus ``timeout``, ``message``, or
+    ``disconnect``. A non-disconnect frame is ignored so the next loop can
+    keep waiting without treating the frame as a Run update.
+    """
+    if receive_task is None:
+        receive_task = asyncio.create_task(websocket.receive())
+    done, _pending = await asyncio.wait({receive_task}, timeout=_subscribe_interval_s)
+    if receive_task not in done:
+        return receive_task, "timeout"
+    message = receive_task.result()
+    if message.get("type") == "websocket.disconnect":
+        return None, "disconnect"
+    return None, "message"
+
+
+def _cancel_receive_task(receive_task: asyncio.Task[Any] | None) -> None:
+    if receive_task is not None and not receive_task.done():
+        receive_task.cancel()
+
+
+async def _stream_run(websocket: WebSocket, run: Run, *, run_id: str, owner_id: str) -> None:
+    """Send Run snapshots until the Run ends, membership ends, or the client leaves."""
+    last = ""
+    receive_task: asyncio.Task[Any] | None = None
+    try:
+        while True:
+            last = await _publish_run_snapshot(websocket, run, last)
+            if run.status in TERMINAL_RUN_STATUSES:
+                await websocket.close()
+                return
+            receive_task, event = await _subscribe_client_event(websocket, receive_task)
+            if event == "disconnect":
+                return
+            if event == "message":
+                continue
+            refreshed = await _refresh_subscribed_run(websocket, run_id, owner_id)
+            if refreshed is None:
+                return
+            run = refreshed
+    except WebSocketDisconnect:
+        return
+    finally:
+        _cancel_receive_task(receive_task)
+
+
+async def _refresh_subscribed_run(websocket: WebSocket, run_id: str, owner_id: str) -> Run | None:
+    """Re-read a subscribed Run, closing the socket when membership ends."""
+    if _run_boundary is None:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+    try:
+        return await _run_boundary.require_run(run_id, principal_id=owner_id)
+    except RunNotVisible:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
 
 
 def _attempt_summary(attempt: Attempt) -> AttemptSummary:

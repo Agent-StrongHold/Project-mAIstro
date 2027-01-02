@@ -25,6 +25,8 @@ or placeholder-only section.
 
 ### Added
 
+- **Run inspection lists, summarizes Invocations, and streams canonical state (#1036).** `GET /v1/runs` returns the caller's Workspace Runs, `GET /v1/runs/{id}/invocations` returns operation, model, principals, status, timing and cost without payloads, and `WS /v1/runs/{id}/subscribe` follows the canonical Run until it ends or membership ends. `GET /v1/runs/{id}/invocations/{invocation_id}` returns the request and result only to a Workspace administrator.
+
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
 ### Security
