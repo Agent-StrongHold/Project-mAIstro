@@ -45,6 +45,7 @@ async function fixture(mode) {
       CANVAS_API_TOKEN: "test-session", CANVAS_DB_PASSWORD: "",
       MAISTRO_SERVER_URL: `http://127.0.0.1:${upstreamPort}`,
       MAISTRO_API_KEY: "test-maistro",
+      MAISTRO_GENERATION_TIMEOUT_MS: mode === "timeout" ? "200" : "120000",
       LITELLM_URL: "http://127.0.0.1:9", LITELLM_KEY: "should-not-be-used",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -102,6 +103,24 @@ describe("standalone generation routes forward to maistro-server", () => {
     expect(calls).toHaveLength(1);
     expect(response.status).toBe(502);
     expect(await response.json()).toMatchObject({ outcome: "unknown", retry_safe: false });
+  });
+
+  it("does not retry chat, image, or pipeline-image when maistro-server times out", async () => {
+    const { post, calls } = await fixture("timeout");
+    for (const [route, body] of [
+      ["chat", { messages: [{ role: "user", content: "hi" }] }],
+      ["image", { prompt: "fox" }],
+      ["pipeline-image", { prompt: "fox", tier: "draft" }],
+    ]) {
+      const before = calls.length;
+      const response = await post(route, body);
+      expect(calls).toHaveLength(before + 1);
+      expect(response.status).toBe(504);
+      expect(await response.json()).toMatchObject({ outcome: "unknown", retry_safe: false });
+    }
+    const edit = await post("image-edit", { prompt: "fox", images: [] });
+    expect(edit.status).toBe(501);
+    expect(calls).toHaveLength(3);
   });
 
   it("maps a draft pipeline tier onto the governed image size", async () => {
