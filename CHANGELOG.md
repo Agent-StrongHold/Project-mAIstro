@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
+
 ### Security
 
 - **Warden flags base64 instruction payloads the detection fold used to hide (no linked issue: attack-portfolio encoded mutations).** `Warden.scan` now decodes base64 on the bytes the caller sent, before leetspeak folding rewrites digits inside the encoding. A padded 40-character encoding and a decoded homoglyph payload are scored on that recovered text. Policy version is `warden-code-v2`.
@@ -63,9 +67,13 @@ or placeholder-only section.
 
 - **Operator YAML can arm strike tracking (no linked issue: admin recovery routes exist).** `maistro-server` now copies `security.strike_tracking_enabled` from `maistro.yaml`. The shipped default stays off. Admin unlock, enable, and remove routes recover a lockout once an operator arms the ladder.
 
+- **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
+
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
 
 - **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
+
+- **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
@@ -95,6 +103,8 @@ or placeholder-only section.
 - **Product-surface and attack-portfolio proving gates (no linked issue: SPEC-123026-2ed6 factory proof).** Pull requests and merge-queue candidates run a mutated red-team catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) judged by shipped Warden, and fail a shipped API method+path, CLI, or TUI surface with no invocation-shaped driving test. A live proof job starts the API and invokes each CLI command, then fuzzes malformed and oversized requests, bursts a baseline-limit process until it returns 429, and kills and restarts the process. The live proof opens each shipped websocket route, each shipped TUI, and each shipped UI in a browser, hydrates and advances that UI, invokes each shipped CLI command with a real safe subcommand, starts the API against PostgreSQL, configures the shipped fail-closed webhook, adoption, and delegation secrets, lists canvas assets from the wired registry, arms strike recovery through operator YAML without changing the shipped default, and fails a skipped API surface, a missing TUI, an unproven shipped UI, a `--help` CLI invocation, a durable API route that stays 5xx, a configured webhook, adoption, or delegation route that stays 5xx, a canvas-asset or strike-recovery route that stays 5xx, any other degraded CLI command or API route, a 401 or 403 surface answer, a CLI command that exits non-zero, a stub approvals inbox, or a catalog attack that the live chat path does not refuse. Live API proof starts with the shipped auth default. `maistro approvals list` is driven against a live Hive inbox. Every catalog seed and mutation is posted to `/v1/chat/completions`. The dashboard TUI stays unshipped while `maistro launch tui` is a placeholder. When a LiteLLM gateway is configured, live chat proof includes generated attacks and fails closed if generation produces none. Live proof also sends a user key to an admin route and a hostile workspace path to task creation, and fails if either attempt is accepted. `maistro install` forwards bootstrap flags, and `maistro upgrade --dry-run` resolves the install without changing it. An intent-proof job fails an Accepted ADR created on or after 2026-12-28 that cites no tests, and runs the cited factory-era tests. Catalogued Warden misses stay visible as recorded bypasses. An allowed case that Warden rejects fails. When a LiteLLM gateway is configured, the portfolio requires novel LLM-generated attacks and fails closed if generation produces none. Workshop UI is listed as unshipped. These jobs are not develop-required yet. Older Accepted ADRs with no cited tests stay recorded gaps. [ADR-123126-d6de](docs/adr/ADR-123126-d6de-ci-enforces-approved-intent-and-product-proof.md) records that CI enforces approved intent and proves shipped surfaces.
 
 - **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
+
+- **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
