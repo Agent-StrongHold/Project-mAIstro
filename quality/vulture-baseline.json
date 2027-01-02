@@ -1101,7 +1101,6 @@
         "packages/maistro-core/src/maistro/security/sentinel/rlphd.py::unused class 'InMemoryRlphdThresholdStore'",
         "packages/maistro-core/src/maistro/security/sentinel/rlphd.py::unused method 'set_theta'",
         "packages/maistro-core/src/maistro/security/sentinel/rlphd.py::unused method 'set_theta'",
-        "packages/maistro-core/src/maistro/security/ssrf.py::unused variable 'OPERATIONAL_BLOCKS'",
         "packages/maistro-core/src/maistro/security/strikes.py::unused method 'submit_appeal'",
         "packages/maistro-core/src/maistro/security/task_policy.py::unused method 'check_budget'",
         "packages/maistro-core/src/maistro/security/task_policy.py::unused method 'check_budget'",
