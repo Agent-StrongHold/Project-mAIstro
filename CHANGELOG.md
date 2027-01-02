@@ -27,6 +27,8 @@ or placeholder-only section.
 
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
+- **Canvas DAG, visual evaluation, and hill-climb status on maistro-server (no linked issue: Hive capability checklist H-48).** `GET /v1/canvas/dag` returns the pipeline stages without a pinned model catalog. `POST /v1/canvas/eval` scores a description only through the governed egress of a Run the caller can see. A missing egress, Run store, or provider is 503, and an invalid provider score is 502. Hill-climb status leaves the best score absent until a pass is recorded.
+
 ### Security
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
@@ -54,6 +56,8 @@ or placeholder-only section.
 - **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
 
 - **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
+
+- **Canvas quality scoring returns a typed provider body (no linked issue: Hive capability checklist H-48).** A visual evaluation that is not a JSON object is refused as an invalid score, and the parser returns the decoded object.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
@@ -3592,6 +3596,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.
