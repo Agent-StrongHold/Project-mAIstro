@@ -58,20 +58,24 @@ class InMemoryWidgetRegistry:
                 )
             self._registrations[key] = registration
 
-    async def resolve(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
+    async def resolve(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
         async with self._lock:
-            if host is None:
-                for key, registration in self._registrations.items():
-                    if key[0] == widget_id:
-                        return WidgetResolution(
-                            widget_id=widget_id, available=True, registration=registration
-                        )
+            candidates = [
+                registration
+                for (registered_id, surface), registration in sorted(self._registrations.items())
+                if registered_id == widget_id and (host is None or surface == host)
+            ]
+            if candidates:
+                registration = candidates[0]
+                if version is not None and registration.version != version:
+                    return WidgetResolution(
+                        widget_id=widget_id, available=False, reason="version_mismatch"
+                    )
                 return WidgetResolution(
-                    widget_id=widget_id, available=False, reason="unknown_widget"
+                    widget_id=widget_id, available=True, registration=registration
                 )
-            found = self._registrations.get((widget_id, host))
-            if found is not None:
-                return WidgetResolution(widget_id=widget_id, available=True, registration=found)
             if any(key[0] == widget_id for key in self._registrations):
                 return WidgetResolution(
                     widget_id=widget_id, available=False, reason="host_mismatch"
@@ -101,7 +105,10 @@ async def populate_widget_registry(
     Two mounted manifests claiming one (widget_id, host) refuse loudly
     (:class:`WidgetRegistrationConflict`): the host cannot govern a widget two
     packages disagree about, and last-writer-wins would hide it. Returns the
-    number of registrations admitted.
+    number of registrations admitted. Every admitted registration carries the
+    manifest snapshot's package identity — publisher, permissions, version,
+    digest — so a resolution answers "who is this widget from and what was
+    the operator shown" without a second lookup.
     """
 
     admitted = 0
@@ -118,6 +125,8 @@ async def populate_widget_registry(
                     extension_id=manifest.extension_id,
                     version=manifest.version,
                     source_sha256=manifest.source_sha256,
+                    publisher=manifest.publisher,
+                    permissions=manifest.permissions,
                 )
             )
             admitted += 1

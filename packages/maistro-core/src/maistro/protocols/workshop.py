@@ -36,6 +36,7 @@ actually is at wiring time, the same discipline the capability stores hold.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -97,9 +98,14 @@ class WidgetRegistry(Protocol):
         """
         ...
 
-    async def resolve(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
-        """The honest answer for one widget id at one host surface: available
-        with its registration, or unavailable with a closed reason."""
+    async def resolve(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
+        """Resolve at the required host and, when supplied, exact manifest version.
+
+        Never substitute another version for a pin. An omitted version retains
+        the legacy unpinned lookup. Unavailable results carry a closed reason.
+        """
         ...
 
     async def registered_ids(self, *, host: str | None = None) -> list[str]:
@@ -181,7 +187,9 @@ class CompositionRuntime(Protocol):
         pinned instance's id is refused."""
         ...
 
-    async def resolve_widget(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
+    async def resolve_widget(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
         """One widget id as the registry answers it right now."""
         ...
 
@@ -195,11 +203,20 @@ class WorkspaceImporter(Protocol):
         document: bytes,
         *,
         workspace_id: str,
+        installed_packages: Mapping[str, str],
     ) -> ImportResult:
-        """Parse, validate against the registry, store, and materialize the
-        template's default composition into the workspace. Widget ids the
-        registry does not govern are an honest refusal naming them, never a
-        silent drop."""
+        """Parse, validate against the trusted installed-package view and the
+        registry, store, and materialize the template's default composition
+        into the workspace.
+
+        ``installed_packages`` is the trusted view of the packages actually
+        mounted and active in the target scope, by package id and version —
+        the extensions install service's own records. A template whose
+        ``required_packages`` a package is missing or out of range refuses
+        before any mutation; an import never installs, upgrades or runs
+        package code. Widget ids the registry does not govern are an honest
+        refusal naming them, never a silent drop.
+        """
         ...
 
 

@@ -87,12 +87,16 @@ class WorkshopCompositionRuntime:
             scope, composed, expected_revision=expected_revision
         )
 
-    async def resolve_widget(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
-        return await self._registry.resolve(widget_id, host=host)
+    async def resolve_widget(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
+        return await self._registry.resolve(widget_id, host=host, version=version)
 
     async def _validate_instances(self, layout: CompositionLayout, scope: CompositionScope) -> None:
         for region in layout.regions:
-            resolution = await self._registry.resolve(region.widget_id, host=scope.host)
+            resolution = await self._registry.resolve(
+                region.widget_id, host=scope.host, version=region.version
+            )
             if not resolution.available:
                 raise WidgetNotAvailable(
                     f"widget {region.widget_id!r} (instance {region.id!r}) does not resolve "

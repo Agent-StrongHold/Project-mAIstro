@@ -22,27 +22,44 @@ def _parse_semver(version: str) -> tuple[int, int, int] | None:
     return int(match.group(1)), int(match.group(2)), int(match.group(3))
 
 
-def _range_satisfied(range_spec: str, installed_version: str) -> bool:
-    """Whether ``installed_version`` satisfies the declared dependency range.
+def range_violation(range_spec: str, installed_version: str) -> str | None:
+    """Why ``installed_version`` does not satisfy ``range_spec``, or ``None``.
 
-    Supported range grammar: an exact semver, ``^X.Y.Z`` (same major, at or
-    above the floor), or ``*``. Anything else is unsatisfiable — an unknown
-    range must fail closed, not match leniently.
+    The one evaluator for the dependency-range grammar the extension contract
+    documents — an exact semver, ``^X.Y.Z`` (same major, at or above the
+    floor), or ``*`` — so install-time dependency resolution and every other
+    consumer of a declared range (the Workshop template importer among them)
+    cannot drift into two meanings of "compatible". A range outside the
+    grammar is a violation, never a lenient match: an unknown range must fail
+    closed.
     """
     installed = _parse_semver(installed_version)
     if installed is None:
-        return False
+        return f"installed version {installed_version!r} is not a strict MAJOR.MINOR.PATCH version"
     if range_spec == "*":
-        return True
+        return None
     if range_spec.startswith("^"):
         floor = _parse_semver(range_spec[1:])
         if floor is None:
-            return False
-        return installed >= floor and installed[0] == floor[0]
+            return f"range {range_spec!r} is not a genuine caret range"
+        if installed < floor:
+            return f"installed {installed_version} is below the caret floor {range_spec[1:]}"
+        if installed[0] != floor[0]:
+            return f"installed {installed_version} leaves the caret major {floor[0]}"
+        return None
     exact = _parse_semver(range_spec)
     if exact is None:
-        return False
-    return installed == exact
+        return f"range {range_spec!r} is not a genuine exact version or caret range"
+    if installed != exact:
+        return f"installed {installed_version} is not the exact version {range_spec}"
+    return None
+
+
+def range_satisfied(range_spec: str, installed_version: str) -> bool:
+    """Whether ``installed_version`` satisfies the declared range — the
+    affirmative form of :func:`range_violation`, same grammar, same
+    fail-closed posture for a range outside it."""
+    return range_violation(range_spec, installed_version) is None
 
 
 @dataclass(frozen=True)
@@ -106,7 +123,7 @@ def evaluate_compatibility(
                 f"missing dependency: {dependency.extension_id} "
                 f"(range {dependency.range_spec}) is not active in this scope"
             )
-        elif not _range_satisfied(dependency.range_spec, installed_version):
+        elif not range_satisfied(dependency.range_spec, installed_version):
             failures.append(
                 f"dependency conflict: {dependency.extension_id} is active at "
                 f"{installed_version}, which does not satisfy {dependency.range_spec}"

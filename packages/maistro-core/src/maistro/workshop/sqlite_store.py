@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS workshop_widget_registrations (
     extension_id TEXT NOT NULL,
     version TEXT NOT NULL,
     source_sha256 TEXT NOT NULL,
+    publisher TEXT,
+    permissions TEXT NOT NULL DEFAULT '[]',
     registered_at REAL NOT NULL,
     PRIMARY KEY (widget_id, host)
 );
@@ -90,11 +92,12 @@ class SqliteWidgetRegistry:
     async def ensure_schema(self) -> None:
         async with serialized_schema_upgrade(self._conn):
             await execute_schema_script(self._conn, _REGISTRATIONS_DDL)
+            await _upgrade_registration_columns(self._conn)
 
     async def register(self, registration: WidgetRegistration) -> None:
         async with self._lock:
             cursor = await self._conn.execute(
-                "SELECT title, extension_id, version, source_sha256 "
+                "SELECT title, extension_id, version, source_sha256, publisher, permissions "
                 "FROM workshop_widget_registrations WHERE widget_id = ? AND host = ?",
                 (registration.widget_id, registration.host),
             )
@@ -105,6 +108,8 @@ class SqliteWidgetRegistry:
                     registration.extension_id,
                     registration.version,
                     registration.source_sha256,
+                    registration.publisher,
+                    _dump_permissions(registration.permissions),
                 ):
                     return
                 raise WidgetRegistrationConflict(
@@ -113,8 +118,8 @@ class SqliteWidgetRegistry:
                 )
             await self._conn.execute(
                 "INSERT INTO workshop_widget_registrations "
-                "(widget_id, host, title, extension_id, version, source_sha256, registered_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(widget_id, host, title, extension_id, version, source_sha256, publisher, "
+                "permissions, registered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     registration.widget_id,
                     registration.host,
@@ -122,31 +127,42 @@ class SqliteWidgetRegistry:
                     registration.extension_id,
                     registration.version,
                     registration.source_sha256,
+                    registration.publisher,
+                    _dump_permissions(registration.permissions),
                     _timestamp(datetime.now(UTC)),
                 ),
             )
             await self._conn.commit()
 
-    async def resolve(self, widget_id: str, *, host: str | None = None) -> WidgetResolution:
+    async def resolve(
+        self, widget_id: str, *, host: str | None = None, version: str | None = None
+    ) -> WidgetResolution:
         async with self._lock:
             if host is None:
                 cursor = await self._conn.execute(
-                    "SELECT widget_id, host, title, extension_id, version, source_sha256 "
+                    "SELECT widget_id, host, title, extension_id, version, source_sha256, "
+                    "publisher, permissions "
                     "FROM workshop_widget_registrations WHERE widget_id = ? ORDER BY host LIMIT 1",
                     (widget_id,),
                 )
             else:
                 cursor = await self._conn.execute(
-                    "SELECT widget_id, host, title, extension_id, version, source_sha256 "
+                    "SELECT widget_id, host, title, extension_id, version, source_sha256, "
+                    "publisher, permissions "
                     "FROM workshop_widget_registrations WHERE widget_id = ? AND host = ?",
                     (widget_id, host),
                 )
             row = await cursor.fetchone()
             if row is not None:
+                registration = _registration_row(row)
+                if version is not None and registration.version != version:
+                    return WidgetResolution(
+                        widget_id=widget_id, available=False, reason="version_mismatch"
+                    )
                 return WidgetResolution(
                     widget_id=widget_id,
                     available=True,
-                    registration=_registration_row(row),
+                    registration=registration,
                 )
             cursor = await self._conn.execute(
                 "SELECT 1 FROM workshop_widget_registrations WHERE widget_id = ? LIMIT 1",
@@ -173,8 +189,49 @@ class SqliteWidgetRegistry:
             return sorted(str(row[0]) for row in rows)
 
 
+def _dump_permissions(permissions: tuple[str, ...]) -> str:
+    """The durable JSON form of a registration's permission tokens."""
+    return json.dumps(list(permissions), separators=(",", ":"))
+
+
+def _load_permissions(raw: Any) -> tuple[str, ...]:
+    value = json.loads(str(raw or "[]"))
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError("durable permissions must be a JSON list of strings")
+    return tuple(value)
+
+
+async def _upgrade_registration_columns(conn: aiosqlite.Connection) -> None:
+    """Add the identity columns to a registrations table that predates them.
+
+    ``CREATE TABLE IF NOT EXISTS`` gives a fresh database the full shape but
+    leaves an older file untouched; the identity columns ride an ALTER with
+    NULL/empty defaults so pre-identity rows read back as ``publisher=None``
+    with no permissions — the honest "identity not attested" state — instead
+    of failing every read after an upgrade.
+    """
+    cursor = await conn.execute("PRAGMA table_info(workshop_widget_registrations)")
+    columns = {str(row[1]) for row in await cursor.fetchall()}
+    if "publisher" not in columns:
+        await conn.execute("ALTER TABLE workshop_widget_registrations ADD COLUMN publisher TEXT")
+    if "permissions" not in columns:
+        await conn.execute(
+            "ALTER TABLE workshop_widget_registrations "
+            "ADD COLUMN permissions TEXT NOT NULL DEFAULT '[]'"
+        )
+
+
 def _registration_row(row: Any) -> WidgetRegistration:
-    widget_id, host, title, extension_id, version, source_sha256 = row
+    (
+        widget_id,
+        host,
+        title,
+        extension_id,
+        version,
+        source_sha256,
+        publisher,
+        permissions,
+    ) = row
     return WidgetRegistration(
         widget_id=str(widget_id),
         host=parse_host_surface(str(host)),
@@ -182,6 +239,8 @@ def _registration_row(row: Any) -> WidgetRegistration:
         extension_id=str(extension_id),
         version=str(version),
         source_sha256=str(source_sha256),
+        publisher=str(publisher) if publisher is not None else None,
+        permissions=_load_permissions(permissions),
     )
 
 
