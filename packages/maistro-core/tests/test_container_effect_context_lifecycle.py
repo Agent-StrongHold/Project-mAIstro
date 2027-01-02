@@ -370,6 +370,10 @@ class _CloseCountingConnection:
     def __init__(self) -> None:
         self.close_attempts = 0
 
+    async def execute(self, _sql: str, *_args: Any, **_kwargs: Any) -> None:
+        """Accept the busy-timeout pragma the container sets on every connect."""
+        return None
+
     async def close(self) -> None:
         self.close_attempts += 1
         raise RuntimeError("the connection refused to close")
