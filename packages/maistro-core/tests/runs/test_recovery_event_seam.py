@@ -43,6 +43,7 @@ from maistro.events.publisher import CANONICAL_EVENT_METADATA
 from maistro.graph import Graph, Node
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
+from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.recovery_events import (
     RECOVERY_EVENT_TYPE,
     CanonicalRecoveryEventSink,
@@ -451,3 +452,305 @@ async def test_an_interrupted_reclaim_replay_announces_the_canonical_disposition
     assert envelope.payload["disposition"] == "recovered_and_parked"
     # The canonical append came first; the legacy projection is its downstream.
     assert [event.event_id for event in spy.events] == [expected_id]
+
+
+@pytest.mark.ac("ADR-082826-08f0/AC-7")
+async def test_a_crash_after_parking_still_announces_the_recovery_event() -> None:
+    """A park that commits before the event is replayed by the next recovery tick.
+
+    Parking moves the Run out of RUNNING. The replay half used to scan only
+    RUNNING Runs, so a crash between the park commit and the announcement left
+    the disposition durable and the recovery event absent forever (#3347).
+    """
+    container = await _container()
+    spy = _BusSpy()
+    container.event_bus.subscribe(spy)
+    run_id, node_run_id, attempt_id, after = await _expired_running_attempt(container, _WORKSPACE)
+
+    reclaimed = await container.run_store.reclaim_expired_attempts(now=after)
+    assert [item.attempt_id for item in reclaimed] == [attempt_id]
+    parked_node, parked_run = await container.run_store.apply_recovered_attempt_disposition(
+        attempt_id
+    )
+    assert parked_node.status is RunStatus.WAITING
+    assert parked_run.status is RunStatus.WAITING
+    assert (await container.run_store.get_run(run_id)).status is RunStatus.WAITING
+
+    settled = await container.run_store.get_attempt(attempt_id)
+    assert settled is not None
+    fact = _announced_fact(settled, parked_node)
+    expected_id = _recovery_event_id(fact)
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    assert await store.get(expected_id) is None
+    assert spy.events == []
+
+    await container.recover_abandoned_attempts(now=after)
+
+    envelope = await store.get(expected_id)
+    assert envelope is not None
+    assert envelope.sequence == 1
+    assert envelope.run_id == run_id
+    assert envelope.node_run_id == node_run_id
+    assert envelope.attempt_id == attempt_id
+    assert envelope.payload["disposition"] == "recovered_and_parked"
+    assert [event.event_id for event in spy.events] == [expected_id]
+
+    await container.recover_abandoned_attempts(now=after)
+    stream = await store.list_stream(f"workspace:{_WORKSPACE}")
+    assert [event.event_id for event in stream] == [expected_id]
+    assert [event.event_id for event in spy.events] == [expected_id]
+
+
+@pytest.mark.ac("ADR-082826-08f0/AC-7")
+async def test_a_healed_append_failure_is_announced_by_the_next_recovery_tick() -> None:
+    """Once the canonical store heals, the ordinary tick republishes the parked fact."""
+    container = await _container()
+    spy = _BusSpy()
+    container.event_bus.subscribe(spy)
+    run_id, node_run_id, attempt_id, after = await _expired_running_attempt(container, _WORKSPACE)
+    failing = _FailingThenHealedStore(container.canonical_event_publisher.store)
+    container.canonical_event_publisher._store = failing
+
+    with pytest.raises(RuntimeError, match="canonical event store unavailable"):
+        await container.recover_abandoned_attempts(now=after)
+
+    parked = await container.run_store.get_node_run(node_run_id)
+    settled = await container.run_store.get_attempt(attempt_id)
+    assert parked is not None and parked.status is RunStatus.WAITING
+    assert settled is not None
+    fact = _announced_fact(settled, parked)
+    expected_id = _recovery_event_id(fact)
+    assert await failing.get(expected_id) is None
+
+    failing.healed = True
+    await container.recover_abandoned_attempts(now=after)
+
+    envelope = await failing.get(expected_id)
+    assert envelope is not None
+    assert envelope.run_id == run_id
+    assert envelope.attempt_id == attempt_id
+    assert envelope.payload["disposition"] == "recovered_and_parked"
+    stream = await failing.list_stream(f"workspace:{_WORKSPACE}")
+    assert [event.event_id for event in stream] == [expected_id]
+    assert [event.event_id for event in spy.events] == [expected_id]
+
+
+@pytest.mark.ac("ADR-082826-08f0/AC-7")
+async def test_a_failed_attempt_parked_without_its_event_is_announced_by_the_next_tick() -> None:
+    """The same park-then-announce window exists for a failed Attempt (#3347)."""
+    container = await _container()
+    run_id, node_run_id, attempt_id, _after = await _expired_running_attempt(container, _WORKSPACE)
+    attempt = await container.run_store.get_attempt(attempt_id)
+    assert attempt is not None and attempt.execution_lease is not None
+    await container.run_store.transition_attempt(
+        attempt_id,
+        AttemptStatus.RUNNING,
+        fencing_token=attempt.execution_lease.fencing_token,
+    )
+    failed = await container.run_store.transition_attempt(
+        attempt_id,
+        AttemptStatus.FAILED,
+        error="worker exited",
+        fencing_token=attempt.execution_lease.fencing_token,
+    )
+    await AttemptLifecycleReconciler(container.run_store).reconcile(failed)
+
+    parked = await container.run_store.get_node_run(node_run_id)
+    parked_run = await container.run_store.get_run(run_id)
+    assert parked is not None and parked.status is RunStatus.WAITING
+    assert parked_run is not None and parked_run.status is RunStatus.WAITING
+    fact = recovery_event(
+        attempt=failed,
+        node_run=parked,
+        cancellation=CancellationCause.RECOVERED,
+        source="maistro.container.recover_abandoned_attempts",
+    )
+    expected_id = _recovery_event_id(fact)
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    assert await store.get(expected_id) is None
+
+    await container.recover_abandoned_attempts()
+
+    envelope = await store.get(expected_id)
+    assert envelope is not None
+    assert envelope.payload["disposition"] == "parked"
+    assert envelope.payload["attempt_status"] == AttemptStatus.FAILED.value
+    assert envelope.attempt_id == attempt_id
+
+
+async def _park_without_announcing(container: Container) -> tuple[str, str, str]:
+    """Park one recovered Attempt and leave its canonical recovery event absent."""
+    run_id, node_run_id, attempt_id, after = await _expired_running_attempt(container, _WORKSPACE)
+    reclaimed = await container.run_store.reclaim_expired_attempts(now=after)
+    assert [item.attempt_id for item in reclaimed] == [attempt_id]
+    parked_node, parked_run = await container.run_store.apply_recovered_attempt_disposition(
+        attempt_id
+    )
+    assert parked_node.status is RunStatus.WAITING
+    assert parked_run.status is RunStatus.WAITING
+    return run_id, node_run_id, attempt_id
+
+
+async def test_parked_republish_refuses_a_missing_publisher_or_a_non_positive_limit() -> None:
+    container = await _container()
+    reconciler = AttemptLifecycleReconciler(container.run_store)
+    container.canonical_event_publisher = None
+    assert (
+        await container._republish_missing_parked_recovery_events(reconciler=reconciler, limit=1)
+        == 0
+    )
+    container = await _container()
+    assert (
+        await container._republish_missing_parked_recovery_events(
+            reconciler=AttemptLifecycleReconciler(container.run_store), limit=0
+        )
+        == 0
+    )
+
+
+async def test_a_bounded_tick_leaves_the_next_parked_disposition_for_later() -> None:
+    container = await _container()
+    first = await _park_without_announcing(container)
+    second = await _park_without_announcing(container)
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+
+    real_list = container.run_store.list_by_status
+
+    async def _wide_waiting_page(status: RunStatus, **kwargs: Any) -> Any:
+        if status is RunStatus.WAITING:
+            kwargs["limit"] = 10
+        return await real_list(status, **kwargs)
+
+    container.run_store.list_by_status = _wide_waiting_page  # type: ignore[method-assign]
+    republished = await container._republish_missing_parked_recovery_events(
+        reconciler=AttemptLifecycleReconciler(
+            container.run_store,
+            events=container._recovery_events(),
+            source="maistro.container.recover_abandoned_attempts",
+        ),
+        limit=1,
+    )
+    assert republished == 1
+    published = [
+        event
+        for event in await store.list_stream(f"workspace:{_WORKSPACE}")
+        if event.attempt_id in {first[2], second[2]}
+    ]
+    assert len(published) == 1
+
+    container.run_store.list_by_status = real_list  # type: ignore[method-assign]
+    await container.recover_abandoned_attempts(limit=1)
+    published = [
+        event
+        for event in await store.list_stream(f"workspace:{_WORKSPACE}")
+        if event.attempt_id in {first[2], second[2]}
+    ]
+    assert {event.attempt_id for event in published} == {first[2], second[2]}
+
+
+async def test_a_refused_parked_republish_leaves_the_event_absent() -> None:
+    from maistro.runs.store import RunIntegrityError
+
+    container = await _container()
+    _run_id, _node_run_id, attempt_id = await _park_without_announcing(container)
+
+    class _RefusingReconciler:
+        async def reconcile(self, attempt: Any) -> None:
+            raise RunIntegrityError(f"refused {attempt.attempt_id}")
+
+    republished = await container._republish_missing_parked_recovery_events(
+        reconciler=_RefusingReconciler(),
+        limit=1,
+    )
+    assert republished == 0
+    settled = await container.run_store.get_attempt(attempt_id)
+    parked = await container.run_store.get_node_run(_node_run_id)
+    assert settled is not None and parked is not None
+    expected_id = _recovery_event_id(_announced_fact(settled, parked))
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    assert await store.get(expected_id) is None
+
+
+async def test_a_node_that_is_not_parked_or_has_no_attempt_is_not_republished() -> None:
+    from maistro.runs.model import NodeRun
+
+    container = await _container()
+    store: InMemoryEventStore = container.canonical_event_publisher.store
+    running = NodeRun(run_id="run-open", node_id="step", ordinal=1, status=RunStatus.RUNNING)
+    assert await container._parked_attempt_missing_event(running, store) is None
+
+    if await container.workspace_store.get(_WORKSPACE) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=_WORKSPACE, workspace_id=_WORKSPACE
+        )
+    root = await container.project_scope_store.create_root(_WORKSPACE)
+    graph = Graph(
+        workspace_id=_WORKSPACE,
+        project_id=root.project_id,
+        name="empty park",
+        nodes=[Node(node_id="step", node_type="agent")],
+    )
+    run = await container.run_store.create_run(
+        graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING):
+        run = await container.run_store.transition_run(run.run_id, status)
+    node_run = await container.run_store.create_node_run(run.run_id, node_id="step")
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING):
+        node_run = await container.run_store.transition_node_run(node_run.node_run_id, status)
+    assert await container.run_store.list_attempts(node_run.node_run_id) == []
+    assert await container._parked_attempt_missing_event(node_run, store) is None
+
+    _live_run, live_node, live_attempt, _after = await _expired_running_attempt(
+        container, _WORKSPACE
+    )
+    await container.run_store.transition_node_run(live_node, RunStatus.WAITING)
+    waiting = await container.run_store.get_node_run(live_node)
+    attempt = await container.run_store.get_attempt(live_attempt)
+    assert waiting is not None and attempt is not None
+    assert attempt.status is AttemptStatus.CREATED
+    assert await container._parked_attempt_missing_event(waiting, store) is None
+
+
+async def test_replaying_a_yielded_attempt_does_not_repark_a_resumed_node() -> None:
+    """A parked yield must not pause a NodeRun that has already resumed."""
+    container = await _container()
+    run_id, node_run_id, attempt_id, _after = await _expired_running_attempt(container, _WORKSPACE)
+    attempt = await container.run_store.get_attempt(attempt_id)
+    assert attempt is not None and attempt.execution_lease is not None
+    await container.run_store.transition_attempt(
+        attempt_id,
+        AttemptStatus.RUNNING,
+        fencing_token=attempt.execution_lease.fencing_token,
+    )
+    yielded = await container.run_store.transition_attempt(
+        attempt_id,
+        AttemptStatus.YIELDED,
+        fencing_token=attempt.execution_lease.fencing_token,
+    )
+    reconciler = AttemptLifecycleReconciler(container.run_store)
+    parked = await reconciler.reconcile(yielded)
+    assert parked.status in {RunStatus.WAITING, RunStatus.PAUSED}
+
+    parked_run = await container.run_store.get_run(run_id)
+    assert parked_run is not None
+    if parked_run.status is RunStatus.PAUSED:
+        await container.run_store.transition_run(run_id, RunStatus.QUEUED)
+    await container.run_store.transition_run(run_id, RunStatus.RUNNING)
+    current_node = await container.run_store.get_node_run(node_run_id)
+    assert current_node is not None
+    if current_node.status in {RunStatus.PAUSED, RunStatus.WAITING}:
+        current_node = await container.run_store.transition_node_run(node_run_id, RunStatus.QUEUED)
+    resumed = await container.run_store.transition_node_run(
+        current_node.node_run_id, RunStatus.RUNNING
+    )
+    newer = await container.run_store.create_attempt(
+        resumed.node_run_id, lease_holder="worker-resume", lease_ttl=timedelta(seconds=30)
+    )
+    assert newer.ordinal > yielded.ordinal
+
+    with pytest.raises(Exception, match="superseded"):
+        await reconciler.reconcile(yielded)
+    current = await container.run_store.get_node_run(node_run_id)
+    assert current is not None
+    assert current.status is RunStatus.RUNNING

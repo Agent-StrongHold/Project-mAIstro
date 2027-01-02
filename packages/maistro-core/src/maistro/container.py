@@ -562,6 +562,9 @@ class Container:
     #: Next parked-Run scan offset for `retry_interrupted_runs`. Separate from
     #: the resume scan so one tick cannot hide rows from the other.
     _interrupted_scan_offsets: dict[RunStatus, int] = field(default_factory=dict)
+    #: Next parked-Run scan offset for recovery-event replay (#3347). Separate
+    #: from the resume and retry scans so one tick cannot hide rows from another.
+    _parked_event_scan_offsets: dict[RunStatus, int] = field(default_factory=dict)
     #: Task executor used to retry an interrupted task Run. The server installs
     #: the same callable the task runner uses. Absent, a task retry asks.
     interrupted_task_executor: Any = None
@@ -1590,7 +1593,11 @@ class Container:
         physical reclaim and that first reconciliation (#1863 / #232 P5a): the
         replay half re-finds a typed RECOVERED Attempt its NodeRun still shows
         ``RUNNING`` for, so the stranded Run is parked on the next tick
-        instead of waiting for a reconcile that would never come.
+        instead of waiting for a reconcile that would never come. A crash
+        after that park and before the recovery event is announced is the
+        same kind of window: the Run is no longer RUNNING, so the next tick
+        republishes a parked disposition whose canonical event is still
+        missing (#3347).
 
         The tick also refreshes the recovery-visibility gauges (#338): how
         many Runs are non-terminal, and how old the oldest one is.
@@ -1904,9 +1911,114 @@ class Container:
                 )
             if len(page) < limit - reconciled:
                 break
+        reconciled += await self._republish_missing_parked_recovery_events(
+            reconciler=reconciler,
+            limit=limit,
+        )
         if reconciled:
             logger.info("reconciled %d unreconciled terminal Attempt(s)", reconciled)
         return reconciled
+
+    async def _republish_missing_parked_recovery_events(
+        self,
+        *,
+        reconciler: Any,
+        limit: int,
+    ) -> int:
+        """Announce parked dispositions whose canonical event never landed (#3347).
+
+        Parking commits before the event. Once that commit lands the Run is
+        WAITING or PAUSED, and the RUNNING scan above cannot see it. The
+        event id is the logical disposition, so a replay that finds the row
+        already stored emits nothing new. A Container with no canonical
+        publisher has no durable event to look up, and inventing one would
+        make the legacy bus the authority.
+        """
+        from maistro.runs.model import RunStatus
+
+        publisher = self.canonical_event_publisher
+        if publisher is None or limit <= 0:
+            return 0
+        republished = 0
+        for status in (RunStatus.WAITING, RunStatus.PAUSED):
+            if republished >= limit:
+                break
+            republished += await self._republish_missing_events_in(
+                status,
+                reconciler=reconciler,
+                store=publisher.store,
+                limit=limit - republished,
+            )
+        if republished:
+            logger.info("republished %d missing parked recovery event(s)", republished)
+        return republished
+
+    async def _republish_missing_events_in(
+        self,
+        status: Any,
+        *,
+        reconciler: Any,
+        store: Any,
+        limit: int,
+    ) -> int:
+        """One parked status's rotating page of missing recovery events."""
+        from maistro.runs.recovered_disposition import RecoveredDispositionRefused
+        from maistro.runs.store import RunIntegrityError
+
+        offset = self._parked_event_scan_offsets.get(status, 0)
+        page = await self.run_store.list_by_status(status, limit=limit, offset=offset)
+        self._parked_event_scan_offsets[status] = offset + limit if len(page) >= limit else 0
+        republished = 0
+        for run in page:
+            if republished >= limit:
+                break
+            for node_run in await self.run_store.list_node_runs(run.run_id):
+                attempt = await self._parked_attempt_missing_event(node_run, store)
+                if attempt is None:
+                    continue
+                try:
+                    await reconciler.reconcile(attempt)
+                except (RunIntegrityError, RecoveredDispositionRefused):
+                    logger.warning(
+                        "parked Attempt %s could not republish its recovery event",
+                        attempt.attempt_id,
+                        exc_info=True,
+                    )
+                    continue
+                if await self._parked_attempt_missing_event(node_run, store) is None:
+                    republished += 1
+                    break
+        return republished
+
+    async def _parked_attempt_missing_event(self, node_run: Any, store: Any) -> Any:
+        """The newest park disposition on ``node_run`` whose event is absent."""
+        from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
+        from maistro.runs.recovered_disposition import is_typed_recovered_attempt
+        from maistro.runs.recovery_events import recovery_event, recovery_event_id
+
+        if node_run.status not in {RunStatus.WAITING, RunStatus.PAUSED}:
+            return None
+        attempts = await self.run_store.list_attempts(node_run.node_run_id)
+        if not attempts:
+            return None
+        attempt = max(attempts, key=lambda item: item.ordinal)
+        park_statuses = {
+            AttemptStatus.FAILED,
+            AttemptStatus.TIMED_OUT,
+            AttemptStatus.YIELDED,
+        }
+        if not (is_typed_recovered_attempt(attempt) or attempt.status in park_statuses):
+            return None
+        cancellation = CancellationCause.RECOVERED
+        fact = recovery_event(
+            attempt=attempt,
+            node_run=node_run,
+            cancellation=cancellation,
+            source="maistro.container.recover_abandoned_attempts",
+        )
+        if await store.get(recovery_event_id(fact)) is not None:
+            return None
+        return attempt
 
     async def _reconcile_terminal_attempt_progress(
         self, attempt: Attempt, reconciler: AttemptLifecycleReconciler
