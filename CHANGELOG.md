@@ -47,6 +47,8 @@ or placeholder-only section.
 
 - **Project writes re-check authority and re-read the row under the lock (#3342).** A principal revoked before commit cannot finish a Project write, and a concurrent defaults update or move no longer writes back an earlier snapshot.
 
+- **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
+
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
 
 - **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
