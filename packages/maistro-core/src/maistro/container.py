@@ -4509,6 +4509,23 @@ def _sqlite_database_path(database_url: str) -> str:
     return database_url.removeprefix("sqlite:///").removeprefix("sqlite://") or ":memory:"
 
 
+#: How long a container SQLite connection waits for another writer's lock.
+#: The driver default is 5 seconds. Two processes starting together can hold
+#: that lock longer, and a schedule import that gives up leaves the canonical
+#: row unwritten. Schema upgrades raise this further and restore the value
+#: they found, so the wait set here is what ordinary writes use afterwards.
+_SQLITE_BUSY_TIMEOUT_MS = 30_000
+
+
+async def _connect_sqlite(path: str) -> Any:
+    """Open one container SQLite connection that waits out a competing writer."""
+    import aiosqlite  # type: ignore[import-not-found, unused-ignore]
+
+    conn = await aiosqlite.connect(path)
+    await conn.execute(f"PRAGMA busy_timeout = {_SQLITE_BUSY_TIMEOUT_MS}")
+    return conn
+
+
 def _configure_strike_recovery_policy() -> dict[tuple[str, str], Any]:
     """Register recovery as an admin-only Sentinel tier policy."""
     from maistro.security.sentinel.authz_types import Tier
@@ -4956,8 +4973,6 @@ async def _wire_sqlite_backend(
     record ownership of them: `aclose` closes what this function opened
     (#1161).
     """
-    import aiosqlite  # type: ignore[import-not-found, unused-ignore]
-
     from maistro.persistence.sqlite_learnings import SqliteLearningStore
     from maistro.persistence.sqlite_outcomes import SqliteOutcomeStore
     from maistro.persistence.sqlite_quota import SqliteQuotaTracker
@@ -4978,7 +4993,7 @@ async def _wire_sqlite_backend(
             "ephemeral storage deliberately.",
             database_url,
         )
-    conn = await aiosqlite.connect(path)
+    conn = await _connect_sqlite(path)
 
     # The session store gets its own connection, because it is the only store
     # here that holds a *transaction* across several statements (#327). A
@@ -4998,13 +5013,13 @@ async def _wire_sqlite_backend(
     schedule_conn: Any = None
     history_conn: Any = None
     try:
-        session_conn = await aiosqlite.connect(path)
+        session_conn = await _connect_sqlite(path)
         # The schedule store's, for the same reason (#1199): its `record_fire`
         # and `put` hold `BEGIN IMMEDIATE` across a read and a write, and the
         # spine stores it would otherwise share `conn` with commit and roll back
         # on their own cadence. Same pathless-`sqlite://` caveat as above: only
         # the schedule store reads `schedules`.
-        schedule_conn = await aiosqlite.connect(path)
+        schedule_conn = await _connect_sqlite(path)
         # The BacklogItem history journal's, for the same reason (#101): its
         # `append` holds `BEGIN IMMEDIATE` across its sequence read and its
         # insert, and the spine stores it would otherwise share `conn` with --
@@ -5013,7 +5028,7 @@ async def _wire_sqlite_backend(
         # inside the journal's while `append` reported success. Same
         # pathless-`sqlite://` caveat as above: only the journal reads
         # `workspace_backlog_history`.
-        history_conn = await aiosqlite.connect(path)
+        history_conn = await _connect_sqlite(path)
 
         sqlite_quota_tracker = SqliteQuotaTracker(conn)
         sqlite_learning_store = SqliteLearningStore(conn, exposure_mode=exposure_mode)
