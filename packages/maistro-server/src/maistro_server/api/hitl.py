@@ -78,6 +78,7 @@ class HumanAnswer(BaseModel):
 
 
 def _require_store() -> DurableRunStore:
+    """Return the configured run store, or refuse while the door is unwired."""
     if _store is None or _workspaces is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -87,6 +88,7 @@ def _require_store() -> DurableRunStore:
 
 
 def _require_workspaces() -> WorkspaceStore:
+    """Return the configured Workspace store, or refuse while the door is unwired."""
     if _workspaces is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -96,6 +98,7 @@ def _require_workspaces() -> WorkspaceStore:
 
 
 async def _is_member(principal_id: str, workspace_id: str) -> bool:
+    """Return whether the principal may view the Workspace."""
     try:
         await WorkspaceAuthorizer(_require_workspaces()).require(
             principal_id, workspace_id, WorkspaceAction.VIEW
@@ -106,11 +109,13 @@ async def _is_member(principal_id: str, workspace_id: str) -> bool:
 
 
 async def _require_member(principal_id: str, workspace_id: str) -> None:
+    """Refuse a non-member with the same not-found response a missing run gets."""
     if not await _is_member(principal_id, workspace_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
 
 
 async def _require_owner(principal_id: str, workspace_id: str) -> None:
+    """Refuse anyone who cannot administer the Workspace."""
     try:
         await WorkspaceAuthorizer(_require_workspaces()).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
@@ -120,6 +125,7 @@ async def _require_owner(principal_id: str, workspace_id: str) -> None:
 
 
 def _authorization(principal_id: str, workspace_id: str) -> HitlAuthorization:
+    """Bind the caller and Workspace for the canonical pending-pause scan."""
     return HitlAuthorization(
         effective_principal=principal_id,
         workspace_ids=frozenset({workspace_id}),
@@ -128,6 +134,7 @@ def _authorization(principal_id: str, workspace_id: str) -> HitlAuthorization:
 
 
 async def _visible_record(run_id: str, principal_id: str) -> DurableRunRecord:
+    """Load a run the caller may view, or answer not found."""
     record = await _require_store().get(run_id)
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
@@ -136,6 +143,7 @@ async def _visible_record(run_id: str, principal_id: str) -> DurableRunRecord:
 
 
 def _pause_entry(record: DurableRunRecord, node_id: str) -> Mapping[str, Any] | None:
+    """Return the stored pause entry for one node, if the record has one."""
     pauses = record.graph_state.metadata.get("pauses")
     if not isinstance(pauses, Mapping):
         return None
@@ -144,6 +152,7 @@ def _pause_entry(record: DurableRunRecord, node_id: str) -> Mapping[str, Any] | 
 
 
 def _pause_metadata(record: DurableRunRecord, node_id: str) -> Mapping[str, Any] | None:
+    """Return the pause metadata for one node, if it is a mapping."""
     entry = _pause_entry(record, node_id)
     if entry is None:
         return None
@@ -152,6 +161,7 @@ def _pause_metadata(record: DurableRunRecord, node_id: str) -> Mapping[str, Any]
 
 
 def _intended_reviewer(record: DurableRunRecord, node_id: str) -> str | None:
+    """Return the reviewer named on the pause, or None when any member may answer."""
     metadata = _pause_metadata(record, node_id)
     if metadata is None:
         return None
@@ -164,16 +174,19 @@ def _intended_reviewer(record: DurableRunRecord, node_id: str) -> str | None:
 
 
 def _reviewer_allows(record: DurableRunRecord, node_id: str, principal_id: str) -> bool:
+    """Return whether this principal is allowed to see or settle the pause."""
     intended = _intended_reviewer(record, node_id)
     return intended is None or intended == principal_id
 
 
 def _require_reviewer(record: DurableRunRecord, node_id: str, principal_id: str) -> None:
+    """Hide a pause from anyone other than its named reviewer."""
     if not _reviewer_allows(record, node_id, principal_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
 
 
 def _is_approval_pause(record: DurableRunRecord, node_id: str) -> bool:
+    """Return whether the pause is a capability approval with a receipt."""
     metadata = _pause_metadata(record, node_id)
     if metadata is None:
         return False
@@ -186,6 +199,7 @@ def _is_approval_pause(record: DurableRunRecord, node_id: str) -> bool:
 
 
 def _pending_item(record: DurableRunRecord, node_id: str) -> dict[str, Any]:
+    """Build the public pending-pause row for one node."""
     metadata = _pause_metadata(record, node_id) or {}
     item = {
         "run_id": record.run_id,
@@ -202,6 +216,7 @@ def _pending_item(record: DurableRunRecord, node_id: str) -> dict[str, Any]:
 
 
 def _scan_answer(answer: Mapping[str, Any]) -> None:
+    """Refuse an answer whose serialized body matches an injection finding."""
     findings = detect_injection(json.dumps(answer, sort_keys=True, default=str))
     if findings:
         raise HTTPException(
@@ -211,6 +226,7 @@ def _scan_answer(answer: Mapping[str, Any]) -> None:
 
 
 def _paused_node_run_id(record: DurableRunRecord, node_id: str) -> str:
+    """Return the single paused node-run id, or refuse when the pause is not unique."""
     matches = [
         node_run.node_run_id
         for node_run in record.node_runs
@@ -230,6 +246,7 @@ def _require_approval_matches(
     node_id: str,
     expected_request_id: str,
 ) -> None:
+    """Refuse an approval whose receipt, run, or node does not match the pause."""
     metadata = _pause_metadata(record, node_id) or {}
     pause_request_id = str(metadata.get("approval_request_id") or "").strip()
     checks: list[tuple[bool, str]] = [
@@ -256,6 +273,7 @@ def _require_approval_matches(
 def _optional_approval_checks(
     approval: DurableApproval, metadata: Mapping[str, Any]
 ) -> list[tuple[bool, str]]:
+    """Return the extra approval checks the pause metadata actually names."""
     checks: list[tuple[bool, str]] = []
     pause_effect_key = str(metadata.get("effect_key") or "").strip()
     if pause_effect_key:
@@ -284,6 +302,7 @@ def _optional_approval_checks(
 def _approval_decision(
     body: HumanAnswer, record: DurableRunRecord, node_id: str
 ) -> tuple[bool, str]:
+    """Read the strict approval decision and the receipt the answer names."""
     if body.approved is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -306,6 +325,7 @@ def _approval_decision(
 
 
 async def _load_approval(request_id: str) -> DurableApproval:
+    """Load one durable approval, or refuse when the store cannot answer."""
     if _approvals is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -331,6 +351,7 @@ async def _load_approval(request_id: str) -> DurableApproval:
 
 
 def _require_answerable(record: DurableRunRecord, node_id: str) -> None:
+    """Refuse a pause whose answer fence has already closed."""
     try:
         require_answerable_fence(record, node_id)
     except HitlDeadlineElapsed as exc:
@@ -340,6 +361,7 @@ def _require_answerable(record: DurableRunRecord, node_id: str) -> None:
 
 
 async def _settle_approval(request_id: str, *, approved: bool, actor: str) -> None:
+    """Resolve the approval, and refuse a contrary decision already stored."""
     try:
         resolved = await _approvals.resolve(request_id, approved=approved, actor=actor)
     except KeyError as exc:
@@ -363,6 +385,7 @@ async def _resolve_approval(
     body: HumanAnswer,
     principal_id: str,
 ) -> None:
+    """Settle a capability-approval pause before the Graph answer is queued."""
     if not _is_approval_pause(record, node_id):
         return
     approved, expected = _approval_decision(body, record, node_id)
