@@ -388,6 +388,7 @@ class GovernedInvocationExecutionService:
         request: Any,
         capability: str,
         scope: str,
+        hold_key: str = "",
         user_requested: bool = False,
     ) -> Any:
         if self._agent_gate is None or not actor_id:
@@ -402,8 +403,16 @@ class GovernedInvocationExecutionService:
             request=request,
             capability=capability,
             scope=scope,
+            hold_key=hold_key,
             user_requested=user_requested,
         )
+
+    async def _release_agent_hold(self, decision: Any) -> None:
+        if decision is None or self._agent_gate is None:
+            return
+        release = getattr(self._agent_gate, "release", None)
+        if release is not None:
+            await release(decision)
 
     async def _evaluate_policy(
         self,
@@ -611,15 +620,86 @@ class GovernedInvocationExecutionService:
             request=request,
             capability=binding.capability,
             scope=run_id,
+            hold_key=f"{effect_scope or node_run_id or run_id}:{effect_key}",
             user_requested=user_requested,
         )
+        try:
+            policy_event = await self._authorize_after_agent_gate(
+                agent_decision=agent_decision,
+                binding=binding,
+                run_id=run_id,
+                node_run_id=node_run_id,
+                attempt_id=attempt_id,
+                effect_key=effect_key,
+                effect_scope=effect_scope,
+                scope_kind=scope_kind,
+                request=request,
+                context=context,
+                actor_id=actor_id,
+            )
+            # Keep the canonical Invocation call on this method: the
+            # direct-effect census keys the governed seam by this scope.
+            try:
+                invocation = await self._invocations.invoke(
+                    binding=binding,
+                    run_id=run_id,
+                    node_run_id=node_run_id,
+                    attempt_id=attempt_id,
+                    effect_key=effect_key,
+                    effect_scope=effect_scope,
+                    scope_kind=scope_kind,
+                    request=request,
+                    resolver=resolver,
+                    executor=executor,
+                    usage_from=usage_from,
+                    expected_effect=expected_effect,
+                    actor_id=actor_id,
+                )
+            except (asyncio.CancelledError, Exception):
+                await self._append_latest_terminal_event(
+                    binding=binding,
+                    run_id=run_id,
+                    node_run_id=node_run_id or "",
+                    effect_key=effect_key,
+                    effect_scope=effect_scope,
+                    causation_id=policy_event.event_id,
+                )
+                raise
+            return await self._settle_governed_invocation(
+                invocation,
+                agent_decision=agent_decision,
+                actor_id=actor_id,
+                run_id=run_id,
+                causation_id=policy_event.event_id,
+            )
+        except InvocationApprovalPending:
+            raise
+        except BaseException:
+            await self._release_agent_hold(agent_decision)
+            raise
+
+    async def _authorize_after_agent_gate(
+        self,
+        *,
+        agent_decision: Any,
+        binding: Binding,
+        run_id: str,
+        node_run_id: str | None,
+        attempt_id: str | None,
+        effect_key: str,
+        effect_scope: str | None,
+        scope_kind: Literal["node", "run"],
+        request: Any,
+        context: InvocationPolicyContext,
+        actor_id: str,
+    ) -> EventEnvelope:
         verdict, policy_event = await self._evaluate_policy(
             binding=binding,
             request=request,
             context=context,
         )
         verdict = _agent_verdict(agent_decision, verdict)
-        policy_event = await self._authorize_scope_approval(
+        return await self._authorize_scope_approval(
             scope_kind=scope_kind,
             binding=binding,
             run_id=run_id,
@@ -633,38 +713,23 @@ class GovernedInvocationExecutionService:
             actor_id=actor_id,
         )
 
-        try:
-            invocation = await self._invocations.invoke(
-                binding=binding,
-                run_id=run_id,
-                node_run_id=node_run_id,
-                attempt_id=attempt_id,
-                effect_key=effect_key,
-                effect_scope=effect_scope,
-                scope_kind=scope_kind,
-                request=request,
-                resolver=resolver,
-                executor=executor,
-                usage_from=usage_from,
-                expected_effect=expected_effect,
-                actor_id=actor_id,
-            )
-        except (asyncio.CancelledError, Exception):
-            await self._append_latest_terminal_event(
-                binding=binding,
-                run_id=run_id,
-                node_run_id=node_run_id or "",
-                effect_key=effect_key,
-                effect_scope=effect_scope,
-                causation_id=policy_event.event_id,
-            )
-            raise
-
+    async def _settle_governed_invocation(
+        self,
+        invocation: Invocation,
+        *,
+        agent_decision: Any,
+        actor_id: str,
+        run_id: str,
+        causation_id: str,
+    ) -> Invocation:
         await self._append_terminal_event(
             invocation,
-            causation_id=policy_event.event_id,
+            causation_id=causation_id,
         )
-        await self._record_agent_spend(agent_decision, invocation, actor_id, run_id)
+        if invocation.status is InvocationStatus.COMPLETED:
+            await self._record_agent_spend(agent_decision, invocation, actor_id, run_id)
+        elif invocation.status is InvocationStatus.FAILED:
+            await self._release_agent_hold(agent_decision)
         return invocation
 
     async def _append_policy_event(

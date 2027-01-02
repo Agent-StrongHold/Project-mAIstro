@@ -167,5 +167,16 @@ class InvocationQuotaDenied(RuntimeError):
     """No quota policy, an unbounded request, or insufficient remaining budget."""
 
 
+#: Agent holds share the invocation reservation ledger, but they are not
+#: invocation admission policies. A populated agent ledger must not make
+#: ordinary invocations fail closed for a missing upper bound.
+AGENT_LEDGER_COVERAGE = frozenset({"agent-money-budget", "agent-model-budget"})
+
+
+def is_agent_ledger_budget(budget: QuotaBudget) -> bool:
+    """Whether ``budget`` is an agent hold ledger rather than an admission policy."""
+    return budget.coverage_ref in AGENT_LEDGER_COVERAGE
+
+
 class QuotaEvidenceConflict(RuntimeError):
     """A reservation/evidence identity was reused with different facts."""
