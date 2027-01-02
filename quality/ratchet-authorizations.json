@@ -1430,6 +1430,11 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#3302",
       "reason": "The episodic memory protocol declares delete_contributions. Vulture reports the protocol method unused because the conversation loop that calls the store is not in this slice. The ownership suites exercise the implementations. This grant authorizes exactly this identity so the follow-up memory change can bank it. It does not authorize any other new Vulture debt, and the identity leaves the baseline when a shipped caller reads it."
+    },
+    "packages/maistro-server/src/maistro_server/api/operations.py::unused function 'serve_operations'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3378",
+      "reason": "WS /operations serves the shared projects.get contract over the browser RPC channel. Vulture reports the handler as an unused function at 60% confidence because FastAPI registers it through the @router.websocket decorator, the same blind spot as the other fastapi-route-handler identities. This grant lands before the route so the implementing branch cannot authorize its own new finding. Exercised by packages/maistro-server/tests/api/test_shared_operations.py."
     }
   },
   "model-egress": {
