@@ -66,6 +66,7 @@ from maistro_server.api import (
     metrics,
     model_access,
     models,
+    profile,
     runs,
     self_improvement,
     strikes,
@@ -389,6 +390,11 @@ def _provider_data_dir() -> Path:
     """Durable directory for provider keys and connection records."""
     configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _attach_profile_door() -> None:
+    """Bind the durable profile file under the deployment data directory."""
+    profile.configure_profile_door(_provider_data_dir() / "user-profiles.json")
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
@@ -890,6 +896,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     self_improvement.configure_self_improvement(container.run_evaluator, container.run_reader)
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
+    _attach_profile_door()
     model_access.configure_model_access(access)
     # External interaction gateway: scoped non-member access (#2719).
     #
@@ -1029,6 +1036,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_missions.configure_workspace_missions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        profile.configure_profile_door(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
         system_workers.configure_system_workers(None)
@@ -1257,6 +1265,10 @@ _ = (
     workspace_missions.update_workspace_mission_status,
     workspace_missions.delete_workspace_mission,
     workspace_missions.record_workspace_mission_guidance,
+    profile.get_profile,
+    profile.put_profile,
+    profile.patch_profile,
+    profile.delete_profile,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
@@ -1269,6 +1281,7 @@ app.include_router(catalog.router, prefix=API_V1_PREFIX)
 # `/v1/v1/chat/completions` and `/v1/v1/models` (#3360).
 app.include_router(chat_completions.router)
 app.include_router(models.router)
+app.include_router(profile.router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
@@ -1296,5 +1309,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(profile.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.

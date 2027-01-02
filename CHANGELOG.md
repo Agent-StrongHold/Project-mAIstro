@@ -26,6 +26,9 @@ or placeholder-only section.
 ### Added
 
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
+### Fixed
+
+- **Profile locking loads on Windows (no linked issue: Hive capability checklist H-42).** The profile store no longer imports POSIX `fcntl` when `maistro-server` starts.
 
 ### Security
 
@@ -83,6 +86,8 @@ or placeholder-only section.
 - **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
 
 - **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
+
+- **Profiles can be read and updated on maistro-server (no linked issue: Hive capability checklist H-42).** Each authenticated principal owns one profile. A read does not create a record. A write is acknowledged only after the store reads the same document back. A storage failure is 503. Reads and writes reload the shared file under a cross-process lock, and a write that cannot be confirmed does not keep serving the previous snapshot as durable.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
@@ -3592,6 +3597,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.
