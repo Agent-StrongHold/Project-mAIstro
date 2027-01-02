@@ -3724,6 +3724,16 @@
       "effect_owner": "maistro.capabilities ModelChatEgress -> canonical Invocation; canonical EventStore"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/hitl.py",
+      "method": "POST",
+      "route": "/{run_id}/{node_id}/answer",
+      "handler": "answer_pending_hitl",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "#2926: settles one pending human pause on the canonical durable Graph store; a capability-approval pause resolves the selected ApprovalStore before the Graph answer is queued",
+      "effect_owner": "maistro.graph.durable_runs DurableRunStore.submit_hitl_answer; maistro.capabilities.approval_store ApprovalStore.resolve"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/system_workers.py",
       "method": "POST",
       "route": "/{worker_id}/pause",

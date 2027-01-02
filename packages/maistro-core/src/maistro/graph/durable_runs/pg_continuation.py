@@ -67,7 +67,7 @@ def _list_run_ids_by_status_query(
 def _list_hitl_paused_run_ids_query(
     *,
     project_id: str | None,
-    after: tuple[datetime, str] | None,
+    after: tuple[str, str] | None,
     limit: int,
 ) -> tuple[str, list[Any]]:
     """The exact SQL `list_hitl_paused_run_ids` runs, exposed for the same
@@ -91,9 +91,19 @@ def _list_hitl_paused_run_ids_query(
     if after is not None:
         after_created, after_run_id = after
         cursor_param = len(params) + 1
-        sql += f" AND (created_at, run_id) > (${cursor_param}, ${cursor_param + 1})"
-        params.extend([after_created, after_run_id])
-    sql += f" ORDER BY created_at ASC, run_id ASC LIMIT ${len(params) + 1}"
+        if after_created == "":
+            sql += (
+                f" AND ((created_at IS NULL AND run_id > ${cursor_param})"
+                " OR created_at IS NOT NULL)"
+            )
+            params.append(after_run_id)
+        else:
+            sql += (
+                " AND created_at IS NOT NULL"
+                f" AND (created_at, run_id) > (${cursor_param}, ${cursor_param + 1})"
+            )
+            params.extend([datetime.fromisoformat(after_created), after_run_id])
+    sql += f" ORDER BY created_at ASC NULLS FIRST, run_id ASC LIMIT ${len(params) + 1}"
     params.append(limit)
     return sql, params
 
@@ -232,7 +242,7 @@ class PgGraphContinuationStore:
         """Paused continuations holding a human pause, oldest first (#1109)."""
         sql, params = _list_hitl_paused_run_ids_query(
             project_id=project_id,
-            after=None if after is None else (datetime.fromisoformat(after[0]), after[1]),
+            after=after,
             limit=limit,
         )
         async with self._pool.acquire() as conn:

@@ -37,6 +37,10 @@ from .hitl import (
 )
 from .types import DurableRunRecord
 
+# Aware floor for a continuation that has no timestamp. ``datetime.min`` is
+# naive, and comparing it with a stored aware ``created_at`` raises.
+_UNDATED = datetime.min.replace(tzinfo=UTC)
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import aiosqlite
 
@@ -200,6 +204,28 @@ def _created_cursor(row: GraphContinuation) -> tuple[str, str]:
     return (created, row.run_id)
 
 
+def _sqlite_hitl_paused_after(
+    sql: str,
+    params: list[object],
+    after: tuple[str, str] | None,
+) -> tuple[str, list[object]]:
+    """Advance the pause index past ``after``, including the undated prefix.
+
+    A continuation with no timestamp sorts before every dated row. The empty
+    key names that prefix. A dated cursor has already passed it.
+    """
+    if after is None:
+        return sql, params
+    created, run_id = after
+    if created == "":
+        sql += " AND ((created_at IS NULL AND run_id > ?) OR created_at IS NOT NULL)"
+        params.append(run_id)
+        return sql, params
+    sql += " AND created_at IS NOT NULL AND (created_at, run_id) > (?, ?)"
+    params.extend(after)
+    return sql, params
+
+
 def _hitl_paused_rows(
     rows: Iterable[GraphContinuation], *, project_id: str | None
 ) -> list[GraphContinuation]:
@@ -272,7 +298,7 @@ class InMemoryGraphContinuationStore:
             for row in self._rows.values()
             if row.status is status and (project_id is None or row.project_id == project_id)
         ]
-        rows.sort(key=lambda row: (row.created_at or datetime.min, row.run_id))
+        rows.sort(key=lambda row: (row.created_at or _UNDATED, row.run_id))
         if after is not None:
             rows = [row for row in rows if _created_cursor(row) > after]
         return [row.run_id for row in rows[:limit]]
@@ -315,7 +341,7 @@ class InMemoryGraphContinuationStore:
         after: tuple[str, str] | None = None,
     ) -> list[str]:
         rows = _hitl_paused_rows(self._rows.values(), project_id=project_id)
-        rows.sort(key=lambda row: (row.created_at or datetime.min, row.run_id))
+        rows.sort(key=lambda row: (row.created_at or _UNDATED, row.run_id))
         if after is not None:
             rows = [row for row in rows if _created_cursor(row) > after]
         return [row.run_id for row in rows[:limit]]
@@ -323,7 +349,7 @@ class InMemoryGraphContinuationStore:
     async def list_run_ids_for_project(self, project_id: str, *, limit: int = 25) -> list[str]:
         rows = [row for row in self._rows.values() if row.project_id == project_id]
         rows.sort(
-            key=lambda row: (row.created_at or datetime.min, row.run_id),
+            key=lambda row: (row.created_at or _UNDATED, row.run_id),
             reverse=True,
         )
         return [row.run_id for row in rows[:limit]]
@@ -536,10 +562,8 @@ class SqliteGraphContinuationStore:
             sql = """SELECT run_id FROM graph_continuations
                     WHERE status = ? AND has_hitl_pause = 1 AND project_id = ?"""
             params = [RunStatus.PAUSED.value, project_id]
-        if after is not None:
-            sql += " AND (created_at, run_id) > (?, ?)"
-            params.extend(after)
-        sql += " ORDER BY created_at ASC, run_id ASC LIMIT ?"
+        sql, params = _sqlite_hitl_paused_after(sql, params, after)
+        sql += " ORDER BY created_at IS NOT NULL, created_at ASC, run_id ASC LIMIT ?"
         params.append(limit)
         cursor = await self._conn.execute(sql, params)
         return [str(row[0]) for row in await cursor.fetchall()]
