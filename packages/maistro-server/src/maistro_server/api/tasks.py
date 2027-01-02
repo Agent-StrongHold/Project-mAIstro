@@ -17,7 +17,11 @@ from maistro.tasks.http_contract import (
     WORKSPACE_SCOPE_SIGNATURE_HEADER,
     verify_workspace_scope_signature,
 )
-from maistro.tasks.idempotency import IdempotencyKeyMismatch, InvalidIdempotencyKey
+from maistro.tasks.idempotency import (
+    IdempotencyKeyMismatch,
+    IdempotencyPendingTimeout,
+    InvalidIdempotencyKey,
+)
 from maistro.tasks.models import TaskCreate, TaskResponse, TaskResult
 from maistro.tasks.queue import TaskQueue, get_task_queue
 from maistro.tools.sandbox.workspace import validate_workspace_path
@@ -116,6 +120,13 @@ async def create_task(
             detail=str(exc),
         ) from exc
     except IdempotencyKeyMismatch as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except IdempotencyPendingTimeout as exc:
+        # The twin never recorded an outcome inside the bounded wait. 409
+        # tells the caller to retry the same key; 500 would read as an outage.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),

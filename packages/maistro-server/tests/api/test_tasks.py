@@ -18,7 +18,11 @@ from maistro.tasks.http_contract import (
     WORKSPACE_SCOPE_SIGNATURE_HEADER,
     sign_workspace_scope,
 )
-from maistro.tasks.idempotency import IdempotencyKeyMismatch, InvalidIdempotencyKey
+from maistro.tasks.idempotency import (
+    IdempotencyKeyMismatch,
+    IdempotencyPendingTimeout,
+    InvalidIdempotencyKey,
+)
 from maistro.tasks.queue import get_task_queue
 from maistro_server.api.tasks import _owner_id
 from maistro_server.main import app
@@ -292,6 +296,12 @@ class TestTaskWorkspaceScopeAndErrorMappings:
             raise IdempotencyKeyMismatch("mismatch")
 
         monkeypatch.setattr(queue, "submit", _raise_mismatch)
+        assert client.post("/tasks", json=body).status_code == 409
+
+        async def _raise_pending(*_args: Any, **_kwargs: Any) -> Any:
+            raise IdempotencyPendingTimeout("bounded wait")
+
+        monkeypatch.setattr(queue, "submit", _raise_pending)
         assert client.post("/tasks", json=body).status_code == 409
 
         async def _raise_concurrency(*_args: Any, **_kwargs: Any) -> Any:

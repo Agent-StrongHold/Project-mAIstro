@@ -707,7 +707,7 @@ class _ClaimFlow:
             classified = self._classify_claim(record, fingerprint=fingerprint, now_us=now_us)
             if classified is not None:
                 return classified
-            if await self._take_over(scope_key, fresh, now_us):
+            if await self._take_over(scope_key, fresh, now_us, expected=record):
                 return Claimed(fresh.claim_token)
         # The guard kept refusing, which for a correct backend means the row
         # moved under us every round. Report what is there now; a pending
@@ -751,7 +751,14 @@ class _ClaimFlow:
     async def _read(self, scope_key: str) -> AdmissionRecord | None:
         raise NotImplementedError
 
-    async def _take_over(self, scope_key: str, record: AdmissionRecord, now_us: int) -> bool:
+    async def _take_over(
+        self,
+        scope_key: str,
+        record: AdmissionRecord,
+        now_us: int,
+        *,
+        expected: AdmissionRecord,
+    ) -> bool:
         raise NotImplementedError
 
     async def begin(self, scope_key: str, *, token: str, task_id: str, now: datetime) -> bool:
@@ -838,10 +845,22 @@ class InMemoryTaskIdempotencyStore(_ClaimFlow):
         async with self._lock:
             return self._rows.get(scope_key)
 
-    async def _take_over(self, scope_key: str, record: AdmissionRecord, now_us: int) -> bool:
+    async def _take_over(
+        self,
+        scope_key: str,
+        record: AdmissionRecord,
+        now_us: int,
+        *,
+        expected: AdmissionRecord,
+    ) -> bool:
         async with self._lock:
             existing = self._rows.get(scope_key)
-            if existing is None or not _takeover_guard_holds(existing, now_us):
+            if (
+                existing is None
+                or existing.claim_token != expected.claim_token
+                or existing.fingerprint != expected.fingerprint
+                or not _takeover_guard_holds(existing, now_us)
+            ):
                 return False
             if existing.expires_at_us <= now_us:
                 # A genuinely expired replay window opens a new generation:
@@ -1048,10 +1067,19 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
             row = await cursor.fetchone()
         return _row_of(row) if row is not None else None
 
-    async def _take_over(self, scope_key: str, record: AdmissionRecord, now_us: int) -> bool:
+    async def _take_over(
+        self,
+        scope_key: str,
+        record: AdmissionRecord,
+        now_us: int,
+        *,
+        expected: AdmissionRecord,
+    ) -> bool:
         # Guard = expired window, or a claim whose lease lapsed with no outcome
         # recorded. A begun row passes this guard too; safety for that case is
         # the caller's discovery resolution, which this statement cannot run.
+        # The token and fingerprint fence the row this caller classified, so a
+        # successor that already opened a new generation is not overwritten.
         # Inside the unexpired window the SET rotates the owner fence only
         # (#1845): the row's own created_at, expiry, fingerprint and request
         # survive (the CASEs fall to the row's columns); past the window the
@@ -1068,6 +1096,8 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
                     expires_at = CASE WHEN expires_at <= ? THEN ? ELSE expires_at END,
                     lease_expires_at = ?
                 WHERE scope_key = ?
+                  AND claim_token = ?
+                  AND fingerprint = ?
                   AND (expires_at <= ? OR (completed_at = 0 AND lease_expires_at <= ?))
                 """,
                 (
@@ -1082,6 +1112,8 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
                     record.expires_at_us,
                     record.lease_expires_at_us,
                     scope_key,
+                    expected.claim_token,
+                    expected.fingerprint,
                     now_us,
                     now_us,
                 ),
@@ -1340,17 +1372,26 @@ class PgTaskIdempotencyStore(_ClaimFlow):
             )
         return _row_of(row) if row is not None else None
 
-    async def _take_over(self, scope_key: str, record: AdmissionRecord, now_us: int) -> bool:
+    async def _take_over(
+        self,
+        scope_key: str,
+        record: AdmissionRecord,
+        now_us: int,
+        *,
+        expected: AdmissionRecord,
+    ) -> bool:
         conn: asyncpg.Connection
         async with self._pool.acquire() as conn:
             tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
                 # Guard = expired window, or a lease-lapsed claim with no
                 # outcome. A begun row passes; the caller's discovery resolved
-                # that case before reaching here. Inside the unexpired window
-                # the SET rotates the owner fence only (#1845): the row's own
-                # created_at, expiry, fingerprint and request survive (the
-                # CASEs fall to the row's columns); past the window the
-                # arriving claim's stamps open the new generation.
+                # that case before reaching here. The token and fingerprint
+                # fence the row this caller classified, so a successor that
+                # already opened a new generation is not overwritten. Inside
+                # the unexpired window the SET rotates the owner fence only
+                # (#1845): the row's own created_at, expiry, fingerprint and
+                # request survive (the CASEs fall to the row's columns); past
+                # the window the arriving claim's stamps open the new generation.
                 """
                 UPDATE task_idempotency
                 SET claim_token = $2,
@@ -1361,6 +1402,8 @@ class PgTaskIdempotencyStore(_ClaimFlow):
                     expires_at = CASE WHEN expires_at <= $8 THEN $6 ELSE expires_at END,
                     lease_expires_at = $7
                 WHERE scope_key = $1
+                  AND claim_token = $9
+                  AND fingerprint = $10
                   AND (expires_at <= $8 OR (completed_at = 0 AND lease_expires_at <= $8))
                 """,
                 scope_key,
@@ -1371,6 +1414,8 @@ class PgTaskIdempotencyStore(_ClaimFlow):
                 record.expires_at_us,
                 record.lease_expires_at_us,
                 now_us,
+                expected.claim_token,
+                expected.fingerprint,
             )
         return tag.rsplit(" ", 1)[-1] == "1"
 
