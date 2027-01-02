@@ -211,6 +211,26 @@ async def list_project_children(
     return await _authorized_read(project_store.list_children(project_id, principal_id=requester))
 
 
+@router.get("/{project_id}/lineage", response_model=list[Project])
+async def list_project_lineage(
+    workspace_id: str,
+    project_id: str,
+    auth: RequireAuth,
+    workspace_store: Annotated[WorkspaceStore, Depends(get_workspace_store)],
+    project_store: Annotated[ProjectScopeStore, Depends(get_project_scope_store)],
+) -> list[Project]:
+    """Return ancestry from the Root Project to this Project."""
+    requester = user_id(auth)
+    await require_workspace_membership(workspace_store, workspace_id, requester)
+    await _require_project(
+        project_store,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        principal_id=requester,
+    )
+    return await _authorized_read(project_store.lineage(project_id, principal_id=requester))
+
+
 @router.post("", response_model=Project, status_code=status.HTTP_201_CREATED)
 async def create_project(
     workspace_id: str,
@@ -513,4 +533,9 @@ async def remove_project_membership(
         ) from exc
 
 
-__all__ = ["get_project_scope_store", "remove_project_membership", "router"]
+__all__ = [
+    "get_project_scope_store",
+    "list_project_lineage",
+    "remove_project_membership",
+    "router",
+]

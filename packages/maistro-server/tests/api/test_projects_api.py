@@ -86,6 +86,13 @@ async def test_owner_can_create_and_read_canonical_project_tree(api) -> None:
     assert children.status_code == 200
     assert [item["project_id"] for item in children.json()] == [created["project_id"]]
 
+    lineage = client.get(f"/workspaces/{workspace_id}/projects/{created['project_id']}/lineage")
+    assert lineage.status_code == 200
+    assert [item["project_id"] for item in lineage.json()] == [
+        root["project_id"],
+        created["project_id"],
+    ]
+
 
 async def test_owner_can_update_defaults_and_move_project(api) -> None:
     app, client, _workspaces, _projects = api
@@ -665,6 +672,65 @@ async def test_a_write_racing_an_ownership_revocation_is_not_a_500(api, monkeypa
     assert (await projects.get(child.project_id)).parent_project_id == root.project_id
 
 
+async def test_lineage_hides_unknown_foreign_and_outside_projects(api) -> None:
+    app, client, workspaces, projects = api
+    first = await workspaces.create(creator_user_id="alice", name="First")
+    second = await workspaces.create(creator_user_id="bob", name="Second")
+    first_root = await projects.root_for_workspace(first.workspace_id)
+    second_root = await projects.root_for_workspace(second.workspace_id)
+    child = await projects.create(
+        workspace_id=first.workspace_id,
+        parent_project_id=first_root.project_id,
+        name="Child",
+    )
+
+    _as_user(app, "alice")
+    missing = client.get(f"/workspaces/{first.workspace_id}/projects/does-not-exist/lineage")
+    foreign = client.get(
+        f"/workspaces/{first.workspace_id}/projects/{second_root.project_id}/lineage"
+    )
+    assert missing.status_code == 404
+    assert foreign.status_code == 404
+
+    _as_user(app, "mallory")
+    outsider = client.get(f"/workspaces/{first.workspace_id}/projects/{child.project_id}/lineage")
+    assert outsider.status_code == 404
+
+
+async def test_a_lineage_read_racing_a_membership_revocation_is_not_a_500(api, monkeypatch) -> None:
+    app, client, workspaces, projects = api
+    workspace = await workspaces.create(creator_user_id="alice", name="Auth")
+    root = await projects.root_for_workspace(workspace.workspace_id)
+    child = await projects.create(
+        workspace_id=workspace.workspace_id,
+        parent_project_id=root.project_id,
+        name="Child",
+    )
+    await workspaces.set_membership(
+        workspace.workspace_id, user_id="bob", role=WorkspaceRole.CONTRIBUTOR
+    )
+    _as_user(app, "bob")
+
+    original_lineage = projects.lineage
+
+    async def _revocation_lands_between_the_project_check_and_the_lineage(
+        *args: object, **kwargs: object
+    ) -> list:
+        await workspaces.remove_membership(workspace.workspace_id, user_id="bob")
+        return await original_lineage(*args, **kwargs)
+
+    monkeypatch.setattr(
+        projects, "lineage", _revocation_lands_between_the_project_check_and_the_lineage
+    )
+
+    response = client.get(
+        f"/workspaces/{workspace.workspace_id}/projects/{child.project_id}/lineage"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Project not found"
+
+
 async def test_a_read_racing_a_membership_revocation_is_not_a_500(api, monkeypatch) -> None:
     """A Project read refused at the boundary is a 404, not a 500 (#1150).
 
@@ -1081,6 +1147,8 @@ def test_production_app_mounts_project_routes_at_v1_and_legacy_paths() -> None:
     paths = {route.path for route in iter_effective_routes(server_app.routes)}
     assert "/v1/workspaces/{workspace_id}/projects/root" in paths
     assert "/workspaces/{workspace_id}/projects/root" in paths
+    assert "/v1/workspaces/{workspace_id}/projects/{project_id}/lineage" in paths
+    assert "/workspaces/{workspace_id}/projects/{project_id}/lineage" in paths
 
 
 async def test_project_routes_fail_closed_without_container_store() -> None:
