@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
+
 ### Security
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
@@ -41,9 +45,13 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
+
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
 
 - **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
+
+- **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
@@ -73,6 +81,8 @@ or placeholder-only section.
 - **maistro-server can list and answer pending human pauses (#2926).** `GET /v1/hitl/pending`, `GET /v1/hitl/{run_id}/{node_id}`, and `POST /v1/hitl/{run_id}/{node_id}/answer` settle canonical Graph pauses. Inspection returns the approval receipt a capability-approval answer must echo. A pause bound to one reviewer is hidden from other Workspace members, including the pending list. A capability-approval pause resolves the selected ApprovalStore before the Graph answer is queued. Missing and foreign Runs share one 404. Pending discovery pages by the continuation timestamp, so a pause stays visible after a restart when that timestamp differs from the spine Run. A continuation whose canonical Run is gone is skipped. A continuation with no timestamp stays in the undated prefix of that index, and the pause index pages past it. After a restart, an approved self-repair pause answered through this door is consumed once by the reconstructible effect node, and the Invocation joins the Run, NodeRun, Attempt, Binding, provider, principal, and one recorded host call. A denied answer fails the Run and makes no host call. #2926 stays open.
 
 - **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
+
+- **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
