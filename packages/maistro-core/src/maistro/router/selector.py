@@ -75,6 +75,7 @@ class RouterEngine:
                     intent,
                     routing_config,
                     usage_pct,
+                    shadow_multiplier=self._shadow_multiplier(model_id, model_cfg.provider),
                 )
                 for model_id, model_cfg, provider_cfg, usage_pct in filtered
             )
@@ -95,6 +96,21 @@ class RouterEngine:
             reason=self._build_reason(best, intent, candidates),
             candidates=tuple(candidates),
         )
+
+    def _shadow_multiplier(self, model_id: str, provider_name: str) -> float | None:
+        """The quota board's routing multiplier for this pair, if it spoke.
+
+        The board is a process-wide registry (`maistro.quota.shadow_price`);
+        an absent or unconfigured board, or a pair it has not quoted, returns
+        `None` and the router keeps the provider's static overage rate — the
+        unconfigured-means-old-behavior stance the quota modules take.
+        """
+        from maistro.quota.shadow_price import get_default_shadow_price_board
+
+        quote = get_default_shadow_price_board().current(model_id, provider_name)
+        if quote is None:
+            return None
+        return quote.routing_multiplier
 
     def _fallback(
         self,

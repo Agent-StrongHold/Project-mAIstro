@@ -23,6 +23,7 @@ from maistro.protocols.conductor_fee import (
     price_with_outbound_fee,
 )
 from maistro.protocols.embeddings import EmbeddingClient
+from maistro.protocols.exchange import CreditExchange, ExchangeBalanceRefused
 from maistro.protocols.feedback import FeedbackExtractor, ViolationStore
 from maistro.protocols.llm import LLMClient
 from maistro.protocols.memory import (
@@ -69,9 +70,11 @@ __all__ = [
     "ConductorFeeLedger",
     "ConductorFeeSchedule",
     "CredentialNotApplicable",
+    "CreditExchange",
     "DecayableEpisodicStore",
     "EmbeddingClient",
     "EpisodicStore",
+    "ExchangeBalanceRefused",
     "FeeExceedsAmount",
     "FeeLeg",
     "FeeTier",

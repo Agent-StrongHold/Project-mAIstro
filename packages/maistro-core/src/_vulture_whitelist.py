@@ -135,6 +135,7 @@ from maistro.persistence.pg_audit import PgAuditLog
 from maistro.persistence.sqlite_audit import SqliteAuditLog
 from maistro.policy import TrialPolicyConfig
 from maistro.projects.rubric_store import RubricStore
+from maistro.protocols.exchange import CreditExchange
 from maistro.protocols.memory import AuditLog
 from maistro.protocols.workshop import (
     CompositionRuntime,
@@ -155,6 +156,7 @@ from maistro.quota.entitlements import (
     GrantReceipt,
     budgets_for_grant,
 )
+from maistro.quota.shadow_price import ShadowPriceQuote
 from maistro.quota.sqlite_entitlements import SqliteEntitlementStore
 from maistro.runs import AdmissionAssessment  # published surface, not the submodule
 from maistro.runs.model import EvalJudge, EvalMethod, RunEvalScore
@@ -992,6 +994,32 @@ _VULTURE_WHITELIST = (
     EntitlementPolicy.source_decision,
     ElevatedLimit.unit,  # type: ignore[misc]
     ElevatedLimit.limit,  # type: ignore[misc]
+    # The API-credit exchange seam (#2891, ADR-120826-2711): sats in,
+    # provider credits out, the conductor as counterparty. The protocol is a
+    # declaration only — every implementation is an adapter owned by the
+    # commercial product, which owns money state — and the engine's one
+    # in-scan consumption point is the admission door's `balance` read
+    # (maistro.container._require_exchange_balance). The remaining verbs'
+    # production callers live downstream: `exchange_credits` is the agent's
+    # buy action, `credit_earnings` the ADR-027 bounty / pay-per-solve /
+    # pay-per-query credit, `settle_report` the conductor's reconciliation —
+    # each implemented by the commercial adapter and conformed by
+    # packages/maistro-core/tests/protocols/test_exchange_conformance.py,
+    # the same ship-contract-first posture as the HITL, Workshop and
+    # entitlement seams above. Named here as reviewed retained surface, not
+    # banked as new vulture debt (a ledger floor-raise needs a separately
+    # landed grant).
+    CreditExchange.exchange_credits,
+    CreditExchange.credit_earnings,
+    CreditExchange.settle_report,
+    # ShadowPriceQuote.quoted_at_ts is the quote's recorded provenance —
+    # stamped at pricing time by shadow_price_quote, read by the acceptance
+    # suite (packages/maistro-core/tests/quota/test_shadow_price.py) and by
+    # downstream auditors of the published price, not by in-package routing
+    # code (the router consumes routing_multiplier only). Same
+    # write-only-in-package evidence-field posture as GrantReceipt.created
+    # above.
+    ShadowPriceQuote.quoted_at_ts,  # type: ignore[misc]
     # Durable privacy-safe referral attribution (M7-B5, #2717). The service
     # is the acceptance authority for turning interaction provenance into
     # one eligible attribution; its in-tree consumers today are the
