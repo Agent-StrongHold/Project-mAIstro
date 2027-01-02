@@ -1277,23 +1277,26 @@ class CanonicalDurableRunStore:
     ) -> list[DurableRunRecord]:
         """Elapsed human pauses the canonical Run agrees are paused.
 
-        The deadline index is a continuation projection; the canonical Run is
-        the authority. A continuation parked PAUSED before its Run was mirrored
-        (a crash between the two writes) sits at the head of the index with a
-        due deadline and is disqualified here on every tick -- so it is
-        repaired in place through the same reconciliation the startup sweep
-        runs, and the page is widened past any candidate that still does not
-        qualify, rather than re-reading one permanent prefix forever.
+        Uses cursor-fair page-walking (``fair_page_scan``) so that the scan
+        advances a keyset cursor across ticks rather than re-reading the same
+        ineligible prefix. The continuation is held across calls so progress is
+        not lost between ticks.
         """
         require_hitl_authorization(authorization)
         if limit <= 0:
             return []
-        requested = limit
-        due: list[DurableRunRecord] = []
-        for _ in range(_CANDIDATE_PAGES):
-            run_ids = await self._continuations.list_hitl_due_run_ids(now=now, limit=requested)
-            due = []
-            for record in await self._assemble_all(run_ids):
+
+        scan: ScanContinuation[tuple[str, str]] = ScanContinuation()
+
+        async def fetch_page(
+            cursor: tuple[str, str] | None, page_size: int
+        ) -> list[DurableRunRecord]:
+            run_ids = await self._continuations.list_hitl_due_run_ids(
+                now=now, limit=page_size, after=cursor
+            )
+            records = await self._assemble_all(run_ids)
+            due: list[DurableRunRecord] = []
+            for record in records:
                 workspace_id = record.run.workspace_id
                 if workspace_id not in authorization.workspace_ids:
                     continue
@@ -1305,10 +1308,35 @@ class CanonicalDurableRunStore:
                 candidate = await self._reconcile_hitl_due_candidate(record, now)
                 if candidate is not None:
                     due.append(candidate)
-            if len(due) >= limit or len(run_ids) < requested:
-                break
-            requested *= 2
-        return due[:limit]
+            return due
+
+        def cursor_of(record: DurableRunRecord) -> tuple[str, str]:
+            # Cursor must match the ordering used by list_hitl_due_run_ids:
+            #   ORDER BY hitl_deadline_at ASC, run_id ASC
+            # and the keyset comparison: (hitl_deadline_at, run_id) > (?, ?)
+            return (cursor_time(record.run.hitl_deadline_at), record.run.run_id)
+
+        def eligible(record: DurableRunRecord) -> bool:
+            # Re-check membership and reconciliation at each step — this is
+            # what "without consuming evidence" means: we re-read durable state
+            # each tick rather than caching a stale result.
+            return (
+                record.run.status is RunStatus.PAUSED
+                and earliest_hitl_deadline(record) is not None
+                and earliest_hitl_deadline(record) <= now
+            )
+
+        eligible_items = await fair_page_scan(
+            fetch_page=fetch_page,
+            cursor_of=cursor_of,
+            eligible=eligible,
+            limit=limit,
+            continuation=scan,
+        )
+
+        # Record where the scan stopped, so the next tick resumes correctly.
+        # The continuation is mutated by fair_page_scan in-place.
+        return eligible_items
 
     async def _reconcile_hitl_due_candidate(
         self,

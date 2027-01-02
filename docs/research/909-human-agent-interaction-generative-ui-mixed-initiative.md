@@ -214,24 +214,45 @@ still the only lifecycle authority, or drop the claim.
 
 ## Record
 
-This note reports no experiment. No interaction pattern has been measured
-against a canonical MAIstro seam under the epic's six metrics; what exists —
+No interaction pattern has been measured against a canonical MAIstro seam
+under the epic's six metrics with a real human/agent corpus; what exists —
 the `human.*` node family, the HITL door, attention projection, runs API,
-sanitizing renderers — is prior substrate that defines the baselines, not an
-M8-J result. A2UI remains unimplemented (ADR-070426-3a1f and SPEC-277 are
-Proposed). This change adds no product code, no flag, and no client surface.
+sanitizing renderers — is prior substrate that defines the baselines. A2UI
+remains unimplemented as product (ADR-070426-3a1f and SPEC-277 are Proposed).
+This change adds no product code, no flag, and no client surface.
+
+One deterministic instrument now exists (slice 5, issue #2998,
+`m8j-generative-ui-a2ui-prototype-comparison`): the comparison leaf in
+`packages/maistro-core/tests/interactions/test_m8j_a2ui_prototype_comparison_research.py`
+stands the generate-then-sanitize baseline up as a measurable flow (a Python
+model of the shipped #768 `sanitizeVisualArtifactMarkup` contract, cited in
+the leaf) and prototypes the data-driven flow per SPEC-277's design, riding
+the shipped `maistro.extensions.ui` governed-action machinery. Measured on
+its deterministic workload (machinery validation, not real-agent evidence):
+all 7 hostile cases are refused before render on the data path with nothing
+persisted or rendered; the code path catches script tags, event handlers,
+dangerous URL schemes, and hostile CSS only after generation into the
+artifact tree, and lets `eval(...)` text through (inert in the HTML sink,
+live under a compiled TSX sink) — the sink-scope asymmetry the leaf records;
+interaction cost at matched task completion: 3 client→server messages and
+one patch on the data path vs 5 messages and two full markup deliveries on
+the code path. These numbers evidence the instrument, not a direction
+outcome; comprehension, supervision burden, and recovery remain unmeasured
+(no human corpus).
 
 ## Direction dispositions
 
 Every candidate direction A–I above carries exactly one terminal disposition.
-No direction has a run experiment, so none graduates, none is rejected, and
-none is INCUBATE (INCUBATE would imply a kept prototype, and no prototype is
-kept); the shipped interaction machinery is real and tested, so each is
-dispositioned WATCH with the next required evidence named.
+No direction has a measured real-corpus experiment, so none graduates, none
+is rejected, and none is INCUBATE (INCUBATE would imply a kept product
+prototype with measured advantage; the one existing prototype — direction
+A's comparison leaf — is an evidence-only test instrument, not product and
+not advantaged); the shipped interaction machinery is real and tested, so
+each is dispositioned WATCH with the next required evidence named.
 
 | Direction (leaf of #909) | Seam it must ride | Disposition |
 |---|---|---|
-| A. Generative / A2UI interfaces | A2UI declarative messages over a trust-reviewed component catalog vs the generate-then-sanitize artifact path (`maistro-design` outputs, `visualArtifactRenderer`/`deckSanitizer`; `routes/design.py` render returns 501) | **WATCH** — A2UI is adopted on paper (ADR-070426-3a1f, SPEC-277, both Proposed) with zero implementation; a comparing leaf must first stand the generate-then-sanitize baseline up. Trigger for reassessment: SPEC-277 implementation landing |
+| A. Generative / A2UI interfaces | A2UI declarative messages over a trust-reviewed component catalog vs the generate-then-sanitize artifact path (`maistro-design` outputs, `visualArtifactRenderer`/`deckSanitizer`; `routes/design.py` render returns 501) | **WATCH** — the comparing leaf (#2998) has stood the generate-then-sanitize baseline up as a deterministic instrument and prototyped the data-path posture (refuse-before-render, server-side surface records, governed action re-entry), measuring the sink-scope asymmetry (`eval` text passes the HTML sink) and the interaction-cost proxy (3 messages + patch vs 5 messages + two full deliveries at matched completion); A2UI still has zero product implementation (ADR-070426-3a1f and SPEC-277 remain Proposed) and no human-corpus measurement exists. Trigger for reassessment: SPEC-277 implementation landing, or a real-corpus run of the leaf instrument |
 | B. Mixed-initiative planning and editing | `human.*` node family (durable pauses) + DagBuilder pre-execution editing | **WATCH** — initiative mixing is already server-authoritative by construction; when asking beats deciding-then-explaining on comprehension and recovery at matched task completion is unmeasured |
 | C. Progressive disclosure of reasoning/evidence | NodeRun → Attempts record chain + `/runs/{run_id}/node-runs` drill-down | **WATCH** — one drill-down level ships; attempt-level drill-down's effect on recovery from mistaken actions without raising interaction cost for users who never expand it is unmeasured |
 | D. Approval / fence interaction patterns | answers door + structured redlines + durable deadlines + promotion fences (`maistro.governance.promotion`) | **WATCH** — approval machinery ships; whether batch approval raises mistaken-approval rate relative to per-pause settlement, and at what supervision-burden saving, is unmeasured |
@@ -243,16 +264,18 @@ dispositioned WATCH with the next required evidence named.
 
 WATCH, not REJECT: the durable stores and interaction machinery are real and
 tested, so a leaf can be evidenced without new product scaffolding. WATCH,
-not INCUBATE: no prototype is kept and nothing outperformed anything yet.
-The likely first leaves are D and E, because their instrumentation (verdict
-counts, event-log projection) already ships and only the measurement over
-real Runs is missing.
+not INCUBATE: the only prototype kept is direction A's evidence-only test
+instrument, nothing has been measured on real users or agents, and nothing
+outperformed anything yet. The likely first leaves are D and E, because their
+instrumentation (verdict counts, event-log projection) already ships and only
+the measurement over real Runs is missing.
 
 ## Disposition
 
 WATCH at epic level, with every candidate direction A–I carrying its own
 documented WATCH disposition in the table above. Any GRADUATE result routes
-product changes to Design Studio/product/HITL owners per the epic's exit
-contract; it can never authorize a client-side execution authority, because
-the projection rule is the thing being tested *and* the boundary the result
+product changes to Design Studio/product/HITL owners and ADR acceptance per
+the epic's exit contract; it can never authorize a client-side execution
+authority, because the projection rule is the thing being tested *and* the
+boundary the result
 must respect.
