@@ -76,10 +76,15 @@ or placeholder-only section.
   edit still re-runs the closure guard. It no longer cancels `docker-build` and
   the other specialized jobs that Integration Scope requires on that commit.
 
+### Fixed
+
+- **Setup checklist locking loads on Windows (no linked issue: Hive H-05).** The dismissal store no longer imports POSIX `fcntl` when `maistro-server` starts.
+
 ### Added
 
 - **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
 
+- **Setup checklist shows remaining model-setup steps (no linked issue: Hive H-05).** `GET /v1/setup-checklist` lists whether the caller still needs a Workspace, a connected provider, or a model-access grant. Completions come from live state. A dismissal lasts seven days. Hive PAT, interview, and fleet items are not part of this catalog.
 - **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
