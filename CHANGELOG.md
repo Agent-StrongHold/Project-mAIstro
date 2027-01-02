@@ -45,6 +45,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Forked Graph Runs are executed and a failed fork leaves no partial child (#3338).** A time-travel fork admits a QUEUED child with its own admission source. The queued-graph consumer executes that child. On PostgreSQL the child Run and its continuation commit together. Other stores discard the child when the continuation write fails, and recovery rebuilds a child left without a continuation from the parent timeline.
+
 - **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
 
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.

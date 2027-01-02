@@ -10,7 +10,7 @@ from services.dag_execution_scope import DagExecutionScope
 from maistro.events.bus import EventBus
 from maistro.events.envelope import InMemoryEventStore
 from maistro.events.publisher import CanonicalEventPublisher
-from maistro.graph.definitions import Graph
+from maistro.graph.definitions import Graph, Node
 from maistro.runs.model import GraphSnapshot, Run, RunStatus
 from maistro.runs.recovery_events import CanonicalRecoveryEventSink
 
@@ -91,26 +91,72 @@ async def test_recovery_owns_only_hive_legacy_admissions(monkeypatch: pytest.Mon
         run_store=run_store,
         canonical_event_publisher=canonical_events,
     )
-    captured: dict = {}
+    calls: list[dict] = []
 
     async def _recover(**kwargs):
-        captured.update(kwargs)
-        return 3
+        calls.append(kwargs)
+        return 3 if kwargs["admission_source"] == "hive_legacy_dag" else 0
 
     monkeypatch.setattr(runner, "_container", lambda: container)
     monkeypatch.setattr(runner, "recover_queued_graph_runs", _recover)
 
     assert await runner.recover_stranded_dag_runs(limit=7) == 3
+    captured = calls[0]
     assert captured["store"] is graph_store
     assert captured["run_store"] is run_store
     assert captured["limit"] == 7
     assert isinstance(captured["events"], CanonicalRecoveryEventSink)
     assert captured["admission_source"] == "hive_legacy_dag"
+    assert calls[1]["admission_source"] == "durable_graph_fork"
+    assert calls[1]["limit"] == 4
 
     owned, _ = _queued_run(source="hive_legacy_dag")
     foreign, _ = _queued_run(source="some_other_consumer")
+    forked, _ = _queued_run(source="durable_graph_fork")
+    canonical = forked.model_copy(
+        update={
+            "graph": GraphSnapshot.from_graph(
+                Graph(
+                    workspace_id="ws-1",
+                    project_id="project-1",
+                    name="canonical-fork",
+                    nodes=[Node(node_id="n1", node_type="canonical.step")],
+                    edges=[],
+                )
+            )
+        }
+    )
     assert captured["eligible"](owned) is True
     assert captured["eligible"](foreign) is False
+    assert calls[1]["eligible"](forked) is True
+    assert calls[1]["eligible"](owned) is False
+    assert calls[1]["eligible"](canonical) is False
+
+
+@pytest.mark.asyncio
+async def test_recovery_skips_the_fork_scan_when_legacy_recovery_fills_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import services.canonical_dag_runner as runner
+
+    container = SimpleNamespace(
+        graph_run_store=object(),
+        run_store=object(),
+        canonical_event_publisher=CanonicalEventPublisher(
+            InMemoryEventStore(), legacy_bus=EventBus()
+        ),
+    )
+    calls: list[dict] = []
+
+    async def _recover(**kwargs):
+        calls.append(kwargs)
+        return 7
+
+    monkeypatch.setattr(runner, "_container", lambda: container)
+    monkeypatch.setattr(runner, "recover_queued_graph_runs", _recover)
+
+    assert await runner.recover_stranded_dag_runs(limit=7) == 7
+    assert len(calls) == 1
 
 
 @pytest.mark.asyncio

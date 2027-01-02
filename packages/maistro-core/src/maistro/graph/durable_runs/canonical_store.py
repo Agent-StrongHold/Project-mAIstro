@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 from maistro.runs.aggregation import terminal_run_payload
 from maistro.runs.fence import FenceRedirectTarget
@@ -368,13 +368,14 @@ class CanonicalDurableRunStore:
         it is. The child is admitted QUEUED with the fork fact in its
         provenance and a continuation whose first timeline epoch is the
         historical state, all before this call returns; the fork itself starts
-        no work. New effects begin only when the child is explicitly resumed
-        through the ordinary durable executor, under the canonical
+        no work. New effects begin when the queued-graph consumer resumes the
+        child through the ordinary durable executor, under the canonical
         Attempt/Invocation firewall.
 
-        A crash between the child Run's spine row and its continuation write
-        leaves the same admission window every admitted Run has: the queued
-        child bootstrap-recovers from its recorded launch provenance.
+        On PostgreSQL the child Run and its continuation commit together, so a
+        crash cannot leave a partial child. Other stores discard the child when
+        the continuation write fails. A child left QUEUED without a
+        continuation is rebuilt from the parent timeline the fork fact names.
         """
         if not reason.strip():
             raise ValueError("a fork requires a non-blank reason")
@@ -391,27 +392,122 @@ class CanonicalDurableRunStore:
             if scores
             else None
         )
+        from maistro.runs.sources import ADMISSION_SOURCE, DURABLE_GRAPH_FORK_SOURCE
+
+        provenance = fork_provenance(
+            parent=parent,
+            source_sequence=snapshot.sequence,
+            source_state_hash=snapshot.state_hash,
+            reason=reason,
+            latest_eval=latest_eval,
+            forked_at=datetime.now(UTC),
+        )
+        provenance[ADMISSION_SOURCE] = DURABLE_GRAPH_FORK_SOURCE
+        return await self._admit_forked_child(
+            parent=parent,
+            snapshot_state=snapshot.graph_state,
+            provenance=provenance,
+            actor_principal_id=actor_principal_id or parent.actor_principal_id,
+        )
+
+    async def _admit_forked_child(
+        self,
+        *,
+        parent: Run,
+        snapshot_state: Any,
+        provenance: dict[str, Any],
+        actor_principal_id: str | None,
+    ) -> DurableRunRecord:
+        """Write the child Run and its first continuation as one admission."""
+        atomic = await self._admit_forked_child_atomically(
+            parent=parent,
+            snapshot_state=snapshot_state,
+            provenance=provenance,
+            actor_principal_id=actor_principal_id,
+        )
+        if atomic is not None:
+            return atomic
         child = await self._run_store.create_run(
             parent.graph.materialize(),
-            parent_run_id=run_id,
-            actor_principal_id=actor_principal_id or parent.actor_principal_id,
-            provenance=fork_provenance(
-                parent=parent,
-                source_sequence=snapshot.sequence,
-                source_state_hash=snapshot.state_hash,
-                reason=reason,
-                latest_eval=latest_eval,
-                forked_at=datetime.now(UTC),
-            ),
+            parent_run_id=parent.run_id,
+            actor_principal_id=actor_principal_id,
+            provenance=provenance,
             initial_status=RunStatus.QUEUED,
         )
-        return await self.create(
-            DurableRunRecord(
-                run=child,
-                graph_state=forked_child_state(snapshot.graph_state, child_run_id=child.run_id),
-                version=1,
+        try:
+            return await self.create(
+                DurableRunRecord(
+                    run=child,
+                    graph_state=forked_child_state(snapshot_state, child_run_id=child.run_id),
+                    version=1,
+                )
             )
+        except Exception:
+            existing = await self.get(child.run_id)
+            if existing is not None:
+                return existing
+            await self._discard_partial_fork(child.run_id)
+            raise
+
+    async def _admit_forked_child_atomically(
+        self,
+        *,
+        parent: Run,
+        snapshot_state: Any,
+        provenance: dict[str, Any],
+        actor_principal_id: str | None,
+    ) -> DurableRunRecord | None:
+        """Commit the child Run and continuation together when both stores share a pool."""
+        prepare_run = getattr(self._run_store, "prepare_run", None)
+        insert_prepared_run = getattr(self._run_store, "insert_prepared_run", None)
+        create_on = getattr(self._continuations, "create_on", None)
+        pool = getattr(self._run_store, "_pool", None)
+        if (
+            not callable(prepare_run)
+            or not callable(insert_prepared_run)
+            or not callable(create_on)
+            or pool is None
+            or pool is not getattr(self._continuations, "_pool", None)
+        ):
+            return None
+        assert pool is not None
+        prepare = cast(Callable[..., Awaitable[Run]], prepare_run)
+        insert = cast(Callable[..., Awaitable[None]], insert_prepared_run)
+        create = cast(Callable[..., Awaitable[object]], create_on)
+        child = await prepare(
+            parent.graph.materialize(),
+            parent_run_id=parent.run_id,
+            actor_principal_id=actor_principal_id,
+            provenance=provenance,
+            initial_status=RunStatus.QUEUED,
         )
+        record = DurableRunRecord(
+            run=child,
+            graph_state=forked_child_state(snapshot_state, child_run_id=child.run_id),
+            version=1,
+        )
+        continuation = state_epoch_appended(
+            GraphContinuation.of(record),
+            previous=None,
+            graph_snapshot_hash=child.graph.content_hash,
+        )
+        async with pool.acquire() as conn, conn.transaction():
+            await insert(conn, child)
+            await create(conn, continuation)
+        await mirror_lifecycle(record, run_store=self._run_store)
+        return await self._require(child.run_id)
+
+    async def _discard_partial_fork(self, run_id: str) -> None:
+        """Remove a child whose continuation write failed, so the fork leaves nothing."""
+        delete_continuation = getattr(self._continuations, "delete", None)
+        if callable(delete_continuation):
+            delete = cast(Callable[[str], Awaitable[object]], delete_continuation)
+            await delete(run_id)
+        try:
+            await self._run_store.delete_run(run_id, force=True)
+        except Exception:
+            logger.exception("fork_partial_child_discard_failed", extra={"run_id": run_id})
+            raise
 
     async def reconcile_run(self, run_id: str) -> bool:
         """Repair one known Run without depending on scan ordering."""

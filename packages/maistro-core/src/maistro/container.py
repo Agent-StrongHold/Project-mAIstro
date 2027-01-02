@@ -2189,6 +2189,87 @@ class Container:
         except Exception as exc:
             return None, exc
 
+    async def recover_queued_fork_runs(self, *, limit: int = 100) -> int:
+        """Execute QUEUED Graph Runs minted by time-travel fork (#3338).
+
+        The fork admits the child and stops. This tick is the production
+        consumer: it rebuilds a continuation a crash left missing, then
+        resumes the child through the ordinary durable executor. Legacy Hive
+        nodes carry ``legacy_node`` metadata and stay with that host's
+        resolver; this tick leaves them QUEUED.
+        """
+        from maistro.graph.durable_runs.recovery import recover_queued_graph_runs
+        from maistro.runs.sources import ADMISSION_SOURCE, DURABLE_GRAPH_FORK_SOURCE
+
+        if self.graph_run_store is None or limit <= 0:
+            return 0
+
+        def eligible(run: Run) -> bool:
+            if run.provenance.get(ADMISSION_SOURCE) != DURABLE_GRAPH_FORK_SOURCE:
+                return False
+            graph = run.graph.materialize()
+            return not any(
+                isinstance(node.metadata.get("legacy_node"), dict) for node in graph.nodes
+            )
+
+        resolver = self.node_resolver()
+        scan = getattr(self, "_fork_recovery_scan", None)
+        if scan is None:
+            from maistro.graph.durable_runs.fair_scan import ScanContinuation
+
+            scan = ScanContinuation()
+            self._fork_recovery_scan = scan
+        return await recover_queued_graph_runs(
+            store=self.graph_run_store,
+            run_store=self.run_store,
+            node_resolver_factory=lambda _run: resolver,
+            eligible=eligible,
+            admission_source=DURABLE_GRAPH_FORK_SOURCE,
+            events=self._recovery_events(),
+            limit=limit,
+            scan=scan,
+        )
+
+    async def resume_due_fork_runs(self, *, limit: int = 100, now: datetime | None = None) -> int:
+        """Resume elapsed waits on Graph Runs minted by time-travel fork (#3338).
+
+        A forked child can park on a timer or a person the same way any other
+        durable Graph Run can. The queued-fork tick starts QUEUED children;
+        this consumer wakes the ones whose wait has elapsed. Legacy Hive nodes
+        stay with that host.
+        """
+        from maistro.graph.durable_runs.recovery import resume_due_graph_runs
+        from maistro.runs.sources import ADMISSION_SOURCE, DURABLE_GRAPH_FORK_SOURCE
+
+        if self.graph_run_store is None or limit <= 0:
+            return 0
+
+        def eligible(run: Run) -> bool:
+            if run.provenance.get(ADMISSION_SOURCE) != DURABLE_GRAPH_FORK_SOURCE:
+                return False
+            graph = run.graph.materialize()
+            return not any(
+                isinstance(node.metadata.get("legacy_node"), dict) for node in graph.nodes
+            )
+
+        resolver = self.node_resolver()
+        scan = getattr(self, "_fork_due_scan", None)
+        if scan is None:
+            from maistro.graph.durable_runs.fair_scan import ScanContinuation
+
+            scan = ScanContinuation()
+            self._fork_due_scan = scan
+        return await resume_due_graph_runs(
+            store=self.graph_run_store,
+            run_store=self.run_store,
+            node_resolver_factory=lambda _run: resolver,
+            eligible=eligible,
+            events=self._recovery_events(),
+            limit=limit,
+            now=now,
+            scan=scan,
+        )
+
     async def resume_parked_runs(self, *, limit: int = 100, now: datetime | None = None) -> int:
         """Tick the consumer for parked Runs whose wait is over (#641). Returns how many resumed.
 

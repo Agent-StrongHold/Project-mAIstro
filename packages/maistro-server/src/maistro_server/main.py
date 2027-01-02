@@ -93,6 +93,10 @@ from maistro_server.durable_event_tick import (
     start_durable_event_tick,
     stop_durable_event_tick,
 )
+from maistro_server.forked_run_tick import (
+    start_forked_run_tick,
+    stop_forked_run_tick,
+)
 from maistro_server.graph_hooks import unwire_graph_hooks, wire_graph_hooks
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
 
@@ -735,6 +739,14 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _require_forked_run_tick(container: Any) -> None:
+    """Start the forked-Run cadence or refuse to serve (#3338)."""
+    if not start_forked_run_tick(container):
+        raise RuntimeError(
+            "forked-Run tick failed to start; time-travel children would stay QUEUED (#3338)"
+        )
+
+
 def _require_durable_event_tick(container: Any) -> None:
     """Start the durable-event cadence or refuse to serve (#3334).
 
@@ -967,6 +979,10 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # canonical Event whose bridge append failed never reached the durable log
     # and trigger dispatch never ran. The tick is replica-safe and idempotent.
     _require_durable_event_tick(container)
+    # Forked Graph Runs (#3338): the fork admits a QUEUED child and starts no
+    # work. Without this tick the child stays QUEUED and its parent cannot
+    # complete.
+    _require_forked_run_tick(container)
     # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
     # shipped server process owns a live claim/lease/reap loop over the same
     # durable generation_jobs queue the Canvas surfaces write to, so admitted
@@ -995,6 +1011,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
         await stop_durable_event_tick()
+        await stop_forked_run_tick()
         await _teardown_phase("decision_refit_stop", decisions.stop_decisions)
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded

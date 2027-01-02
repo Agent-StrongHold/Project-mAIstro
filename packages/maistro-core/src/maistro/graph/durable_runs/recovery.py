@@ -463,6 +463,36 @@ def _record_candidate_failure(run_id: str, *, seam: str, error: BaseException) -
     )
 
 
+async def _queued_record_for_recovery(store: DurableRunStore, run: Run) -> DurableRunRecord:
+    """Rebuild a missing continuation from the fork fact, or from launch state.
+
+    A fork writes the child Run before its continuation. The fork fact names
+    the parent sequence, and the parent timeline is unchanged, so recovery
+    reconstructs the historical child state instead of an empty launch.
+    """
+    from maistro.runs.model import DURABLE_GRAPH_FORK_PROVENANCE
+
+    from .time_travel import forked_child_state
+
+    fact = run.provenance.get(DURABLE_GRAPH_FORK_PROVENANCE)
+    if fact is None:
+        return _initial_queued_record(run)
+    load_state = getattr(store, "load_state", None)
+    if not isinstance(fact, dict) or not callable(load_state):
+        raise ValueError(f"forked Run {run.run_id!r} cannot rebuild its continuation")
+    parent_id = fact.get("parent_run_id")
+    sequence = fact.get("source_event_sequence")
+    if not isinstance(parent_id, str) or not isinstance(sequence, int):
+        raise ValueError(f"forked Run {run.run_id!r} has an incomplete fork fact")
+    load = cast(Callable[[str, int], Awaitable[Any]], load_state)
+    snapshot = await load(parent_id, sequence)
+    return DurableRunRecord(
+        run=run,
+        graph_state=forked_child_state(snapshot.graph_state, child_run_id=run.run_id),
+        version=1,
+    )
+
+
 def _initial_queued_record(run: Run) -> DurableRunRecord:
     """Reconstruct checkpoint 1 from the immutable admission snapshot."""
     graph = run.graph.materialize()
@@ -489,7 +519,7 @@ async def _claim_initial_continuation(
         return current
 
     try:
-        await store.create(_initial_queued_record(run))
+        await store.create(await _queued_record_for_recovery(store, run))
     except Exception:
         current = await store.get(run.run_id)
         if current is None:
