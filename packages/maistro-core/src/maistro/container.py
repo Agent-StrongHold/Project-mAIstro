@@ -50,6 +50,7 @@ from maistro.goals.wiring import wire_goal_store
 from maistro.graph.durable_runs.canonical_store import CanonicalDurableRunStore
 from maistro.graph.durable_runs.protocol import DurableRunStore
 from maistro.graph.nodes.agent_spawn_harness import AgentSpawnHarnessNode
+from maistro.graph.subagents import SubagentDefinitionStore, wire_subagent_definitions
 from maistro.graph.templates import GraphTemplateStore, NodeTemplateStore
 from maistro.memory.context_assembly import DefaultContextAssemblyPolicy
 from maistro.memory.episodic.store import InMemoryEpisodicStore
@@ -347,6 +348,17 @@ class Container:
     #: is M3 (#804), and unattended use still needs signed capability-chain
     #: verification, which no grant here asserts.
     workshop_agent_grant_store: WorkshopAgentGrantStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Reusable Subagent definitions (#3382). The graph node reads them by Workspace.
+    subagent_definitions: SubagentDefinitionStore = None  # type: ignore[assignment]
+    #: Tool handlers `agent.subagent` may invoke (#3382). Empty fails tool calls closed.
+    subagent_tools: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def delegated_agents(self) -> Any:
+        """Delegated agent records the Subagent node reads for task authority."""
+        store = self.workshop_agent_grant_store
+        return None if store is None else store.agents
+
     #: Server-held delegation keys (#3373). None when deployment key material
     #: is absent, which keeps delegated admission refused.
     delegation_custody: Any = None
@@ -1562,6 +1574,9 @@ class Container:
             capability_registry=self.capabilities,
             graph_template_store=self.template_store,
             hook_services=self.hook_services,
+            subagent_definitions=self.subagent_definitions,
+            delegated_agents=self.delegated_agents,
+            subagent_tools=self.subagent_tools,
         )
 
     async def recover_abandoned_attempts(
@@ -3864,6 +3879,7 @@ async def create_container(
             workspace_store=workspace_store,
             event_store=capability_effects.event_store,
         )
+        subagent_definitions = await wire_subagent_definitions(db_pool, pg_pool=pg_pool)
         from maistro.workspaces.agent_delegation.custody import wire_delegation_custody
 
         delegation_custody = await wire_delegation_custody(
@@ -4081,6 +4097,7 @@ async def create_container(
             goal_store=goal_store,
             referral_attribution_store=referral_attribution_store,
             workshop_agent_grant_store=workshop_agent_grant_store,
+            subagent_definitions=subagent_definitions,
             delegation_custody=delegation_custody,
             working_log=working_log,
             run_store=run_store,
@@ -5302,6 +5319,9 @@ def build_node_resolver(
     capability_registry: Any = None,
     graph_template_store: Any = None,
     hook_services: Any = None,
+    subagent_definitions: Any = None,
+    delegated_agents: Any = None,
+    subagent_tools: Any = None,
 ) -> Callable[[str, Any], Any]:
     """Build the production durable-executor node resolver.
 
@@ -5401,5 +5421,8 @@ def build_node_resolver(
         # rather than silently falling back to the minimal placeholder graph.
         "graph_template_store": graph_template_store,
         "hook_services": hook_services,
+        "subagent_definitions": subagent_definitions,
+        "delegated_agents": delegated_agents,
+        "subagent_tools": subagent_tools,
     }
     return _resolver

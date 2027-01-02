@@ -623,6 +623,7 @@ class ModelChatEgress:
         setup: Callable[[], Awaitable[None]] | None = None,
         actor_id: str = "",
         on_chunk: Callable[[dict[str, Any]], None] | None = None,
+        user_requested: bool = False,
     ) -> ModelCallResult:
         """Run one governed model call, optionally performing provider setup.
 
@@ -705,6 +706,7 @@ class ModelChatEgress:
                 usage_from=usage_from,
                 actor_id=actor_id,
                 scope_kind=scope_kind,
+                user_requested=user_requested,
             )
         body = invocation.result if isinstance(invocation.result, dict) else {}
         return ModelCallResult(

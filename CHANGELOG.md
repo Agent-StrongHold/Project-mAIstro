@@ -25,6 +25,7 @@ or placeholder-only section.
 
 ### Added
 
+- **Subagent graph node and Workspace definition API (#3382).** `agent.subagent` runs a bounded model-and-tool loop on one Attempt. Each model call and approved tool call is a governed Invocation. A tool outside the approved set, invalid input, spend beyond the Subagent budget, or output that breaks the contract fails the node. Definitions persist and are served at `/v1/workspaces/{workspace_id}/subagent-definitions`.
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
 ### Security

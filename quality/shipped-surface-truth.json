@@ -3644,6 +3644,26 @@
       "effect_owner": "maistro.workspaces.agent_delegation.custody.DelegationCustody + event store audit"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/subagent_definitions.py",
+      "method": "PUT",
+      "route": "/{definition_id}",
+      "handler": "put_subagent_definition",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates or replaces one Subagent definition; Workspace owner only (#3382)",
+      "effect_owner": "maistro.graph.subagents definition store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/subagent_definitions.py",
+      "method": "DELETE",
+      "route": "/{definition_id}",
+      "handler": "delete_subagent_definition",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deletes one Subagent definition; Workspace owner only (#3382)",
+      "effect_owner": "maistro.graph.subagents definition store"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
       "method": "POST",
       "route": "/admin/strikes/{target_user_id}/unlock",
