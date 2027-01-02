@@ -23,6 +23,10 @@ or placeholder-only section.
 
 ## [Unreleased]
 
+### Added
+
+- **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
+
 ### Security
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
@@ -44,6 +48,8 @@ or placeholder-only section.
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.
 
 - **A healthy resumed Attempt keeps its lease when the coverage runner stalls (no linked issue: the 60ms lease lapsed `coverage (no services)` on the accessibility renewal).** `test_a_healthy_resumed_attempt_renews_its_lease` now uses a half-second TTL and work longer than that TTL, so a brief loop stall cannot confirm a renewal after the lease has already expired.
+
+- **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
 
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
