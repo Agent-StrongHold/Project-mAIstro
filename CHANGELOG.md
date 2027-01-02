@@ -25,6 +25,7 @@ or placeholder-only section.
 
 ### Added
 
+- **Workspace graph authoring on `maistro-server` (no linked issue: Hive capability H-26).** A contributor can create a graph, add and remove nodes and edges, and write a new candidate version. A Workspace owner activates a candidate through audited promotion. A registered version stays immutable, so delete refuses rather than erasing a version a Run may already cite.
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
 ### Security
