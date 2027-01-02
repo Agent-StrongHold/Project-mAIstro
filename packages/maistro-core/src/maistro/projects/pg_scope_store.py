@@ -74,6 +74,35 @@ class PgProjectScopeStore:
             raise ProjectScopeDenied("Project not found")
         await require_project_view(project, workspace_store, principal_id)
 
+    async def _require_project_view_on(
+        self, conn: Any, project: Project, principal_id: str
+    ) -> None:
+        from maistro.workspaces.authorization import (
+            WorkspaceAction,
+            WorkspaceAuthorizationDenied,
+        )
+        from maistro.workspaces.model import WorkspaceNotFound
+        from maistro.workspaces.store_boundary import (
+            is_blank_principal,
+            require_workspace_action_on,
+        )
+
+        workspace_store = self._workspace_store
+        if workspace_store is None:
+            raise ProjectScopeDenied("Project not found")
+        if is_blank_principal(principal_id):
+            raise ProjectScopeDenied("Project not found")
+        try:
+            await require_workspace_action_on(
+                workspace_store,
+                conn,
+                project.workspace_id,
+                principal_id,
+                WorkspaceAction.VIEW,
+            )
+        except (WorkspaceAuthorizationDenied, WorkspaceNotFound) as exc:
+            raise ProjectScopeDenied("Project not found") from exc
+
     async def _require_project_administer(self, project: Project, principal_id: str) -> None:
         from maistro.workspaces.store_boundary import (
             is_blank_principal,
@@ -144,21 +173,98 @@ class PgProjectScopeStore:
         return project
 
     async def _authorize_membership_write(
-        self, membership: ProjectMembership, principal_id: str | None, *, replacement: bool
+        self,
+        membership: ProjectMembership,
+        principal_id: str | None,
+        *,
+        replacement: bool,
+        conn: Any = None,
     ) -> Project:
-        project = await self._authorize_view(membership.project_id, principal_id)
+        if conn is None:
+            project = await self._authorize_view(membership.project_id, principal_id)
+        else:
+            try:
+                project = await self._require(membership.project_id, conn=conn)
+            except ProjectNotFound:
+                if principal_id is None:
+                    raise
+                raise ProjectScopeDenied("Project not found") from None
+            if principal_id is not None:
+                await self._require_project_view_on(conn, project, principal_id)
         if principal_id is not None and self._workspace_store is not None:
-            from maistro.projects.authorization import authorize_membership_write
+            if conn is None:
+                from maistro.projects.authorization import authorize_membership_write
 
-            await authorize_membership_write(
-                self,
-                project=project,
-                workspace_store=self._workspace_store,
-                membership=membership,
-                principal_id=principal_id,
-                replacement=replacement,
-            )
+                await authorize_membership_write(
+                    self,
+                    project=project,
+                    workspace_store=self._workspace_store,
+                    membership=membership,
+                    principal_id=principal_id,
+                    replacement=replacement,
+                )
+            else:
+                await self._authorize_membership_write_on(
+                    conn,
+                    project=project,
+                    membership=membership,
+                    principal_id=principal_id,
+                    replacement=replacement,
+                )
         return project
+
+    async def _memberships_on(
+        self, conn: Any, project_id: str, *, principal_id: str
+    ) -> list[ProjectMembership]:
+        rows = await conn.fetch(
+            """SELECT payload FROM canonical_project_memberships
+               WHERE project_id = $1 AND principal_id = $2""",
+            project_id,
+            principal_id,
+        )
+        return [model_of(ProjectMembership, row["payload"]) for row in rows]
+
+    async def _authorize_membership_write_on(
+        self,
+        conn: Any,
+        *,
+        project: Project,
+        membership: ProjectMembership,
+        principal_id: str,
+        replacement: bool,
+    ) -> None:
+        """Re-decide a membership write on the connection that holds the lock."""
+        from maistro.projects.authorization import EffectiveAuthorization
+        from maistro.workspaces.store_boundary import is_blank_principal
+
+        if is_blank_principal(principal_id):
+            raise ProjectScopeDenied("Project not found")
+        try:
+            await self._require_project_administer_on(conn, project, principal_id)
+            return
+        except ProjectScopeDenied:
+            pass
+        if replacement or membership.denies:
+            raise ProjectScopeDenied("Project not found")
+
+        grants: set[str] = set()
+        denies: set[str] = set()
+        delegable: set[str] = set()
+        for ancestor in await self._lineage(membership.project_id, conn=conn):
+            for held in await self._memberships_on(
+                conn, ancestor.project_id, principal_id=principal_id
+            ):
+                grants.update(held.grants)
+                denies.update(held.denies)
+                delegable.update(held.delegable_grants)
+        effective = EffectiveAuthorization(
+            grants=frozenset(grants - denies),
+            denies=frozenset(denies),
+            delegable_grants=frozenset(delegable.intersection(grants - denies)),
+        )
+        for action in sorted(membership.grants | membership.delegable_grants):
+            if not effective.can_delegate(action):
+                raise ProjectScopeDenied("Project not found")
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[Any]:
@@ -305,7 +411,18 @@ class PgProjectScopeStore:
             defaults=dict(defaults or {}),
             metadata=dict(metadata or {}),
         )
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            locked = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                parent_project_id,
+                conn=conn,
+            )
+            if locked is None:
+                raise ProjectNotFound(parent_project_id)
+            parent = model_of(Project, locked)
+            await self._require_project_administer_on(conn, parent, principal_id)
+            if parent.workspace_id != workspace_id:
+                raise ProjectIntegrityError("Project parent must belong to the same Workspace")
             await conn.execute(
                 """INSERT INTO canonical_projects
                    (project_id, workspace_id, parent_project_id, is_root, payload)
@@ -409,7 +526,10 @@ class PgProjectScopeStore:
                 "SELECT project_id FROM canonical_projects WHERE workspace_id = $1 FOR UPDATE",
                 project.workspace_id,
             )
+            project = await self._require(project_id, conn=conn)
             await self._require_project_administer_on(conn, project, principal_id)
+            if project.is_root:
+                raise ProjectIntegrityError("Root Project cannot be moved")
             ancestor_ids = {
                 item.project_id for item in await self._lineage(parent_project_id, conn=conn)
             }
@@ -452,7 +572,9 @@ class PgProjectScopeStore:
             )
             if current is None:
                 raise ProjectNotFound(project_id)
-            updated = model_of(Project, current).model_copy(
+            project = model_of(Project, current)
+            await self._require_project_administer_on(conn, project, principal_id)
+            updated = project.model_copy(
                 deep=True,
                 update={"name": name, "updated_at": datetime.now(UTC)},
             )
@@ -466,12 +588,22 @@ class PgProjectScopeStore:
         defaults: dict[str, Any],
         principal_id: str | None = None,
     ) -> Project:
-        project = await self._authorize_administer(project_id, principal_id)
-        updated = project.model_copy(
-            deep=True,
-            update={"defaults": dict(defaults), "updated_at": datetime.now(UTC)},
-        )
-        await self._update_project(updated)
+        await self._authorize_administer(project_id, principal_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(project_id)
+            project = model_of(Project, current)
+            await self._require_project_administer_on(conn, project, principal_id)
+            updated = project.model_copy(
+                deep=True,
+                update={"defaults": dict(defaults), "updated_at": datetime.now(UTC)},
+            )
+            await self._update_project(updated, conn=conn)
         return updated
 
     async def delete(self, project_id: str, *, principal_id: str | None = None) -> None:
@@ -501,6 +633,17 @@ class PgProjectScopeStore:
             ),
         )
         async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(project_id)
+            project = model_of(Project, current)
+            await self._require_project_administer_on(conn, project, principal_id)
+            if project.is_root:
+                raise ProjectIntegrityError("Root Project cannot be deleted")
             for sql, message in checks:
                 if await conn.fetchval(sql, project_id) is not None:
                     raise ProjectNotEmpty(message)
@@ -540,6 +683,16 @@ class PgProjectScopeStore:
         if project.workspace_id != membership.workspace_id:
             raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
         async with self._pool.acquire() as conn, conn.transaction():
+            project = await self._require(membership.project_id, conn=conn)
+            await conn.execute(
+                "SELECT project_id FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                membership.project_id,
+            )
+            await self._authorize_membership_write(
+                membership, principal_id, replacement=True, conn=conn
+            )
+            if project.workspace_id != membership.workspace_id:
+                raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
             existing = await self._membership_or_none(
                 membership.project_id, membership.principal_id, conn=conn
             )
@@ -602,6 +755,16 @@ class PgProjectScopeStore:
         if project.workspace_id != membership.workspace_id:
             raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
         async with self._pool.acquire() as conn, conn.transaction():
+            project = await self._require(membership.project_id, conn=conn)
+            await conn.execute(
+                "SELECT project_id FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                membership.project_id,
+            )
+            await self._authorize_membership_write(
+                membership, principal_id, replacement=False, conn=conn
+            )
+            if project.workspace_id != membership.workspace_id:
+                raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
             existing = await self._membership_or_none(
                 membership.project_id, membership.principal_id, conn=conn
             )
@@ -648,7 +811,17 @@ class PgProjectScopeStore:
         """Revoke a principal's membership at one Project, if any exists."""
 
         await self._authorize_administer(project_id, acting_principal_id)
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(project_id)
+            await self._require_project_administer_on(
+                conn, model_of(Project, current), acting_principal_id
+            )
             await conn.execute(
                 """DELETE FROM canonical_project_memberships
                    WHERE project_id = $1 AND principal_id = $2""",
@@ -689,7 +862,18 @@ class PgProjectScopeStore:
         # `RETURNING` distinguishes "written" from "refused": the predicate
         # makes the update a no-op for a foreign Workspace, and no row comes
         # back.
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                resource.project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(resource.project_id)
+            project = model_of(Project, current)
+            await self._require_project_administer_on(conn, project, principal_id)
+            if project.workspace_id != resource.workspace_id:
+                raise ProjectIntegrityError("resource Workspace does not match Project")
             written = await conn.fetchval(
                 """INSERT INTO canonical_project_resources
                    (resource_id, workspace_id, project_id, resource_type, payload)

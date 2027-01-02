@@ -457,7 +457,23 @@ class SqliteProjectScopeStore:
             defaults=dict(defaults or {}),
             metadata=dict(metadata or {}),
         )
-        await self._insert_project(project)
+        async with self._serialized_write():
+            parent = await self._require(parent_project_id)
+            await self._require_project_administer_on(self._conn, parent, principal_id)
+            if parent.workspace_id != workspace_id:
+                raise ProjectIntegrityError("Project parent must belong to the same Workspace")
+            await self._conn.execute(
+                """INSERT INTO canonical_projects
+                   (project_id, workspace_id, parent_project_id, is_root, payload)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    project.project_id,
+                    project.workspace_id,
+                    project.parent_project_id,
+                    int(project.is_root),
+                    project.model_dump_json(),
+                ),
+            )
         return project
 
     async def get(self, project_id: str, *, principal_id: str | None = None) -> Project | None:
@@ -583,6 +599,7 @@ class SqliteProjectScopeStore:
         await self._authorize_administer(project_id, principal_id)
         async with self._serialized_write():
             project = await self._require(project_id)
+            await self._require_project_administer_on(self._conn, project, principal_id)
             if project.is_root:
                 raise ProjectIntegrityError("Root Project cannot be renamed")
             updated = project.model_copy(
@@ -606,12 +623,20 @@ class SqliteProjectScopeStore:
     ) -> Project:
         """Replace a Project's defaults and persist its update timestamp."""
 
-        project = await self._authorize_administer(project_id, principal_id)
-        updated = project.model_copy(
-            deep=True,
-            update={"defaults": dict(defaults), "updated_at": datetime.now(UTC)},
-        )
-        await self._update_project(updated)
+        await self._authorize_administer(project_id, principal_id)
+        async with self._serialized_write():
+            project = await self._require(project_id)
+            await self._require_project_administer_on(self._conn, project, principal_id)
+            updated = project.model_copy(
+                deep=True,
+                update={"defaults": dict(defaults), "updated_at": datetime.now(UTC)},
+            )
+            await self._conn.execute(
+                """UPDATE canonical_projects
+                   SET parent_project_id = ?, payload = ?
+                   WHERE project_id = ?""",
+                (updated.parent_project_id, updated.model_dump_json(), updated.project_id),
+            )
         return updated
 
     async def delete(self, project_id: str, *, principal_id: str | None = None) -> None:
@@ -629,8 +654,10 @@ class SqliteProjectScopeStore:
         before its scope validation -- serializes the same way.
         """
 
-        project = await self._authorize_administer(project_id, principal_id)
+        await self._authorize_administer(project_id, principal_id)
         async with self._serialized_write():
+            project = await self._require(project_id)
+            await self._require_project_administer_on(self._conn, project, principal_id)
             if project.is_root:
                 raise ProjectIntegrityError("Root Project cannot be deleted")
             if await self._exists(
@@ -695,6 +722,10 @@ class SqliteProjectScopeStore:
         if project.workspace_id != membership.workspace_id:
             raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
         async with self._serialized_write():
+            project = await self._require(membership.project_id)
+            await self._authorize_membership_write(membership, principal_id, replacement=True)
+            if project.workspace_id != membership.workspace_id:
+                raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
             existing = await self._membership_or_none(
                 membership.project_id, membership.principal_id
             )
@@ -747,6 +778,10 @@ class SqliteProjectScopeStore:
         if project.workspace_id != membership.workspace_id:
             raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
         async with self._serialized_write():
+            project = await self._require(membership.project_id)
+            await self._authorize_membership_write(membership, principal_id, replacement=False)
+            if project.workspace_id != membership.workspace_id:
+                raise ProjectIntegrityError("ProjectMembership Workspace does not match Project")
             existing = await self._membership_or_none(
                 membership.project_id, membership.principal_id
             )
@@ -816,6 +851,8 @@ class SqliteProjectScopeStore:
 
         await self._authorize_administer(project_id, acting_principal_id)
         async with self._serialized_write():
+            project = await self._require(project_id)
+            await self._require_project_administer_on(self._conn, project, acting_principal_id)
             await self._conn.execute(
                 """DELETE FROM canonical_project_memberships
                    WHERE project_id = ? AND principal_id = ?""",
@@ -830,10 +867,14 @@ class SqliteProjectScopeStore:
         project = await self._authorize_administer(resource.project_id, principal_id)
         if project.workspace_id != resource.workspace_id:
             raise ProjectIntegrityError("resource Workspace does not match Project")
-        existing = await self._resource_or_none(resource.resource_id)
-        if existing is not None and existing.workspace_id != resource.workspace_id:
-            raise ProjectIntegrityError("resource identity cannot cross Workspaces")
         async with self._serialized_write():
+            project = await self._require(resource.project_id)
+            await self._require_project_administer_on(self._conn, project, principal_id)
+            if project.workspace_id != resource.workspace_id:
+                raise ProjectIntegrityError("resource Workspace does not match Project")
+            existing = await self._resource_or_none(resource.resource_id)
+            if existing is not None and existing.workspace_id != resource.workspace_id:
+                raise ProjectIntegrityError("resource identity cannot cross Workspaces")
             await self._conn.execute(
                 """INSERT INTO canonical_project_resources
                    (resource_id, workspace_id, project_id, resource_type, payload)
@@ -892,30 +933,6 @@ class SqliteProjectScopeStore:
         if missing:
             raise ProjectScopeDenied(
                 f"destination Project cannot see required resources: {', '.join(missing)}"
-            )
-
-    async def _insert_project(self, project: Project) -> None:
-        async with self._serialized_write():
-            await self._conn.execute(
-                """INSERT INTO canonical_projects
-                   (project_id, workspace_id, parent_project_id, is_root, payload)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (
-                    project.project_id,
-                    project.workspace_id,
-                    project.parent_project_id,
-                    int(project.is_root),
-                    project.model_dump_json(),
-                ),
-            )
-
-    async def _update_project(self, project: Project) -> None:
-        async with self._serialized_write():
-            await self._conn.execute(
-                """UPDATE canonical_projects
-                   SET parent_project_id = ?, payload = ?
-                   WHERE project_id = ?""",
-                (project.parent_project_id, project.model_dump_json(), project.project_id),
             )
 
     async def _root_or_none(self, workspace_id: str) -> Project | None:
