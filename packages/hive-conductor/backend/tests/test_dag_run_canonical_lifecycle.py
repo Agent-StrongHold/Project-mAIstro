@@ -362,6 +362,7 @@ def test_overlay_still_relays_creative_provenance() -> None:
         error=None,
         finished_at=datetime(2026, 1, 15, tzinfo=UTC),
         workspace_id="ws",
+        project_id="proj",
         provenance={
             "relationship": "goal_run_evidence",
             "goal_id": "goal-spring",

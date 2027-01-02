@@ -226,6 +226,7 @@ async def test_detail_of_a_non_creative_run_gains_no_creative_block(
     class _PlainRun:
         run_id = "r-plain"
         workspace_id = user_workspace
+        project_id = "proj-plain"
         status = SimpleNamespace(value="completed")
         result = None
         error = None
