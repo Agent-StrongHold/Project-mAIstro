@@ -106,6 +106,25 @@ manifest cannot invent authority by misspelling one.
 `public_json_schema()` emits the contract as a JSON Schema (2020-12)
 document; validate manifests against it with any JSON Schema implementation.
 
+## The public surface is locked, not implied
+
+Everything an extension author can import or write is pinned by a snapshot
+in the SDK's own suite
+([`tests/test_public_surface_snapshot.py`](tests/test_public_surface_snapshot.py)):
+the package `__all__`, `EXTENSION_CONTRACT_VERSION` and
+`SUPPORTED_CONTRACT_MAJORS`, every manifest model's fields with type and
+requiredness, the closed authority vocabularies, and the shape of the
+published JSON Schema. Adding an export or a manifest field without editing
+the snapshot fails the suite, and the failure names the change, the
+contract-version consequence [ADR-100526-9c55](../../docs/adr/ADR-100526-9c55-extension-contract-versioning-and-deprecation-policy.md)
+attaches to it — additive → **minor**, breaking → **major**, patch changes
+nothing — and the update path: bump `EXTENSION_CONTRACT_VERSION` to match
+(a major bump also extends `SUPPORTED_CONTRACT_MAJORS`), move the host and
+harness literals in lockstep, and edit the snapshot in the same commit so
+the diff is the review. The shipped `examples/minimal-extension` is checked
+against the snapshot too, so a locked surface the example no longer fits
+fails as well.
+
 ## Reconciliation note
 
 ADR-073126-c4e1 makes *package* versions lockstep across the monorepo. The
