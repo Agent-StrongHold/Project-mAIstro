@@ -60,6 +60,7 @@ from maistro.runs.lifecycle import (
     reclaim_attempt,
     recover_orphaned_attempt,
     refuse_completion_under_terminal_run,
+    refuse_lease_renewal_under_cancelled_run,
     renew_attempt_lease,
     renewed_lease,
     settle_open_node_run,
@@ -1956,6 +1957,18 @@ class PgRunStore:
         reclaimed, resurrecting an Attempt recovery had settled.
         """
         async with self._pool.acquire() as conn, conn.transaction():
+            run_row = await conn.fetchrow(
+                """SELECT r.status AS status
+                     FROM canonical_attempts a
+                     JOIN canonical_node_runs n ON n.node_run_id = a.node_run_id
+                     JOIN canonical_runs r ON r.run_id = n.run_id
+                    WHERE a.attempt_id = $1
+                    FOR SHARE OF r""",
+                attempt_id,
+            )
+            if run_row is None:
+                raise AttemptNotFound(attempt_id)
+            refuse_lease_renewal_under_cancelled_run(attempt_id, run_row["status"])
             attempt = Attempt.model_validate(
                 await self._locked(conn, "canonical_attempts", "attempt_id", attempt_id)
             )
