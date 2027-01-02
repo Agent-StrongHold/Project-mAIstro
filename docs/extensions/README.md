@@ -61,6 +61,7 @@ lifecycle is M9-F3 (#968).
 | [Lifecycle](lifecycle.md) | What happens between discovery and teardown, and what an extension may do at each stage. |
 | [Capabilities](capabilities.md) | Worked examples for every capability, effect, and data scope — least authority by default. |
 | [Tool and Skill contracts](tool-skill-contracts.md) | How the host classifies `tool`/`skill` packages, who may call them, and the one governed path every call crosses (M9-E3). |
+| [SDK authoring (M9-E)](sdk-authoring.md) | Per-family walkthroughs for the provider-adapter, connector-source, and tool/Skill SDKs: minimal packages, declared authority, registration, shared conformance, governed install. |
 | [Upgrade preflight](upgrade-preflight.md) | Evaluating installed extensions against a target host release before upgrading — compatible, deprecated, migration-required, or blocking. |
 | [Contract-version bump procedure](contract-version-bump-procedure.md) | Maintainers: the three contract-version literals (SDK, host, harness) move together — who bumps which, in which order, what else moves, and the test that refuses a one-sided bump. |
 

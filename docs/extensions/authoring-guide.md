@@ -29,6 +29,11 @@ a scaffolded project: it builds and tests in a clean environment with zero
 dependencies, and the manifest declares the least authority that works.
 The rest of this guide explains what the scaffold generated.
 
+To write against one of the three M9-E SDKs as the product surface — model
+providers, connector sources, or tools/Skills with their shared conformance
+suites — follow the per-family walkthrough in
+[sdk-authoring.md](sdk-authoring.md); this guide stays family-neutral.
+
 ## 1. The package layout
 
 An extension is its own buildable project. Recommended layout:
