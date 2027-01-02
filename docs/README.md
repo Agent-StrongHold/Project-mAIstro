@@ -34,7 +34,7 @@ Historical snapshots ([DECISION-BACKLOG.md](adr/DECISION-BACKLOG.md), folded slu
 |--------|---------|
 | [adr/](adr/) | Architecture Decision Records + [ADR-INDEX.md](adr/ADR-INDEX.md) |
 | [specs/](specs/) | Engine design specs + [README.md](specs/README.md) |
-| [architecture/](architecture/) | Cutover plans, convergence matrix, persistence maps, interaction assurance, factory modules |
+| [architecture/](architecture/) | Cutover plans, Hive capability checklist, convergence matrix, persistence maps, interaction assurance, factory modules |
 | [ci/](ci/) | Branch protection, merge queue, autonomous merges, ratchets |
 | [install/](install/) | Bootstrap, Copier answers, deployment topology |
 | [product/](product/) | Terminology, deployment stance, Design Studio |

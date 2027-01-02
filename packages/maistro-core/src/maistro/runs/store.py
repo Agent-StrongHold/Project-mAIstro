@@ -29,6 +29,7 @@ from maistro.runs.lifecycle import (
     reclaim_attempt,
     recover_orphaned_attempt,
     refuse_completion_under_terminal_run,
+    refuse_lease_renewal_under_cancelled_run,
     renew_attempt_lease,
     renewed_lease,
     settle_open_node_run,
@@ -1922,6 +1923,11 @@ class InMemoryRunStore:
     ) -> Attempt:
         """Prove the holder is still alive, and push its expiry out by ``ttl``."""
         attempt = self._require_attempt(attempt_id)
+        node_run = self._node_runs.get(attempt.node_run_id)
+        run = self._runs.get(node_run.run_id) if node_run is not None else None
+        refuse_lease_renewal_under_cancelled_run(
+            attempt_id, None if run is None else run.status.value
+        )
         renewed = renew_attempt_lease(attempt, fencing_token=fencing_token, ttl=ttl, at=at)
         self._attempts[attempt_id] = renewed
         return renewed.model_copy(deep=True)
