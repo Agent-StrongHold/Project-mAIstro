@@ -40,7 +40,6 @@
         "packages/maistro-server/src/maistro_server/api/workspaces.py::unused function 'remove_member'",
         "packages/maistro-server/src/maistro_server/api/workspaces.py::unused function 'set_member'",
         "packages/maistro-server/src/maistro_server/api/workspaces.py::unused function 'update_workspace'",
-        "packages/maistro-server/src/maistro_server/api/operations.py::unused function 'serve_operations'",
         "packages/maistro-server/src/maistro_server/api/ws.py::unused function 'stream_task'",
         "packages/maistro-server/src/maistro_server/main.py::unused function 'http_exception_handler'",
         "packages/maistro-server/src/maistro_server/main.py::unused function 'unhandled_exception_handler'"
