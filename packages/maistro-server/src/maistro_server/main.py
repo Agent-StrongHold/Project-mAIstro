@@ -73,6 +73,7 @@ from maistro_server.api import (
     tasks,
     user_model,
     webhooks,
+    workspace_branding,
     workspace_missions,
     workspaces,
     ws,
@@ -884,6 +885,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     workspaces.configure_workspace_store(container.workspace_store)
     workspace_missions.configure_workspace_missions(_provider_data_dir() / "missions.json")
+    workspace_branding.configure_workspace_branding(_provider_data_dir() / "branding.json")
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
@@ -1027,6 +1029,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
         workspace_missions.configure_workspace_missions(None)
+        workspace_branding.configure_workspace_branding(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
         # External interaction gateway cleanup (#2719)

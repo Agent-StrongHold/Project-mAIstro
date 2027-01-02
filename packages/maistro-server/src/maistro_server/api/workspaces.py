@@ -29,6 +29,7 @@ from maistro_server.api import (
     projects,
     self_improvement,
     workshop_agent_grants,
+    workspace_branding,
     workspace_missions,
 )
 from maistro_server.api.auth import RequireAuth
@@ -64,6 +65,8 @@ router.include_router(self_improvement.router)
 router.include_router(model_access.router)
 # Mission queue (H-24): the id is the canonical Run id. Status stays on the Run.
 router.include_router(workspace_missions.router)
+# Branding (H-07): the resolved policy comes from maistro.branding.
+router.include_router(workspace_branding.router)
 
 # Compatibility for callers/tests from the #37 slice. The implementation now
 # lives in workspace_access so Project and Workspace routes share one boundary.
