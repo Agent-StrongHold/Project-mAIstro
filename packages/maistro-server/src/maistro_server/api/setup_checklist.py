@@ -70,6 +70,7 @@ def configure_setup_checklist_door(path: Path | None, *, gateway_ready: bool = F
 
 
 def _catalog() -> tuple[dict[str, str], ...]:
+    """Return the three post-setup steps this door can still show."""
     return (
         {
             "id": ITEM_JOIN_WORKSPACE,
@@ -101,12 +102,14 @@ def _catalog() -> tuple[dict[str, str], ...]:
 
 
 def _require_principal(auth: Principal | None) -> Principal:
+    """Return the signed-in caller, or refuse the request."""
     if auth is None or not auth.user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="auth required")
     return auth
 
 
 def _configured_path() -> Path:
+    """Return the dismissal file, or 503 when the door is unconfigured."""
     if _STATE_PATH is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -116,10 +119,12 @@ def _configured_path() -> Path:
 
 
 def _empty_record() -> dict[str, Any]:
+    """Return a dismissal record with no stored rows."""
     return {"schema_version": SCHEMA_VERSION, "dismissals": {}}
 
 
 def _decode_row(items: object) -> dict[str, str]:
+    """Read one caller's dismissal stamps, refusing an unreadable row."""
     if not isinstance(items, dict):
         raise ValueError("setup checklist dismissal row is not readable")
     row: dict[str, str] = {}
@@ -132,6 +137,7 @@ def _decode_row(items: object) -> dict[str, str]:
 
 
 def _decode(payload: object) -> dict[str, Any]:
+    """Read the stored dismissal file, refusing an unsupported schema."""
     if not isinstance(payload, dict):
         raise ValueError("setup checklist store is not an object")
     version = payload.get("schema_version", 0)
@@ -149,6 +155,7 @@ def _decode(payload: object) -> dict[str, Any]:
 
 
 def _reload(path: Path) -> None:
+    """Reload the dismissal file, and mark the store unreadable on failure."""
     global _RECORD, _LOAD_ERROR
     if not path.is_file():
         _RECORD = None
@@ -165,10 +172,12 @@ def _reload(path: Path) -> None:
 
 
 def _current() -> dict[str, Any]:
+    """Return a copy of the loaded record, or an empty record."""
     return dict(_RECORD) if _RECORD is not None else _empty_record()
 
 
 def _windows_lock_module() -> Any:
+    """Load the Windows file-lock module only on that platform."""
     return importlib.import_module("msvcrt")
 
 
@@ -189,6 +198,7 @@ def _lock_exclusive(handle: Any) -> None:
 
 
 def _unlock_exclusive(handle: Any) -> None:
+    """Release the exclusive lock taken by ``_lock_exclusive``."""
     if os.name == "nt":
         locker = _windows_lock_module()
         handle.seek(0)
@@ -201,6 +211,7 @@ def _unlock_exclusive(handle: Any) -> None:
 
 @contextmanager
 def _locked_store() -> Iterator[Path]:
+    """Hold the dismissal lock while a request reads or writes the file."""
     path = _configured_path()
     try:
         with _UPDATE_LOCK:
@@ -223,6 +234,7 @@ def _locked_store() -> Iterator[Path]:
 
 
 def _persist() -> None:
+    """Write the dismissal record and refuse the write unless it reads back."""
     path = _configured_path()
     if _RECORD is None:
         raise OSError("setup checklist record is missing")
@@ -236,6 +248,7 @@ def _persist() -> None:
 
 
 def _storage_failure(exc: Exception) -> HTTPException:
+    """Log a store failure and return the 503 the door reports."""
     logger.warning("setup checklist store write failed: %s", exc)
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -244,6 +257,7 @@ def _storage_failure(exc: Exception) -> HTTPException:
 
 
 def _owner_row(record: dict[str, Any], owner: str) -> dict[str, str]:
+    """Return this caller's dismissal stamps, or an empty row."""
     dismissals = record["dismissals"]
     row = dismissals.get(owner)
     if isinstance(row, dict):
@@ -252,6 +266,7 @@ def _owner_row(record: dict[str, Any], owner: str) -> dict[str, str]:
 
 
 def _parse_stamp(stamp: str) -> datetime:
+    """Parse a dismissal stamp and treat a naive stamp as UTC."""
     parsed = datetime.fromisoformat(stamp)
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=UTC)
@@ -259,6 +274,7 @@ def _parse_stamp(stamp: str) -> datetime:
 
 
 def _live_dismissals(owner: str, now: datetime) -> dict[str, datetime]:
+    """Return unexpired dismissals and drop the ones whose seven days have passed."""
     live: dict[str, datetime] = {}
     expired: list[str] = []
     for item_id, stamp in _owner_row(_current(), owner).items():
@@ -273,6 +289,7 @@ def _live_dismissals(owner: str, now: datetime) -> dict[str, datetime]:
 
 
 def _drop_items(owner: str, item_ids: list[str]) -> None:
+    """Remove the named dismissal stamps and persist the remaining row."""
     global _RECORD
     record = _current()
     row = _owner_row(record, owner)
@@ -290,6 +307,7 @@ def _drop_items(owner: str, item_ids: list[str]) -> None:
 
 
 def _write_dismissal(owner: str, item_id: str, dismissed_at: datetime | None) -> None:
+    """Store or clear one dismissal, restoring the previous record if the write fails."""
     global _RECORD
     record = _current()
     row = _owner_row(record, owner)
@@ -311,6 +329,7 @@ def _write_dismissal(owner: str, item_id: str, dismissed_at: datetime | None) ->
 
 
 def _require_catalog_item(item_id: str) -> None:
+    """Refuse a checklist item that is not in the catalog."""
     if item_id not in CATALOG_IDS:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -319,6 +338,7 @@ def _require_catalog_item(item_id: str) -> None:
 
 
 async def _completion(owner: str) -> dict[str, bool]:
+    """Read which setup steps the live Workspace, provider, and grant state complete."""
     store: WorkspaceStore = get_workspace_store()
     workspaces = await store.list_for_user(owner)
     joined = bool(workspaces)
@@ -347,6 +367,7 @@ def _visible_item(
     dismissed_at: datetime | None,
     now: datetime,
 ) -> dict[str, Any]:
+    """Describe one remaining item, including a live dismissal when one exists."""
     item: dict[str, Any] = dict(entry)
     if dismissed_at is None:
         item["status"] = "incomplete"
