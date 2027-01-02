@@ -2834,6 +2834,46 @@
       "effect_owner": "Run admit + conductor routing (stream or full)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/credentials.py",
+      "method": "PUT",
+      "route": "/{provider_id}/config",
+      "handler": "save_credential_config",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "saves this user's allow-listed non-secret provider config and enabled flag",
+      "effect_owner": "maistro-server user-provider-config.json under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/credentials.py",
+      "method": "POST",
+      "route": "/{provider_id}/test",
+      "handler": "test_credential",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "probes an OpenAI-compatible catalog without storing the submitted key",
+      "effect_owner": "maistro.capabilities.providers.llm_gateway.discover_gateway_models"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/credentials.py",
+      "method": "PUT",
+      "route": "/{provider_id}",
+      "handler": "save_credential",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "stores this user's provider secret encrypted; the secret is not returned",
+      "effect_owner": "maistro.credentials.store.UserCredentialStore"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/credentials.py",
+      "method": "DELETE",
+      "route": "/{provider_id}",
+      "handler": "delete_credential",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deletes this user's secret and non-secret config for one provider",
+      "effect_owner": "maistro.credentials.store.UserCredentialStore + user-provider-config.json"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/decisions.py",
       "method": "POST",
       "route": "/setup-cards/select",

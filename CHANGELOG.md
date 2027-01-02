@@ -27,11 +27,17 @@ or placeholder-only section.
 
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
+- **Per-user integration credentials can be managed on `maistro-server` (no linked issue: Hive capability checklist H-39).** `GET /v1/credentials` lists this user's configured providers without returning secrets. A user can save, test, and delete a secret, and can save non-secret provider config. Secrets persist in the encrypted `UserCredentialStore`.
+
 ### Security
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
 
 - **Hive Conductor is no longer a JavaScript or end-to-end merge gate (no linked issue: Hive stays in the tree as a capability checklist until it is deleted).** The JS supply-chain job audits the Canvas frontend only. The required `hive-conductor-e2e` and `hive-conductor-e2e-ui` checks still report, and they no longer build or run Hive.
+
+- **User-supplied credential endpoints stay off the process outbound allowlist (no linked issue: Hive capability checklist H-39).** Saving or testing an OpenAI-compatible credential no longer adds that origin to the global allowlist. The probe stays subject to the shared outbound guard.
+
+- **Unreadable provider config is not written to the log (no linked issue: Hive capability checklist H-39).** A corrupt saved config logs that the file could not be read and omits the file contents.
 
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
 
@@ -3592,6 +3598,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.
