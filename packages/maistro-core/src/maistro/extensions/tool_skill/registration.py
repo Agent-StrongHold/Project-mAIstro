@@ -29,7 +29,7 @@ marketplace tiers cannot overwrite ``t0``/``t1`` stays in force.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from importlib import import_module
 from typing import Any
@@ -104,12 +104,20 @@ class RegisteredExtensionTool:
     working; when present, every evidence surface this seam produces (the
     Binding snapshot, the Invocation record, the terminal audit event, and
     the dispatch log line) names the exact package that caused the effect.
+
+    ``validate_binding`` is the registration's optional binding-authority
+    contract: the canonical dispatch seam invokes it on every call so a tool
+    whose authority is compiled from a descriptor can refuse a Binding that
+    does not carry exactly that authority, before anything is admitted or
+    dispatched. ``None`` means the registration carries no additional
+    binding contract beyond the capability match the seam already enforces.
     """
 
     contract: ExtensionContract
     entrypoint: ToolEntrypoint
     handler: Any  # the callable the entrypoint names; loaded by the host
     attribution: ExtensionAttribution | None = None
+    validate_binding: Callable[[Binding], None] | None = None
 
     @property
     def tool_id(self) -> str:
@@ -172,6 +180,7 @@ class ExtensionToolCatalog:
         handler: Any,
         granted_permissions: Collection[str] | None = None,
         attribution: ExtensionAttribution | None = None,
+        validate_binding: Callable[[Binding], None] | None = None,
     ) -> RegisteredExtensionTool:
         """Register one tool-family package.
 
@@ -216,7 +225,9 @@ class ExtensionToolCatalog:
         _require_matching_identity(contract, attribution)
         existing = self._tools.get(contract.extension_id)
         if existing is not None:
-            if _is_same_registration(existing, contract, entrypoint, handler, attribution):
+            if _is_same_registration(
+                existing, contract, entrypoint, handler, attribution, validate_binding
+            ):
                 return existing
             raise RegistrationError(
                 f"{contract.extension_id}: already registered as "
@@ -228,6 +239,7 @@ class ExtensionToolCatalog:
             entrypoint=entrypoint,
             handler=handler,
             attribution=attribution,
+            validate_binding=validate_binding,
         )
         self._tools[registered.tool_id] = registered
         return registered
@@ -304,6 +316,7 @@ def _is_same_registration(
     entrypoint: ToolEntrypoint,
     handler: Any,
     attribution: ExtensionAttribution | None,
+    validate_binding: Callable[[Binding], None] | None,
 ) -> bool:
     """Whether this registration is the idempotent re-registration of ``existing``.
 
@@ -318,6 +331,7 @@ def _is_same_registration(
         and existing.entrypoint == entrypoint
         and existing.handler is handler
         and existing.attribution == attribution
+        and existing.validate_binding is validate_binding
     )
 
 

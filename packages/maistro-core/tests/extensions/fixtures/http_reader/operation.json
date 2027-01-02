@@ -1,0 +1,21 @@
+{
+  "kind": "tool",
+  "name": "acme.http-reader",
+  "version": "1.0.0",
+  "capabilities": ["network.outbound"],
+  "handler": "operation",
+  "operation": {
+    "method": "GET",
+    "origin": "https://api.example.com",
+    "path": "/items/{item_id}",
+    "headers": {"Accept": "application/json"},
+    "secret": {"name": "ACME_READER_TOKEN", "header": "Authorization", "prefix": "Bearer "},
+    "parameters": {
+      "item_id": {"in": "path", "type": "string", "required": true},
+      "limit": {"in": "query", "type": "integer", "required": false, "default": 10},
+      "verbose": {"in": "query", "type": "boolean", "required": false}
+    },
+    "query": {"limit": "limit", "verbose": "verbose"},
+    "response": {"status": [200], "throttled": [429], "json": true}
+  }
+}
