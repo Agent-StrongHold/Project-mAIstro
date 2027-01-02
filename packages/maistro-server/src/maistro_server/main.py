@@ -74,6 +74,7 @@ from maistro_server.api import (
     tasks,
     user_model,
     webhooks,
+    workspace_missions,
     workspaces,
     ws,
 )
@@ -898,6 +899,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    workspace_missions.configure_workspace_missions(_provider_data_dir() / "missions.json")
     # Evaluation dispatches through the same governed egress as every other
     # model call this server makes (ADR-122826-b452).
     container.run_evaluator = container.run_evaluator.with_egress(governed_egress)
@@ -1040,6 +1042,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        workspace_missions.configure_workspace_missions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
         _release_setup_checklist_door()
@@ -1266,6 +1269,14 @@ _ = (
     setup_checklist.get_setup_checklist,
     setup_checklist.dismiss_setup_checklist_item,
     setup_checklist.undismiss_setup_checklist_item,
+    workspace_missions.list_workspace_missions,
+    workspace_missions.create_workspace_mission,
+    workspace_missions.clear_workspace_missions,
+    workspace_missions.get_workspace_mission,
+    workspace_missions.list_workspace_mission_steps,
+    workspace_missions.update_workspace_mission_status,
+    workspace_missions.delete_workspace_mission,
+    workspace_missions.record_workspace_mission_guidance,
 )
 app.include_router(setup_checklist.router, prefix=API_V1_PREFIX)
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
