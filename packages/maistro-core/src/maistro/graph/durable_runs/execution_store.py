@@ -13,6 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from maistro.runs.lifecycle import (
+    InvalidLifecycleTransition,
     compensate_unlaunched_attempt,
     lease_is_expired,
     reclaim_attempt,
@@ -468,6 +469,11 @@ class DurableRunExecutionStore:
             for index, attempt in enumerate(attempts):
                 if attempt.attempt_id != attempt_id:
                     continue
+                if record.run.status is RunStatus.CANCELLED:
+                    raise InvalidLifecycleTransition(
+                        "cannot renew the lease of Attempt "
+                        f"{attempt_id!r} after its Run was cancelled"
+                    )
                 renewed = renew_attempt_lease(attempt, fencing_token=fencing_token, ttl=ttl, at=at)
                 attempts[index] = renewed
                 return record.model_copy(update={"attempts": tuple(attempts)})
