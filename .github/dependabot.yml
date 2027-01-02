@@ -46,35 +46,11 @@ updates:
   # scripts/js_dependency_gate.py tracks; a new surface fails that gate
   # until it is classified there AND here.
   - package-ecosystem: npm
-    directory: /packages/hive-conductor/frontend
-    schedule:
-      interval: weekly
-      day: sunday
-    open-pull-requests-limit: 5
-    groups:
-      security-and-patch:
-        applies-to: security-updates
-        patterns: ["*"]
-        update-types:
-          - "patch"
-  - package-ecosystem: npm
     directory: /packages/maistro-canvas/frontend
     schedule:
       interval: weekly
       day: sunday
     open-pull-requests-limit: 5
-    groups:
-      security-and-patch:
-        applies-to: security-updates
-        patterns: ["*"]
-        update-types:
-          - "patch"
-  - package-ecosystem: npm
-    directory: /packages/hive-conductor/tests/e2e
-    schedule:
-      interval: weekly
-      day: sunday
-    open-pull-requests-limit: 3
     groups:
       security-and-patch:
         applies-to: security-updates
