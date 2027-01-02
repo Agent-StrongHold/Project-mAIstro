@@ -26,6 +26,12 @@ or placeholder-only section.
 ### Added
 
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
+### Fixed
+
+- **Onboarding locking loads on Windows (no linked issue: Hive capability checklist H-49).** The onboarding store no longer imports POSIX `fcntl` when `maistro-server` starts. A failed repository scan records `repository scan failed` and does not return the exception text.
+
+
+- **Project onboarding create, scan, deploy refusal, events, and webhook on maistro-server (no linked issue: Hive capability checklist H-49).** `/v1/projects` records caller-owned onboarding projects separately from Workspace Project scope. Scan refuses a private repository URL and records a scanner failure as an error. A scanner crash, malformed report, or timed-out child process is an error, not a clean scan. Semgrep severities are mapped onto the summary buckets, Git clone does not follow redirects, and a timed-out child is killed. Deploy stays 503 until a builder is configured. The external-build webhook has no default token.
 
 ### Security
 
@@ -3592,6 +3598,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.
