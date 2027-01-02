@@ -27,6 +27,8 @@ or placeholder-only section.
 
 - **Hive capability checklist (no linked issue: Hive stays in the tree until its capabilities are learned).** `docs/architecture/HIVE-CAPABILITY-CHECKLIST.md` records the Hive behaviors the core, server, and Workshop replacements have to relearn before the Hive tree is deleted.
 
+- **Workspace Goal reads on `maistro-server` (no linked issue: Hive capability H-25).** A Workspace member can list Goals and open one Goal. The response carries desired state and lifecycle. It does not list or control Runs. A caller outside the Workspace, a Goal from another Workspace, and a missing Goal id are refused without disclosing a foreign Goal.
+
 ### Security
 
 - **M1 starting autonomy asks before unsolicited Agent work (#3375).** A new delegated Agent starts at autonomy level 0. It may answer or start a graph only when the user asked for that work. Any other autonomous action asks. No level clears the always-ask actions. The caller cannot mark work as user-requested by writing that claim into the effect payload.
@@ -3592,6 +3594,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.
