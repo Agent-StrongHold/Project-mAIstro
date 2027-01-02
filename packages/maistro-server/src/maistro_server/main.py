@@ -60,6 +60,7 @@ from maistro_server.api import (
     catalog,
     chat_completions,
     decisions,
+    design,
     extensions,
     health,
     interactions,
@@ -389,6 +390,19 @@ def _provider_data_dir() -> Path:
     """Durable directory for provider keys and connection records."""
     configured = os.getenv("MAISTRO_DATA_DIR", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".maistro"
+
+
+def _attach_design_door(container: Any) -> None:
+    """Load design catalogs and bind PostgreSQL project persistence when present."""
+    design.start_design_runtime(container.run_store)
+    session_factory = memory_store.get_async_session_factory()
+    if session_factory is None:
+        return
+    try:
+        from maistro_design.stores import PgDesignProjectStore
+    except ImportError:
+        return
+    design.bind_design_store(PgDesignProjectStore(session_factory))
 
 
 def _attach_provider_connections(access: Any, settings: Settings) -> None:
@@ -891,6 +905,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
     model_access.configure_model_access(access)
+    _attach_design_door(container)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -1029,6 +1044,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_missions.configure_workspace_missions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        design.configure_design_door()
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
         system_workers.configure_system_workers(None)
@@ -1257,6 +1273,16 @@ _ = (
     workspace_missions.update_workspace_mission_status,
     workspace_missions.delete_workspace_mission,
     workspace_missions.record_workspace_mission_guidance,
+    design.list_design_skills,
+    design.list_design_packs,
+    design.list_design_systems,
+    design.get_skill_discovery_form,
+    design.list_design_projects,
+    design.get_design_project,
+    design.create_design_project,
+    design.start_design_project_render,
+    design.get_design_render_job,
+    design.evaluate_design_consistency,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
@@ -1273,6 +1299,7 @@ app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
 app.include_router(decisions.router, prefix=API_V1_PREFIX)
+app.include_router(design.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)
@@ -1296,5 +1323,6 @@ app.include_router(workspaces.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(user_model.router)
+app.include_router(design.router)
 
 # Legacy Knights dashboard removed — Hive Conductor (port 8101) is the product UI.
