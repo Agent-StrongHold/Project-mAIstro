@@ -42,7 +42,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-024 | v2 | Accepted | 2026-05-07 | 2026-06-10 | 2026-05-29 22:00 CDT | Agent identity via DID + Verifiable Credentials (federation trust, audit VCs). |
 | ADR-025 | v2 | Deferred | 2026-05-07 | — | 2026-05-29 22:00 CDT | Electrum server — Medley plugin for household-private Bitcoin backend. |
 | ADR-026 | v3 | Accepted | 2026-05-07 | 2026-06-10 | 2026-05-30 00:14 CDT | Internal trust root — local CA from the seed (immutable root, leaf rotation). |
-| ADR-027 | v2 | Deferred | 2026-05-07 | — | 2026-05-29 22:00 CDT | Lightning-native federation — payment-graph reputation + spam resistance. |
+| ADR-027 | v2 | Accepted | 2026-05-07 | 2026-12-14 | 2026-05-29 22:00 CDT | Lightning-native federation — payment-graph reputation + spam resistance. |
 | ADR-028 | v4 | Accepted | 2026-05-07 | 2026-05-07† | 2026-05-29 23:53 CDT | Mandatory two-tier admin/user privilege separation with wallet-signed elevation. |
 | ADR-029 | v2 | Accepted | 2026-05-07 | 2026-06-10 | 2026-05-29 22:00 CDT | Pluggable networking & identity substrate (Tailscale/Headscale/NetBird/…). |
 | ADR-030 | v2 | Superseded | 2026-05-07 | 2026-05-07 | 2026-05-30 00:14 CDT | Four-repo governance — superseded by the monorepo consolidation. |

@@ -3,7 +3,8 @@ id: ADR-027
 title: "Lightning-Native Federation — Payment-graph reputation and spam resistance"
 repo: maistro-engine
 kind: adr
-status: Deferred
+status: Accepted
+accepted: 2026-12-14
 created: 2026-05-07
 substrate:
   - maistro-engine#ADR-021
@@ -28,6 +29,9 @@ history:
     date: 2026-05-07
   - status: Deferred
     date: 2026-05-07
+  - status: Accepted
+    date: 2026-12-14
+    reason: "Owner decision 2026-12-14 (recorded on #2882, scoped as epic #2888): mAIstro infra runs a Lightning node and channels — the transport and settlement rail, not in-process identity. Reactivation records the delegated node/chain-data/path/network/liquidity decisions under 'Node-infra decision (2026-12-14)' and supersedes the former 'LN node implementation' out-of-scope note (deconflicted per ADR-074)."
 ---
 
 # ADR-027: Lightning-Native Federation — Payment-graph reputation and spam resistance
@@ -88,6 +92,79 @@ The payment graph IS the reputation. Dashboard surfaces:
 
 No central registry. No signed reputation claims. Payments are the trust signal.
 
+## Node-infra decision (2026-12-14)
+
+Recorded at reactivation. The owner decision of 2026-12-14 (recorded on #2882,
+scoped as epic [#2888](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2888))
+ratifies that mAIstro infra runs a Lightning node and channels and delegates the
+implementation choice ("LND or CLN — decide"); the five decisions below are the
+recorded exercise of that delegation, each with its reason and each checked
+against ADR-021, ADR-023, ADR-025 and ADR-074 for conflicts. Each names the slice
+issue under epic [#2888](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2888)
+that implements it (#3074–#3080, mapped in `docs/planning/epic-slice-issues-created.json`;
+the original slice ledger `docs/planning/epic-2888-slices.md` is retired to git history
+since #3092, when the slices became native sub-issues); nothing here is
+implemented behavior until those slices land.
+
+**1. Node implementation: LND, as an opt-in sidecar service.** Reasons: native
+keysend support on both send (custom TLV records via `lnrpc.SendPayment`) and
+receive (spontaneous payments), which is the transport primitive this ADR's
+handshake (§Decision 1–2) is built on; a mature programmatic surface (`lnrpc`
+gRPC) for channel open/close and policy enforcement; first-class signet support,
+which the acceptance criteria of this ADR and of SPEC-018 assume; and the largest
+operational/deployment tooling pool of the candidates. The ADR-023 clause "LDK
+embedded or sidecar" named a library option: embedding LDK would put LN state
+machines inside the engine process, which the newer, more specific owner decision
+(run by the mAIstro infra as infra) supersedes — the deconfliction is recorded
+here per ADR-074 rather than silently contradicting an Accepted ADR; ADR-023's
+spending-policy clauses (hot-channel cap, admin signature, auto-receive) remain
+authoritative and are adopted verbatim as defaults in decision 5. CLN is the
+recorded fallback: if slice-7 signet certification hits an LND-specific blocker,
+this decision is re-pointed by a dated amendment, not by silent drift.
+
+**2. Chain-data source: LND's embedded Neutrino (BIP-157/158) for the
+signet/testnet posture.** Reasons: an opt-in compose service must not require a
+second heavy service (a pruned bitcoind adds ~10 GB chain state per ADR-025's own
+numbers); public Electrum servers leak every queried address, so the private
+light client is the privacy-preserving default; and ADR-025 (Electrum
+server/Bitcoind backend) is Deferred, so it cannot be baseline authority for this
+decision — the interaction is recorded, not depended on: ADR-025's "Lightning
+plugin gets local chain-data source" pairing remains the upgrade path when/if
+ADR-025 is reactivated, reachable through LND's bitcoind/electrs configuration
+(a configuration change, not a protocol change).
+
+**3. Lightning derivation-path naming (slice 2 contract): `lightning_node` →
+`m/44'/9002'/0'`, `lightning_hot` → `m/44'/9002'/1'`, both secp256k1.** Reasons:
+Lightning is a protocol, not a SLIP-44 chain, so no registered coin type exists;
+the engine already uses the unregistered 9000 range for engine purposes (ADR-021
+uses `9000` for identity/vault-anchor paths; SPEC-070626-5341 claims `9001` for
+the local CA), so `9002` is the next free value; LN node identity keys are
+secp256k1, so slice 2 must route coin type `9002'` through the secp256k1 curve
+selector in `maistro/identity/_crypto.py` (`_SECP256K1_COIN_TYPES`) rather than
+the Ed25519 default. Each conductor derives both keys from its own conductor seed
+(ADR-021), so per-principal node/wallet keying holds by construction; the
+extension follows ADR-021's amendment philosophy — opt-in only, baseline
+deployments without the `identity` extra keep working unchanged.
+
+**4. Network posture: signet default, testnet permitted, mainnet out of scope for
+this epic.** Reasons: this ADR's own acceptance criteria are signet-based ("friend
+handshake in <60s on signet"); ADR-023's Phantom-via-testnet rule requires
+successful testnet/signet history before any mainnet operation; and keeping real
+sats out of the epic bounds the blast radius of every policy bug while the rail
+is being certified (slice 7 produces the signet evidence pack).
+
+**5. Default channel-liquidity policy parameters (slice 4 contract).** Anchored
+on ADR-023's Accepted clauses: hot-channel balance cap default **$50 worth**;
+channel open/close requires **admin (cold) signature**; auto-receive enabled,
+spending unlocked by admin. Recorded defaults for slice 4's durable policy:
+per-channel open cap = hot cap ($50 worth); total hot exposure cap = hot cap;
+refill/auto-rebalance from cold disabled by default (admin-signed only); policy
+state missing or breached ⇒ **deny** (fail closed); unsolicited keysend receive
+budget defaults of **100,000 sats/day per peer** and **1,000,000 sats/day
+aggregate** — order-of-magnitude headroom over this ADR's 1-sat handshake and
+100-sat pay-per-query primitives, tunable by the admin in slice 4's durable
+settings.
+
 ## Interface (spec)
 
 ```python
@@ -124,7 +201,10 @@ class FederationTransport:
 
 ## Out of scope
 
-- LN node implementation (ADR-023 covers LDK/sidecar)
+- ~~LN node implementation (ADR-023 covers LDK/sidecar)~~ — superseded by the
+  owner decision of 2026-12-14: mAIstro infra runs the node (LND sidecar); see
+  "Node-infra decision (2026-12-14)" above. Recorded here per ADR-074 so the
+  corpus does not carry a silent contradiction with ADR-023.
 - Tor routing configuration (documented option, not required)
 - Universal Resolver for cross-network DID resolution
 
