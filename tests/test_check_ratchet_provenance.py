@@ -30,6 +30,9 @@ def _tree(tmp_path: Path, script: str, name: str = "gate.py") -> Path:
     return tmp_path
 
 
+@pytest.mark.ac("SPEC-122026-a002/AC-7")
+
+
 def test_candidate_controlled_quality_ledger_is_rejected(checker, tmp_path: Path) -> None:
     root = _tree(
         tmp_path,

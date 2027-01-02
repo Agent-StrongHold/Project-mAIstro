@@ -49,8 +49,11 @@ def _criterion(check, **kwargs):
 
 
 class TestLadder:
+    @pytest.mark.ac("SPEC-122026-a002/AC-3")
     def test_no_test_is_only_declared(self, check):
         assert _criterion(check).rung(set()) == "declared"
+
+    @pytest.mark.ac("SPEC-122026-a002/AC-3")
 
     def test_a_test_that_did_not_pass_stops_at_covered(self, check):
         c = _criterion(check, covered_by=["t.py"], module="maistro.ok", passing=False)
@@ -71,6 +74,8 @@ class TestLadder:
         c = _criterion(check, covered_by=["t.py"], module=None, passing=True)
         assert c.rung(set()) == "passing"
 
+    @pytest.mark.ac("SPEC-122026-a002/AC-3")
+
     def test_passing_but_unreachable_module_stops_at_passing(self, check):
         c = _criterion(check, covered_by=["t.py"], module="maistro.dead", passing=True)
         assert c.rung({"maistro.dead"}) == "passing"
@@ -79,6 +84,8 @@ class TestLadder:
         """Nothing imports `maistro.dead`, so `maistro.dead.leaf` is dead too."""
         c = _criterion(check, covered_by=["t.py"], module="maistro.dead.leaf", passing=True)
         assert c.rung({"maistro.dead"}) == "passing"
+
+    @pytest.mark.ac("SPEC-122026-a002/AC-3")
 
     def test_passing_and_reachable_is_the_top_rung(self, check):
         c = _criterion(check, covered_by=["t.py"], module="maistro.live", passing=True)
@@ -401,6 +408,8 @@ class TestUnprovenMarker:
             "<!-- ac-state: unproven AC-3 - blocked on the durable store (#132) -->"
         ) == {"AC-3"}
 
+    @pytest.mark.ac("SPEC-122026-a002/AC-7")
+
     def test_a_marker_with_no_reason_exempts_nothing(self, check):
         assert check.declared_unproven("<!-- ac-state: unproven AC-3 -->") == set()
 
@@ -476,6 +485,8 @@ class TestMandateViolations:
             [self._doc("declared")], {"SPEC-1/AC-1"}, {"SPEC-1": {"AC-1"}}
         )
         assert found == []
+
+    @pytest.mark.ac("SPEC-122026-a002/AC-7")
 
     def test_an_exemption_for_another_criterion_does_not_clear_it(self, check):
         found = check.mandate_violations(
@@ -969,6 +980,7 @@ class TestNewAbsentLinks:
         assert found["specs_implementing_nothing"] == ["SPEC-2"]
 
     @pytest.mark.ac("ADR-082526-ef55/AC-2")
+    @pytest.mark.ac("SPEC-122026-a002/AC-2")
     def test_a_new_violation_cannot_be_paid_for_by_fixing_a_legacy_one(self, check):
         """The audit's finding, stated as a test. The aggregate is unchanged —
         one in, one out — so the ceiling is satisfied while a new absent link
@@ -1016,6 +1028,8 @@ class TestChainMandateGate:
     def test_an_unchanged_corpus_passes(self, check):
         facts = {"SPEC-1": self._facts(check, id="SPEC-1", file="docs/specs/SPEC-1.md")}
         assert check.chain_mandate("base", facts, facts) == 0
+
+    @pytest.mark.ac("SPEC-122026-a002/AC-2")
 
     def test_a_newly_added_orphan_spec_fails(self, check, capsys):
         base: dict = {}
