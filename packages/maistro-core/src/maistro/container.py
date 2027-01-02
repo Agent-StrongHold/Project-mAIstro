@@ -1564,6 +1564,26 @@ class Container:
             hook_services=self.hook_services,
         )
 
+    async def expire_due_hitl_pauses(self, *, now: datetime | None = None, limit: int = 100) -> int:
+        """Tick the Cleanup worker that expires overdue HITL pauses (#3335).
+
+        Bounded and idempotent, like the other Container ticks. The worker
+        settles only after the stored deadline, records itself and the reason,
+        and announces the expiry. It cannot answer a pause or act early.
+        """
+        store = self.graph_run_store
+        if store is None:
+            return 0
+        from maistro.graph.durable_runs.hitl import expire_cleanup_hitl_pauses
+
+        settled = await expire_cleanup_hitl_pauses(
+            store,
+            events=self.canonical_event_publisher,
+            now=now,
+            limit=limit,
+        )
+        return len(settled)
+
     async def recover_abandoned_attempts(
         self, *, now: datetime | None = None, limit: int = 100
     ) -> int:

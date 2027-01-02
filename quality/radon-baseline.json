@@ -315,12 +315,12 @@
     {
       "key": "packages/maistro-core/src/maistro/graph/durable_runs/stores.py::settle_hitl_record",
       "path": "packages/maistro-core/src/maistro/graph/durable_runs/stores.py",
-      "line": 256,
+      "line": 549,
       "name": "settle_hitl_record",
       "classname": null,
       "rank": "C",
-      "complexity": 16,
-      "rationale": "Authorized raise per grant #1043 for #737: settle_hitl_record is the single durable HITL settlement rule (answer, timeout, cancellation); the shared predicate for three settlement paths lands at CC 16 (rank C), per-path wrappers stay trivial. Tracked under ADR-083026-6c72."
+      "complexity": 13,
+      "rationale": "settle_hitl_record remains the single durable HITL settlement rule. Reason and Cleanup announcement metadata moved into helpers, so the shared predicate now lands at CC 13 (rank C). Tracked under ADR-083026-6c72 and #3335."
     },
     {
       "key": "packages/maistro-core/src/maistro/graph/executor.py::execute_with_resilience",

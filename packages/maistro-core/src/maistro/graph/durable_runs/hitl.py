@@ -7,9 +7,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapp
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from hashlib import sha256
+from typing import TYPE_CHECKING, Any, Protocol
 
+from maistro.events.envelope import EventEnvelope
 from maistro.runs.model import RunStatus
+
+from .fair_scan import cursor_time
 
 if TYPE_CHECKING:
     from .fair_scan import ScanPage
@@ -36,6 +40,18 @@ class HitlDeadlinePending(HitlSettlementError):
 WorkspaceMembershipCheck = Callable[[str, str], Awaitable[bool]]
 HitlEvidenceValidator = Callable[["HitlDelegationEvidence"], Awaitable[bool]]
 HitlEvidenceConsumer = Callable[["HitlDelegationEvidence"], Awaitable[None]]
+
+CLEANUP_WORKER_ID = "system:cleanup"
+CLEANUP_HITL_ACTION = "hitl.expire"
+CLEANUP_HITL_REASON = "stored HITL deadline elapsed"
+HITL_EXPIRY_EVENT_TYPE = "hitl.pause_expired"
+HITL_EXPIRY_ANNOUNCEMENT_KEY = "hitl_expiry_announcement"
+
+
+class HitlExpiryEventSink(Protocol):
+    """Anything that accepts one canonical HITL expiry Event."""
+
+    async def emit(self, event: EventEnvelope) -> Any: ...
 
 
 def _require_claim_text(value: str, message: str) -> None:
@@ -120,6 +136,7 @@ class HitlAuthorization:
     evidence_validator: HitlEvidenceValidator | None = None
     evidence_consumer: HitlEvidenceConsumer | None = None
     action: str = "hitl.settle"
+    system_scope: bool = False
     _evidence_lock: asyncio.Lock = field(
         default_factory=asyncio.Lock, init=False, repr=False, compare=False
     )
@@ -132,6 +149,15 @@ class HitlAuthorization:
             self.workspace_ids, "HITL authorization cannot contain a blank Workspace id"
         )
         _require_claim_text(self.action, "HITL authorization requires an action")
+        if self.system_scope:
+            if self.effective_principal != CLEANUP_WORKER_ID:
+                raise ValueError(
+                    "system-scoped HITL authorization is reserved for the Cleanup worker"
+                )
+            if self.action != CLEANUP_HITL_ACTION:
+                raise ValueError("Cleanup worker authorization may only expire HITL pauses")
+            if self.delegation_evidence is not None:
+                raise ValueError("Cleanup worker authorization cannot carry delegation evidence")
         if self.delegation_evidence is None:
             if self.evidence_validator is not None or self.evidence_consumer is not None:
                 raise ValueError("HITL evidence callbacks require delegation evidence")
@@ -171,10 +197,15 @@ class HitlAuthorization:
         ``consume_evidence=True`` so one-use authority is not spent while
         paging candidates that may later be rejected by canonical state.
         """
+        if self.system_scope:
+            return _cleanup_permits(self.action, workspace_id)
         if workspace_id not in self.workspace_ids:
             return False
         if not await self.membership_check(self.effective_principal, workspace_id):
             return False
+        return await self._permits_delegation(workspace_id, consume_evidence=consume_evidence)
+
+    async def _permits_delegation(self, workspace_id: str, *, consume_evidence: bool) -> bool:
         evidence = self.delegation_evidence
         if evidence is None:
             return True
@@ -200,6 +231,52 @@ class HitlAuthorization:
             # a reason to let the canonical store proceed without evidence.
             return False
         return True
+
+
+def _cleanup_permits(action: str, workspace_id: str) -> bool:
+    """Cleanup may expire any non-blank Workspace; membership is not consulted."""
+    return bool(workspace_id.strip()) and action == CLEANUP_HITL_ACTION
+
+
+def hitl_authorization_covers(authorization: HitlAuthorization, workspace_id: str) -> bool:
+    """Whether this authorization's candidate page includes ``workspace_id``."""
+    if authorization.system_scope:
+        return bool(workspace_id.strip())
+    return workspace_id in authorization.workspace_ids
+
+
+async def _deny_cleanup_membership(_principal: str, _workspace_id: str) -> bool:
+    """Fail closed if Cleanup scope is dropped and membership is consulted."""
+    return False
+
+
+def cleanup_hitl_authorization() -> HitlAuthorization:
+    """System authority that may expire overdue HITL pauses across Workspaces."""
+    return HitlAuthorization(
+        effective_principal=CLEANUP_WORKER_ID,
+        workspace_ids=frozenset(),
+        membership_check=_deny_cleanup_membership,
+        action=CLEANUP_HITL_ACTION,
+        system_scope=True,
+    )
+
+
+def require_user_hitl_decision(
+    authorization: HitlAuthorization | None,
+    *,
+    verb: str,
+) -> HitlAuthorization:
+    """Refuse a Cleanup worker that tries to answer, cancel, or otherwise decide."""
+    resolved = require_hitl_authorization(authorization)
+    if resolved.system_scope:
+        raise HitlSettlementError(f"Cleanup worker cannot {verb} a pause")
+    return resolved
+
+
+def hitl_expiry_event_id(run_id: str, node_id: str) -> str:
+    """Stable canonical identity for one Cleanup expiry fact."""
+    identity = "\x1f".join((HITL_EXPIRY_EVENT_TYPE, run_id, node_id, "timed_out"))
+    return f"hitl-expiry-{sha256(identity.encode('utf-8')).hexdigest()}"
 
 
 def require_hitl_authorization(
@@ -536,7 +613,7 @@ async def _due_candidates(
             if record.run_id in seen:
                 continue
             seen.add(record.run_id)
-            if record.run.workspace_id not in authorization.workspace_ids:
+            if not hitl_authorization_covers(authorization, record.run.workspace_id):
                 continue
             if project_ids is not None and record.run.project_id not in project_ids:
                 continue
@@ -586,7 +663,7 @@ async def expire_hitl_pauses(
     """
     if limit <= 0:
         return []
-    if not authorization.workspace_ids:
+    if authorization.system_scope or not authorization.workspace_ids:
         return []
     moment = settlement_time(now)
     # ``list_hitl_due`` is a deadline-indexed candidate query. Its limit is
@@ -632,7 +709,152 @@ async def expire_hitl_pauses(
     return settled
 
 
+def _pending_expiry_announcement(record: DurableRunRecord) -> Mapping[str, Any] | None:
+    raw = record.graph_state.metadata.get(HITL_EXPIRY_ANNOUNCEMENT_KEY)
+    if not isinstance(raw, Mapping) or raw.get("status") != "pending":
+        return None
+    return raw
+
+
+def _expiry_event(record: DurableRunRecord, announcement: Mapping[str, Any]) -> EventEnvelope:
+    node_id = str(announcement.get("node_id") or "")
+    worker = str(announcement.get("worker") or CLEANUP_WORKER_ID)
+    reason = str(announcement.get("reason") or CLEANUP_HITL_REASON)
+    return EventEnvelope(
+        type=HITL_EXPIRY_EVENT_TYPE,
+        event_id=hitl_expiry_event_id(record.run_id, node_id),
+        workspace_id=record.run.workspace_id,
+        project_id=record.run.project_id,
+        run_id=record.run_id,
+        correlation_id=record.run_id,
+        source=worker,
+        actor_id=worker,
+        payload={
+            "run_id": record.run_id,
+            "node_id": node_id,
+            "worker": worker,
+            "reason": reason,
+            "outcome": "timed_out",
+        },
+    )
+
+
+async def _mark_expiry_announced(
+    store: DurableRunStore,
+    record: DurableRunRecord,
+    event_id: str,
+) -> None:
+    metadata = dict(record.graph_state.metadata)
+    announcement = dict(metadata.get(HITL_EXPIRY_ANNOUNCEMENT_KEY) or {})
+    announcement["status"] = "announced"
+    announcement["event_id"] = event_id
+    metadata[HITL_EXPIRY_ANNOUNCEMENT_KEY] = announcement
+    graph_state = record.graph_state.model_copy(update={"metadata": metadata})
+    updated = record.model_copy(update={"graph_state": graph_state, "version": record.version + 1})
+    await store.update(updated)
+
+
+async def _pending_expiry_records(
+    store: DurableRunStore,
+    *,
+    limit: int,
+) -> list[DurableRunRecord]:
+    found: list[DurableRunRecord] = []
+    after: tuple[str, str] | None = None
+    # Walk the whole TIMED_OUT index. Already-announced rows stay in that
+    # status, so a scan that always restarted and stopped after a fixed
+    # prefix would never reach a later pending announcement.
+    while len(found) < limit:
+        page = await store.list_by_status(RunStatus.TIMED_OUT, limit=limit, after=after)
+        if not page:
+            break
+        for record in page:
+            if _pending_expiry_announcement(record) is not None:
+                found.append(record)
+                if len(found) >= limit:
+                    return found
+        last = page[-1]
+        after = (cursor_time(last.run.created_at), last.run_id)
+        if len(page) < limit:
+            break
+    return found
+
+
+async def announce_pending_hitl_expiries(
+    store: DurableRunStore,
+    *,
+    events: HitlExpiryEventSink | None,
+    limit: int = 100,
+) -> int:
+    """Publish Cleanup expiry Events whose settlement already landed."""
+    if events is None or limit <= 0:
+        return 0
+    announced = 0
+    for record in await _pending_expiry_records(store, limit=limit):
+        announcement = _pending_expiry_announcement(record)
+        if announcement is None:
+            continue
+        event = _expiry_event(record, announcement)
+        await events.emit(event)
+        current = await store.get(record.run_id)
+        if current is None:
+            continue
+        await _mark_expiry_announced(store, current, event.event_id)
+        announced += 1
+    return announced
+
+
+async def expire_cleanup_hitl_pauses(
+    store: DurableRunStore,
+    *,
+    events: HitlExpiryEventSink | None = None,
+    now: datetime | None = None,
+    limit: int = 100,
+) -> list[DurableRunRecord]:
+    """Settle overdue HITL pauses as the Cleanup worker and announce them.
+
+    The worker acts only after the stored deadline. It cannot answer or
+    cancel. Settlement is persist-first: a crash after the timeout write
+    leaves a pending announcement that the next tick republishes under the
+    same Event identity.
+    """
+    if limit <= 0:
+        return []
+    authorization = cleanup_hitl_authorization()
+    moment = settlement_time(now)
+    candidates = await _due_candidates(
+        store,
+        moment=moment,
+        limit=limit,
+        authorization=authorization,
+    )
+    settled: list[DurableRunRecord] = []
+    for record in candidates:
+        expired_node_id = _expired_hitl_node_id(record, moment)
+        if expired_node_id is None:
+            continue
+        try:
+            settled.append(
+                await store.timeout_hitl(
+                    record.run_id,
+                    expired_node_id,
+                    at=moment,
+                    workspace_id=record.run.workspace_id,
+                    authorization=authorization,
+                )
+            )
+        except (KeyError, ValueError):
+            continue
+    await announce_pending_hitl_expiries(store, events=events, limit=limit)
+    return settled
+
+
 __all__ = [
+    "CLEANUP_HITL_ACTION",
+    "CLEANUP_HITL_REASON",
+    "CLEANUP_WORKER_ID",
+    "HITL_EXPIRY_ANNOUNCEMENT_KEY",
+    "HITL_EXPIRY_EVENT_TYPE",
     "MAX_PENDING_SCAN_RECORDS",
     "PENDING_SCAN_PAGE_SIZE",
     "HitlAuthorization",
@@ -640,15 +862,22 @@ __all__ = [
     "HitlDeadlineElapsed",
     "HitlDeadlinePending",
     "HitlDelegationEvidence",
+    "HitlExpiryEventSink",
     "HitlSettlementError",
     "PendingHitlScan",
+    "announce_pending_hitl_expiries",
+    "cleanup_hitl_authorization",
     "earliest_hitl_deadline",
+    "expire_cleanup_hitl_pauses",
     "expire_hitl_pauses",
     "has_active_hitl_pause",
+    "hitl_authorization_covers",
     "hitl_deadline",
+    "hitl_expiry_event_id",
     "hitl_pause",
     "pending_hitl_node_ids",
     "pending_hitl_records",
     "record_has_hitl_pause",
+    "require_user_hitl_decision",
     "settlement_time",
 ]
