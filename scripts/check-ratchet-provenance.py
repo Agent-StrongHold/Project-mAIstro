@@ -137,6 +137,14 @@ CANDIDATE_AUTHORED: dict[tuple[str, str], str] = {
         "against a prior-tree oracle would compare against a matrix that predates the "
         "surfaces this tree ships"
     ),
+    ("check_ac_state_impl.py", "quality/shipped-surface-truth.json"): (
+        "route doors for #3109's per-criterion contracts resolve against the reviewed "
+        "per-surface truth specification being changed: the census is the same file "
+        "check-shipped-surface-truth.py fail-closes on drift against the tree's real "
+        "routes, so a fabricated door row cannot survive that required gate, and there "
+        "is no prior-state oracle to resolve against a base — a door shipped by this "
+        "same PR is legitimately provable by it"
+    ),
     ("check-m3e-conformance-exit.py", "quality/m3e-conformance-evidence.json"): (
         "the M3-E evidence ledger is the candidate-authored closure-claim specification "
         "that issue #2557 itself edits (it does not exist at the base revision): the gate "

@@ -57,9 +57,12 @@ class _Item:
 
 
 class _Report:
-    def __init__(self, nodeid, outcome):
+    def __init__(self, nodeid, outcome, when="call"):
         self.nodeid = nodeid
         self.outcome = outcome
+        self.when = when
+        self.passed = outcome == "passed"
+        self.failed = outcome == "failed"
 
 
 def _run(plugin, items, reports):
@@ -128,7 +131,10 @@ class TestPassing:
         _run(
             plugin,
             [_Item("t.py::a", "S/AC-1")],
-            [_Report("t.py::a", "failed"), _Report("t.py::a", "passed")],
+            [
+                _Report("t.py::a", "failed", when="setup"),
+                _Report("t.py::a", "passed"),
+            ],
         )
         assert plugin._passing == {"S/AC-1": False}
 
@@ -156,6 +162,30 @@ class TestOutput:
         payload = json.loads(out.read_text(encoding="utf-8"))
         assert payload["claimed"] == ["S/AC-1", "S/AC-2"]
         assert payload["passing"] == ["S/AC-1"]
+
+    def test_the_payload_binds_nodes_to_ids_and_outcomes(self, plugin, tmp_path, monkeypatch):
+        """#3109's evidence record: per-node claims and outcomes, with an
+        abstention visible as `skipped` rather than folded into a pass."""
+        out = tmp_path / "ac.json"
+        monkeypatch.setenv("AC_OUTCOME_JSON", str(out))
+        _run(
+            plugin,
+            [_Item("t.py::a", "S/AC-1"), _Item("t.py::b", "S/AC-2")],
+            [
+                _Report("t.py::a", "passed"),
+                _Report("t.py::b", "skipped"),
+            ],
+        )
+        plugin.pytest_sessionfinish(None, 0)
+        payload = json.loads(out.read_text(encoding="utf-8"))
+        assert payload["claims"] == {
+            "t.py::a": ["S/AC-1"],
+            "t.py::b": ["S/AC-2"],
+        }
+        assert payload["outcomes"] == {
+            "t.py::a": "passed",
+            "t.py::b": "skipped",
+        }
 
     @pytest.mark.ac("ADR-082526-9fa2/AC-4")
     def test_without_the_env_var_nothing_is_written(self, plugin, tmp_path, monkeypatch):
