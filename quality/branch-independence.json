@@ -151,6 +151,14 @@
       "reason": "Reviewed per-workflow disposition specification (#400); changing a workflow's disposition, declared triggers or reference-liveness claim is the substantive change."
     },
     {
+      "id": "attack-portfolio",
+      "kind": "specification",
+      "paths": [
+        "quality/attack-portfolio.json"
+      ],
+      "reason": "Reviewed attack-portfolio catalog (SPEC-123026-2ed6): a new seed, mutation class, or recorded miss is the substantive change, not a repository-wide measurement that unrelated branches must rewrite."
+    },
+    {
       "id": "mutation-critical-files",
       "kind": "specification",
       "paths": [

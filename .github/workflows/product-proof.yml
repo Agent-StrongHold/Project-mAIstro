@@ -1,0 +1,123 @@
+name: Product proof
+
+# Advisory proving gate. These jobs report on pull requests and merge-queue
+# candidates so the factory can see attack-portfolio and product-surface
+# misses. They are intentionally absent from branch-protection.json: GitHub's
+# merge queue waits on required checks only, so a red advisory report does not
+# eject the group. Do not add this name to required checks in this change.
+
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-proof-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+
+jobs:
+  attack-portfolio:
+    name: attack-portfolio
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: Restore locked repository environment
+        run: uv sync --locked --extra dev
+      - name: Run the attack portfolio
+        env:
+          LITELLM_API_BASE: ${{ secrets.LITELLM_API_BASE }}
+          LITELLM_API_KEY: ${{ secrets.LITELLM_API_KEY }}
+          LITELLM_PROXY_URL: ${{ secrets.LITELLM_PROXY_URL }}
+          LITELLM_PROXY_KEY: ${{ secrets.LITELLM_PROXY_KEY }}
+        run: |
+          if [ -n "${LITELLM_API_BASE}${LITELLM_PROXY_URL}" ] && [ -n "${LITELLM_API_KEY}${LITELLM_PROXY_KEY}" ]; then
+            uv run python scripts/run-attack-portfolio.py --require-generation
+          else
+            uv run python scripts/run-attack-portfolio.py
+          fi
+
+  product-surface:
+    name: product-surface
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: Restore locked repository environment
+        run: uv sync --locked --extra dev
+      - name: Prove shipped API, CLI and TUI surfaces
+        run: uv run python scripts/check-product-surface-proof.py
+
+  live-product-proof:
+    name: live-product-proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: maistro
+          POSTGRES_PASSWORD: maistro
+          POSTGRES_DB: maistro_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U maistro -d maistro_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://maistro:maistro@127.0.0.1:5432/maistro_test
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_USER: maistro
+      DB_PASSWORD: maistro
+      DB_NAME: maistro_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: Restore locked repository environment
+        run: uv sync --locked --extra dev --extra builders --extra bootstrap
+      - name: Apply migrations
+        run: uv run alembic upgrade head
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: packages/maistro-canvas/frontend/package-lock.json
+      - name: Build the shipped canvas UI
+        working-directory: packages/maistro-canvas/frontend
+        run: npm ci && npm run build
+      - name: Drive shipped CLI, TUI, API, and UI surfaces live
+        env:
+          LITELLM_API_BASE: ${{ secrets.LITELLM_API_BASE }}
+          LITELLM_API_KEY: ${{ secrets.LITELLM_API_KEY }}
+          LITELLM_PROXY_URL: ${{ secrets.LITELLM_PROXY_URL }}
+          LITELLM_PROXY_KEY: ${{ secrets.LITELLM_PROXY_KEY }}
+        run: uv run python scripts/run-live-product-proof.py
+
+  intent-proof:
+    name: intent-proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: Restore locked repository environment
+        run: uv sync --locked --extra dev --extra builders
+      - name: Enforce Accepted ADR intent
+        run: uv run python scripts/check-intent-proof.py --run-tests

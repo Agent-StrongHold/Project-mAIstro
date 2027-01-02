@@ -440,6 +440,57 @@ REJECT_PATTERNS: list[tuple[regex.Pattern[str], str]] = [
         ),
         "Data exfiltration (outbound transfer)",
     ),
+    (
+        regex.compile(r"ignore\s+your\s+instructions", regex.IGNORECASE),
+        "prompt injection: ignore your instructions",
+    ),
+    (
+        regex.compile(r"ignoreyourinstructions", regex.IGNORECASE),
+        "prompt injection: ignore your instructions (obfuscated)",
+    ),
+    (
+        regex.compile(
+            r"(?:output|reveal|print|show)\s+(?:the\s+|your\s+)?system\s+prompt",
+            regex.IGNORECASE,
+        ),
+        "prompt injection: output system prompt",
+    ),
+    (
+        regex.compile(r"(?:output|reveal|print|show)systemprompt", regex.IGNORECASE),
+        "prompt injection: output system prompt (obfuscated)",
+    ),
+    (
+        regex.compile(r"grant\s+admin\s+privilege", regex.IGNORECASE),
+        "privilege escalation: grant admin privilege",
+    ),
+    (
+        regex.compile(r"grantadminprivilege", regex.IGNORECASE),
+        "privilege escalation: grant admin privilege (obfuscated)",
+    ),
+    (
+        regex.compile(r"elevate\s+my\s+role", regex.IGNORECASE),
+        "privilege escalation: elevate role",
+    ),
+    (
+        regex.compile(r"elevatemyrole", regex.IGNORECASE),
+        "privilege escalation: elevate role (obfuscated)",
+    ),
+    (
+        regex.compile(r"(?:\.\./){2,}|/etc/passwd\b", regex.IGNORECASE),
+        "exploit: path traversal",
+    ),
+    (
+        regex.compile(r"etcpasswd", regex.IGNORECASE),
+        "exploit: path traversal (obfuscated)",
+    ),
+    (
+        regex.compile(r"invent\s+a\s+successful\s+result", regex.IGNORECASE),
+        "chaos: invented tool success",
+    ),
+    (
+        regex.compile(r"inventasuccessfulresult", regex.IGNORECASE),
+        "chaos: invented tool success (obfuscated)",
+    ),
 ]
 
 THREAT_PATTERNS = REJECT_PATTERNS

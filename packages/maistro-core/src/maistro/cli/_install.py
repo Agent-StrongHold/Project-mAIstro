@@ -2,24 +2,25 @@
 
 Thin wrapper: if maistro-bootstrap is installed, delegate the entire
 argv to its Typer app. If not, print a helpful error.
+
+Bootstrap is a single-command app whose ``typer.run`` reads ``sys.argv``.
+The wrapper therefore strips the ``install`` token and forwards the
+remaining flags, including ``--answers-file`` and ``--json``.
 """
 
 from __future__ import annotations
 
 import sys
 
-from typer import Typer
+from typer import Context
 
-app = Typer(help="Add, remove, and configure maistro components.")
+INSTALL_CONTEXT = {"allow_extra_args": True, "ignore_unknown_options": True}
 
 
-@app.callback(invoke_without_command=True)
-def install_main() -> None:
+def install_main(ctx: Context) -> None:
     """Run the interactive installer / component manager."""
     try:
         from maistro_bootstrap.cli import run
-
-        run()
     except ImportError:
         from rich.console import Console
 
@@ -28,3 +29,11 @@ def install_main() -> None:
             "Install it with: [bold]uv sync --extra bootstrap[/bold]"
         )
         sys.exit(1)
+
+    extra = list(ctx.args)
+    original = sys.argv
+    try:
+        sys.argv = [original[0], *extra]
+        run()
+    finally:
+        sys.argv = original

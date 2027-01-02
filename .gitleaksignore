@@ -282,3 +282,10 @@ fb322ab221607c0ea6fb0be541f4087c9f1839e8:tests/migrations/test_task_admission_ge
 # test_setup_cards.py @ 2e4c1ca8: synthetic placeholder used to assert that setup
 # question text is not stored. Never a real credential; replaced at HEAD.
 2e4c1ca80af2788107b8587dd1f454de237c0422:packages/maistro-core/tests/decisions/test_setup_cards.py:generic-api-key:14
+
+# test_live_product_proof.py @ 322f78c3: a generated Fernet fixture used only to
+# prove live proof keeps an operator-supplied delegation key. It never
+# authenticated a deployment. HEAD now generates that fixture at runtime.
+# `gitleaks git` still scans the introducing commit's own patch, so the
+# fingerprint stays until that history is no longer in the scanned range.
+322f78c3df6a4fb6a00fc90fa8a0abf1200e7d4e:tests/test_live_product_proof.py:generic-api-key:777

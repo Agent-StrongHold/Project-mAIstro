@@ -19,7 +19,11 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from maistro.security._types import WardenVerdict
 from maistro.security.normalize import normalize_for_detection
-from maistro.security.warden.heuristics import heuristic_scan
+from maistro.security.warden.heuristics import (
+    detect_encoded_instructions,
+    heuristic_scan,
+    iter_decoded_base64,
+)
 from maistro.security.warden.patterns import REJECT_PATTERNS
 from maistro.security.warden.semantic import semantic_tool_poisoning_scan
 
@@ -49,13 +53,13 @@ _PATTERN_TIMEOUT_S = 0.5
 #
 # The overlap exists so a pattern straddling a boundary is still seen whole. 2KB
 # is far more than the widest construct either phase matches — the density
-# window is 40 words and the base64 run needs 40 characters.
+# window is 40 words and the base64 run needs 32 alphabet characters.
 _SCAN_WINDOW_CHARS = 50 * 1024
 _SCAN_OVERLAP_CHARS = 2 * 1024
 
 # The detector mechanism is the canonical policy version consumed by boundary
 # audit records. Turing must not create a second policy identifier.
-WARDEN_POLICY_VERSION = "warden-code-v1"
+WARDEN_POLICY_VERSION = "warden-code-v3"
 
 # Context is an analysis aid, not a second session store. Only recent
 # untrusted entries are retained for one scan, and the byte budget is shared by
@@ -373,6 +377,28 @@ def _scan_reject_views(content_views: Sequence[str]) -> list[str]:
     return flags
 
 
+def _scan_encoded_windowed(content: str) -> list[str]:
+    """Decode base64 on the bytes the caller sent, windowed like the other phases."""
+    for window in _windows(content):
+        encoded = detect_encoded_instructions(window)
+        if encoded:
+            return encoded
+        decoded_flags = _scan_decoded_reject_patterns(window)
+        if decoded_flags:
+            return decoded_flags
+    return []
+
+
+def _scan_decoded_reject_patterns(content: str) -> list[str]:
+    """Run reject patterns on base64 payloads the instruction-token scan missed."""
+    for decoded in iter_decoded_base64(content):
+        views = _detection_views(normalize_for_detection(decoded))
+        flags = _scan_reject_views((*views.structural, *views.literal))
+        if flags:
+            return [f"encoded_instructions ({flags[0]})"]
+    return []
+
+
 def _scan_heuristic_views(content_views: Sequence[str]) -> list[str]:
     """Return the first heuristic finding from the canonical views."""
     for content in content_views:
@@ -390,11 +416,11 @@ def _scan_heuristics_windowed(content: str) -> tuple[bool, list[str]]:
     call is its only bound.
 
     The verdict is unchanged by the split. Density is already a max over
-    40-word sub-windows and the base64 run needs 40 characters — both far
-    inside the 2KB overlap — so the maximum over windows equals the maximum
-    over the whole text. `test_windowing_does_not_change_the_verdict` pins that
-    rather than leaving it as an argument, and it fails if this stops looking
-    past the first window.
+    40-word sub-windows and the base64 run needs 32 alphabet characters — both
+    far inside the 2KB overlap — so the maximum over windows equals the
+    maximum over the whole text. `test_windowing_does_not_change_the_verdict`
+    pins that rather than leaving it as an argument, and it fails if this
+    stops looking past the first window.
     """
     for window in _windows(content):
         suspicious, flags = heuristic_scan(window)
@@ -475,6 +501,20 @@ class Warden:
                 blocked=True,
                 flags=tuple(reject_flags),
                 confidence=0.9,
+            )
+
+        # Encoded-instruction detection has to see the bytes the caller sent.
+        # The detection fold rewrites leetspeak digits inside base64, which
+        # turns a recoverable instruction payload into garbage the heuristic
+        # layer then scores as clean.
+        encoded = _scan_encoded_windowed(scan_input)
+        if encoded:
+            flags.append(f"encoded_instructions ({len(encoded)} found)")
+            return WardenVerdict(
+                clean=False,
+                blocked=False,
+                flags=tuple(flags),
+                confidence=0.6,
             )
 
         heuristic_flags = _scan_heuristic_views(content_views.structural)

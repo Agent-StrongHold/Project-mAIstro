@@ -1303,3 +1303,27 @@ def test_undetectable_checkout_reports_missing_install(
     assert exc_info.value.code == 1
     assert not recorder.calls
     assert "could not find an install" in capsys.readouterr().out
+
+
+def test_upgrade_dry_run_resolves_the_install_without_backup_or_commands(
+    tmp_path: Path,
+    unrelated_cwd: Path,
+    recorder: _Recorder,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "maistro-engine"
+    root.mkdir()
+    _seed_compose_and_env(root)
+    _write_manifest(root, _manifest(root, install_type="git"))
+    os.environ["MAISTRO_REPO_ROOT"] = str(root)
+    try:
+        upgrade_main(dry_run=True)
+    finally:
+        os.environ.pop("MAISTRO_REPO_ROOT", None)
+
+    assert not recorder.calls, "dry-run must not spawn git, uv, or compose"
+    assert not (root / PLAN_SUBDIR / "backup").exists()
+    printed = capsys.readouterr().out
+    assert "dry-run" in printed
+    assert "git" in printed
+    assert root.name in printed

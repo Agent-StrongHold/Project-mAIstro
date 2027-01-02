@@ -240,6 +240,17 @@
       "rationale": "On-demand #916 (RESEARCH M8-B3) outcome-learned routing benchmark (scripts/bench_outcome_routing.py: contextual-bandit policies — shrunk contextual means, eps-greedy, LinUCB, contextual Thompson — vs the shipped static scorer under delayed, sparsified, nonstationary feedback, plus clipped-IPS/doubly-robust off-policy evaluation); deterministic and offline, re-measured when the router, the world model, or the policies change — a measurement, not a gate. Wires no learner into production; the research disposition lives in docs/research/916-contextual-bandit-model-routing.md."
     },
     {
+      "id": "product-proof",
+      "file": ".github/workflows/product-proof.yml",
+      "disposition": "ACTIVE",
+      "triggers": [
+        "merge_group",
+        "pull_request",
+        "workflow_dispatch"
+      ],
+      "rationale": "Advisory factory proof: mutates the attack-portfolio catalog (exploit, prompt injection, privilege escalation, DoS, fuzz, chaos) against Warden, requires novel LLM-generated attacks when a LiteLLM gateway is configured, fails a shipped API/CLI/TUI surface with no driving test, drives those CLI and API surfaces against a live process, bursts that process until it rate-limits, fuzzes malformed and oversized requests, kills and restarts it, and fails an Accepted factory-era ADR whose cited tests do not hold. Runs on pull requests and merge-queue candidates so the queue SHA is measured; not a required check, so a red report does not eject ALLGREEN (SPEC-123026-2ed6)."
+    },
+    {
       "id": "quality",
       "file": ".github/workflows/quality.yml",
       "disposition": "ACTIVE",

@@ -485,3 +485,33 @@ async def test_list_and_clear_walk_past_a_hidden_page(api: SimpleNamespace) -> N
     stored = await api.container.run_store.get_run(older["run_id"])
     assert stored is not None
     assert stored.status is RunStatus.COMPLETED
+
+
+async def test_status_guidance_and_clear_are_called_on_their_routes(
+    api: SimpleNamespace,
+) -> None:
+    """Drive the three mission writes with the route path in the client call."""
+    _as_user(api.app, "owner")
+    created = await _create(api)
+    workspace = api.workspace_id
+    mission = created["id"]
+    refused = await api.client.patch(
+        f"/workspaces/{workspace}/missions/{mission}/status",
+        json={"status": "completed"},
+    )
+    assert refused.status_code == 409
+    guided = await api.client.post(
+        f"/workspaces/{workspace}/missions/{mission}/guidance",
+        json={"text": "Keep the original boards"},
+    )
+    assert guided.status_code == 200
+    assert guided.json()["mission_id"] == mission
+    cleared = await api.client.post(
+        f"/workspaces/{workspace}/missions/clear",
+        json={"status": "completed"},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json() == {"removed": 0}
+    stored = await api.container.run_store.get_run(created["run_id"])
+    assert stored is not None
+    assert stored.status is RunStatus.QUEUED
