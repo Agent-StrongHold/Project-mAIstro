@@ -37,6 +37,10 @@ from maistro.quota.invocation_quota import (
     QuotaEstimate,
     QuotaEvidenceConflict,
     QuotaObservation,
+    admission_reason,
+    applicable_budgets,
+    budget_from_mapping,
+    missing_bound_reason,
     require_amount,
 )
 
@@ -79,28 +83,6 @@ _SCHEMA = (
 
 def _json(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
-#: No budget registered anywhere means quota admission is not configured, and
-#: an unconfigured door admits. Only a *populated* budget table that covers
-#: nothing applicable to this call is a policy gap worth refusing.
-#:
-#: The two were conflated, and the consequence was severe: `create_container`
-#: registers no `QuotaBudget` and the migration creates the table empty, so
-#: every PostgreSQL or file-backed SQLite deployment refused its first governed
-#: effect after upgrading -- model, Jira, Airtable and harness alike -- with
-#: `missing applicable quota policy`, and kept refusing until someone performed
-#: an undocumented post-construction registration (Codex, #1362).
-_UNCONFIGURED = ""
-_NO_APPLICABLE_POLICY = "missing applicable quota policy"
-
-
-def _admission_reason(budgets: list[QuotaBudget], applicable: list[QuotaBudget]) -> str:
-    """Why this call is refused before any budget is checked, or ``""``."""
-
-    if applicable:
-        return _UNCONFIGURED
-    return _UNCONFIGURED if not budgets else _NO_APPLICABLE_POLICY
 
 
 class SqliteInvocationQuota:
@@ -190,6 +172,38 @@ class SqliteInvocationQuota:
 
         await self._run(register)
 
+    async def upsert_budget(self, budget: QuotaBudget) -> None:
+        """Replace a user-managed budget definition while keeping its allocations.
+
+        Operator budgets stay immutable. A user changing a limit mid-period
+        must not reset recorded spend, so the budget_id stays and only the
+        definition row changes.
+        """
+        if not budget.user_managed:
+            raise ValueError("only user-managed budgets can be upserted")
+        definition = _json(asdict(budget))
+
+        def upsert(conn: sqlite3.Connection) -> None:
+            row = conn.execute(
+                "SELECT definition FROM invocation_quota_budgets WHERE budget_id = ?",
+                (budget.budget_id,),
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO invocation_quota_budgets VALUES (?, ?)",
+                    (budget.budget_id, definition),
+                )
+                return
+            existing = budget_from_mapping(json.loads(row["definition"]))
+            if not existing.user_managed:
+                raise QuotaEvidenceConflict("budget identity is immutable")
+            conn.execute(
+                "UPDATE invocation_quota_budgets SET definition = ? WHERE budget_id = ?",
+                (definition, budget.budget_id),
+            )
+
+        await self._run(upsert)
+
     @staticmethod
     def _balance(conn: sqlite3.Connection, budget: QuotaBudget) -> QuotaBalance:
         rows = conn.execute(
@@ -211,7 +225,7 @@ class SqliteInvocationQuota:
             ).fetchone()
             if row is None:
                 raise KeyError(budget_id)
-            return self._balance(conn, QuotaBudget(**json.loads(row["definition"])))
+            return self._balance(conn, budget_from_mapping(json.loads(row["definition"])))
 
         return await self._run(read)
 
@@ -261,29 +275,28 @@ class SqliteInvocationQuota:
             if not math.isfinite(now):
                 raise ValueError("invalid admission clock")
             budgets = [
-                QuotaBudget(**json.loads(row["definition"]))
+                budget_from_mapping(json.loads(row["definition"]))
                 for row in conn.execute("SELECT definition FROM invocation_quota_budgets")
             ]
-            applicable = [
-                b
-                for b in budgets
-                if (
-                    b.period_start <= now < b.period_end
-                    and (
-                        b.provider_name is None
-                        or b.provider_name == invocation.binding.provider_name
-                    )
-                    and (b.workspace_id is None or b.workspace_id == binding.workspace_id)
-                    and (b.principal_id is None or b.principal_id == estimate.principal_id)
-                    and (b.capability is None or b.capability == binding.capability)
-                )
-            ]
-            reason = _admission_reason(budgets, applicable)
+            applicable = applicable_budgets(
+                budgets,
+                now=now,
+                provider_name=invocation.binding.provider_name,
+                workspace_id=binding.workspace_id,
+                principal_id=estimate.principal_id,
+                capability=binding.capability,
+                run_id=estimate.run_id or invocation.run_id,
+                node_run_id=estimate.node_run_id or invocation.node_run_id,
+                graph_id=estimate.graph_id,
+                goal_id=estimate.goal_id,
+                run_lineage=estimate.run_lineage,
+            )
+            reason = admission_reason(budgets, applicable)
             allocations: list[tuple[str, str, int, int]] = []
             for budget in applicable:
                 maximum = estimate.maximum(budget.unit)
                 if maximum is None:
-                    reason = f"missing upper bound for budget {budget.budget_id}"
+                    reason = missing_bound_reason(budget)
                     break
                 if maximum > self._balance(conn, budget).available:
                     reason = f"quota exhausted for budget {budget.budget_id}"

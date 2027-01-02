@@ -625,6 +625,9 @@ class Container:
     model_chat_egress: Any = None
     model_chat_client: Any = None
     model_access: Any = None
+    #: User-managed spend limits (#3339). Settings persist here; enforcement
+    #: stays on the Invocation quota door.
+    budget_service: Any = None
     # Self-improvement evaluation of finished Runs (ADR-122826-b452).
     run_evaluator: RunEvaluator | None = None
     # Observability record/replay + PII tier routing (ADR-055).
@@ -3826,6 +3829,14 @@ async def create_container(
             usage_log=usage_log,
             provider_registry=provider_registry,
         )
+        budget_service, capability_effects = await _wire_user_budgets(
+            pg_pool=pg_pool,
+            db_pool=db_pool,
+            database_url=config.database_url,
+            effect_context=capability_effects,
+            audit_log=audit_log,
+            run_store=run_store,
+        )
         # The Workspace self-improvement flag is the standing approval for
         # run-scoped evaluation effects (ADR-122826-b452). Composed before any
         # consumer holds the context, so every egress over it sees the resolver.
@@ -4133,6 +4144,7 @@ async def create_container(
             model_chat_egress=model_chat_egress,
             model_chat_client=model_chat_client,
             model_access=wire_model_access(config, capability_effects, project_scope_store),
+            budget_service=budget_service,
             run_evaluator=RunEvaluator(
                 settings=self_improvement,
                 runs=run_store,
@@ -5137,6 +5149,30 @@ async def _wire_capability_invocations(
     from maistro.capabilities.invocation import InMemoryInvocationStore
 
     return InMemoryInvocationStore()
+
+
+async def _wire_user_budgets(
+    *,
+    pg_pool: Any,
+    db_pool: Any,
+    database_url: str,
+    effect_context: CapabilityEffectContext,
+    audit_log: Any,
+    run_store: Any,
+) -> tuple[Any, CapabilityEffectContext]:
+    """Persist user budgets and bind them to the Invocation quota door."""
+
+    from maistro.quota.budgets import BudgetService, bind_budget_enforcement, wire_budget_store
+
+    store = await wire_budget_store(pg_pool=pg_pool, db_pool=db_pool, database_url=database_url)
+    service = BudgetService(
+        store,
+        effect_context.quota,
+        audit_log=audit_log,
+        run_store=run_store,
+    )
+    await service.sync_periods()
+    return service, bind_budget_enforcement(effect_context, service)
 
 
 async def _wire_durable_events(

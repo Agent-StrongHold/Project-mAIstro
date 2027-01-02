@@ -12,9 +12,9 @@ opening balances. The legacy tracker is not an input to enforcement.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import asdict, dataclass, fields
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from maistro.capabilities.binding import Binding
@@ -58,6 +58,13 @@ class QuotaBudget:
     workspace_id: str | None = None
     principal_id: str | None = None
     capability: str | None = None
+    run_id: str | None = None
+    node_run_id: str | None = None
+    graph_id: str | None = None
+    goal_id: str | None = None
+    user_managed: bool = False
+    parent_budget_id: str | None = None
+    active: bool = True
 
     def __post_init__(self) -> None:
         require_identifier(self.budget_id, "budget_id")
@@ -68,10 +75,22 @@ class QuotaBudget:
             require_amount(getattr(self, name), name)
         if self.reserve > self.limit or self.period_start >= self.period_end:
             raise ValueError("invalid reserve or billing period")
-        for name in ("provider_name", "workspace_id", "principal_id", "capability"):
+        for name in (
+            "provider_name",
+            "workspace_id",
+            "principal_id",
+            "capability",
+            "run_id",
+            "node_run_id",
+            "graph_id",
+            "goal_id",
+            "parent_budget_id",
+        ):
             value = getattr(self, name)
             if value is not None:
                 require_identifier(value, name)
+        if type(self.user_managed) is not bool or type(self.active) is not bool:
+            raise ValueError("user_managed and active must be booleans")
 
 
 @dataclass(frozen=True)
@@ -81,6 +100,11 @@ class QuotaEstimate:
     principal_id: str
     tokens: int | None = None
     micro_usd: int | None = None
+    run_id: str | None = None
+    node_run_id: str | None = None
+    graph_id: str | None = None
+    goal_id: str | None = None
+    run_lineage: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_identifier(self.principal_id, "principal_id")
@@ -88,6 +112,12 @@ class QuotaEstimate:
             value = getattr(self, name)
             if value is not None:
                 require_amount(value, name)
+        for name in ("run_id", "node_run_id", "graph_id", "goal_id"):
+            value = getattr(self, name)
+            if value is not None:
+                require_identifier(value, name)
+        for ancestor in self.run_lineage:
+            require_identifier(ancestor, "run_lineage")
 
     def maximum(self, unit: str) -> int | None:
         if unit == "requests":
@@ -161,6 +191,145 @@ class QuotaBalance:
     def available(self) -> int:
         # Negative availability is truthful provider overage, not clamped away.
         return self.ceiling - self.spent - self.held
+
+
+def budget_from_mapping(data: Mapping[str, Any]) -> QuotaBudget:
+    """Load a budget, ignoring unknown keys and filling fields older rows omit."""
+
+    known = {item.name for item in fields(QuotaBudget)}
+    return QuotaBudget(**{key: value for key, value in data.items() if key in known})
+
+
+def budget_governs(
+    budget: QuotaBudget,
+    *,
+    now: float,
+    provider_name: str,
+    workspace_id: str | None,
+    principal_id: str | None,
+    capability: str,
+    run_id: str | None,
+    node_run_id: str | None,
+    graph_id: str | None,
+    goal_id: str | None,
+    run_lineage: tuple[str, ...] = (),
+) -> bool:
+    """Whether one budget covers this Invocation. ``None`` on a selector means any."""
+
+    if not budget.active or not budget.period_start <= now < budget.period_end:
+        return False
+    selectors = (
+        (budget.provider_name, provider_name),
+        (budget.workspace_id, workspace_id),
+        (budget.principal_id, principal_id),
+        (budget.capability, capability),
+        (budget.node_run_id, node_run_id),
+        (budget.graph_id, graph_id),
+        (budget.goal_id, goal_id),
+    )
+    if not all(expected is None or expected == actual for expected, actual in selectors):
+        return False
+    if budget.run_id is None:
+        return True
+    return budget.run_id == run_id or budget.run_id in run_lineage
+
+
+def applicable_budgets(
+    budgets: list[QuotaBudget],
+    *,
+    now: float,
+    provider_name: str,
+    workspace_id: str | None,
+    principal_id: str | None,
+    capability: str,
+    run_id: str | None,
+    node_run_id: str | None,
+    graph_id: str | None,
+    goal_id: str | None,
+    run_lineage: tuple[str, ...] = (),
+) -> list[QuotaBudget]:
+    """Budgets that cover this call, plus every parent a matching child draws from."""
+
+    matched = [
+        budget
+        for budget in budgets
+        if budget_governs(
+            budget,
+            now=now,
+            provider_name=provider_name,
+            workspace_id=workspace_id,
+            principal_id=principal_id,
+            capability=capability,
+            run_id=run_id,
+            node_run_id=node_run_id,
+            graph_id=graph_id,
+            goal_id=goal_id,
+            run_lineage=run_lineage,
+        )
+    ]
+    return _with_parent_budgets(budgets, matched, now=now)
+
+
+def _with_parent_budgets(
+    budgets: list[QuotaBudget], matched: list[QuotaBudget], *, now: float
+) -> list[QuotaBudget]:
+    by_id = {budget.budget_id: budget for budget in budgets}
+    seen = {budget.budget_id for budget in matched}
+    pending = list(matched)
+    while pending:
+        parent = _live_parent(by_id, pending.pop().parent_budget_id, seen, now)
+        if parent is None:
+            continue
+        seen.add(parent.budget_id)
+        matched.append(parent)
+        pending.append(parent)
+    return matched
+
+
+def _live_parent(
+    by_id: dict[str, QuotaBudget],
+    parent_id: str | None,
+    seen: set[str],
+    now: float,
+) -> QuotaBudget | None:
+    if parent_id is None or parent_id in seen:
+        return None
+    parent = by_id.get(parent_id)
+    if parent is None or not parent.active:
+        return None
+    if not parent.period_start <= now < parent.period_end:
+        return None
+    return parent
+
+
+def admission_reason(budgets: list[QuotaBudget], applicable: list[QuotaBudget]) -> str:
+    """Why this call is refused before any budget is checked, or ``""``.
+
+    An empty registry admits. A populated operator registry that covers nothing
+    applicable is a policy gap. User-managed budgets constrain only what they
+    cover, so a call outside every user budget still admits.
+    """
+
+    live = [budget for budget in budgets if budget.active]
+    if _operator_gap(live, applicable):
+        return "missing applicable quota policy"
+    if applicable or not live or all(budget.user_managed for budget in live):
+        return ""
+    return "missing applicable quota policy"
+
+
+def _operator_gap(live: list[QuotaBudget], applicable: list[QuotaBudget]) -> bool:
+    operator_live = any(not budget.user_managed for budget in live)
+    operator_applicable = any(not budget.user_managed for budget in applicable)
+    return operator_live and not operator_applicable
+
+
+def missing_bound_reason(budget: QuotaBudget) -> str:
+    """Name the missing ceiling. Money without a price is a price gap."""
+
+    if budget.unit == "micro_usd" and budget.user_managed:
+        return f"missing price for budget {budget.budget_id}"
+    return f"missing upper bound for budget {budget.budget_id}"
 
 
 class InvocationQuotaDenied(RuntimeError):

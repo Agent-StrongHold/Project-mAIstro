@@ -56,6 +56,7 @@ from maistro_server.api import (
     adoption,
     agent_authority,
     agent_custody,
+    budgets,
     canvas,
     catalog,
     chat_completions,
@@ -891,6 +892,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     access = getattr(container, "model_access", None)
     _attach_provider_connections(access, settings)
     model_access.configure_model_access(access)
+    budgets.configure_budgets(container.budget_service)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -1029,6 +1031,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_missions.configure_workspace_missions(None)
         self_improvement.configure_self_improvement(None)
         model_access.configure_model_access(None)
+        budgets.configure_budgets(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
         system_workers.configure_system_workers(None)
