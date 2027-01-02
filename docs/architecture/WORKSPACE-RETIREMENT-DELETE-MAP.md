@@ -1,5 +1,7 @@
 # Workspace retirement delete map (#2274 / `conductor-408`)
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Hive Conductor is removed through the #3234 cutover.
+
 **Status:** living map — shrink-only with `quality/workspace-retirement.json`  
 **Plan:** [WORKSPACE-CUTOVER-PLAN.md](WORKSPACE-CUTOVER-PLAN.md) §5 / §9  
 **Inventory:** [packages/hive-conductor/docs/route-inventory.md](../../packages/hive-conductor/docs/route-inventory.md)
@@ -38,7 +40,7 @@ row below checked.
 
 ## #2862 shell split — ledger reconciliation (2026-12-13)
 
-The hive-conductor split into `core.host` (API mounting, optional-router
+The earlier, superseded hive-conductor split into `core.host` (API mounting, optional-router
 reporting, degraded startup) and `core.shell` (workspace list, worksurface
 tabs, composition runtime, Workshop Agent composer, pattern picker,
 import/export, widget registry) moved package-contributed UI out of the shell:

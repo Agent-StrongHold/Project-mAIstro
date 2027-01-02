@@ -1,5 +1,7 @@
 # Project-first Workspace composition
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. This composition model is implemented in the new stack.
+
 Decision: **accepted** — [ADR-120326-b51e](../adr/ADR-120326-b51e-project-first-workspace-composition.md).
 Concrete contracts: [SPEC-120326-b51f](../specs/SPEC-120326-b51f-project-first-workspace-composition-contracts.md).
 Owners: #1046, #2551; UAT #2549; integrated acceptance #1048; retirement #2274.

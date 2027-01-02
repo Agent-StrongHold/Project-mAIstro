@@ -1,5 +1,7 @@
 # Architecture Convergence Matrix
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Rows below record the current tree.
+
 **Status:** living document — structurally checked by `scripts/check-convergence-matrix.py` on every PR; ownership/prose truth last re-audited from current `develop` during the 2026-08-24 M0 closeout.
 **Scope:** every production module in this repository (`packages/*/src` plus the flat `packages/*/backend` applications), partitioned into subsystems.
 **Naming:** rows may still say "Agent Conductor" or "Conductor" — that is the `packages/hive-conductor` BFF layer. The v1.0 product surface is **Workspaces** ([WORKSPACE-CUTOVER-PLAN.md](WORKSPACE-CUTOVER-PLAN.md)).

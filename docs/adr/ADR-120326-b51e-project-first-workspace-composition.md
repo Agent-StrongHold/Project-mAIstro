@@ -41,6 +41,8 @@ history:
 
 # ADR-120326-b51e: Project-first Workspace composition
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) sets where this work lands. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. This composition model is implemented in the new stack.
+
 ## Context
 
 The Workspace is the fourth product surface (after the three Conductor attempts), and it

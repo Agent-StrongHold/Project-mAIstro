@@ -1,5 +1,7 @@
 # Known Gaps
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](docs/architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Gaps in Hive Conductor below are carried as checklist items for the rebuild.
+
 This document is the source for the v1.0.0 release notes' "Known
 limitations" section. Each item below is shipped surface area whose current
 behavior is intentionally limited or degraded. The entries are v1.1 tracking

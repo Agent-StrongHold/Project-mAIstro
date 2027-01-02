@@ -1,5 +1,7 @@
 # Design Studio product boundary
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement.
+
 Issue: #286  
 Canonical convergence parent: #52  
 Premier finished-product outcome: #773

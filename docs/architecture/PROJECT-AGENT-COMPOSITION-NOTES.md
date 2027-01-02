@@ -1,5 +1,7 @@
 # Project Agent composition (#2556) — implementation notes
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. This note records what landed in Hive Conductor and is checklist input.
+
 Status: implemented slice; owners #2556 (this note), #1046, #2549, #1048.
 Contract: `PROJECT-FIRST-WORKSPACE-COMPOSITION.md` — draft PR #2558
 (`fix/project-first-workspace-composition`), **not merged** at implementation

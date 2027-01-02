@@ -1,5 +1,7 @@
 # Workspace / API / CLI feature parity matrix
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Use this matrix as checklist input.
+
 **Status:** living inventory — owned by [#1874](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1874) (parent initiative [#449](https://github.com/Agent-StrongHold/Project-mAIstro/issues/449)).
 **Evidence commit:** `afb8659ac4829ad8d674fdd7e92ad24e2a4dc2a9` (branch base `a25e2f5ce23eed589c938a08104cf120c2f3093c` + M8 research commits; all `path:line` citations below are at this commit).
 **Scope:** one source-grounded inventory of the product's supported features and their Workspace UI, API, and CLI entry points. This is a traceability document, not an implementation plan and not a compatibility contract. It creates no authority, no feature backend, and no compatibility layer.

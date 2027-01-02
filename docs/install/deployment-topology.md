@@ -1,5 +1,7 @@
 # Production deployment topology, backup, and disaster recovery
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. This runbook describes the current tree.
+
 Runbook for the production (multi-instance) profile of maistro-engine. Implements
 [SPEC-070226-fbe3](../specs/SPEC-070226-fbe3-deployment-topology.md) and
 [ADR-081](../adr/ADR-081-deployment-backup-dr.md). For single-host homelab sizing see

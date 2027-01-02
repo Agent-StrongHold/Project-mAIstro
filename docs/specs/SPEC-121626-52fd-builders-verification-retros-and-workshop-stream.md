@@ -84,6 +84,8 @@ owners:
 
 # SPEC-121626-52fd: Builders verification, retrospectives, lock-free evidence export, and Workshop run stream
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) sets where this work lands. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. Read `core.host` as `maistro-server` and `core.shell` as `packages/maistro-workshop`.
+
 ## Context
 
 `ADR-121626-c306` defines how Fleet and Factory capabilities integrate into Maistro Builders (`packages/maistro-core/src/maistro/`) and the Composable Workshop (`packages/hive-conductor/`). This specification defines the concrete behavioral contracts, module boundaries, API/SSE schemas, coverage floors (`>=95%` on new/extended SPEC modules), and acceptance criteria (`@AC-1` through `@AC-16`) covering Phase 1 (v1.0 `M1`/`M3`) and Phase 2 (v1.1 `M2`).

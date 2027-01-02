@@ -264,6 +264,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-122926-901d | v1 | Proposed | 2026-12-29 | — | — | Interrupted Runs recover when safe, and System workers do maintenance. |
 | ADR-122926-98a4 | v1 | Proposed | 2026-12-29 | — | — | Canvas generation runs only through hooks and Runs on durable scoped assets. |
 | ADR-122926-9d21 | v1 | Proposed | 2026-12-29 | — | — | Model access comes from user setup, and budgets are user-managed limits. |
+| ADR-122926-bda0 | v1 | Proposed | 2026-12-29 | — | — | Workshop is rebuilt in core, server and a new UI, with Hive Conductor as the checklist. |
 | ADR-122926-d90d | v1 | Accepted | 2026-12-29 | 2026-12-29 | — | Model access is granted per Workspace with optional Project limits. |
 | ADR-122926-d99a | v1 | Proposed | 2026-12-29 | — | — | One Agent for the user, Subagents in graphs, and Task as a planned step. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`

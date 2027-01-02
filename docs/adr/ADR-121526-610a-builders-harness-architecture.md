@@ -43,6 +43,8 @@ owners:
 
 # ADR-121526-610a: Builders harness architecture — named-ops spine, model packs, and strict permissions
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) sets where this work lands. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement.
+
 ## Context
 
 Maistro **Builders** (`maistro.builders` in **`maistro-core`**) is the engineering

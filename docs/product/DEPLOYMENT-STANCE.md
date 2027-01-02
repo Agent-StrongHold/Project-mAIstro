@@ -1,5 +1,7 @@
 # Deployment Stance
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. The profiles below describe the current tree. The target UI deployment is `packages/maistro-workshop` served by `maistro-server`.
+
 > **Corrected against what ships, 2026-08 (#81).** This document described a
 > `maistro-sandbox-worker` service in all four supported profiles, assigned
 > sandbox execution to it, and listed Kata, Firecracker, Hyperlight, gVisor and

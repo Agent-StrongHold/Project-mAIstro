@@ -4,7 +4,8 @@ Product-facing terms on the left, internal/technical terms on the right.
 External docs, UI, and user-facing APIs use product terms. Internal code comments
 and architecture docs may use either.
 
-**v1.0 product:** **Workspaces** replaces the legacy Conductor page tree. Cutover:
+**v1.0 product:** **mAIstro's Workshop** replaces the legacy Conductor app. Layers:
+[CORE-SERVER-WORKSHOP.md](../architecture/CORE-SERVER-WORKSHOP.md). Cutover:
 [WORKSPACE-CUTOVER-PLAN.md](../architecture/WORKSPACE-CUTOVER-PLAN.md). Release contract:
 [ROADMAP.md](../../ROADMAP.md).
 
@@ -13,26 +14,27 @@ and architecture docs may use either.
 | Product term | Internal term | Notes |
 |--------------|---------------|-------|
 | **Workspace** | Workspace | Scoped product context (goals, backlog, agent, memory) |
-| **Workspaces** (product) | `packages/hive-conductor` | v1.0 default UI; replaces legacy Conductor routes |
+| **mAIstro's Workshop** (product) | `packages/maistro-workshop` | Product UI over `maistro-server` and `maistro-core`; replaces the Conductor app |
 | **Workflow** | DAG | A directed acyclic graph of steps |
 | **Step** | Node | A single unit of work in a workflow |
 | **Transition** / Dependency | Edge | Connection between steps |
 | **Worker** | Agent | An autonomous executor with a role |
 | **Skill** | Capability / Tool | Something a worker can do |
 | **Workflow Run** | DAG Run | A single execution of a workflow |
-| **Hive Conductor** | — | Internal name for the UI/BFF layer (legacy label; package `hive-conductor`) |
+| **Hive Conductor** | `packages/hive-conductor` | Existing app, used as the checklist for the Workshop rebuild |
 | **Hive Swarm** | — | The collective of workers executing workflows |
 
 ## Package names
 
 | Package | Role |
 |---------|------|
-| `maistro-core` | Shared substrate: graph, memory, security, types |
-| `maistro-server` | Control plane / production execution engine |
+| `maistro-core` | Functionality a CLI or API can use: graph, memory, security, types, persistent agent |
+| `maistro-server` | Full API surface and UI-enabling functionality |
+| `maistro-workshop` | mAIstro's Workshop UI (planned) |
 | `maistro-sandbox-worker` | **Planned, not built (#81).** A separate service owning a KVM or gVisor runtime, which is what a Tier-1 or Tier-2 backend would need. Today isolation is in-process via `maistro.sandbox`; there is no such package and no such compose service. |
 | `maistro-evolve` | Self-improvement / benchmark evaluation |
 | `maistro-canvas` | Image generation pipeline |
-| `hive-conductor` | UI + BFF (not an execution engine in production) |
+| `hive-conductor` | Existing UI + BFF; checklist for the rebuild |
 
 ## Naming rules
 
@@ -42,7 +44,7 @@ and architecture docs may use either.
    product terms.
 3. **Never mix** in a single user-facing context: don't say "this DAG has 3 Steps"
    or "the Workflow's nodes." Pick one vocabulary per surface.
-4. **Workspaces** is the user-facing product name for v1.0. **Hive Conductor** is the
-   historical/internal label for the same UI/BFF package (`hive-conductor`).
-5. The UI/BFF does not execute work in production — `maistro-server` and the canonical
+4. **mAIstro's Workshop** is the user-facing product name. **Hive Conductor** is the
+   historical label for the existing `hive-conductor` package.
+5. The UI does not execute work in production — `maistro-server` and the canonical
    Run spine do. The UI conducts the *user experience* of managing the swarm.

@@ -1,12 +1,13 @@
 # maistro-engine
 
-The shared Python runtime — and the consolidation monorepo — behind the Maistro products. Not a library you only import: it also *contains* the **Workspaces** product (`packages/hive-conductor`, replacing the legacy Agent Conductor page tree for v1.0) and the **canvas ability**, and exposes `maistro-core` for downstream products to import.
+The shared Python runtime — and the consolidation monorepo — behind the Maistro products. Not a library you only import: it also *contains* the product. The target is **mAIstro's Workshop** (`packages/maistro-workshop`), built new over `maistro-server` and `maistro-core` ([CORE-SERVER-WORKSHOP.md](docs/architecture/CORE-SERVER-WORKSHOP.md)). The existing app is `packages/hive-conductor`, which serves as the checklist for that rebuild. The repo also contains the **canvas ability** and exposes `maistro-core` for downstream products to import.
 
 ```
         ┌────────────────────────────────────────────────────┐
         │                    maistro-engine                   │
         │  shared runtime ........ packages/maistro-core, …   │
-        │  Workspaces app ........ packages/hive-conductor    │
+        │  Workshop UI (target) .. packages/maistro-workshop  │
+        │  Existing app .......... packages/hive-conductor    │
         │  canvas ability ........ packages/maistro-canvas    │
         │  + ADRs/specs + registry CI                         │
         └───────────────────────────┬────────────────────────┘
@@ -24,7 +25,7 @@ The shared Python runtime — and the consolidation monorepo — behind the Mais
 
 ## What this repo is
 
-- **A monorepo** — the shared Python runtime under `packages/maistro-core`, its sibling packages, the **Workspaces** app (`packages/hive-conductor`, the personal/self-hosted product; internal BFF name still Agent Conductor / Hive Conductor), and the **canvas ability** (`packages/maistro-canvas`). One `uv` workspace, one git repo.
+- **A monorepo** — the shared Python runtime under `packages/maistro-core`, its sibling packages, the existing app (`packages/hive-conductor`, the checklist for the mAIstro's Workshop rebuild), and the **canvas ability** (`packages/maistro-canvas`). One `uv` workspace, one git repo.
 - **Library-first** — `maistro-core` is a pure Python library; the FastAPI surface (`maistro-server`) is a thin wrapper. The app is optional.
 - **Canonical ADRs & specs** — architectural decisions and specifications under `docs/adr/` and `docs/specs/`. Start at [`docs/README.md`](docs/README.md) for the folder map and authority order.
 - **Registry CI host** — the front-matter validator, link-checker, and registry generator that enforce doc conventions (`packages/maistro-registry`).
@@ -35,7 +36,7 @@ The shared Python runtime — and the consolidation monorepo — behind the Mais
 ## What this repo is not
 
 - Not, by itself, multi-tenant. Tenant isolation is the Stronghold layer on top of `maistro-core`, not part of core. Core carries the *soft* scope axes (`global → org → team → user → agent → session`), including `org_id`; only the **hard** `tenant` boundary is Stronghold-specific (see [`ADR-019`](docs/adr/ADR-019-canonical-source-split.md) and root `CLAUDE.md` decision 7, which supersedes the older "no `org_id` in core" shorthand).
-- Not the place for product-specific UX. Household/personal features live in Workspaces (`packages/hive-conductor`); enterprise hardening lives in Stronghold.
+- Not the place for product-specific UX. The product UI is built in mAIstro's Workshop (`packages/maistro-workshop`); enterprise hardening lives in Stronghold.
 
 ## The loop is the product
 
@@ -64,11 +65,17 @@ only when — they can state a Goal and a scored Rubric.
 
 ## Products
 
-**Shipped in this repo:**
+**Target product:**
 
 | Product | Lives in | Audience |
 |---|---|---|
-| **Workspaces** (formerly Agent Conductor) | `packages/hive-conductor` (consumes `maistro-core`) | Household / personal, self-hosted |
+| **mAIstro's Workshop** | `packages/maistro-workshop` over `maistro-server` and `maistro-core` | Household / personal, self-hosted |
+
+**Existing app in this repo:**
+
+| Product | Lives in | Audience |
+|---|---|---|
+| **Workspaces** (formerly Agent Conductor) | `packages/hive-conductor` (consumes `maistro-core`) | Checklist for the Workshop rebuild |
 
 **Downstream products that import the engine:**
 
@@ -122,7 +129,7 @@ The repo is a `uv` workspace: **eleven Python packages**, plus the **`packages/h
 | Package / tree | Purpose |
 |---|---|
 | `maistro-core` | The library: orchestration, agents, memory, security, skills, tools, router, runs, workspaces, extensions host |
-| `maistro-server` | FastAPI HTTP surface around `maistro-core` |
+| `maistro-server` | Full API surface and UI-enabling functionality over `maistro-core` |
 | `maistro-turing` | Autonoetic self-model package (mood, drives, proactive producers) |
 | `maistro-canvas` | Canvas engine (Python library + built-in worker) + the standalone Node book-maker POC |
 | `maistro-evolve` | Elo-tournament optimizer for agent self-improvement |
@@ -132,7 +139,7 @@ The repo is a `uv` workspace: **eleven Python packages**, plus the **`packages/h
 | `maistro-design` | Open Design integration: renderer registry, `/v1/design/*` routes, domain packs |
 | `maistro-ext-sdk` | Public third-party extension manifest & validation contract (zero `maistro-*` dependencies) |
 | `maistro-ext-harness` | Stdlib-only conformance runner for out-of-tree extension CI |
-| `packages/hive-conductor/` | Workspaces (Agent Conductor) app: React 19 frontend, FastAPI BFF, Docker |
+| `packages/hive-conductor/` | Existing app and rebuild checklist: React 19 frontend, FastAPI BFF, Docker |
 
 ## Architecture at a glance
 
@@ -182,6 +189,8 @@ tested modules with no call path, so "the code is there" is not the bar.
 | **v1.1+** | Deliberately not in v1. |
 
 ### Workspaces (Agent Conductor) — web UI
+
+This table describes the existing Hive Conductor app. New UI work goes into mAIstro's Workshop.
 
 | Feature | Status | Notes |
 |---|---|---|
@@ -272,6 +281,7 @@ For the subsystem-by-subsystem view — who owns each subsystem's lifecycle, per
 | [`docs/README.md`](docs/README.md) | Folder map, authority hierarchy, validation commands |
 | [`ROADMAP.md`](ROADMAP.md) | Release horizons and v1.0 contract |
 | [`BACKLOG.md`](BACKLOG.md) | Item-level work (`engine-NNN`, `conductor-NNN`, …) |
+| [`docs/architecture/CORE-SERVER-WORKSHOP.md`](docs/architecture/CORE-SERVER-WORKSHOP.md) | Target layers: core, server and Workshop |
 | [`docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md) | Canonical Projects tabs, Home scope, module/widget composition (page-shape authority) |
 | [`docs/architecture/WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md) | Cutover seam contracts, retirement ledger, M1/M3 gates |
 | [`docs/quality-gates.md`](docs/quality-gates.md) | What CI ratchets enforce |
@@ -320,7 +330,7 @@ maistro-engine/
 │   ├── maistro-registry/             # Registry / front-matter CI helpers
 │   ├── maistro-ext-sdk/              # Public third-party extension SDK
 │   ├── maistro-ext-harness/          # Out-of-tree extension conformance harness
-│   └── hive-conductor/               # Workspaces (Agent Conductor) app (frontend + backend + Docker)
+│   └── hive-conductor/               # Existing app; checklist for the Workshop rebuild
 ├── extensions/                       # Reference out-of-tree extensions & namespace policy
 ├── quality/                          # CI ratchet baselines & authorizations
 ├── formal/                           # Property-based conformance tests (Hypothesis; separate CI)

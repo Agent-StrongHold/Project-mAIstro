@@ -41,6 +41,8 @@ owners:
 
 # SPEC-120326-b51f: Project-first Workspace composition contracts
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](../architecture/CORE-SERVER-WORKSHOP.md) sets where this work lands. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement. These contracts are implemented in the new stack.
+
 ## Finding addressed
 
 ADR-120326-b51e accepts the owner's Project-first decision but leaves the concrete

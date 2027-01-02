@@ -4,8 +4,9 @@
 owner made and the open work it changes. Where an older document, issue or ADR
 says otherwise, the decision below takes precedence until that record is updated.
 
-Product layers are recorded in `docs/architecture/CORE-SERVER-WORKSHOP.md` on
-[PR #3364](https://github.com/Agent-StrongHold/Project-mAIstro/pull/3364).
+Product layers are described in [CORE-SERVER-WORKSHOP.md](CORE-SERVER-WORKSHOP.md).
+The cutover acceptance criteria are
+[SPEC-122926-caf2](../specs/SPEC-122926-caf2-workshop-cutover-acceptance.md).
 The persistent-agent specification, `docs/architecture/persistent-agent.md`, is on
 [PR #3196](https://github.com/Agent-StrongHold/Project-mAIstro/pull/3196) and is
 not on `develop` yet. References to its sections use the symbol §.

@@ -1,5 +1,7 @@
 # maistro-factory: canonical term and module ownership
 
+> **Owner direction (2026-12-28):** [Core, server and Workshop](CORE-SERVER-WORKSHOP.md) takes precedence over this document. Domain behavior goes in `maistro-core`, the API and UI-enabling functionality in `maistro-server`, and the UI is built new in `packages/maistro-workshop`. Hive Conductor is the checklist of capabilities to reimplement.
+
 **Canonical product term:** `maistro-factory` (owner naming decision,
 2026-12-02, [issue #2625](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2625)).
 Same naming-decision pattern as Arrangement (#783): this document records the
