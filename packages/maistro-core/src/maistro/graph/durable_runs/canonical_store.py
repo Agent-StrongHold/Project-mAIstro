@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -202,6 +202,30 @@ def _answered_hitl_evidence(
         if moment.tzinfo is not None:
             evidence[str(node_id)] = moment
     return evidence
+
+
+def _terminal_settlement_payload(
+    continuation: GraphContinuation, node_runs: Sequence[NodeRun]
+) -> tuple[object | None, str | None]:
+    """Derive the (result, error) a terminal-first Run settlement must write.
+
+    A COMPLETED Run re-derives its result from the mirrored NodeRun evidence,
+    the one way `_mark_completed` derives it. A FAILED or CANCELLED Run
+    settles with the approved Run-level cause persisted beside the
+    continuation (#3124) -- never a NodeRun's diagnostic and never raw
+    exception detail. Historical checkpoints written before that field
+    existed report the evidence as explicitly incomplete rather than
+    inventing a cause.
+    """
+    if continuation.status is RunStatus.COMPLETED:
+        return terminal_run_payload(node_runs, continuation.status)
+    cause = continuation.terminal_cause
+    if cause is not None:
+        return None, f"{cause}: original detail not persisted"
+    return None, (
+        f"Graph continuation settled {continuation.status.value} before canonical "
+        "settlement; original error not persisted (incomplete legacy evidence)"
+    )
 
 
 def _requeue_answered_nodes(
@@ -746,9 +770,10 @@ class CanonicalDurableRunStore:
         Run-level cause (a halt, an exhausted step budget, a cancellation)
         that was written only on the Run, while its open NodeRuns got cascade
         errors -- and `mirror_lifecycle` writes those NodeRuns before the Run.
-        So its error says the original was not persisted rather than passing
-        a NodeRun's error off as the Run's. Open NodeRuns are settled by the
-        spine's own terminal cascade.
+        Preserve the approved Run-level cause stored with the continuation,
+        never a NodeRun's error or raw exception detail. Historical checkpoints
+        without that field explicitly report incomplete evidence. Open NodeRuns
+        are settled by the spine's own terminal cascade.
         """
         target = continuation.status
         run_id = canonical.run_id
@@ -764,14 +789,7 @@ class CanonicalDurableRunStore:
             record, continuation
         ) and not self._terminal_long_observed(continuation, moment):
             return False
-        if target is RunStatus.COMPLETED:
-            result, error = terminal_run_payload(record.node_runs, target)
-        else:
-            result = None
-            error = (
-                f"Graph continuation settled {target.value} before canonical settlement; "
-                "original error not persisted"
-            )
+        result, error = _terminal_settlement_payload(continuation, record.node_runs)
         desired_run = transition_run(record.run, target, result=result, error=error)
         desired = record.model_copy(update={"run": desired_run})
         settled = await self._repair_terminal_checkpoint(
