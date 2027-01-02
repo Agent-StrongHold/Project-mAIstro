@@ -184,6 +184,48 @@ async def test_registering_identical_content_again_is_a_no_op(store: Any, reques
     assert await store.versions(template_id) == [1]
 
 
+async def test_a_shared_template_is_listed_in_every_workspace(store: Any, request: Any) -> None:
+    template_id = _ids(request, "-shared")
+    shared = _template(template_id=template_id, workspace_id="seed-workspace")
+    await store.put(shared.model_copy(update={"shared": True}))
+
+    listed = await store.list_for_workspace(f"{WORKSPACE}-{request.node.name}")
+
+    assert any(item.template_id == template_id and item.shared for item in listed)
+
+
+async def test_mark_shared_promotes_a_persisted_seed(store: Any, request: Any) -> None:
+    template_id = _ids(request, "-promote-shared")
+    await store.put(_template(template_id=template_id, workspace_id="seed-workspace"))
+
+    promoted = await store.mark_shared(template_id, 1)
+    again = await store.mark_shared(template_id, 1)
+
+    assert promoted.shared is True
+    assert again.shared is True
+    listed = await store.list_for_workspace(f"{WORKSPACE}-{request.node.name}")
+    assert any(item.template_id == template_id and item.shared for item in listed)
+    with pytest.raises(GraphTemplateConflict, match="read-only"):
+        await store.put(_template(template_id=template_id, node_name="edited"))
+    with pytest.raises(GraphTemplateNotFound):
+        await store.mark_shared(f"{template_id}-missing", 1)
+
+
+async def test_a_shared_template_refuses_a_new_version(store: Any, request: Any) -> None:
+    template_id = _ids(request, "-readonly")
+    shared = _template(template_id=template_id).model_copy(update={"shared": True})
+    await store.put(shared)
+
+    with pytest.raises(GraphTemplateConflict, match="read-only"):
+        await store.put(
+            _template(template_id=template_id, version=2, node_name="edited").model_copy(
+                update={"shared": True}
+            )
+        )
+    with pytest.raises(GraphTemplateConflict, match="read-only"):
+        await store.set_lifecycle(template_id, 1, "retired")
+
+
 async def test_redefining_a_version_is_refused(store: Any, request: Any) -> None:
     """The property the whole registry exists to hold. Silently overwriting
     would make every Run that already cited this version cite something else."""
@@ -218,7 +260,9 @@ async def test_listing_is_scoped_to_one_workspace(store: Any, request: Any) -> N
 
     listed = await store.list_for_workspace(workspace)
 
-    assert [template.template_id for template in listed] == [mine]
+    owned = [template.template_id for template in listed if not template.shared]
+    assert owned == [mine]
+    assert theirs not in {template.template_id for template in listed}
 
 
 # ── the resolver refuses precisely ────────────────────────────────

@@ -539,6 +539,8 @@ class GraphTemplate(BaseModel):
     edges: list[Edge] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
     saved_from: SourceObjectProvenance | None = None
+    shared: bool = False
+    """Built-in templates usable from every Workspace. Shared templates are read-only."""
 
     @model_validator(mode="after")
     def _validate_edges(self) -> GraphTemplate:
@@ -559,8 +561,17 @@ class GraphTemplate(BaseModel):
         # Both exclusions carry the reasons `NodeTemplate._reusable_content`
         # records, for the same objects one level up: a Graph's origin and a
         # Graph template's lifecycle are facts about it, not content of it.
+        # `shared` is ownership, like `workspace_id`: a built-in template is
+        # the same topology whether or not a Workspace lists it.
         return self.model_dump(
-            exclude={"template_id", "workspace_id", "version", "saved_from", "lifecycle"},
+            exclude={
+                "template_id",
+                "workspace_id",
+                "version",
+                "saved_from",
+                "lifecycle",
+                "shared",
+            },
             mode="json",
         )
 

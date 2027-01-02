@@ -1,6 +1,6 @@
 {
   "capture_command": "python -m tests.cross_product_parity.capture_schedule_inspection",
-  "change_reason": "The v1 audit status completed drifted: canonical admission audits queued before the Run completes.",
+  "change_reason": "The v1 audit status completed drifted: canonical admission audits queued before the Run completes. Canonical schedule dumps now include pause_reason (#3344).",
   "scenarios": {
     "late_occurrence_is_catchup": {
       "scheduled_for": "2026-08-21T12:00:00+00:00",
@@ -82,7 +82,8 @@
       "recovered_occurrences": [],
       "pending_fires": [],
       "persona_id": null,
-      "actor_principal_id": "builders-parity-owner"
+      "actor_principal_id": "builders-parity-owner",
+      "pause_reason": null
     },
     "restart_preserves_cursor_without_second_run": {
       "before": {
@@ -106,7 +107,8 @@
         "recovered_occurrences": [],
         "pending_fires": [],
         "persona_id": null,
-        "actor_principal_id": "builders-parity-owner"
+        "actor_principal_id": "builders-parity-owner",
+        "pause_reason": null
       },
       "after": {
         "schedule_id": "parity-schedule",
@@ -129,7 +131,8 @@
         "recovered_occurrences": [],
         "pending_fires": [],
         "persona_id": null,
-        "actor_principal_id": "builders-parity-owner"
+        "actor_principal_id": "builders-parity-owner",
+        "pause_reason": null
       },
       "runs": [
         {

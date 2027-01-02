@@ -411,6 +411,10 @@ def _merged(stored: Schedule | None, definition: Schedule) -> Schedule:
     if stored is None:
         return definition
     recurrence_changed = (definition.cron, definition.timezone) != (stored.cron, stored.timezone)
+    # `pause_reason` is admission state, like the cursors. A definition refresh
+    # that leaves the schedule disabled must not wipe the reason the operator
+    # reads; re-enabling clears it.
+    pause_reason = None if definition.enabled else (definition.pause_reason or stored.pause_reason)
     return definition.model_copy(
         update={
             "last_fired_at": stored.last_fired_at,
@@ -420,6 +424,7 @@ def _merged(stored: Schedule | None, definition: Schedule) -> Schedule:
             "created_at": stored.created_at,
             "recovered_occurrences": stored.recovered_occurrences,
             "pending_fires": stored.pending_fires,
+            "pause_reason": pause_reason,
         }
     )
 

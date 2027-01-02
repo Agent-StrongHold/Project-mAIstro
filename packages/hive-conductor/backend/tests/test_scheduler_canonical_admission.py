@@ -184,6 +184,8 @@ def test_a_schedule_whose_actor_lost_workspace_membership_is_not_admitted(
         still = await container.schedule_store.get("s-1")
         assert still is not None
         assert still.runs_so_far == 1, "revocation stops future automatic fires"
+        assert still.enabled is False
+        assert still.pause_reason == "membership lost"
         assert len(container.run_store._runs) == 1, (  # type: ignore[attr-defined]
             "the revoked actor's next occurrence never admits"
         )
@@ -532,33 +534,20 @@ def test_persisted_template_survives_empty_registry(monkeypatch: pytest.MonkeyPa
     asyncio.run(scenario())
 
 
-def test_foreign_workspace_template_is_reused_and_the_run_lands_in_the_schedules_workspace(
+def test_foreign_workspace_template_is_refused_and_the_schedule_pauses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#290 (f283f41a): a template already registered under another Workspace
-    is reused, not refused, and the admitted Run still lands in the
-    schedule's Workspace.
+    """#3344: a Workspace-owned template cannot be fired from another Workspace.
 
-    The store keys templates by ``(template_id, version)`` and refuses
-    divergent content itself, so a bundled seed's entry is content-identical
-    across Workspaces and its ``workspace_id`` is provenance, not authority.
-    Refusing the reuse used to leave a schedule unable to ever compute a
-    cursor (and thus ``next_run``) once the template had been primed under
-    another Workspace — including stale state from a previous process. The
-    other half of the contract lives in the admitter: it instantiates with
-    ``schedule.workspace_id``, so the template's provenance never decides
-    where the Run executes.
+    Shared built-in templates are the exception and are covered separately.
+    A foreign owned template pauses the schedule with a visible reason and
+    admits no Run.
     """
 
     from services.scheduler import _ScheduleRunner
 
     async def scenario() -> None:
         container, row, _root = await _fixture()
-        # The store's entry was primed under a foreign Workspace first: a
-        # bundled seed another Workspace's schedule put there, or stale state
-        # from a previous process. Content is identical, so the store accepts
-        # the re-registration (its conflict refusal keys on content, not
-        # provenance).
         stored = await container.template_store.get("scheduled-template", version=1)
         assert stored is not None
         foreign = stored.model_copy(update={"workspace_id": "ws-other"})
@@ -573,21 +562,183 @@ def test_foreign_workspace_template_is_reused_and_the_run_lands_in_the_schedules
                 "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
             )
             recorded = await container.schedule_store.get("s-1")
+            assert recorded is not None
+            assert recorded.last_run_id is None
+            assert recorded.enabled is False
+            assert recorded.pause_reason
+            assert "Workspace" in recorded.pause_reason
+            import stores
+
+            projected = stores.schedules.get("s-1")
+            assert projected is not None
+            assert projected.enabled is False
+            assert projected.pause_reason == recorded.pause_reason
+            runs = list(container.run_store._runs.values())  # type: ignore[attr-defined]
+            assert runs == []
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_shared_template_from_another_workspace_still_fires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3344: a built-in shared template works in every Workspace.
+
+    The Run still lands in the schedule's Workspace, not the template's
+    seed Workspace.
+    """
+
+    from services.scheduler import _ScheduleRunner
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(template=False)
+        from maistro.graph.definitions import GraphTemplate, Node
+
+        await container.template_store.put(
+            GraphTemplate(
+                template_id="scheduled-template",
+                workspace_id="ws-other",
+                version=1,
+                name="Scheduled template",
+                shared=True,
+                nodes=[
+                    Node(
+                        node_id="only",
+                        node_type="transform.alias_keys",
+                        parameters={"mapping": {}},
+                    )
+                ],
+                edges=[],
+                metadata={"entry_node": "only"},
+            )
+        )
+
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            recorded = await container.schedule_store.get("s-1")
             assert recorded is not None and recorded.last_run_id
             runs = list(container.run_store._runs.values())  # type: ignore[attr-defined]
             assert len(runs) == 1
-            # The Run's Workspace is the schedule's, never the template's
-            # provenance.
             assert runs[0].workspace_id == "ws-1"
             assert runs[0].workspace_id != "ws-other"
-            # Reuse, not rewrite: the store still holds the
-            # foreign-provenance entry, unchanged.
-            still = await container.template_store.get("scheduled-template", version=1)
-            assert still is not None
-            assert still.workspace_id == "ws-other"
-            assert still.content_hash == foreign.content_hash
         finally:
             _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_a_bundled_seed_fires_in_a_second_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#3344: a bundled Hive template is shared, so every Workspace can fire it."""
+
+    from services.dag_agents import get_registry
+    from services.scheduler import _ScheduleRunner
+
+    from maistro.graph.template_adapter import descriptor_to_template
+    from maistro.workspaces.model import WorkspaceRole
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(template=False, workspace=True)
+        await container.workspace_store.create(
+            creator_user_id="ws-admin", name="Second", workspace_id="ws-2"
+        )
+        await container.workspace_store.set_membership(
+            "ws-2", user_id="user-1", role=WorkspaceRole.CONTRIBUTOR
+        )
+        second_root = await container.project_scope_store.root_for_workspace("ws-2")
+        descriptor = get_registry().get("daily-status")
+        assert descriptor is not None
+        primed = descriptor_to_template(descriptor, workspace_id="ws-1", shared=True)
+        await container.template_store.put(primed)
+
+        foreign = row.model_copy(
+            update={
+                "id": "s-2",
+                "workspace_id": "ws-2",
+                "project_id": second_root.project_id,
+                "mission_template_id": "daily-status",
+            }
+        )
+        _install_row(foreign)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-2", foreign, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            stored = await container.template_store.get("daily-status", version=descriptor.version)
+            assert stored is not None and stored.shared is True
+            recorded = await container.schedule_store.get("s-2")
+            assert recorded is not None and recorded.last_run_id
+            assert recorded.workspace_id == "ws-2"
+            runs = list(container.run_store._runs.values())  # type: ignore[attr-defined]
+            assert len(runs) == 1
+            assert runs[0].workspace_id == "ws-2"
+        finally:
+            _remove_row(foreign)
+
+    asyncio.run(scenario())
+
+
+def test_a_persisted_unshared_seed_is_promoted_before_a_foreign_fire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A seed stored before templates carried `shared` still fires elsewhere."""
+
+    from services.dag_agents import get_registry
+    from services.scheduler import _ScheduleRunner
+
+    from maistro.graph.template_adapter import descriptor_to_template
+    from maistro.workspaces.model import WorkspaceRole
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(template=False, workspace=True)
+        await container.workspace_store.create(
+            creator_user_id="ws-admin", name="Second", workspace_id="ws-2"
+        )
+        await container.workspace_store.set_membership(
+            "ws-2", user_id="user-1", role=WorkspaceRole.CONTRIBUTOR
+        )
+        second_root = await container.project_scope_store.root_for_workspace("ws-2")
+        descriptor = get_registry().get("daily-status")
+        assert descriptor is not None
+        legacy = descriptor_to_template(descriptor, workspace_id="ws-1")
+        assert legacy.shared is False
+        await container.template_store.put(legacy)
+
+        foreign = row.model_copy(
+            update={
+                "id": "s-legacy-seed",
+                "workspace_id": "ws-2",
+                "project_id": second_root.project_id,
+                "mission_template_id": "daily-status",
+            }
+        )
+        _install_row(foreign)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-legacy-seed", foreign, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            stored = await container.template_store.get("daily-status", version=descriptor.version)
+            assert stored is not None and stored.shared is True
+            recorded = await container.schedule_store.get("s-legacy-seed")
+            assert recorded is not None and recorded.last_run_id
+            runs = list(container.run_store._runs.values())  # type: ignore[attr-defined]
+            assert len(runs) == 1
+            assert runs[0].workspace_id == "ws-2"
+        finally:
+            _remove_row(foreign)
 
     asyncio.run(scenario())
 
@@ -1117,5 +1268,146 @@ def test_restart_after_a_cursor_crash_keeps_the_same_run(
             assert len(await second.run_store.list_attempts(node_run.node_run_id)) == 1
         finally:
             await second.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_evaluate_schedule_pauses_after_membership_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unlocked evaluate path pauses a stored schedule that lost membership."""
+
+    from services.scheduler import _ScheduleRunner, put_canonical_definition
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        await put_canonical_definition("s-1", row)
+        await container.workspace_store.remove_membership("ws-1", user_id="user-1")
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            recorded = await container.schedule_store.get("s-1")
+            assert recorded is not None
+            assert recorded.enabled is False
+            assert recorded.pause_reason == "membership lost"
+            assert recorded.last_run_id is None
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_membership_loss_before_the_canonical_row_exists_still_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no stored definition there is nothing to pause, and the fire still refuses."""
+
+    from services.scheduler import _ScheduleRunner
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        await container.workspace_store.remove_membership("ws-1", user_id="user-1")
+        try:
+            with pytest.raises(ValueError, match="no longer a Workspace member"):
+                await _ScheduleRunner()._evaluate_schedule(
+                    "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+                )
+            assert await container.schedule_store.get("s-1") is None
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_an_unknown_project_pauses_the_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.scheduler import _ScheduleRunner, put_canonical_definition
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        await put_canonical_definition("s-1", row)
+        stored = await container.schedule_store.get("s-1")
+        assert stored is not None
+        await container.schedule_store.put(
+            stored.model_copy(update={"project_id": "missing-project"})
+        )
+        row.project_id = "missing-project"
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            recorded = await container.schedule_store.get("s-1")
+            assert recorded is not None
+            assert recorded.enabled is False
+            assert recorded.pause_reason == "project access lost"
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_a_schedule_with_no_mission_template_admits_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.scheduler import _ScheduleRunner
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        row.mission_template_id = ""
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        try:
+            await _ScheduleRunner()._evaluate_schedule(
+                "s-1", row, now=datetime(2026, 8, 21, 12, 5, tzinfo=UTC)
+            )
+            assert await container.schedule_store.get("s-1") is None
+            assert list(container.run_store._runs.values()) == []  # type: ignore[attr-defined]
+        finally:
+            _remove_row(row)
+
+    asyncio.run(scenario())
+
+
+def test_a_manual_fire_pauses_when_membership_is_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.scheduler import (
+        ScheduleNotFireable,
+        _ScheduleRunner,
+        fire_now,
+        put_canonical_definition,
+    )
+
+    async def scenario() -> None:
+        container, row, _root = await _fixture(workspace=True)
+        _install_row(row)
+        monkeypatch.setattr(
+            _ScheduleRunner, "_canonical_container", staticmethod(lambda: container)
+        )
+        await put_canonical_definition("s-1", row)
+        await container.workspace_store.remove_membership("ws-1", user_id="user-1")
+        try:
+            with pytest.raises(ScheduleNotFireable, match="no longer a Workspace member"):
+                await fire_now("s-1", fire_id="lost-member")
+            recorded = await container.schedule_store.get("s-1")
+            assert recorded is not None
+            assert recorded.enabled is False
+            assert recorded.pause_reason == "membership lost"
+        finally:
+            _remove_row(row)
 
     asyncio.run(scenario())

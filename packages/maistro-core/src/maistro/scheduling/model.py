@@ -186,6 +186,8 @@ class Schedule(BaseModel):
 
     persona_id: str | None = None
     actor_principal_id: str | None = None
+    pause_reason: str | None = None
+    """Why admission paused this schedule. Empty while the schedule may fire."""
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)
 

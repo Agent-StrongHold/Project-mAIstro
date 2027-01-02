@@ -15,12 +15,12 @@
     {
       "path": "fixtures/v2/inspection.json",
       "product": "inspection",
-      "sha256": "3825018308103b9f5eba342962a7601e95c7dbd726c3e7154d4e742dd42372b7"
+      "sha256": "11f7849ae0c26048d7f0e3bb9a27f537f3bb1497ee2f7e9f28d71fba14394f3b"
     },
     {
       "path": "fixtures/v2/schedules.json",
       "product": "schedules",
-      "sha256": "a68f34ad6cd161a39fdd52aae8b59820d22075ef403656d8e21f3a7fa9bb0fd6"
+      "sha256": "66979f257aed46afccebf87d0578f9fa235601bcb3878d9189499c0dc41c5492"
     }
   ]
 }

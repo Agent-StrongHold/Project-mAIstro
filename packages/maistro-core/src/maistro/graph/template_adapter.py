@@ -123,19 +123,24 @@ def descriptor_to_template(
     descriptor: DagAgentDescriptor,
     *,
     workspace_id: str,
+    shared: bool = False,
 ) -> GraphTemplate:
     """Project a registered DAG-as-agent descriptor into a GraphTemplate.
 
     The registry's registration counter becomes the template version, so
     ``TemplateProvenance`` on instantiated Graphs names the exact registered
-    revision a Run executed.
+    revision a Run executed. Bundled seeds pass ``shared=True`` so every
+    Workspace can fire the same built-in graph.
     """
-    return snapshot_to_template(
+    template = snapshot_to_template(
         dict(descriptor.snapshot),
         workspace_id=workspace_id,
         template_id=descriptor.dag_id,
         version=descriptor.version,
     )
+    if shared:
+        return template.model_copy(update={"shared": True})
+    return template
 
 
 __all__ = ["descriptor_to_template", "snapshot_to_template"]

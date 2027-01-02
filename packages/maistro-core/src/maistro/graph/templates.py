@@ -150,9 +150,45 @@ class GraphTemplateConflict(ValueError):
     """A version of this template already exists with different content."""
 
 
+SHARED_TEMPLATE_READ_ONLY = "shared templates are read-only"
+
+
+def refuse_shared_template_write(
+    incoming: GraphTemplate,
+    *,
+    existing: GraphTemplate | None,
+    family_shared: bool,
+) -> None:
+    """Refuse any write that would edit a built-in shared template.
+
+    An identical re-registration of the same shared version stays allowed so a
+    seed can run twice. A new version, a content change, or clearing `shared`
+    is an edit and is refused.
+    """
+    if existing is not None and existing.shared:
+        if (
+            incoming.shared
+            and incoming.content_hash == existing.content_hash
+            and incoming.workspace_id == existing.workspace_id
+        ):
+            return
+        raise GraphTemplateConflict(SHARED_TEMPLATE_READ_ONLY)
+    if family_shared:
+        raise GraphTemplateConflict(SHARED_TEMPLATE_READ_ONLY)
+    if existing is not None and incoming.shared != existing.shared:
+        raise GraphTemplateConflict(SHARED_TEMPLATE_READ_ONLY)
+
+
+def template_usable_in(template: GraphTemplate, workspace_id: str) -> bool:
+    """Whether ``workspace_id`` may instantiate ``template``."""
+    return template.shared or template.workspace_id == workspace_id
+
+
 @runtime_checkable
 class GraphTemplateStore(Protocol):
     async def put(self, template: GraphTemplate) -> GraphTemplate: ...
+
+    async def mark_shared(self, template_id: str, version: int) -> GraphTemplate: ...
 
     async def set_lifecycle(
         self, template_id: str, version: int, lifecycle: TemplateLifecycle
@@ -219,6 +255,24 @@ class InMemoryGraphTemplateStore:
     def __init__(self) -> None:
         self._templates: dict[tuple[str, int], GraphTemplate] = {}
 
+    async def mark_shared(self, template_id: str, version: int) -> GraphTemplate:
+        """Promote a previously persisted built-in seed to a shared template.
+
+        Ordinary ``put`` refuses to flip ``shared``, because that flag is
+        ownership. A seed written before templates carried the flag still has
+        to become usable from every Workspace.
+        """
+        found = self._templates.get((template_id, version))
+        if found is None:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        if found.shared:
+            return found.model_copy(deep=True)
+        stored = found.model_copy(update={"shared": True})
+        self._templates[(template_id, version)] = stored
+        return stored.model_copy(deep=True)
+
     async def put(self, template: GraphTemplate) -> GraphTemplate:
         """Register one version. Re-registering identical content is a no-op.
 
@@ -229,6 +283,12 @@ class InMemoryGraphTemplateStore:
         """
         key = (template.template_id, template.version)
         existing = self._templates.get(key)
+        family_shared = any(
+            stored.shared
+            for (found_id, _version), stored in self._templates.items()
+            if found_id == template.template_id
+        )
+        refuse_shared_template_write(template, existing=existing, family_shared=family_shared)
         if existing is not None and existing.content_hash != template.content_hash:
             raise GraphTemplateConflict(
                 f"GraphTemplate {template.template_id!r} version {template.version} already "
@@ -257,6 +317,8 @@ class InMemoryGraphTemplateStore:
             raise GraphTemplateNotFound(
                 f"no GraphTemplate {template_id!r} version {version} to promote"
             )
+        if found.shared:
+            raise GraphTemplateConflict(SHARED_TEMPLATE_READ_ONLY)
         found.lifecycle = lifecycle
 
     async def lifecycle_of(self, template_id: str, version: int) -> TemplateLifecycle:
@@ -296,7 +358,7 @@ class InMemoryGraphTemplateStore:
         found = [
             template.model_copy(deep=True)
             for template in self._templates.values()
-            if template.workspace_id == workspace_id
+            if template.workspace_id == workspace_id or template.shared
         ]
         found.sort(key=lambda template: (template.name, template.template_id, template.version))
         return found
@@ -472,6 +534,7 @@ class InMemoryNodeTemplateStore:
 
 
 __all__ = [
+    "SHARED_TEMPLATE_READ_ONLY",
     "GraphTemplateConflict",
     "GraphTemplateNotFound",
     "GraphTemplateStore",
@@ -484,7 +547,9 @@ __all__ = [
     "TemplateLifecycleStore",
     "TemplatePromotionAudit",
     "promote_audited",
+    "refuse_shared_template_write",
     "require_node_template",
     "require_template",
     "revalidated",
+    "template_usable_in",
 ]

@@ -53,6 +53,7 @@ from maistro.runs.store import run_cursor_key
 from maistro.scheduling.model import Schedule
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.types.config import AgentConfig
+from maistro.workspaces.model import WorkspaceRole
 
 
 class _TickIn(BaseModel):
@@ -139,6 +140,11 @@ async def test_the_schedule_admitter_run_reaches_the_consumer_tick() -> None:
         await container.workspace_store.create(
             creator_user_id="test", name=workspace, workspace_id=workspace
         )
+    await container.workspace_store.set_membership(
+        workspace,
+        user_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+        role=WorkspaceRole.CONTRIBUTOR,
+    )
     root = await container.project_scope_store.create_root(workspace)
     now = datetime.now(UTC).replace(second=0, microsecond=0)
     template = GraphTemplate(
@@ -217,6 +223,11 @@ async def test_admitted_schedule_run_executes_on_the_sqlite_container(tmp_path: 
             await container.workspace_store.create(
                 creator_user_id="test", name=workspace, workspace_id=workspace
             )
+        await container.workspace_store.set_membership(
+            workspace,
+            user_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+            role=WorkspaceRole.CONTRIBUTOR,
+        )
         root = await container.project_scope_store.create_root(workspace)
         template = GraphTemplate(
             template_id="sqlite-admitter-consumer-template",

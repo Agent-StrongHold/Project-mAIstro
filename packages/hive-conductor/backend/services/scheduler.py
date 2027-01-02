@@ -33,6 +33,13 @@ from maistro.scheduling.model import DEFAULT_CATCHUP_WINDOW_SECONDS
 
 logger = logging.getLogger(__name__)
 
+_SCOPE_PAUSE_REASONS = {
+    "schedule has no actor principal": "membership lost: schedule has no actor",
+    "schedule actor is no longer a Workspace member": "membership lost",
+    "schedule names unknown Project": "project access lost",
+    "schedule Project does not belong to its Workspace": "project belongs to another Workspace",
+}
+
 _DEFAULT_TIMEZONE = "UTC"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _DEFAULT_CATCHUP_WINDOW_SECONDS = DEFAULT_CATCHUP_WINDOW_SECONDS
@@ -523,6 +530,7 @@ def _hive_updates_from_canonical(definition: Schedule) -> dict[str, Any]:
         "cron_expression": definition.cron,
         "mission_template_id": definition.graph_template_id,
         "enabled": definition.enabled,
+        "pause_reason": definition.pause_reason,
         "timezone": definition.timezone,
         "max_runs": definition.max_runs,
         "catchup_window_seconds": definition.catchup_window_seconds,
@@ -937,6 +945,42 @@ class _ScheduleRunner:
         root = await container.project_scope_store.root_for_workspace(workspace_id)
         return workspace_id, root.project_id
 
+    async def _pause_lost_scope(
+        self,
+        sid: str,
+        definition: Schedule | None,
+        container: Any,
+        exc: ValueError,
+    ) -> bool:
+        """Persist a visible pause when firing lost membership or project access.
+
+        Archived Workspaces stay enabled: reactivation resumes the owed
+        occurrence. Other scope refusals used to raise before admission, which
+        left the schedule enabled and retried forever.
+        """
+        message = str(exc)
+        reason = _SCOPE_PAUSE_REASONS.get(message)
+        if reason is None and message.startswith("schedule names unknown Project "):
+            reason = "project access lost"
+        if reason is None:
+            return False
+        stored = await container.schedule_store.get(sid)
+        target = stored if stored is not None else definition
+        if target is None:
+            return False
+        paused = await container.schedule_store.put(
+            target.model_copy(
+                update={
+                    "enabled": False,
+                    "pause_reason": reason,
+                    "updated_at": datetime.now(UTC),
+                }
+            )
+        )
+        logger.warning("Schedule %s paused: %s (%s)", sid, reason, message)
+        self._project_cursor(sid, paused)
+        return True
+
     async def _prime_template(self, definition: Schedule, container: Any) -> None:
         """Persist the current Hive DAG descriptor as a canonical GraphTemplate.
 
@@ -949,28 +993,37 @@ class _ScheduleRunner:
         existing = await template_store.get(
             definition.graph_template_id, version=definition.template_version
         )
-        if existing is not None:
-            # A bundled seed's template is content-identical across Workspaces:
-            # the template store keys it by (template_id, version), and a
-            # differing content under the same version is already refused by
-            # the store itself. Reusing the existing template across Workspaces
-            # is therefore safe — the Run's Workspace comes from the schedule,
-            # not from the template's provenance — and refusing it here would
-            # leave the schedule unable to ever compute a cursor (and thus
-            # `next_run`) once the template had been primed under another
-            # Workspace, including stale state from a previous process.
-            return
 
         from maistro.graph.template_adapter import descriptor_to_template
+        from maistro.graph.templates import template_usable_in
         from services.dag_agents import get_registry
 
+        if existing is not None and template_usable_in(existing, definition.workspace_id):
+            # A persisted template this Workspace may already fire does not
+            # need the in-process registry. A restart with an empty registry
+            # must keep firing that stored target.
+            return
         descriptor = get_registry().get(definition.graph_template_id)
+        if existing is not None:
+            # A bundled seed written before templates carried `shared` is still
+            # the same built-in graph. Promote that stored row when its content
+            # matches the registry descriptor, so this other Workspace can fire
+            # it. A private template with different content stays private.
+            if (
+                descriptor is not None
+                and existing.content_hash
+                == descriptor_to_template(
+                    descriptor, workspace_id=definition.workspace_id, shared=True
+                ).content_hash
+            ):
+                await template_store.mark_shared(existing.template_id, existing.version)
+            return
         if descriptor is None:
             # ScheduleRunAdmitter will return the precise GraphTemplateNotFound
             # failure and, critically, leave the occurrence owed.
             return
         await template_store.put(
-            descriptor_to_template(descriptor, workspace_id=definition.workspace_id)
+            descriptor_to_template(descriptor, workspace_id=definition.workspace_id, shared=True)
         )
 
     async def _definition_for(
@@ -1035,6 +1088,7 @@ class _ScheduleRunner:
                 "last_run_id": recorded.last_run_id,
                 "next_run": recorded.next_due_at,
                 "enabled": recorded.enabled,
+                "pause_reason": recorded.pause_reason,
                 "updated_at": datetime.now(UTC),
             }
         )
@@ -1092,6 +1146,39 @@ class _ScheduleRunner:
                 },
             )
 
+    async def _definition_after_scope(
+        self,
+        sid: str,
+        schedule: Any,
+        container: Any,
+        loaded: Schedule | None,
+    ) -> Schedule | None:
+        """Resolve scope, pausing the schedule when membership or project access is gone."""
+        if loaded is None:
+            try:
+                scope = await self._canonical_scope(schedule, container)
+            except ValueError as exc:
+                if await self._pause_lost_scope(sid, None, container, exc):
+                    return None
+                raise
+            definition = await self._definition_for(
+                sid, schedule, store=container.schedule_store, scope=scope
+            )
+            if definition is None:
+                logger.debug("Schedule %s names no mission template; nothing to run", sid)
+            return definition
+        # The locked definition decides what would run, but persistence is not
+        # an authorization grant (#1201): the automatic tick re-runs the same
+        # scope resolution the first put went through, so an actor who has
+        # since lost Workspace membership loses eligibility on this path too.
+        try:
+            await self._canonical_scope(loaded, container)
+        except ValueError as exc:
+            if await self._pause_lost_scope(sid, loaded, container, exc):
+                return None
+            raise
+        return loaded
+
     async def _evaluate_canonical(
         self,
         sid: str,
@@ -1123,24 +1210,9 @@ class _ScheduleRunner:
         from services.workspace_authority import hold_hitl_membership_mutation
 
         async with hold_hitl_membership_mutation():
-            definition = loaded
+            definition = await self._definition_after_scope(sid, schedule, container, loaded)
             if definition is None:
-                scope = await self._canonical_scope(schedule, container)
-                definition = await self._definition_for(
-                    sid, schedule, store=container.schedule_store, scope=scope
-                )
-                if definition is None:
-                    logger.debug("Schedule %s names no mission template; nothing to run", sid)
-                    return
-            else:
-                # The locked definition decides what would run, but persistence
-                # is not an authorization grant (#1201): the automatic tick
-                # re-runs the same scope resolution the first put went through,
-                # so an actor who has since lost Workspace membership loses
-                # eligibility on this path too, not only where the row is rebuilt
-                # from its Hive projection. Refusal raises before the admitter
-                # sees the definition; ``_tick_due`` logs and moves on.
-                await self._canonical_scope(definition, container)
+                return
 
             await self._prime_template(definition, container)
             admission = await admitter.admit_due(
@@ -1243,7 +1315,13 @@ class _ScheduleRunner:
         from services.workspace_authority import hold_hitl_membership_mutation
 
         async with hold_hitl_membership_mutation():
-            scope = await self._canonical_scope(schedule, container)
+            try:
+                scope = await self._canonical_scope(schedule, container)
+            except ValueError as exc:
+                stored = await container.schedule_store.get(sid)
+                if await self._pause_lost_scope(sid, stored, container, exc):
+                    raise ScheduleNotFireable(f"schedule {sid} could not be fired: {exc}") from exc
+                raise
             definition = await self._definition_for(
                 sid, schedule, store=container.schedule_store, scope=scope
             )

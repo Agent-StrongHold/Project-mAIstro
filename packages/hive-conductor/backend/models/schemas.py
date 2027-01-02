@@ -127,6 +127,8 @@ class Schedule(BaseModel):
     cron_expression: str
     mission_template_id: str
     enabled: bool = True
+    # Why admission paused this schedule (#3344). Empty while it may fire.
+    pause_reason: str | None = None
     # The zone `cron_expression` is read in. Defaulted rather than required so
     # a row persisted before the column keeps loading and keeps firing, in UTC
     # exactly as it did — `services/scheduler.py` used to hardcode that.

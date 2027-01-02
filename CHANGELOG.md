@@ -33,6 +33,8 @@ or placeholder-only section.
 
 - **Hive Conductor is no longer a JavaScript or end-to-end merge gate (no linked issue: Hive stays in the tree as a capability checklist until it is deleted).** The JS supply-chain job audits the Canvas frontend only. The required `hive-conductor-e2e` and `hive-conductor-e2e-ui` checks still report, and they no longer build or run Hive.
 
+- **Schedules stay inside one Workspace and recheck access on every firing (#3344).** A schedule cannot instantiate a template owned by another Workspace. Built-in shared templates are read-only and work in every Workspace. Each firing rechecks membership, contributor role, project access and the agent model budget, and lost access pauses the schedule with a visible reason.
+
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
 
 - **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
@@ -3592,6 +3594,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.

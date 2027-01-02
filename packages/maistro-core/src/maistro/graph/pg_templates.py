@@ -13,10 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 from maistro.graph.definitions import GraphTemplate, NodeTemplate, TemplateLifecycle
 from maistro.graph.templates import (
+    SHARED_TEMPLATE_READ_ONLY,
     GraphTemplateConflict,
     GraphTemplateNotFound,
     NodeTemplateConflict,
     NodeTemplateNotFound,
+    refuse_shared_template_write,
     revalidated,
 )
 from maistro.runs.evidence_json import json_of, model_of
@@ -40,6 +42,9 @@ class PgGraphTemplateStore:
         predicate makes the update a no-op for a matching hash and skips it
         otherwise, so an empty result means exactly one thing — a redefinition.
         """
+        existing = await self.get(template.template_id, version=template.version)
+        family_shared = await self._family_shared(template.template_id)
+        refuse_shared_template_write(template, existing=existing, family_shared=family_shared)
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 """INSERT INTO graph_templates
@@ -70,6 +75,35 @@ class PgGraphTemplateStore:
             )
         return template
 
+    async def mark_shared(self, template_id: str, version: int) -> GraphTemplate:
+        """Promote a previously persisted built-in seed to a shared template."""
+        found = await self.get(template_id, version=version)
+        if found is None:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        if found.shared:
+            return found
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """UPDATE graph_templates
+                       SET payload = jsonb_set(payload, '{shared}', 'true'::jsonb, true)
+                   WHERE template_id = $1 AND version = $2
+                   RETURNING template_id""",
+                template_id,
+                version,
+            )
+        if row is None:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        promoted = await self.get(template_id, version=version)
+        if promoted is None or not promoted.shared:
+            raise GraphTemplateNotFound(
+                f"no GraphTemplate {template_id!r} version {version} is registered"
+            )
+        return promoted
+
     async def set_lifecycle(
         self, template_id: str, version: int, lifecycle: TemplateLifecycle
     ) -> None:
@@ -79,6 +113,9 @@ class PgGraphTemplateStore:
         thing moving, and rewriting the whole document to change one key would
         let an in-flight model change ride along with a promotion.
         """
+        found = await self.get(template_id, version=version)
+        if found is not None and found.shared:
+            raise GraphTemplateConflict(SHARED_TEMPLATE_READ_ONLY)
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 """UPDATE graph_templates
@@ -152,6 +189,7 @@ class PgGraphTemplateStore:
             rows = await conn.fetch(
                 """SELECT payload FROM graph_templates
                    WHERE workspace_id = $1
+                      OR COALESCE((payload->>'shared')::boolean, false)
                    ORDER BY name, template_id, version""",
                 workspace_id,
             )
@@ -164,6 +202,17 @@ class PgGraphTemplateStore:
                 template_id,
             )
         return [int(row["version"]) for row in rows]
+
+    async def _family_shared(self, template_id: str) -> bool:
+        async with self._pool.acquire() as conn:
+            found = await conn.fetchval(
+                """SELECT 1 FROM graph_templates
+                   WHERE template_id = $1
+                     AND COALESCE((payload->>'shared')::boolean, false)
+                   LIMIT 1""",
+                template_id,
+            )
+        return found is not None
 
 
 class PgNodeTemplateStore:

@@ -16,7 +16,7 @@
         "scripts/check-reachability.py"
       ],
       "inputs_sha256": "f9d268e526f17df8e7b626f6e2b4a6edcbf7691a5a8cc99066ff9a5de1ca5086",
-      "sha256": "f323a61418e164a7b352f8dd0b7b6326069f152764f563a6b2ca7ad7834ec76a"
+      "sha256": "065e3ec2218724b149c1c9d358eba31f9d03b14bcc9bac72bf8afb81611febc3"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",
@@ -25,8 +25,8 @@
         "tests/cross_product_parity/capture_schedule_inspection.py",
         "tests/golden_baselines/fixtures/v2"
       ],
-      "inputs_sha256": "64236d983afeabbd2581b85bce2a019e6d61229fca7426304339f8dec4440d78",
-      "sha256": "87ec6493cd05882a2c7c3a371b4b66b63756aa7663c741bf9c11807fa7774bb9"
+      "inputs_sha256": "18367da8058041cc20bcaf83a5e829016b14a86e521175c779fea8da039fb741",
+      "sha256": "ac2b8d0c4f4f62797dafccd103b3981b5672b990031d9d8acb8de7e6684db19f"
     }
   ]
 }
