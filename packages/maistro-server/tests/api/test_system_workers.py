@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -182,3 +184,103 @@ async def test_worker_routes_refuse_missing_auth_blank_reason_and_unconfigured_c
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         unconfigured = await client.get("/v1/system-workers")
         assert unconfigured.status_code == 503
+
+
+def _execution_container() -> Any:
+    from unittest.mock import AsyncMock, MagicMock
+
+    container = MagicMock()
+    container.execute_admitted_runs = AsyncMock(return_value=1)
+    container.resume_parked_runs = AsyncMock(return_value=1)
+    container.recover_stranded_chat_admissions = AsyncMock(return_value=1)
+    container.graph_run_store = MagicMock()
+    container.run_store = MagicMock()
+    container.node_resolver = MagicMock()
+    container.guest_peers = MagicMock()
+    container.harness_adapters = {}
+    container.canonical_event_publisher = None
+    container.capability_effects = None
+    return container
+
+
+async def _pause(worker_id: str) -> None:
+    app = _app()
+    _as(app, Principal(user_id="operator", roles=frozenset({"admin"})))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        paused = await client.post(
+            f"/v1/system-workers/{worker_id}/pause",
+            json={"reason": "hold cadence"},
+        )
+        assert paused.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_paused_dispatch_skips_admission_and_due_wakes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from maistro_server import canonical_execution_tick as cadence
+
+    poll = AsyncMock(return_value=0)
+    recover = AsyncMock(return_value=2)
+    wake = AsyncMock(return_value=4)
+    monkeypatch.setattr(cadence, "poll_external_results", poll)
+    monkeypatch.setattr(cadence, "recover_queued_graph_runs", recover)
+    monkeypatch.setattr(cadence, "resume_due_graph_runs", wake)
+    container = _execution_container()
+    await _pause("dispatch")
+
+    assert await cadence.tick_canonical_execution(container) == 3
+    container.execute_admitted_runs.assert_not_called()
+    container.resume_parked_runs.assert_not_called()
+    wake.assert_not_called()
+    container.recover_stranded_chat_admissions.assert_awaited_once()
+    recover.assert_awaited_once()
+    poll.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_paused_recovery_skips_crashed_graph_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from maistro_server import canonical_execution_tick as cadence
+
+    poll = AsyncMock(return_value=8)
+    recover = AsyncMock(return_value=2)
+    wake = AsyncMock(return_value=4)
+    monkeypatch.setattr(cadence, "poll_external_results", poll)
+    monkeypatch.setattr(cadence, "recover_queued_graph_runs", recover)
+    monkeypatch.setattr(cadence, "resume_due_graph_runs", wake)
+    container = _execution_container()
+    await _pause("recovery")
+
+    assert await cadence.tick_canonical_execution(container) == 7
+    poll.assert_not_called()
+    recover.assert_not_called()
+    wake.assert_awaited_once()
+    container.execute_admitted_runs.assert_awaited_once()
+    container.resume_parked_runs.assert_awaited_once()
+    container.recover_stranded_chat_admissions.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_paused_cleanup_skips_stranded_chat_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from maistro_server import canonical_execution_tick as cadence
+
+    monkeypatch.setattr(cadence, "poll_external_results", AsyncMock(return_value=0))
+    monkeypatch.setattr(cadence, "recover_queued_graph_runs", AsyncMock(return_value=0))
+    monkeypatch.setattr(cadence, "resume_due_graph_runs", AsyncMock(return_value=0))
+    container = _execution_container()
+    await _pause("cleanup")
+
+    assert await cadence.tick_canonical_execution(container) == 2
+    container.recover_stranded_chat_admissions.assert_not_called()
+    container.execute_admitted_runs.assert_awaited_once()
+    container.resume_parked_runs.assert_awaited_once()
