@@ -45,6 +45,8 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Chat tool calls select a registered operation before any credential read (#3126).** `maistro-server` chat dispatches model-requested tools through the core selector. An unknown, removed, or handler-less name is unavailable and does not look up a credential. An alias uses the target operation's policy, and a supported call reads only that operation's credential scope.
+
 - **Canvas generation routes deny scope before the provider and do not retry a timeout (#3127).** `/v2/canvas/chat` and `/v2/canvas/image` refuse a foreign Workspace or a non-member before any gateway call, and a successful call returns the Invocation that ran. The Canvas launcher treats a timed-out forward as an unknown outcome and does not generate again. `MAISTRO_GENERATION_TIMEOUT_MS` shortens that deadline; the default stays 120 seconds.
 
 - **Frontend accessibility baselines stay valid through 2027-03-31 (no linked issue: the 2026-12-31 expiry blocked every merge).** `scripts/lint-frontend.mjs` fails the Hive Conductor and Canvas warning ratchets once that date has passed. Both baselines, the source-floor checker, and the standards note now name the renewed date. Warning counts are unchanged.

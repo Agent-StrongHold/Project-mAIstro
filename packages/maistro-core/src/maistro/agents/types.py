@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -60,3 +61,8 @@ class ConductorOutput(BaseModel):
     review: ReviewOutput | None = None
     final_answer: str = ""
     success: bool = True
+    #: Tool calls the model asked this chat turn to run. Empty when the
+    #: conductor answered in text. Selection happens after the turn, in
+    #: ``Container.route_request``, so a missing handler never reaches a
+    #: credential lookup (#3126).
+    tool_calls: list[dict[str, Any]] = []

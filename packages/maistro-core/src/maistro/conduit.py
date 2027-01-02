@@ -87,7 +87,13 @@ def _as_response(result: Any) -> dict[str, Any]:
             return _stop_response(
                 f"Request blocked: {result.block_reason}", finish_reason=CONTENT_FILTER
             )
-        return _stop_response(result.content)
+        response = _stop_response(result.content)
+        if result.tool_calls:
+            response["choices"][0]["message"]["tool_calls"] = [
+                dict(call) for call in result.tool_calls
+            ]
+            response["choices"][0]["finish_reason"] = "tool_calls"
+        return response
     return _stop_response(str(result))
 
 
