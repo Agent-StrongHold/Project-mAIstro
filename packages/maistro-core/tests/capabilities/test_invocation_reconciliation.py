@@ -882,3 +882,85 @@ async def test_naive_timestamps_are_read_as_utc(tmp_path: Path) -> None:
         assert await service.discover_ambiguous(stale_before=datetime(2026, 8, 1)) == []
     finally:
         await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_postgres_reopen_keeps_ambiguous_evidence_reconciliation(pg_pool: Any) -> None:
+    """A PostgreSQL Invocation store keeps ambiguous evidence across a new pool."""
+    if pg_pool is None:
+        pytest.skip("set MAISTRO_TEST_PG_DSN to a migrated PostgreSQL database")
+    from uuid import uuid4
+
+    import asyncpg
+
+    from maistro.capabilities.pg_invocation_store import PgInvocationStore
+    from maistro.persistence import _register_json_codecs
+    from maistro.testing.postgres import postgres_dsn
+
+    suffix = uuid4().hex[:10]
+    run_id = f"run-pg-{suffix}"
+    node_run_id = f"node-pg-{suffix}"
+    effect_key = f"write:pg:{suffix}"
+    store = PgInvocationStore(pg_pool)
+    await store.ensure_schema()
+    service = InvocationExecutionService(store=store)
+
+    async def provider_committed(_provider: Any, _request: Any) -> dict[str, str]:
+        raise _ProcessDeath("provider committed before process death")
+
+    with pytest.raises(_ProcessDeath):
+        await service.invoke(
+            binding=_binding(),
+            run_id=run_id,
+            node_run_id=node_run_id,
+            attempt_id="attempt-1",
+            effect_key=effect_key,
+            request={"id": f"remote-{suffix}"},
+            resolver=_resolver,
+            executor=provider_committed,
+        )
+    running = (
+        await store.list_effect(
+            run_id=run_id,
+            node_run_id=node_run_id,
+            binding_id="binding-1",
+            effect_key=effect_key,
+        )
+    )[0]
+
+    reopened_pool = await asyncpg.create_pool(
+        postgres_dsn(), min_size=1, max_size=2, init=_register_json_codecs
+    )
+    try:
+        reopened = PgInvocationStore(reopened_pool)
+        service = InvocationExecutionService(store=reopened)
+        found = await service.discover_ambiguous(
+            stale_before=datetime.now(UTC) + timedelta(seconds=1)
+        )
+        assert running.invocation_id in {item.invocation_id for item in found}
+        settled = await service.reconcile(
+            running.invocation_id,
+            disposition=ReconciliationDisposition.APPLIED,
+            source="provider-status",
+            actor="provider-a",
+            reason="remote receipt found after reopen",
+            evidence={"remote_id": f"remote-{suffix}"},
+            result={"remote_id": f"remote-{suffix}"},
+            workspace_id="workspace-1",
+            project_id="project-1",
+            stale_before=datetime.now(UTC),
+        )
+        assert settled.status is InvocationStatus.COMPLETED
+    finally:
+        await reopened_pool.close()
+
+    persisted_pool = await asyncpg.create_pool(
+        postgres_dsn(), min_size=1, max_size=2, init=_register_json_codecs
+    )
+    try:
+        persisted = await PgInvocationStore(persisted_pool).get(running.invocation_id)
+        assert persisted is not None
+        assert persisted.status is InvocationStatus.COMPLETED
+        assert persisted.reconciliation_history[-1].evidence == {"remote_id": f"remote-{suffix}"}
+    finally:
+        await persisted_pool.close()
