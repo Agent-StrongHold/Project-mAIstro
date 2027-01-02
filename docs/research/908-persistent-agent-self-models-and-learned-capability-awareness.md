@@ -204,6 +204,55 @@ test: the experiment module defines no calibration math of its own — the
 engine is the imported M8-E harness, extended in place, and zero new
 calibration modules exist under `packages/maistro-core/src/`.
 
+## Executed experiment record — families A/B/C (slice #2990, empirical capability profiles)
+
+Head `a2d6ae9cb1`, 2026-12-21. Procedure: in-process, no network — a
+research-only harness in the test tree
+(`packages/maistro-core/tests/research/test_m8i_capability_profile_experiment_research.py`)
+drives the shipped seams — `InMemoryOutcomeStore` read/write paths, the
+`VariantSelector`, `GraphRun.success_rate()`, and the
+`OutcomeEvidenceGauntlet` — with SPEC-278-shaped `CapabilityProfile`
+dataclasses as the research-only vehicle. The slice-contract guard is
+asserted by test: no profile store lands (`maistro.capabilities.profile`
+asserted unresolvable), the harness imports no persistence modules (AST
+self-inspection), and an agent-actor self-write fails closed:
+
+- **family A (empirical capability estimates by task class)** — profile vs
+  no-profile routing (round-robin, static default specialist, pooled
+  completion-rate read through the declared `get_task_completion_rate`
+  seam) at a matched 22 held-out Run budget: delegation precision 1.0 with
+  the declared-prior fallback vs 0.3636 / 0.0 / 0.4545; held-out
+  `GraphRun.success_rate()` 18/22 vs round-robin 10/22; thin-class
+  cold-start starvation (the naive 2-sample ordering inverts the truth; the
+  prior-fallback profile routes correctly), leakage guard, drift (windowing
+  as the mitigation), and bounded poisoning (+1/30 for 10 fabricated rows)
+  all measured;
+- **family B (specialist/tool success-rate learning)** — the conflated
+  variant signal ranks the tool-incompetent specialist first (delegation
+  precision 0; at zero variant samples it is empty while the separated
+  estimates still read from recorded outcomes); the separated
+  specialist/per-tool estimates recover the correct ranking (precision 1),
+  and the real `OutcomeEvidenceGauntlet` refuses the fabricated claim on
+  outcome evidence. First-class negative finding: variant-as-competence
+  inverts the ranking;
+- **family C (recurring failure patterns)** — at a matched context budget,
+  clustered modes with producer-link verification cut held-out recurrence
+  for the dominant mode 6/10 → 1/10 versus the flat
+  `get_experience_context` list, which drops the dominant mode entirely at
+  its 5-line budget; sparse (no-signal), contradictory (withholds the
+  targeted action), poisoned (verification excludes the fabricated
+  learning), and stale-belief cases are asserted.
+
+**Honesty rule (the M8-E note's, adopted by the slice):** every number above
+is machinery validation on deterministic in-process fixtures recorded
+through the shipped seams, NOT evidence about any real agent. Each family's
+INCUBATE trigger names the real corpus required next (real outcome corpus
+with populated producer provenance for A; a real paired variant/tool corpus
+for B; a real failure corpus with `rca_category`/`rca_prevention` coverage
+for C); the full procedure, six-dimension comparisons, and negative
+findings are recorded in
+[`908-capability-profile-experiment.md`](908-capability-profile-experiment.md).
+
 ## Comparison dimensions
 
 Every leaf reports all six, per the epic contract: planning/delegation
@@ -252,6 +301,12 @@ machinery+seam experiment can establish:
   which constructs the shipped outcome store, records the workload through
   the ADR-057 gate, and drives the engine). Suite-inventory delta recorded in
   `docs/testing/inventory-notes/2992-capability-calibration-m8e.md`.
+- Families A/B/C's experiment (slice #2990) is re-runnable in-process, no
+  services: the research harness
+  (`packages/maistro-core/tests/research/test_m8i_capability_profile_experiment_research.py`)
+  constructs only shipped classes plus test-tree dataclasses. Suite-inventory
+  delta recorded in
+  `docs/testing/inventory-notes/2990-capability-profile-experiment.md`.
 - SPEC-278 fixes the `CapabilityProfile` schema, EMA updater, and surfacing
   rule as acceptance criteria (Proposed) — the natural vehicle for families
   A/B/D if they graduate toward a profile store.
@@ -263,43 +318,57 @@ machinery+seam experiment can establish:
 
 ## Record
 
+Slice artifacts recorded so far:
+
+- [`908-capability-profile-experiment.md`](908-capability-profile-experiment.md)
+  (#2990, slice 2): families A, B, C instrumented against the real outcome
+  seam, variant selector, `GraphRun.success_rate()` and the outcome-evidence
+  gauntlet — machinery validated on deterministic fixtures, all three leaves
+  WATCH with named INCUBATE triggers. No profile store lands.
+
 Slice #2992 reports the epic's first executed experiment: family D's
 calibration machinery is validated end-to-end on canonical-seam workloads —
 declared capability priors scored on realized `Outcome` evidence through the
 shared M8-E engine, with the comparison baseline, the honest-priors control,
-and the drift measurement. All numbers above are machinery validation, not
-evidence about real agents. Still true from the original record: no
-self-model, capability profile, or store has been evidenced on real agent
-Runs; no product code, flag, or store ships with this slice, and zero new
-calibration modules exist under `packages/maistro-core/src/`.
+and the drift measurement. Slice #2990 extends executed coverage to families
+A, B, and C at the same machinery+seam level: profile-vs-baseline routing at
+a matched Run budget (round-robin, static, and pooled-completion-rate
+baselines), specialist/tool competence separation against the conflated
+variant signal, and clustered failure modes with producer-link verification
+against the flat context budget. All numbers across these slices are
+machinery validation, not evidence about real agents. Still true from the
+original record: no self-model, capability profile, or store has been
+evidenced on real agent Runs; no product code, flag, or store ships with
+these slices, and zero new calibration modules exist under
+`packages/maistro-core/src/`.
 
 ## Direction dispositions
 
 Every candidate direction A–H from the seam list above carries exactly one
-terminal disposition. Only D has an executed experiment (slice #2992, at the
-machinery+seam level on a deterministic in-process workload); no direction has
-evidence from real Runs, so none graduates, none is rejected, and none is
-INCUBATE (INCUBATE would imply a kept prototype, and no prototype is kept —
-the slice's machinery lives in the shared M8-E test harness and persists
-nothing); the recorded machinery is real and probed, so each is dispositioned
-WATCH with the next required evidence named.
+terminal disposition. D (slice #2992) and A/B/C (slice #2990) have executed
+machinery+seam experiments on deterministic in-process workloads; no
+direction has evidence from real Runs, so none graduates, none is rejected,
+and none is INCUBATE (INCUBATE would imply a kept prototype, and no prototype
+is kept — the slices' machinery lives in the shared test harnesses and
+persists nothing); the recorded machinery is real and probed, so each is
+dispositioned WATCH with the next required evidence named.
 
 | Direction (leaf of #908) | Seam it must ride | Disposition |
 |---|---|---|
-| A. Empirical capability estimates by task class | `InMemoryOutcomeStore.get_task_completion_rate(task_type=...)` + `get_experience_context` (`memory/outcomes.py`) | **WATCH** — per-class completion rates ship; the per-`(agent, capability, intent_class)` profile is Proposed-only (SPEC-278, ADR-070426-c4b2; probe P8); delegation precision/recall at matched Run budget vs completion-rate-blind routing is unmeasured |
-| B. Specialist/tool success-rate learning | `VariantSelector` Thompson sampling (ADR-007) + learnings gauntlet + `Run.success_rate()` | **WATCH** — variant-level learning ships; no per-tool or per-specialist store exists; whether a specialist-level model beats variant- and gauntlet-level signals or merely re-books the same evidence is unmeasured |
-| C. Recurring failure-pattern detection | outcome-store "Recent Failure Patterns" rendering + `Learning.rca_category`/`rca_prevention` | **WATCH** — flat recent-failure rendering ships; cross-Run clustering into named recurring modes is absent; its effect on the next similar Run's planner behavior is unmeasured |
+| A. Empirical capability estimates by task class | `InMemoryOutcomeStore.get_task_completion_rate(task_type=...)` + `get_experience_context` (`memory/outcomes.py`) | **WATCH** — per-class completion rates ship; the per-`(agent, capability, intent_class)` profile is Proposed-only (SPEC-278, ADR-070426-c4b2; probe P8); slice #2990 measured profile-vs-baseline precision/recall at a matched 22 held-out Run budget on a deterministic fixture — profile 1.0 (declared-prior fallback) vs round-robin 0.3636 / static 0.0 / pooled completion-rate 0.4545, held-out `GraphRun.success_rate()` 18/22 vs round-robin 10/22, thin-class cold-start starvation, leakage guard, drift, and bounded poisoning instrumented — the next required evidence is a real outcome corpus with populated `agent_id`/`task_type`/producer provenance showing the same gain |
+| B. Specialist/tool success-rate learning | `VariantSelector` Thompson sampling (ADR-007) + learnings gauntlet + `Run.success_rate()` | **WATCH** — variant-level learning ships; no per-tool or per-specialist store exists; slice #2990 measured on a deterministic fixture that variant-as-competence inverts the ranking the separated specialist/per-tool estimates recover (delegation precision 0 conflated vs 1 separated; zero-sample variant cold-start still routes from recorded outcomes) and that the real `OutcomeEvidenceGauntlet` refuses the tool-incompetent specialist — the next required evidence is a real paired variant/tool corpus measuring how often variant success and tool competence diverge |
+| C. Recurring failure-pattern detection | outcome-store "Recent Failure Patterns" rendering + `Learning.rca_category`/`rca_prevention` | **WATCH** — flat recent-failure rendering ships; cross-Run clustering into named recurring modes is absent from the product; slice #2990 measured on a deterministic fixture that clustered modes with producer-link verification cut held-out recurrence for the dominant mode 6/10 → 1/10 at a matched context budget versus the flat `get_experience_context` list (which drops the dominant mode entirely at its 5-line budget), with sparse, contradictory, poisoned, and stale-belief cases retained and verification catching the fabricated learning — the next required evidence is a real failure corpus with `rca_category`/`rca_prevention` coverage and populated producer provenance |
 | D. Confidence calibration from historical Runs | M8-E uncertainty harness (#904) extended in place with the capability-confidence input source + `InMemoryOutcomeStore.get_task_completion_rate` realized-outcome read (`memory/outcomes.py`) | **WATCH** — zero calibration modules in `maistro-core` (probe P8c, still true after the slice); slice #2992 shares the M8-E harness rather than forking one and measures both named effects on a canonical-seam workload — unsafe actions 7/30 → 1/30, unnecessary deferrals 14/30 → 8/30, holdout ECE 0.300 → 0.033 and Brier 0.320 → 0.185 versus declared priors used raw — but every number is machinery validation on a deterministic fixture; no real-Run outcome corpus has been scored, which is the next required evidence (see the leaf disposition below) |
 | E. Learned Graph/strategy preferences | `GraphOptimizer` `OptimizationSignal`s + `maistro.governance.promotion` as the only promotion path | **WATCH** — trace-derived optimization signals ship; a persistent strategy-preference store does not exist; its improvement beyond existing graph-level signals, and its ability to avoid a second ungoverned promotion path, are unmeasured |
 | F. Self-model decay and contradiction handling | `maistro.memory.learnings.lifecycle` dynamics (SPEC-283) | **WATCH** — reinforcement, decay, contradiction, and supersession ship for learnings and the user model; whether those dynamics parameters transfer to self-facts is unmeasured |
 | G. Safe write/update policies | ADR-057/SPEC-249 exposure-mode gate (fail-closed) | **WATCH** — write safety ships and fails closed; the open pieces are ADR-070426-9f47's guardrail invariants G1–G18 (unlanded) and the undecided semantics of an agent-actor self-write under ADR-057 when writer and subject are the same agent |
 | H. Separating self-model facts from Persona and Workspace memory | Persona/user-model/learnings separations; `maistro_turing.self_model` value types (probe P8b) | **WATCH** — the existing separations are clean and the self-model store has no home; whether a persistent self-model earns its own store identity or an ADR-080 scope/kind inside the memory substrate is unresolved |
-
 WATCH, not REJECT: the substrate is real and probed (15/15 checks), so each
 direction can be evidenced without new product scaffolding. WATCH, not
 INCUBATE: no prototype is kept and nothing has outperformed anything on real
-Runs yet (D's measured gain is on a deterministic fixture). D (sharing the
-M8-E harness) was the first leaf to execute its measurement (slice #2992);
+Runs yet (D's and A/B/C's measured gains are on deterministic fixtures). D
+(sharing the M8-E harness) was the first leaf to execute its measurement
+(slice #2992); A/B/C followed on the shared research harness (slice #2990);
 G (whose safety controls already ship) is the likely next, because its
 instrumentation exists and only the measurement is missing. D's own next
 required evidence is a real-Run outcome corpus scored through the same
