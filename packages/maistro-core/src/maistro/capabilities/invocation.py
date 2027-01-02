@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from enum import StrEnum
+from time import perf_counter
 from typing import Annotated, Any, Literal, Protocol, runtime_checkable
 from uuid import uuid4
 
@@ -117,6 +118,14 @@ class InvocationUsage(BaseModel):
     the selected model is registered and stays ``None`` when it is not -- an
     unmeasured cost is absent, not zero. ``model_version`` is the concrete
     version the provider reported, which may differ from the requested alias.
+
+    ``duration_ms`` is the realized wall-clock duration of the physical
+    provider call, measured by the Invocation lifecycle around the physical
+    executor (#2975 measurement substrate) so every capability consumer
+    records the same window instead of re-deriving one. Like ``cost_cents``,
+    an unmeasured duration is absent (``None``), never zero: usage rows
+    carried by reconciliation evidence, or extracted on a path the lifecycle
+    did not dispatch, record no duration here.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -125,6 +134,7 @@ class InvocationUsage(BaseModel):
     input_units: int = 0
     output_units: int = 0
     cost_cents: float | None = None
+    duration_ms: float | None = None
     model: str = ""
     model_version: str = ""
     provider: str = ""
@@ -139,6 +149,10 @@ class InvocationUsage(BaseModel):
             self.cost_cents < 0 or not math.isfinite(self.cost_cents)
         ):
             raise ValueError("cost_cents must be finite and nonnegative")
+        if self.duration_ms is not None and (
+            self.duration_ms < 0 or not math.isfinite(self.duration_ms)
+        ):
+            raise ValueError("duration_ms must be finite and nonnegative")
         return self
 
 
@@ -871,6 +885,7 @@ class InvocationExecutionService:
     ) -> Invocation:
         """Dispatch one admitted Invocation and terminalize whatever comes back."""
 
+        dispatch_started = perf_counter()
         try:
             result = await executor(provider, request)
         except EffectNotApplied as exc:
@@ -891,6 +906,11 @@ class InvocationExecutionService:
             )
             raise
 
+        # Realized duration is measured here -- the lifecycle owns the window
+        # around the physical executor -- and stamped onto the extracted
+        # usage (#2975). A call whose provider reported no usage has no usage
+        # record to carry it and stays without one; it is never fabricated.
+        duration_ms = (perf_counter() - dispatch_started) * 1000.0
         try:
             usage = usage_from(result) if usage_from is not None else None
             if usage is not None and not isinstance(usage, InvocationUsage):
@@ -903,6 +923,8 @@ class InvocationExecutionService:
                 error="provider completed but usage extraction failed",
             )
             raise
+        if usage is not None:
+            usage = usage.model_copy(update={"duration_ms": duration_ms})
         return await self._terminalize(
             invocation,
             InvocationStatus.COMPLETED,

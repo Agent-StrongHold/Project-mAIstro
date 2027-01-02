@@ -94,6 +94,7 @@ Usage:
     uv run python scripts/bench_fleet_routing.py [--tasks-per-class 400]
         [--seed fleet-bench-v1]
         [--scenario all-available|local-outage|hosted-outage|capacity-pressure|all]
+        [--corpus PATH] [--slo-ms class=ms[,class=ms...]]
         [--output results.json]
 """
 
@@ -106,10 +107,14 @@ import json
 import math
 import sys
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packages" / "maistro-core" / "src"))
 
+from typing import Any
+
+from maistro.capabilities.invocation_telemetry import ReplayFixtureRow, read_corpus
 from maistro.providers import (
     CostAwareRouter,
     InMemoryProviderRegistry,
@@ -411,8 +416,17 @@ class AttemptOutcome:
 
     @property
     def observable_failure(self) -> bool:
-        """Failover-eligible: the egress itself reports the failure."""
-        return self.kind in ("capacity", "rate_limited")
+        """Failover-eligible: the egress itself reports the failure.
+
+        ``failed`` exists only for realized-corpus outcomes (#2975): a
+        canonical Invocation that FAILED reports a proven-not-applied egress
+        error, which failover may react to exactly like a capacity refusal.
+        ``unknown`` is deliberately not observable -- the remote outcome
+        cannot be proven either way, so reacting to it could double-apply.
+        The simulated outcome model never emits ``failed``; its taxonomy is
+        unchanged.
+        """
+        return self.kind in ("capacity", "rate_limited", "failed")
 
 
 #: Same escalation shape as bench_model_routing.py (the qualitative public
@@ -501,6 +515,168 @@ async def build_outcome_table(
 
 
 # --------------------------------------------------------------------------
+# Realized replay corpus (#2975). The deterministic outcome model above is
+# the stand-in the #934 disposition names; a corpus extracted from realized
+# Invocation telemetry replaces it for the pairs the recorded calls actually
+# measured. Loading is fail-closed: rows without a measured duration are
+# refused rather than given a simulated latency, (task, model) pairs must be
+# unique, and a run only starts once the corpus covers every (task, model)
+# pair the fleet can select -- an uncovered pair would force a fabricated
+# outcome into what claims to be a measured study.
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RealizedCorpus:
+    """Tasks and realized outcomes loaded from telemetry fixture rows."""
+
+    tasks: list[TaskCase]
+    outcomes: OutcomeTable
+    rows: int
+    source: str
+    #: Physical attempts a later attempt on the same (task, model) pair
+    #: superseded -- escalation/retry evidence the table deliberately
+    #: reduces away, but never hides.
+    superseded_attempts: int = 0
+
+
+def load_realized_corpus(
+    path: Path | str, *, slo_ms_by_class: dict[str, float] | None = None
+) -> RealizedCorpus:
+    """Build (tasks, outcomes) from telemetry-extracted fixture rows.
+
+    Rows are written by ``maistro.capabilities.invocation_telemetry``; one
+    row records one physical attempt. The reduction to the bench's table:
+
+    - one task per logical ``task_id`` (features from its earliest attempt;
+      retries of a logical effect share the request);
+    - one outcome per (task_id, model): the FINAL attempt (latest
+      ``finished_at``, invocation_id tiebreak) is the realized outcome, and
+      earlier attempts are counted as superseded escalation evidence rather
+      than silently dropped;
+
+    Field mapping:
+
+    - ``task_id``/``task_class``/``tool_use`` are canonical record fields
+      carried verbatim; ``reasoning_required`` has no canonical declaration
+      and is always False here;
+    - token counts and cost come from measured usage; a row whose cost was
+      unmeasured replays as zero billing, mirroring production (cost is
+      computed only for registered models);
+    - ``duration_ms`` must be measured: the replay's latency and utility
+      numbers come from it, and substituting a simulated latency would be
+      exactly the fabrication this corpus exists to remove;
+    - ``completed`` -> ok (success), ``failed`` -> failed (observable egress
+      error), ``unknown`` -> unknown (not observable, no failover signal);
+    - ``deadline_miss`` is evaluated only against a caller-declared SLO
+      (``slo_ms_by_class``); with no declared SLO no miss is claimed.
+    """
+
+    resolved = Path(path)
+    if not resolved.exists():
+        raise FileNotFoundError(f"realized corpus missing: {resolved}")
+    rows = read_corpus(resolved)
+    if not rows:
+        raise ValueError(f"realized corpus is empty: {resolved}")
+    slo = slo_ms_by_class or {}
+    for row in rows:
+        if row.duration_ms is None:
+            raise ValueError(
+                f"corpus row {row.invocation_id!r} carries no measured duration_ms; "
+                "a realized replay refuses unmeasured rows rather than simulating "
+                "their latency"
+            )
+
+    def attempt_order(row: ReplayFixtureRow) -> tuple[int, Any, str]:
+        # Latest finished_at wins; absent timestamps (hand-written rows) sort
+        # oldest; invocation_id breaks exact ties deterministically.
+        if row.finished_at is None:
+            return (0, datetime.min.replace(tzinfo=UTC), row.invocation_id)
+        return (1, row.finished_at, row.invocation_id)
+
+    ordered = sorted(
+        rows,
+        key=lambda row: (row.task_id, row.model, *attempt_order(row)),
+    )
+    final: dict[tuple[str, str], ReplayFixtureRow] = {}
+    first_by_task: dict[str, ReplayFixtureRow] = {}
+    for row in ordered:
+        first_by_task.setdefault(row.task_id, row)
+        final[(row.task_id, row.model)] = row
+    superseded = len(rows) - len(final)
+
+    tasks = [
+        TaskCase(
+            task=Task(
+                task_id=row.task_id,
+                task_type=row.task_class,
+                context_tokens=row.input_units or 0,
+                expected_output_tokens=row.output_units or 0,
+                tool_use=row.tool_use,
+                reasoning_required=False,
+                latency_budget_ms=int(slo.get(row.task_class, 0.0)),
+            ),
+            # Outcomes come from the corpus, never from a difficulty
+            # model; policies cannot read this field.
+            difficulty=0.0,
+        )
+        for row in (first_by_task[task_id] for task_id in sorted(first_by_task))
+    ]
+    outcomes: OutcomeTable = {}
+    for (task_id, model), row in final.items():
+        outcomes[(task_id, model)] = AttemptOutcome(
+            kind={"completed": "ok", "failed": "failed", "unknown": "unknown"}[row.outcome],
+            success=row.outcome == "completed",
+            latency_ms=row.duration_ms or 0.0,
+            output_tokens=row.output_units or 0,
+            cost_cents=row.cost_cents or 0.0,
+            deadline_miss=(
+                (row.duration_ms or 0.0) > slo[row.task_class] if row.task_class in slo else False
+            ),
+        )
+    return RealizedCorpus(
+        tasks=tasks,
+        outcomes=outcomes,
+        rows=len(rows),
+        source=str(resolved),
+        superseded_attempts=superseded,
+    )
+
+
+def _assert_realized_coverage(
+    corpus: RealizedCorpus, registry: InMemoryProviderRegistry, models: list[ModelMetadata]
+) -> None:
+    """Refuse to run unless every selectable (task, model) pair is realized.
+
+    Policies may route any task to any available catalog entry and the
+    oracle scores the full table, so an uncovered pair would have to be
+    simulated -- silently mixing fabricated outcomes into a measured study.
+    Unavailable entries are exempt: the shipped outage seam (ADR-038) makes
+    the router skip them, so they cannot be selected under the scenario.
+    """
+
+    missing = [
+        (case.task.task_id, model.name)
+        for case in corpus.tasks
+        for model in models
+        if (case.task.task_id, model.name) not in corpus.outcomes
+    ]
+    if missing:
+        task_id, model_name = missing[0]
+        raise ValueError(
+            f"realized corpus is missing {len(missing)} (task, model) pairs the fleet "
+            f"can select; first missing pair: ({task_id!r}, {model_name!r}). Record the "
+            "missing attempts before replaying -- uncovered pairs must not be simulated"
+        )
+
+
+async def _selectable_models(registry: InMemoryProviderRegistry) -> list[ModelMetadata]:
+    """Catalog entries the router can select under the current availability."""
+
+    return [model for model in await registry.list_models() if registry.is_available(model.name)]
+
+
+# --------------------------------------------------------------------------
 # Fleet policies. A policy sees a Task (observable features) and the
 # registry; it never sees TaskCase.difficulty or the outcome table — except
 # the oracle, which is defined as choosing after outcomes and serves as the
@@ -569,9 +745,13 @@ class Stage:
 #: Module-level routing context for attempt simulation inside policies: the
 #: scenario and the corpus's hidden difficulties. Set by `route_all` before
 #: each policy run; the driver is sequential, so this carries no state
-#: across runs, and no policy reads either — only attempt simulation does.
+#: across runs, and no policy reads either — only attempt realization does.
+#: When `_ROUTE_OUTCOMES` is set, attempt outcomes come from the realized
+#: corpus table (#2975) instead of the deterministic simulator; the table is
+#: coverage-checked before the run starts, so lookups cannot miss.
 _ROUTE_SCENARIO = "all-available"
 _ROUTE_CORPUS: dict[str, TaskCase] = {}
+_ROUTE_OUTCOMES: OutcomeTable | None = None
 
 
 class FleetPolicy:
@@ -610,7 +790,10 @@ class FleetPolicy:
         return names
 
     def _record(self, task_id: str, model: ModelMetadata) -> Attempt:
-        outcome = simulate_attempt(_ROUTE_CORPUS[task_id], model, _ROUTE_SCENARIO)
+        if _ROUTE_OUTCOMES is not None:
+            outcome = _ROUTE_OUTCOMES[(task_id, model.name)]
+        else:
+            outcome = simulate_attempt(_ROUTE_CORPUS[task_id], model, _ROUTE_SCENARIO)
         return Attempt(
             model_name=model.name,
             kind=outcome.kind,
@@ -759,16 +942,28 @@ class OraclePolicy(FleetPolicy):
 # --------------------------------------------------------------------------
 
 
-async def route_all(policy: FleetPolicy, corpus: list[TaskCase], scenario: str) -> list[TaskResult]:
-    """Route every task under one scenario, in corpus order."""
-    global _ROUTE_SCENARIO
+async def route_all(
+    policy: FleetPolicy,
+    corpus: list[TaskCase],
+    scenario: str,
+    outcomes: OutcomeTable | None = None,
+) -> list[TaskResult]:
+    """Route every task under one scenario, in corpus order.
+
+    ``outcomes`` replaces the deterministic outcome model with a realized
+    corpus table (#2975) for this run; the corpus's TaskCase rows are kept
+    only for their observable features and identity.
+    """
+    global _ROUTE_SCENARIO, _ROUTE_OUTCOMES
     _ROUTE_SCENARIO = scenario
+    _ROUTE_OUTCOMES = outcomes
     _ROUTE_CORPUS.clear()
     _ROUTE_CORPUS.update({case.task.task_id: case for case in corpus})
     try:
         return [await policy.run_task(case.task) for case in corpus]
     finally:
         _ROUTE_CORPUS.clear()
+        _ROUTE_OUTCOMES = None
 
 
 def _percentile(values: list[float], pct: float) -> float:
@@ -951,13 +1146,17 @@ def score_fleet(
 
 
 async def selection_flip_rate(
-    policy: FleetPolicy, corpus: list[TaskCase], scenario: str, twin_seed: str
+    policy: FleetPolicy,
+    corpus: list[TaskCase],
+    scenario: str,
+    twin_seed: str,
+    outcomes: OutcomeTable | None = None,
 ) -> float:
     """Fraction of tasks whose FIRST-attempt model changes under bounded
     jitter of observable features (outcomes and pressure unchanged)."""
-    base_results = await route_all(policy, corpus, scenario)
+    base_results = await route_all(policy, corpus, scenario, outcomes)
     twin_corpus = [jittered_twin(case, twin_seed) for case in corpus]
-    twin_results = await route_all(policy, twin_corpus, scenario)
+    twin_results = await route_all(policy, twin_corpus, scenario, outcomes)
     flips = 0
     for base, twin in zip(base_results, twin_results, strict=True):
         first_base = base.attempts[0].model_name if base.attempts else None
@@ -973,20 +1172,31 @@ async def leakage_audit(
     registry: InMemoryProviderRegistry,
     scenario: str,
     seed: str,
+    realized_outcomes: OutcomeTable | None = None,
 ) -> int:
     """Count tasks whose routed-attempt sequence changes when ONLY the hidden
     outcome realization is re-seeded. Pressure draws stay fixed (they model
     observable egress conditions), so a well-posed policy — including its
     failover, which may react to observable errors — must not move. The
     oracle (the one policy that reads the table) is run through the same
-    audit by the caller as the positive control."""
-    alt_table = await build_outcome_table(corpus, registry, scenario, seed + "|leakage-audit")
-    base = await route_all(policy, corpus, scenario)
+    audit by the caller as the positive control.
+
+    With a realized corpus (#2975) the outcome realization is recorded data,
+    not a draw: the alternative table IS the realized table, so the audit
+    still compares the policy's outcome-blind behavior against a fixed
+    realization instead of re-simulating one.
+    """
+    alt_table = (
+        realized_outcomes
+        if realized_outcomes is not None
+        else await build_outcome_table(corpus, registry, scenario, seed + "|leakage-audit")
+    )
+    base = await route_all(policy, corpus, scenario, realized_outcomes)
     restored = getattr(policy, "outcomes", None)
     if restored is not None:
         policy.outcomes = alt_table
     try:
-        alt = await route_all(policy, corpus, scenario)
+        alt = await route_all(policy, corpus, scenario, realized_outcomes)
     finally:
         if restored is not None:
             policy.outcomes = restored
@@ -1038,21 +1248,59 @@ async def run_fleet_benchmark(
     seed: str = "fleet-bench-v1",
     tasks_per_class: int = 400,
     scenario: str = "all-available",
+    corpus_path: str | None = None,
+    slo_ms_by_class: dict[str, float] | None = None,
 ) -> dict[str, object]:
     """Route one shared corpus through every fleet policy under one scenario;
-    score each against one shared, precomputed outcome table."""
-    corpus = make_corpus(seed, tasks_per_class)
+    score each against one shared, precomputed outcome table.
+
+    With ``corpus_path``, outcomes come from realized Invocation telemetry
+    (#2975) instead of the deterministic simulator: the corpus is loaded
+    fail-closed and must cover every (task, model) pair the fleet can select
+    under the scenario. ``tasks_per_class``/``seed`` shape only the simulated
+    mode and are ignored there.
+    """
     registry = await build_registry(scenario)
     router = CostAwareRouter(registry)
 
+    if corpus_path is not None:
+        realized = load_realized_corpus(corpus_path, slo_ms_by_class=slo_ms_by_class)
+        corpus = realized.tasks
+        outcomes = realized.outcomes
+        corpus_report: dict[str, object] = {
+            "mode": "realized",
+            "path": realized.source,
+            "fixture_rows": realized.rows,
+            "outcome_pairs": len(outcomes),
+            "superseded_attempts": realized.superseded_attempts,
+            "slo_ms_by_class": dict(sorted((slo_ms_by_class or {}).items())),
+        }
+        _assert_realized_coverage(realized, registry, await _selectable_models(registry))
+    else:
+        corpus = make_corpus(seed, tasks_per_class)
+        outcomes = await build_outcome_table(corpus, registry, scenario, seed)
+        corpus_report = {
+            "mode": "simulated",
+            "seed": seed,
+            "tasks_per_class": tasks_per_class,
+        }
+
     # Outcome table FIRST — policies are scored against it, never shaped by
     # it (except the oracle, whose definition is "chosen after outcomes").
-    outcomes = await build_outcome_table(corpus, registry, scenario, seed)
     policies = build_policies(registry, router, outcomes)
+
+    # In realized mode the outcome realization is recorded data, so the
+    # audits compare against that fixed table (a re-seed is a no-op). In
+    # simulated mode None keeps the original behavior: the alternative table
+    # is re-simulated under a different seed, and the oracle positive control
+    # must move.
+    realized_outcomes = outcomes if corpus_path is not None else None
 
     results_by_policy: dict[str, list[TaskResult]] = {}
     for policy in policies:
-        results_by_policy[policy.name] = await route_all(policy, corpus, scenario)
+        results_by_policy[policy.name] = await route_all(
+            policy, corpus, scenario, realized_outcomes
+        )
 
     models = await registry.list_models()
     metadata = {m.name: m for m in models}
@@ -1073,7 +1321,10 @@ async def run_fleet_benchmark(
     for policy in policies:
         if policy.name != "oracle":
             stability[policy.name] = round(
-                await selection_flip_rate(policy, corpus, scenario, seed + "|jitter"), 4
+                await selection_flip_rate(
+                    policy, corpus, scenario, seed + "|jitter", realized_outcomes
+                ),
+                4,
             )
 
     # Leakage: outcome-blind policies must have zero violations; the oracle
@@ -1081,9 +1332,16 @@ async def run_fleet_benchmark(
     leakage = {}
     for policy in policies:
         if policy.name != "oracle":
-            leakage[policy.name] = await leakage_audit(policy, corpus, registry, scenario, seed)
+            leakage[policy.name] = await leakage_audit(
+                policy, corpus, registry, scenario, seed, realized_outcomes
+            )
     oracle_audit = await leakage_audit(
-        OraclePolicy(registry, router, outcomes), corpus, registry, scenario, seed
+        OraclePolicy(registry, router, outcomes),
+        corpus,
+        registry,
+        scenario,
+        seed,
+        realized_outcomes,
     )
 
     # Comparisons vs the incumbent deployment (hosted-only), per the epic's
@@ -1119,12 +1377,14 @@ async def run_fleet_benchmark(
             "cost": "maistro.providers.types.compute_cost_cents",
             "note": (
                 "selection and outage/failover ride production seams only; "
-                "outcomes are a fixed deterministic simulator over (task, "
-                "model) pairs because the repository records no per-task "
-                "routing telemetry; provider pressure is a seed-independent "
+                "outcomes come from the corpus block below -- a fixed "
+                "deterministic simulator over (task, model) pairs in "
+                "simulated mode, or realized Invocation telemetry (#2975) "
+                "in realized mode; provider pressure is a seed-independent "
                 "observable-condition schedule"
             ),
         },
+        "corpus": corpus_report,
         "config": {
             "seed": seed,
             "pressure_seed": PRESSURE_SEED,
@@ -1200,10 +1460,17 @@ def _print_summary(report: dict[str, object]) -> None:
     print(f"portability (model-egress audit): {report['portability']}")
 
 
-async def run_all_scenarios(seed: str, tasks_per_class: int) -> dict[str, object]:
+async def run_all_scenarios(
+    seed: str,
+    tasks_per_class: int,
+    corpus_path: str | None = None,
+    slo_ms_by_class: dict[str, float] | None = None,
+) -> dict[str, object]:
     scenarios: dict[str, object] = {}
     for scenario in SCENARIOS:
-        scenarios[scenario] = await run_fleet_benchmark(seed, tasks_per_class, scenario)
+        scenarios[scenario] = await run_fleet_benchmark(
+            seed, tasks_per_class, scenario, corpus_path, slo_ms_by_class
+        )
     return {
         "benchmark": "heterogeneous-fleet-routing",
         "issue": "934",
@@ -1213,6 +1480,23 @@ async def run_all_scenarios(seed: str, tasks_per_class: int) -> dict[str, object
         "portability": _model_egress_audit(),
         "scenarios": scenarios,
     }
+
+
+def _parse_slo_ms(raw: str) -> dict[str, float]:
+    """Parse ``--slo-ms chat=1500,planning=8000`` into a class -> ms map."""
+
+    slo: dict[str, float] = {}
+    for pair in filter(None, raw.split(",")):
+        class_name, separator, value = pair.partition("=")
+        if not separator or not class_name.strip():
+            raise argparse.ArgumentTypeError(f"--slo-ms expects class=ms, got {pair!r}")
+        try:
+            slo[class_name.strip()] = float(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(
+                f"--slo-ms expects a number of milliseconds, got {value!r}"
+            ) from exc
+    return slo
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1225,17 +1509,38 @@ def main(argv: list[str] | None = None) -> int:
         default="all",
         help="fleet scenario; 'all' runs every scenario and nests the reports",
     )
+    parser.add_argument(
+        "--corpus",
+        default="",
+        help=(
+            "path to a realized replay corpus (JSONL, #2975 telemetry "
+            "fixtures); replaces the deterministic outcome model"
+        ),
+    )
+    parser.add_argument(
+        "--slo-ms",
+        type=_parse_slo_ms,
+        default={},
+        help="per-class latency SLO in ms for deadline misses, e.g. chat=1500,planning=8000",
+    )
     parser.add_argument("--output", default="")
     args = parser.parse_args(argv)
 
+    corpus_path = args.corpus or None
     if args.scenario == "all":
-        report = asyncio.run(run_all_scenarios(args.seed, args.tasks_per_class))
+        report = asyncio.run(
+            run_all_scenarios(args.seed, args.tasks_per_class, corpus_path, args.slo_ms)
+        )
         for scenario, nested in report["scenarios"].items():
             assert isinstance(nested, dict)
             print(f"\n=== scenario: {scenario} ===")
             _print_summary(nested)
     else:
-        report = asyncio.run(run_fleet_benchmark(args.seed, args.tasks_per_class, args.scenario))
+        report = asyncio.run(
+            run_fleet_benchmark(
+                args.seed, args.tasks_per_class, args.scenario, corpus_path, args.slo_ms
+            )
+        )
         _print_summary(report)
     payload = json.dumps(report, indent=2)
     if args.output:
