@@ -67,11 +67,6 @@
       "classification": "PROJECTION",
       "rationale": "NodeResult is an output projection of a node execution, not an independent execution owner."
     },
-    "maistro.orchestrator.waves.types::WaveHandle.status": {
-      "classification": "CONVERGE",
-      "rationale": "WaveHandle carries a parallel branch execution ladder that must become Graph nodes and canonical NodeRuns under #44.",
-      "converged_by": "#44"
-    },
     "models.schemas::Container.status": {
       "classification": "DOMAIN",
       "rationale": "Container health/availability state is product infrastructure domain state, not canonical Run terminal truth."

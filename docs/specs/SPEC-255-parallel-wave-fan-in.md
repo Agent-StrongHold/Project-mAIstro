@@ -65,7 +65,7 @@ heuristic.
 
 - Add `maistro/orchestrator/waves/types.py`: `WaveSpec` (frozen dataclass: `wave_id: str`,
   `agent_recipe: str`, `inputs: dict[str, Any]`), `WaveHandle` (frozen dataclass: `wave_id: str`,
-  `branch: str`, `status: Literal["running", "succeeded", "failed"]`, `head_sha: str | None`),
+  `branch: str`, `head_sha: str | None`, `succeeded: bool`),
   `ConflictRecord` (frozen dataclass: `path: str`, `wave_a: str`, `wave_b: str`, `sha_a: str`,
   `sha_b: str`), `FanInResult` (frozen dataclass: `merged_sha: str | None`,
   `conflicts: tuple[ConflictRecord, ...]`, `failed_waves: tuple[WaveHandle, ...]`).
@@ -75,10 +75,11 @@ heuristic.
   substrate cap) or if `len(wave_specs) > max_parallel`.
 - Add `maistro/orchestrator/waves/fan_in.py`: `fan_in(workspace: ShadowGitWorkspace, *,
   base_branch: str, fan_in_branch: str, waves: tuple[WaveHandle, ...]) -> FanInResult`:
-  - Partitions `waves` into `succeeded` and the rest; anything not `"succeeded"` is passed
-    through untouched into `FanInResult.failed_waves` (the name covers `"failed"` and `"running"`
-    — anything not cleanly succeeded is excluded from the merge and preserved for inspection,
-    matching ADR-052's "failed waves preserve their branch; do not block merge").
+  - Partitions `waves` into those with `succeeded` true and the rest; anything not succeeded is
+    passed through untouched into `FanInResult.failed_waves`. A wave that did not finish is
+    excluded from the merge and preserved for inspection, matching ADR-052's "failed waves
+    preserve their branch; do not block merge". Whether the work ran is canonical NodeRun state,
+    not a `WaveHandle` lifecycle.
   - Creates `fan_in_branch` from `base_branch`, then for each succeeded wave in order attempts
     `git merge --no-edit <wave.branch>`.
   - On clean merge: continues to the next wave.
@@ -94,9 +95,8 @@ heuristic.
 
 ## Non-goals
 
-- Spawning/executing the sub-agent processes for each wave (`WaveOrchestrator.fan_out`'s
-  conductor-process side) — this SPEC's `validate_fan_out_width` is the pure cap-check the real
-  fan-out call site will call before spawning; spawning itself is a `tasks/runner.py` integration.
+- Spawning or executing the work for each wave. `validate_fan_out_width` is the pure cap-check
+  a fan-out call site uses before planning. Execution belongs to canonical Graph Runs (#3384).
 - `conflict_resolver` recipe knob (`meta_agent | human | fail`) — ADR-052 routes unresolved
   `ConflictRecord`s to a meta-resolver or an ADR-051 human gate; this SPEC only produces the
   records, it does not resolve them.
@@ -121,8 +121,8 @@ class WaveSpec:
 class WaveHandle:
     wave_id: str
     branch: str
-    status: Literal["running", "succeeded", "failed"]
     head_sha: str | None
+    succeeded: bool
 
 
 @dataclass(frozen=True)
@@ -170,7 +170,7 @@ def fan_in(
 - [x] Two waves editing the same file with different content produce a `ConflictRecord` naming
       that path with both waves' ids and SHAs; the fan-in branch still contains the
       non-conflicting wave's other files.
-- [x] A `WaveHandle` with `status="failed"` is excluded from the merge and appears in
+- [x] A `WaveHandle` with `succeeded=False` is excluded from the merge and appears in
       `failed_waves`; it does not block the merge of other succeeded waves.
 - [x] Zero succeeded waves still returns a `merged_sha` equal to `base_branch`'s SHA.
 

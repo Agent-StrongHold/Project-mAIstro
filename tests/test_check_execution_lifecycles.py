@@ -222,11 +222,7 @@ def test_the_real_rsi_literal_is_discovered(gate) -> None:
         "FAILED",
         "SKIPPED",
     }
-    assert found["maistro.orchestrator.waves.types::WaveHandle.status"] == {
-        "RUNNING",
-        "SUCCEEDED",
-        "FAILED",
-    }
+    assert "maistro.orchestrator.waves.types::WaveHandle.status" not in found
 
 
 def test_literal_alias_requires_a_status_shaped_name(gate) -> None:

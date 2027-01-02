@@ -31,8 +31,6 @@ from maistro.orchestrator.waves.ensemble import (
     MultiStrategyExpander,
     QualityComparator,
     SuperPlannerConfig,
-    WaveEnsembleStrategy,
-    WaveOrchestrator,
     WaveResult,
     WaveTask,
 )
@@ -59,8 +57,6 @@ __all__ = [
     "SubsystemDef",
     "SuperPlanner",
     "SuperPlannerConfig",
-    "WaveEnsembleStrategy",
-    "WaveOrchestrator",
     "WaveResult",
     "WaveTask",
     "WorkItem",

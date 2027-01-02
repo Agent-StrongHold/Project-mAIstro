@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -15,10 +15,16 @@ class WaveSpec:
 
 @dataclass(frozen=True)
 class WaveHandle:
+    """One planned git branch offered to fan-in.
+
+    ``succeeded`` records whether that branch finished. It is not an
+    execution lifecycle: canonical NodeRun state owns whether the work ran.
+    """
+
     wave_id: str
     branch: str
-    status: Literal["running", "succeeded", "failed"]
     head_sha: str | None
+    succeeded: bool
 
 
 @dataclass(frozen=True)

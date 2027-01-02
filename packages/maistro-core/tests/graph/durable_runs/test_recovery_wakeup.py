@@ -120,6 +120,7 @@ def _record(run_id: str, status: RunStatus, resume_at: datetime | None):
         run_id=run_id,
         run=SimpleNamespace(status=status, provenance={}),
         resume_at=resume_at,
+        graph_state=SimpleNamespace(metadata={}),
     )
 
 

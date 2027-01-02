@@ -16,13 +16,12 @@ this leaf prototypable without services:
   (`packages/maistro-core/src/maistro/tasks/checkpoint.py`) is the durable row; the recovery
   fold is `replay()` (`packages/maistro-core/src/maistro/tasks/replay.py`) — a pure fold,
   ordered by `sequence`, producing `ResumeState` (open tool calls, per-wave status,
-  cumulative spend, pending approval gates). The production writer is the wave ensemble
-  (`packages/maistro-core/src/maistro/orchestrator/waves/ensemble.py`): two task-level
-  markers (`state: waves_planned` / `state: waves_complete`) plus recovery's own
-  `RECOVERY_ATTEMPTED` tally that exists to survive the restart it counts. Recovery re-reads
-  the whole history every time (`_recover` → `load` → `replay` → `waves_complete` short
-  circuit), quarantines on the durable crash-loop count, and refuses on
-  `recipe_version`/`code_registry_version` drift (both #624 lessons).
+  cumulative spend, pending approval gates). After #3384 the production caller is
+  canonical Graph crash recovery (`maistro.tasks.recovery`, invoked from
+  `resume_durable_graph`). It folds any task checkpoints the continuation still
+  holds, counts `RECOVERY_ATTEMPTED` rows, quarantines on the durable crash-loop
+  count, and refuses on `recipe_version`/`code_registry_version` drift. The wave
+  executor that previously wrote the task-level markers is retired.
 - **Durable Events and idempotent recovery (SPEC-070226-b234 / ADR-086).**
   `process_events`/`process_events_batch` (`packages/maistro-core/src/maistro/events/processing.py`)
   with injected `EventLogStore`/`TriggerStore`/`InvocationStore`: at-least-once delivery whose

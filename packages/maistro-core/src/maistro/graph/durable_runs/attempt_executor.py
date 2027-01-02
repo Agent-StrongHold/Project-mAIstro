@@ -35,12 +35,22 @@ from maistro.runs.lifecycle import (
 )
 from maistro.runs.model import Attempt, AttemptStatus, NodeRun, Run, RunStatus
 from maistro.runs.reconciliation import AttemptLifecycleReconciler, CancellationCause
-from maistro.runs.recovery_events import RecoveryEventSink
+from maistro.runs.recovery_events import RecoveryDispositionEvent, RecoveryEventSink
 from maistro.runs.store import RunIntegrityError, RunStore
 from maistro.runtime import (
     ExecutionRuntime,
     PythonExecutionRuntime,
     RuntimeDeadlineExceeded,
+)
+from maistro.tasks.recovery import (
+    DEFAULT_CODE_REGISTRY_VERSION,
+    DEFAULT_MAX_RECOVERY_ATTEMPTS,
+    DEFAULT_RECIPE_VERSION,
+    RECOVERY_ATTEMPTS_KEY,
+    RESUME_STATE_KEY,
+    RecoveryQuarantined,
+    RecoveryRefused,
+    decide_crash_recovery,
 )
 
 from . import executor as traversal
@@ -259,6 +269,10 @@ async def resume_durable_graph(
     events: RecoveryEventSink | None = None,
     max_steps: int = DEFAULT_MAX_STEPS,
     now: datetime | None = None,
+    crash_recovery: bool = False,
+    recipe_version: str = DEFAULT_RECIPE_VERSION,
+    code_registry_version: str = DEFAULT_CODE_REGISTRY_VERSION,
+    max_recovery_attempts: int = DEFAULT_MAX_RECOVERY_ATTEMPTS,
 ) -> DurableRunRecord:
     """Claim and resume persisted Graph work through canonical physical evidence.
 
@@ -315,10 +329,53 @@ async def resume_durable_graph(
         )
 
     spine = await traversal._canonical_spine(record, run_store)
-    # Lease refusal stays read-only. Win the original optimistic version
-    # BEFORE reconciliation can mutate Attempts or reread a competing claim;
-    # adopting that newer version would let both callers become walkers.
+    # The fence runs after the canonical spine is reachable. A store outage
+    # must abort the tick without counting a recovery attempt.
+    return await _resume_claimed_graph(
+        record,
+        store=store,
+        node_resolver=node_resolver,
+        runtime=runtime,
+        spine=spine,
+        events=events,
+        max_steps=max_steps,
+        claim_now=claim_now,
+        crash_recovery=crash_recovery,
+        recipe_version=recipe_version,
+        code_registry_version=code_registry_version,
+        max_recovery_attempts=max_recovery_attempts,
+    )
+
+
+async def _resume_claimed_graph(
+    record: DurableRunRecord,
+    *,
+    store: DurableRunStore,
+    node_resolver: NodeResolver,
+    runtime: ExecutionRuntime | None,
+    spine: RunStore | None,
+    events: RecoveryEventSink | None,
+    max_steps: int,
+    claim_now: datetime,
+    crash_recovery: bool,
+    recipe_version: str,
+    code_registry_version: str,
+    max_recovery_attempts: int,
+) -> DurableRunRecord:
+    """Admit crash recovery, claim the Run, and walk it."""
+    resume_state: dict[str, Any] | None = None
+    # Lease refusal stays read-only, including the crash-recovery admission
+    # checkpoint. A live worker still owns the previous continuation version.
     _require_no_live_attempts(record, now=datetime.now(UTC))
+    if crash_recovery:
+        record, resume_state = await _admit_crash_recovery(
+            record,
+            store=store,
+            events=events,
+            recipe_version=recipe_version,
+            code_registry_version=code_registry_version,
+            max_recovery_attempts=max_recovery_attempts,
+        )
 
     claim_until = claim_now + GRAPH_RECOVERY_CLAIM_TTL
     claim_state = traversal._replace_state(
@@ -338,13 +395,115 @@ async def resume_durable_graph(
     record = await _reconcile_orphaned_attempts(record, store=store, run_store=spine, events=events)
     record = await _reactivate_for_walk(record, spine)
 
-    return await _walk(
+    walked = await _walk(
         record,
         store=store,
         node_resolver=node_resolver,
         runtime=runtime or PythonExecutionRuntime(),
         run_store=spine,
         max_steps=max_steps,
+    )
+    if resume_state is None:
+        return walked
+    return await _persist_resume_state(walked, store=store, resume_state=resume_state)
+
+
+async def _emit_recovery_decision(
+    events: RecoveryEventSink | None,
+    *,
+    run_id: str,
+    disposition: str,
+    error: str | None,
+    decision_key: str,
+) -> None:
+    if events is None:
+        return
+    await events.emit(
+        RecoveryDispositionEvent(
+            run_id=run_id,
+            node_run_id="",
+            attempt_id="",
+            attempt_status="",
+            node_run_status="",
+            cancellation_cause="",
+            disposition=disposition,
+            error=error,
+            source="maistro.tasks.recovery",
+            decision_key=decision_key,
+        )
+    )
+
+
+async def _admit_crash_recovery(
+    record: DurableRunRecord,
+    *,
+    store: DurableRunStore,
+    events: RecoveryEventSink | None,
+    recipe_version: str,
+    code_registry_version: str,
+    max_recovery_attempts: int,
+) -> tuple[DurableRunRecord, dict[str, Any]]:
+    """Apply the SPEC-256 fence before a crash-recovery walk continues."""
+    metadata = dict(record.graph_state.metadata)
+    try:
+        decision = decide_crash_recovery(
+            provenance=record.run.provenance,
+            metadata=metadata,
+            current_recipe_version=recipe_version,
+            current_code_registry_version=code_registry_version,
+            max_recovery_attempts=max_recovery_attempts,
+        )
+    except RecoveryRefused as exc:
+        await _emit_recovery_decision(
+            events,
+            run_id=record.run_id,
+            disposition="refused",
+            error=str(exc),
+            decision_key=str(exc),
+        )
+        raise
+    except RecoveryQuarantined as exc:
+        await _emit_recovery_decision(
+            events,
+            run_id=record.run_id,
+            disposition="quarantined",
+            error=str(exc),
+            decision_key=str(exc),
+        )
+        raise
+    metadata[RECOVERY_ATTEMPTS_KEY] = decision.recovery_attempts
+    metadata[RESUME_STATE_KEY] = decision.resume_state
+    updated = await traversal._checkpoint(
+        record,
+        store=store,
+        graph_state=traversal._replace_state(record.graph_state, metadata=metadata),
+    )
+    await _emit_recovery_decision(
+        events,
+        run_id=record.run_id,
+        disposition="resumed",
+        error=None,
+        decision_key=str(decision.recovery_attempts),
+    )
+    return updated, decision.resume_state
+
+
+async def _persist_resume_state(
+    record: DurableRunRecord,
+    *,
+    store: DurableRunStore,
+    resume_state: dict[str, Any],
+) -> DurableRunRecord:
+    """Keep the fold recovery reported, even if the walk rewrote metadata."""
+    current = record.graph_state.metadata.get(RESUME_STATE_KEY)
+    if current == resume_state:
+        return record
+    metadata = dict(record.graph_state.metadata)
+    metadata[RESUME_STATE_KEY] = resume_state
+    return await traversal._checkpoint(
+        record,
+        store=store,
+        graph_state=traversal._replace_state(record.graph_state, metadata=metadata),
     )
 
 

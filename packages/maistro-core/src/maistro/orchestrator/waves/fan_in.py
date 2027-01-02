@@ -28,8 +28,8 @@ def fan_in(
     fan_in_branch: str,
     waves: tuple[WaveHandle, ...],
 ) -> FanInResult:
-    succeeded = tuple(w for w in waves if w.status == "succeeded")
-    failed_waves = tuple(w for w in waves if w.status != "succeeded")
+    succeeded = tuple(w for w in waves if w.succeeded)
+    failed_waves = tuple(w for w in waves if not w.succeeded)
 
     workspace_ref = workspace.workspace_ref
     _git(["checkout", "-b", fan_in_branch, base_branch], cwd=workspace_ref)
