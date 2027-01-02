@@ -427,6 +427,19 @@ def renew_attempt_lease(
     return attempt.model_copy(update={"execution_lease": renewed_lease(lease, at=moment, ttl=ttl)})
 
 
+def refuse_lease_renewal_under_cancelled_run(attempt_id: str, run_status: str | None) -> None:
+    """Stop a remote holder from extending a lease after the Run is cancelled (#3348).
+
+    The heartbeat treats this refusal as definitive, so the owner stops within
+    one renewal interval. Other terminal Run statuses stay with their own
+    settlement paths.
+    """
+    if run_status == "cancelled":
+        raise InvalidLifecycleTransition(
+            f"cannot renew the lease of Attempt {attempt_id!r} after its Run was cancelled"
+        )
+
+
 def reclaim_attempt(attempt: Attempt, *, at: datetime | None = None) -> Attempt:
     """Settle one Attempt whose finite lease lapsed, as CANCELLED+RECOVERED (#2354).
 
