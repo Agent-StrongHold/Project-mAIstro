@@ -1,7 +1,7 @@
 # Digest-pinned (#349): the rendered downstream image must resolve the same
 # base for identical declared inputs; python:3.15.2-slim-bookworm index digest
 # verified 2026-11-21 (#2443). Refresh both pins and quality/image-pins.json together.
-FROM python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS builder
+FROM python:3.15.3-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc AS builder
 
 # SECURITY-REVIEW: Fixed build commands only; no answer or runtime input reaches a shell.
 RUN apt-get update \
@@ -13,7 +13,7 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN /opt/venv/bin/pip install --disable-pip-version-check --no-cache-dir .
 
-FROM python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c
+FROM python:3.15.3-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc
 
 RUN adduser --disabled-password --gecos "" --uid 10001 app
 COPY --from=builder --chown=10001:10001 /opt/venv /opt/venv
