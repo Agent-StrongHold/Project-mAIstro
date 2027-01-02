@@ -3184,6 +3184,56 @@
       "effect_owner": "Workspace BacklogItem store"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_missions.py",
+      "method": "POST",
+      "route": "",
+      "handler": "create_workspace_mission",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "admits one queued Run whose id is the mission id",
+      "effect_owner": "canonical Run store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_missions.py",
+      "method": "POST",
+      "route": "/clear",
+      "handler": "clear_workspace_missions",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "hides terminal Runs from the mission queue without deleting them",
+      "effect_owner": "mission queue file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_missions.py",
+      "method": "PATCH",
+      "route": "/{mission_id}/status",
+      "handler": "update_workspace_mission_status",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "refuses a mission status write because the Run owns the lifecycle",
+      "effect_owner": "canonical Run store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_missions.py",
+      "method": "DELETE",
+      "route": "/{mission_id}",
+      "handler": "delete_workspace_mission",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "hides a terminal mission and leaves the Run in place",
+      "effect_owner": "mission queue file under MAISTRO_DATA_DIR"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workspace_missions.py",
+      "method": "POST",
+      "route": "/{mission_id}/guidance",
+      "handler": "record_workspace_mission_guidance",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records mission guidance and starts no work",
+      "effect_owner": "mission queue file under MAISTRO_DATA_DIR"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
       "method": "PUT",
       "route": "/{item_id}/dependencies/{depends_on_item_id}",
