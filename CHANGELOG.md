@@ -33,6 +33,8 @@ or placeholder-only section.
 
 - **Hive Conductor is no longer a JavaScript or end-to-end merge gate (no linked issue: Hive stays in the tree as a capability checklist until it is deleted).** The JS supply-chain job audits the Canvas frontend only. The required `hive-conductor-e2e` and `hive-conductor-e2e-ui` checks still report, and they no longer build or run Hive.
 
+- **Credential authority can admit one later product CRUD route after a landed grant (#3469).** The credential census still rejects a candidate that classifies a new surface from its own ledger. A path named by `credential-authority` in `quality/ratchet-authorizations.json` on the trusted base may be appended, and the owner-scope lint recognizes the maistro-server principal and store helpers that route uses.
+
 - **Hive Conductor frontend locks `js-yaml` 4.3.3 (no linked issue: GHSA-2xrw-5p2q-h55j).** The lockfile carried 4.3.2, which the high advisory covers. `@redocly/openapi-core` pins that version, so the frontend override moves the resolved copy to 4.3.3, the first patched 4.x release. `npm audit` reports no remaining findings on that lockfile.
 
 - **Frontend lockfiles move `minimatch` 11.0.10 to 11.0.31 (no linked issue: GHSA-p9q2-3w37-w9wr).** The Hive Conductor and Canvas frontends both carried the moderate compile-time advisory. 11.0.25 is the first fixed release. The older 3.1.5 and 5.1.9 copies stay, outside this advisory.
