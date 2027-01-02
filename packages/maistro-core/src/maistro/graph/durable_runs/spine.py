@@ -49,6 +49,7 @@ async def mirror_node_run(node_run: NodeRun, *, run_store: RunStore) -> None:
     outcome = await canonical_outcome(node_run.accepted_outcome, run_store=run_store)
     for step in transition_path(canonical.status, node_run.status):
         final = step is node_run.status
+        accepted = outcome if final else None
         await run_store.transition_node_run(
             node_run.node_run_id,
             step,
@@ -58,7 +59,10 @@ async def mirror_node_run(node_run: NodeRun, *, run_store: RunStore) -> None:
             at=node_run.updated_at if final else None,
             result=node_run.result if final else None,
             error=node_run.error if final else None,
-            accepted_outcome=outcome if final else None,
+            accepted_outcome=accepted,
+            expected_current_attempt_id=(
+                accepted.attempt_result.attempt_id if accepted is not None else None
+            ),
         )
 
 

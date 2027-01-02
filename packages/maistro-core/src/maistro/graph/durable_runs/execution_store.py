@@ -49,6 +49,7 @@ from maistro.runs.store import (
     RunIntegrityError,
     RunStore,
     StaleExecutionFence,
+    attempt_fence_for_node_transition,
 )
 
 from .protocol import DurableRunStore
@@ -89,6 +90,22 @@ def _supplies_new_evidence(
     """
     held = node_run.accepted_outcome
     return accepted_outcome is not None and not _same_accepted_facts(held, accepted_outcome)
+
+
+def _refuse_superseded_attempt(
+    record: DurableRunRecord,
+    node_run_id: str,
+    *,
+    expected_current_attempt_id: str | None,
+    accepted_outcome: AcceptedNodeOutcome | None,
+) -> None:
+    fence = attempt_fence_for_node_transition(expected_current_attempt_id, accepted_outcome)
+    if fence is None:
+        return
+    attempts = [attempt for attempt in record.attempts if attempt.node_run_id == node_run_id]
+    current = max(attempts, key=lambda attempt: attempt.ordinal, default=None)
+    if current is not None and current.attempt_id != fence:
+        raise RunIntegrityError(f"Attempt {fence!r} was superseded by {current.attempt_id!r}")
 
 
 def _same_accepted_facts(
@@ -225,14 +242,12 @@ class DurableRunExecutionStore:
         expected_current_attempt_id: str | None = None,
     ) -> NodeRun:
         def update(record: DurableRunRecord) -> DurableRunRecord:
-            if expected_current_attempt_id is not None:
-                attempts = [a for a in record.attempts if a.node_run_id == node_run_id]
-                current = max(attempts, key=lambda a: a.ordinal, default=None)
-                if current is not None and current.attempt_id != expected_current_attempt_id:
-                    raise RunIntegrityError(
-                        f"Attempt {expected_current_attempt_id!r} was superseded by "
-                        f"{current.attempt_id!r}"
-                    )
+            _refuse_superseded_attempt(
+                record,
+                node_run_id,
+                expected_current_attempt_id=expected_current_attempt_id,
+                accepted_outcome=accepted_outcome,
+            )
             node_runs = list(record.node_runs)
             for index, node_run in enumerate(node_runs):
                 if node_run.node_run_id != node_run_id:
@@ -263,7 +278,11 @@ class DurableRunExecutionStore:
                     result=result,
                     error=error,
                     accepted_outcome=accepted_outcome,
-                    expected_current_attempt_id=expected_current_attempt_id,
+                    expected_current_attempt_id=(
+                        accepted_outcome.attempt_result.attempt_id
+                        if expected_current_attempt_id is None and accepted_outcome is not None
+                        else expected_current_attempt_id
+                    ),
                 )
             updated = await self._mutate(
                 lambda record: self._replace_node_run(record, canonical_node)
