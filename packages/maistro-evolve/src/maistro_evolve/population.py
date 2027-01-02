@@ -543,7 +543,9 @@ class PopulationStore:
             current = self.get(parent_id)
         return chain
 
-    def cull_bottom(self, pct: float, archive: Any | None = None) -> int:
+    def cull_bottom(
+        self, pct: float, archive: Any | None = None, *, protect: set[str] | None = None
+    ) -> int:
         """Remove the weakest ``pct`` of the scored population.
 
         With ``archive`` (a ``CandidateArchive``, typed as Any to avoid an
@@ -551,6 +553,12 @@ class PopulationStore:
         genome is snapshotted as ``retired`` first: culling stops being
         destruction and becomes archival (M4-A6 — retired candidates remain
         inspectable and branchable for provenance/analysis).
+
+        ``protect`` (epic #911 slice E) names ids exempt from this cull — the
+        multi-objective survivor policy's front members. It changes who dies,
+        never promotion: protected or not, activation still requires the
+        governed ``promote_audited`` path. None (the default) preserves the
+        exact pre-slice behavior.
         """
         all_genomes = self.list_all()
         scored = [g for g in all_genomes if g.fitness_score is not None]
@@ -558,7 +566,8 @@ class PopulationStore:
             return 0
         scored.sort(key=_fitness_key)
         cutoff = max(1, int(len(scored) * pct))
-        to_remove = scored[:cutoff]
+        protected = protect or set()
+        to_remove = [g for g in scored[:cutoff] if g.id not in protected]
         for g in to_remove:
             if archive is not None:
                 archive.record(g, event="retired")

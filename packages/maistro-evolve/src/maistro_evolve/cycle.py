@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import random
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -17,8 +18,19 @@ from .fitness import compute_fitness, passes_hard_gate
 from .harness import EvalHarness, evidence_method
 from .hyper_mutator import entry_node, hyper_mutate, slot_lineage
 from .mutate import MUTATION_OPERATOR_NAMES
+from .novelty import MAPElitesGrid, NoveltyArchive, behavior_descriptor
 from .objective import DEFAULT_OBJECTIVE, EvaluationObjective
 from .optimizer import extract_signal, optimize_topology
+from .pareto import (
+    ObjectiveVector,
+    crowding_distance,
+    epsilon_indicator,
+    hypervolume,
+    non_dominated_sort,
+    objective_vector_for,
+    render_front_scatter,
+    render_front_table,
+)
 from .population import IslandPopulation, PopulationStore, migrate_islands
 from .promotion import (
     BEST_OF_N_KEY,
@@ -141,6 +153,23 @@ class EvolutionConfig(BaseModel):
     # repeated independent evidence the promotion policy requires.
     reconfirm_per_cycle: int = Field(default=2, ge=0, le=MAX_EVAL_BATCH_SIZE)
 
+    # Parent/survival selection policy (epic #911 slice E). ``scalarized`` is
+    # the pre-slice behavior: everything ranks by the scalarized fitness
+    # total, parents draw through the Elo tournament. ``pareto`` and
+    # ``quality_diversity`` rank parents and protect survivors along the
+    # measured (quality, cost, latency) Pareto front instead — QD adds the
+    # novelty/MAP-Elites signals from ``novelty.py``. Selection is
+    # intra-campaign only: NO mode confers promotion authority, and the
+    # default keeps every existing behavior bit-for-bit.
+    selection_mode: Literal["scalarized", "pareto", "quality_diversity"] = "scalarized"
+    # QD behavior-descriptor dimensions: indices into the genome trait vector
+    # (``diversity.trait_vector``, 11 dims) forming the MAP-Elites grid axes.
+    # Default (node count, edge count) — structural complexity, the behavior
+    # axes a cost/quality trade-off most plausibly lives along.
+    qd_behavior_dims: tuple[int, int] = Field(default=(0, 8))
+    # MAP-Elites grid resolution per axis.
+    qd_bins: int = Field(default=4, ge=2, le=16)
+
     # Where the run publishes its evidence manifest (results + metered
     # cost/security tax/RHAE + verdict conformance + the ordered public
     # trace). None ⇒ nothing is published: the manifest is an artifact an
@@ -186,6 +215,54 @@ class FitnessEvidenceRecord(BaseModel):
     component_roles: dict[str, str] = Field(default_factory=dict)
 
 
+class SelectionReport(BaseModel):
+    """One cycle's multi-objective selection record (epic #911 slice E).
+
+    Produced when ``selection_mode`` is ``pareto``/``quality_diversity`` —
+    never in the default ``scalarized`` mode, whose behavior this slice must
+    not disturb. The report is the slice's per-campaign evidence artifact:
+    the measured (quality, cost, latency) front, its tabular and scatter
+    visualization, and the matched-budget comparison against what the
+    scalarized ruler would have kept from the identical evidence set.
+
+    Comparison semantics (matched budget): both policies select the same
+    ``survivor_count`` candidates from the same measured evidence — selection
+    consumes no evaluations, so equal budgets mean the identical measurement
+    set, and any front divergence is attributable to the selection policy
+    alone. Hypervolume is measured against the pessimistic origin (a
+    candidate with no measured evidence occupies no volume); the ε-indicator
+    is reported symmetrically because neither direction alone orders two
+    non-dominated sets.
+    """
+
+    cycle_index: int
+    selection_mode: str
+    # Measured candidates the front was computed over: evaluated, gate-passing
+    # genomes. Gated-out candidates are excluded by constraint semantics (the
+    # hard gate is not tradeable, #853); never-evaluated candidates are
+    # excluded by the pessimistic-evidence rule — absence of evidence cannot
+    # occupy front volume.
+    measured_count: int
+    survivor_count: int
+    front_size: int
+    front_ids: list[str] = []
+    # Front members protected from this cycle's cull (pareto survivor policy).
+    protected_ids: list[str] = []
+    # Matched-budget comparison (None when fewer than 2 measured candidates —
+    # a one-point front has no divergence to quantify).
+    hv_pareto_set: float | None = None
+    hv_scalarized_set: float | None = None
+    epsilon_pareto_over_scalarized: float | None = None
+    epsilon_scalarized_over_pareto: float | None = None
+    # QD mode bookkeeping: archive size and the MAP-Elites elite set (cell
+    # "i,j" -> genome id). Empty in pareto mode.
+    novelty_pool_size: int = 0
+    qd_elites: dict[str, str] = {}
+    # Deterministic visualizations of the measured front.
+    front_table: str = ""
+    front_scatter: str = ""
+
+
 class EvolutionCycle:
     def __init__(
         self,
@@ -228,6 +305,20 @@ class EvolutionCycle:
         # from EvolutionConfig (mode may change between cycles).
         self._ledger = TraceLedger()
         self._prefilter: RetrodictionPrefilter | None = None
+        # Multi-objective selection state (epic #911 slice E). Populated only
+        # when a cycle runs with selection_mode != "scalarized": the latest
+        # fitness components per genome (the measured vectors' source), the
+        # pareto/novelty rankings the breeding seam reads, the campaign's
+        # append-only novelty record, and the per-cycle selection reports.
+        self._last_components: dict[str, FitnessComponents] = {}
+        self._pareto_rank: dict[str, int] = {}
+        self._pareto_crowding: dict[str, float] = {}
+        self._novelty_by_id: dict[str, float] = {}
+        self._novelty_archive = NoveltyArchive()
+        self._map_elites: MAPElitesGrid | None = None
+        self._qd_grid_dims: tuple[int, int] | None = None
+        self._qd_grid_bins: int | None = None
+        self.selection_reports: list[SelectionReport] = []
 
     @property
     def prefilter_stats(self) -> dict[str, Any] | None:
@@ -247,11 +338,23 @@ class EvolutionCycle:
         child: PipelineGenome,
         objective: str = "",
     ) -> PipelineGenome:
-        """Admit one newly-created candidate: stamp the run's source objective,
-        add it to the population, and snapshot it into the archive (M4-A6) so
-        its record — parents, operator, objective, prompt version — outlives
-        whatever the cull later does to it."""
+        """Admit one newly-created candidate.
+
+        Applies the run's source objective, adds it to the population, and
+        snapshots it into the archive (M4-A6) so its record — parents,
+        operator, objective, prompt version — outlives whatever the cull later
+        does to it.
+
+        Bred children deepcopy their parents' harness_params, so a fresh
+        candidate would inherit the parent's pareto/novelty stamps (#911
+        slice E). A candidate that has not been measured has no ranking:
+        those stamps are cleared here and re-stamped by the cycle that
+        actually evaluates the child (mirrors _run_tournament_battles popping
+        inherited avg_elo).
+        """
         apply_objective(child, objective)
+        for key in ("pareto_rank", "pareto_crowding", "novelty"):
+            child.harness_params.pop(key, None)
         population.add(child)
         if self.archive is not None:
             self.archive.record(child, event="created")
@@ -594,6 +697,7 @@ class EvolutionCycle:
 
     def _compute_all_fitness(self, population: PopulationStore) -> list[PipelineGenome]:
         all_genomes = population.list_all()
+        components_by_id: dict[str, FitnessComponents] = {}
         for g in all_genomes:
             # Score under the campaign objective — identical ruler for every
             # candidate and every cycle (#853).
@@ -602,7 +706,292 @@ class EvolutionCycle:
             g.fitness_score = components.total
             g.updated_at = datetime.now(UTC).isoformat()
             population.add(g)
+            components_by_id[g.id] = components
+        # The measured evidence this cycle just produced, kept for the
+        # multi-objective selection step (pareto/QD modes read the components'
+        # measured terms, not the scalarized total).
+        self._last_components = components_by_id
         return population.list_all()
+
+    # --- Multi-objective selection (epic #911 slice E) ----------------------
+
+    def _pareto_tournament_select(self, member_ids: list[str], tournament_size: int) -> str | None:
+        """Draw one parent by tournament over the measured Pareto ranking.
+
+        Mirrors ``EloTournament.tournament_select``'s shape (sample k, keep the
+        best) with the multi-objective key: lower front rank wins, then higher
+        crowding distance (spread along the front, NSGA-II), then higher
+        novelty (QD tie-breaker; empty in pareto mode), then id — the id term
+        makes identical candidate sets resolve identically instead of by
+        sampling order. Unranked members (never evaluated, or gated out)
+        rank worst and cannot win against any measured, gate-passing member —
+        the pessimistic-evidence rule at the parent seam.
+        """
+        if not member_ids:
+            return None
+        candidates = random.sample(member_ids, min(tournament_size, len(member_ids)))
+        return max(
+            candidates,
+            key=lambda gid: (
+                -self._pareto_rank.get(gid, len(member_ids)),
+                self._pareto_crowding.get(gid, 0.0),
+                self._novelty_by_id.get(gid, 0.0),
+                gid,
+            ),
+        )
+
+    def _measured_vectors(
+        self, genome_map: dict[str, PipelineGenome]
+    ) -> dict[str, ObjectiveVector]:
+        """Measured objective vectors for this cycle's eligible candidates.
+
+        Eligible = evaluated (non-empty benchmark evidence) AND gate-passing.
+        Both exclusions are constraint semantics, not scoring: a gated-out
+        genome is disqualified under any weighting (#853), and a never-
+        evaluated genome has no measured evidence to trade — absence of
+        evidence cannot occupy front volume.
+        """
+        measured: dict[str, ObjectiveVector] = {}
+        for gid, components in self._last_components.items():
+            genome = genome_map.get(gid)
+            if genome is None or not genome.eval_scores or not components.passed_hard_gate:
+                continue
+            measured[gid] = objective_vector_for(components, self.objective.missing_evidence_credit)
+        return measured
+
+    def _stamp_front_rankings(
+        self,
+        genome_map: dict[str, PipelineGenome],
+        population: PopulationStore,
+        measured: dict[str, ObjectiveVector],
+        ids: list[str],
+        rank_by_index: dict[int, int],
+        crowding_by_index: dict[int, float],
+    ) -> None:
+        """Stamp pareto rank/crowding onto measured genomes; clear the stamps
+        from everything else.
+
+        Bred children deepcopy their parents' harness_params, so an inherited
+        stamp would describe the parent, not the child (the same reason
+        _run_tournament_battles pops inherited avg_elo). A stamp exists only
+        for genomes this cycle actually measured.
+        """
+        for i, gid in enumerate(ids):
+            self._pareto_rank[gid] = rank_by_index[i]
+            self._pareto_crowding[gid] = crowding_by_index.get(i, 0.0)
+            genome = genome_map[gid]
+            genome.harness_params["pareto_rank"] = rank_by_index[i]
+            genome.harness_params["pareto_crowding"] = round(crowding_by_index.get(i, 0.0), 6)
+            if math.isinf(crowding_by_index.get(i, 0.0)):
+                genome.harness_params["pareto_crowding"] = "inf"
+            population.add(genome)
+        for gid, genome in genome_map.items():
+            if gid in measured:
+                continue
+            for key in ("pareto_rank", "pareto_crowding", "novelty"):
+                genome.harness_params.pop(key, None)
+
+    def _qd_signals(
+        self,
+        genome_map: dict[str, PipelineGenome],
+        ids: list[str],
+        cfg: EvolutionConfig,
+    ) -> dict[str, str]:
+        """Quality-diversity signals for the measured set: novelty against the
+        campaign's behavior record plus the current population, and the
+        MAP-Elites grid. Novelty is computed for every measured candidate
+        BEFORE any descriptor is recorded, so a candidate is never scored
+        against its own entry; the grid keeps one measured-quality elite per
+        behavior cell. Returns the elite map (cell "i,j" -> genome id)."""
+        for dim in cfg.qd_behavior_dims:
+            if not 0 <= dim <= 10:
+                raise ValueError(
+                    f"qd_behavior_dims indices must be trait-vector dims 0..10, got {dim}"
+                )
+        if (
+            self._map_elites is None
+            or self._qd_grid_dims != cfg.qd_behavior_dims
+            or self._qd_grid_bins != cfg.qd_bins
+        ):
+            self._map_elites = MAPElitesGrid(cfg.qd_behavior_dims, cfg.qd_bins)
+            self._qd_grid_dims = cfg.qd_behavior_dims
+            self._qd_grid_bins = cfg.qd_bins
+        descriptors = {gid: behavior_descriptor(genome_map[gid]) for gid in ids}
+        for gid in ids:
+            novelty = self._novelty_archive.novelty(gid, descriptors[gid], descriptors)
+            self._novelty_by_id[gid] = novelty
+            genome_map[gid].harness_params["novelty"] = round(novelty, 6)
+        for gid in ids:
+            self._novelty_archive.record(gid, descriptors[gid])
+            self._map_elites.record(
+                gid,
+                descriptors[gid],
+                self._last_components[gid].capability_score,
+            )
+        return {
+            f"{cell[0]},{cell[1]}": elite[0]
+            for cell, elite in sorted(self._map_elites.elites().items())
+        }
+
+    def _matched_budget_comparison(
+        self,
+        measured: dict[str, ObjectiveVector],
+        ids: list[str],
+        cfg: EvolutionConfig,
+    ) -> tuple[int, list[str], float | None, float | None, float | None, float | None]:
+        """Matched-budget survivor comparison: both policies keep the same
+        count from the identical evidence set (selection consumes no
+        evaluations, so equal budgets mean the identical measurement set), so
+        any front divergence is attributable to the selection policy alone.
+
+        Returns (survivor_count, pareto_keep, hv_pareto, hv_scalarized,
+        epsilon(pareto, scalarized), epsilon(scalarized, pareto)); the
+        hypervolumes/ε are None below 2 measured candidates — a one-point
+        front has no divergence to quantify.
+        """
+        survivor_count = max(1, int(len(ids) * (1 - cfg.cull_pct)))
+        pareto_keep = sorted(
+            ids,
+            key=lambda gid: (
+                self._pareto_rank[gid],
+                -self._pareto_crowding[gid],
+                gid,
+            ),
+        )[:survivor_count]
+        scalarized_keep = sorted(
+            ids,
+            key=lambda gid: (-self._last_components[gid].total, gid),
+        )[:survivor_count]
+
+        hv_pareto: float | None = None
+        hv_scalar: float | None = None
+        eps_ps: float | None = None
+        eps_sp: float | None = None
+        if len(ids) >= 2:
+            pareto_tuples = [measured[g].as_tuple() for g in pareto_keep]
+            scalar_tuples = [measured[g].as_tuple() for g in scalarized_keep]
+            origin = (0.0, 0.0, 0.0)
+            hv_pareto = hypervolume(pareto_tuples, origin)
+            hv_scalar = hypervolume(scalar_tuples, origin)
+            eps_ps = epsilon_indicator(pareto_tuples, scalar_tuples)
+            eps_sp = epsilon_indicator(scalar_tuples, pareto_tuples)
+        return survivor_count, pareto_keep, hv_pareto, hv_scalar, eps_ps, eps_sp
+
+    @staticmethod
+    def _front_rankings(
+        vectors: list[ObjectiveVector],
+    ) -> tuple[list[list[int]], dict[int, int], dict[int, float]]:
+        """Non-dominated fronts over the measured vectors, plus the per-index
+        rank and crowding-distance maps that the genome stamps and the
+        survivor ordering read. Pure function of the vectors (deterministic)."""
+        fronts = non_dominated_sort(vectors)
+        rank_by_index = {idx: rank for rank, front in enumerate(fronts) for idx in front}
+        crowding_by_index: dict[int, float] = {}
+        for front in fronts:
+            crowding_by_index.update(crowding_distance(vectors, front))
+        return fronts, rank_by_index, crowding_by_index
+
+    def _selection_bookkeeping(
+        self, population: PopulationStore, cfg: EvolutionConfig
+    ) -> SelectionReport | None:
+        """Compute the cycle's multi-objective selection state and report.
+
+        Populates the pareto/novelty rankings the breeding seam and survival
+        protection read, stamps them onto genomes for observability, records
+        behaviors into the campaign novelty archive (QD), and — when the mode
+        is not ``scalarized`` — builds the per-cycle ``SelectionReport`` with
+        the matched-budget comparison. Scalarized mode clears the rankings and
+        returns None: that path's behavior must stay exactly as before this
+        slice.
+        """
+        self._pareto_rank = {}
+        self._pareto_crowding = {}
+        self._novelty_by_id = {}
+        if cfg.selection_mode == "scalarized":
+            return None
+
+        genome_map = {g.id: g for g in population.list_all()}
+        measured = self._measured_vectors(genome_map)
+        if not measured:
+            # No eligible candidates this cycle (everything failed the hard
+            # gate or no genome has evaluation evidence). There is no front to
+            # sort, no rankings to stamp, and no protected set — fall through
+            # to an unprotected cull so a bad first generation degrades
+            # gracefully instead of aborting run_cycle with an IndexError.
+            return None
+        ids = sorted(measured)
+        vectors = [measured[gid] for gid in ids]
+        fronts, rank_by_index, crowding_by_index = self._front_rankings(vectors)
+        front_ids = [ids[i] for i in fronts[0]]
+
+        self._stamp_front_rankings(
+            genome_map, population, measured, ids, rank_by_index, crowding_by_index
+        )
+        qd_elites = (
+            self._qd_signals(genome_map, ids, cfg)
+            if cfg.selection_mode == "quality_diversity"
+            else {}
+        )
+        (
+            survivor_count,
+            pareto_keep,
+            hv_pareto,
+            hv_scalar,
+            eps_ps,
+            eps_sp,
+        ) = self._matched_budget_comparison(measured, ids, cfg)
+
+        report = SelectionReport(
+            cycle_index=self._cycle_count,
+            selection_mode=cfg.selection_mode,
+            measured_count=len(ids),
+            survivor_count=survivor_count,
+            front_size=len(front_ids),
+            front_ids=front_ids,
+            protected_ids=pareto_keep,
+            hv_pareto_set=hv_pareto,
+            hv_scalarized_set=hv_scalar,
+            epsilon_pareto_over_scalarized=eps_ps,
+            epsilon_scalarized_over_pareto=eps_sp,
+            novelty_pool_size=len(self._novelty_archive),
+            qd_elites=qd_elites,
+            front_table=render_front_table(
+                ids, vectors, [rank_by_index[i] for i in range(len(ids))]
+            ),
+            front_scatter=render_front_scatter(ids, vectors),
+        )
+        self.selection_reports.append(report)
+        # The report's production read path (mirrors the prefilter stats log):
+        # every selection decision this cycle made, one structured line — this
+        # is what an operator diffs between cycles, alongside the persisted
+        # report objects on ``cycle.selection_reports``.
+        logger.info(
+            "evolve_selection: cycle=%s mode=%s measured=%s front=%s (%s) "
+            "survivors=%s protected=%s novelty_pool=%s qd_elites=%s",
+            report.cycle_index,
+            report.selection_mode,
+            report.measured_count,
+            report.front_size,
+            report.front_ids,
+            report.survivor_count,
+            report.protected_ids,
+            report.novelty_pool_size,
+            report.qd_elites,
+        )
+        logger.info(
+            "evolve_selection_comparison: hv_pareto=%s hv_scalarized=%s "
+            "epsilon(pareto,scalarized)=%s epsilon(scalarized,pareto)=%s",
+            report.hv_pareto_set,
+            report.hv_scalarized_set,
+            report.epsilon_pareto_over_scalarized,
+            report.epsilon_scalarized_over_pareto,
+        )
+        logger.debug(
+            "evolve_selection_front:\n%s\n%s",
+            report.front_table,
+            report.front_scatter,
+        )
+        return report
 
     def _select_mutation_operators(self, config: EvolutionConfig) -> list[str] | None:
         """Draw the mutation-operator subset for one child when operator
@@ -666,6 +1055,90 @@ class EvolutionCycle:
         # on the wrong island.
         island_pop.force_assign(child.id, island_id)
         return True
+
+    def _breed_island_for_mode(
+        self,
+        island_pop: IslandPopulation,
+        island_id: int,
+        population: PopulationStore,
+        config: EvolutionConfig,
+        cap: int,
+    ) -> None:
+        """Dispatch island breeding by selection mode (epic #911 slice E).
+
+        Multi-objective modes breed through the pareto/QD tournament when the
+        island holds at least two measured candidates; otherwise — and always
+        in the default scalarized mode — the legacy path runs unchanged.
+        """
+        if config.selection_mode == "scalarized":
+            self._breed_island(island_pop, island_id, population, config, cap)
+            return
+        self._breed_island_multi_objective(island_pop, island_id, population, config, cap)
+
+    def _breed_island_multi_objective(
+        self,
+        island_pop: IslandPopulation,
+        island_id: int,
+        population: PopulationStore,
+        config: EvolutionConfig,
+        cap: int,
+    ) -> None:
+        """Multi-objective parent draw (epic #911 slice E): tournament over the
+        measured (quality, cost, latency) front ranking — rank, then crowding,
+        then novelty (QD). With too few measured candidates for front selection
+        pressure, the legacy Elo/fallback paths are the honest early-cycle
+        behavior. Parents pair through the same crossover/mutation pipeline as
+        every other path; nothing here promotes."""
+        members = island_pop.get_members(island_id)
+        ranked_members = [mid for mid in members if mid in self._pareto_rank]
+        if len(ranked_members) < 2:
+            self._breed_island(island_pop, island_id, population, config, cap)
+            return
+        needed = max(0, cap - len(members))
+        if needed == 0:
+            return
+        genome_map = {g.id: g for g in population.list_all()}
+        origin_context = self._eval_context(config) if config.producer_attribution else None
+        operators = self._select_mutation_operators(config)
+        self._spawn_pareto_children(
+            ranked_members,
+            needed,
+            genome_map,
+            config,
+            operators,
+            origin_context,
+            population,
+            island_pop,
+            island_id,
+        )
+
+    def _spawn_pareto_children(
+        self,
+        ranked_members: list[str],
+        needed: int,
+        genome_map: dict[str, PipelineGenome],
+        config: EvolutionConfig,
+        operators: Sequence[str] | None,
+        origin_context: EvalContext | None,
+        population: PopulationStore,
+        island_pop: IslandPopulation,
+        island_id: int,
+    ) -> None:
+        """Multi-objective parent draw (epic #911 slice E): tournament over the
+        measured (quality, cost, latency) front ranking — rank, then crowding,
+        then novelty (QD). Parents pair through the same crossover/mutation
+        pipeline as every other path; nothing here promotes."""
+        parent_ids: list[str] = []
+        for _ in range(needed * 2):
+            selected = self._pareto_tournament_select(ranked_members, config.tournament_size)
+            if selected:
+                parent_ids.append(selected)
+        for i in range(0, min(needed, len(parent_ids) - 1), 2):
+            a = genome_map.get(parent_ids[i])
+            b = genome_map.get(parent_ids[i + 1] if i + 1 < len(parent_ids) else parent_ids[0])
+            self._spawn_island_child(
+                a, b, config, operators, origin_context, population, island_pop, island_id
+            )
 
     def _breed_island(
         self,
@@ -975,7 +1448,17 @@ class EvolutionCycle:
 
         self._compute_all_fitness(population)
 
-        population.cull_bottom(cfg.cull_pct, archive=self.archive)
+        # Multi-objective selection bookkeeping (epic #911 slice E): pareto/
+        # QD modes compute fronts, stamp rankings, build the selection report
+        # (with the matched-budget comparison) and return the survivor
+        # protection set; scalarized mode returns None and changes nothing.
+        selection_report = self._selection_bookkeeping(population, cfg)
+
+        population.cull_bottom(
+            cfg.cull_pct,
+            archive=self.archive,
+            protect=set(selection_report.protected_ids) if selection_report else None,
+        )
 
         # Initialize or reset island population when island_count changes.
         if self._island_pop is None or self._island_pop.island_count != cfg.island_count:
@@ -991,7 +1474,7 @@ class EvolutionCycle:
         # the pre-island single-pool behavior (regression guard, SPEC-070226-5ce3).
         island_size_cap = max(1, cfg.population_size // cfg.island_count)
         for iid in island_pop.all_islands():
-            self._breed_island(island_pop, iid, population, cfg, island_size_cap)
+            self._breed_island_for_mode(island_pop, iid, population, cfg, island_size_cap)
 
         # Assign any children produced by self-improve to their parent's island.
         await self._self_improve_top(population, cfg, llm_call)
