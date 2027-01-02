@@ -44,6 +44,10 @@
       "classification": "DOMAIN",
       "rationale": "Per-stage projection for the reusable issue-to-merge composition. Canonical NodeRun state is authoritative for shipped execution, while this receipt remains domain compatibility data."
     },
+    "commerce.types::OrderStatus": {
+      "classification": "DOMAIN",
+      "rationale": "Commerce order fulfillment ladder (PENDING -> CONFIRMED -> ... -> DELIVERED/CANCELLED/FAILED) records a commercial order's progress through a print-on-demand provider, not agent execution. It never gates Run/NodeRun/Attempt state: a commerce order is domain data an agent may act on, and #2723's settlement ledger stays the commercial authority."
+    },
     "maistro_canvas.types::JobStatus": {
       "classification": "CONVERGE",
       "rationale": "Canvas generation job states, driven by canvas.runner's claim/lease/reap loop. #52 makes canvas stages canonical NodeRuns and retries Attempts.",

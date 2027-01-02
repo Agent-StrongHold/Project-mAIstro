@@ -1,0 +1,13 @@
+# Issue 2864 repair snapshot
+
+- Scope frozen: issue #2864, assigned head 4dc9cf0061c8235fd2bf63e6852e6bcd85f86e56, base 330ca84812cf0ec04d6b28044772de45d4030ffd; named exact-debt-ledger failure only. Existing production work is preserved.
+- Initial worktree clean; expected head resolved.
+- Acceptance snapshot: Order lifecycle/variables/artifacts/price/cost; sandbox print fulfillment with backend secrets; honest product-format preflight; widgets with server reauthorization; real finalized BookMaker shell-to-sandbox DoD and non-book orders without canvas.
+- Ambiguity resolved: CI-exact vulture gate rerun passes (1190 findings, 0 unclassified, commerce-unused-function 0); no ledger repair justified. Lifecycle authorization is not permitted in this lane.
+- Executed `uv run python scripts/check-execution-lifecycles.py`: fails with `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`. ADR-032 forbids candidate self-authorization. External policy-owner action remains required.
+- Executed `uv run pytest packages/commerce/tests -x -q`: 128 passed, 1 warning. Supplied check-0 through check-4 logs independently show dependency sync, lint, format, 128 tests, and inventory success.
+- Executed `uv run ruff check .` and `uv run ruff format --check .`: both pass. `origin/develop` resolves to the assigned base, with no sync conflict to repair.
+- CI job `.github/workflows/vulture-ratchet.yml:30-86` reproduced with `RATCHET_BASE_REV=origin/develop`: `check-ratchet-provenance.py`, `check-shipped-surface-truth.py --require-clean`, and exact Vulture command all pass. No source or ledger amendment warranted.
+- Executed `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: 128 unique identities, no copied evidence, inventory matches. Existing +128 note remains accurate.
+- Final disposition: BLOCKED on trusted-base lifecycle authorization; live sandbox DoD and widget server authorization UNVERIFIED. Checked: 1 issue; done: 0; skipped: 0; blocked: 1. Next: policy-owner authorization on trusted base, then separate focused widget/server and live sandbox validation.
+- Acceptance inspection: commerce service gates submission on SUBMITTING after real preflight (`services/commerce.py:118-150`); CLI tests include cross-workspace refusal and persistence round trips. Inventory note correctly limits HTTP-stub evidence and explicitly disclaims live sandbox/BookMaker DoD and server-side widget action authorization. No test additions or inventory delta are warranted for this validation-only round.

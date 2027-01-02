@@ -157,6 +157,7 @@ file per change, alongside the delta itself.
 | `extensions/reference-gallery/packages/gallery-model-adapter/tests` | `ci.yml` (isolation fixture under the gallery's own policy, #980; collected from the root dev env) |
 | `extensions/reference-gallery/packages/gallery-renderer-pack/tests` | `ci.yml` (isolation fixture under the gallery's own policy, #980; collected from the root dev env) |
 | `packages/maistro-ext-harness/tests` | `ci.yml` (extension host harness, #974; collected from the root dev env) |
+| `packages/commerce/tests` | `packages/commerce` lane runs it explicitly (#2864); collected from the root dev env |
 | `formal/` | `formal-conformance.yml` + `quality.yml` Pillar 2 |
 | `packages/hive-conductor/backend/tests` | `ci.yml` (bare python) |
 | `packages/hive-conductor/tests/e2e` | `ci.yml` `hive-conductor-e2e` (docker-compose) |

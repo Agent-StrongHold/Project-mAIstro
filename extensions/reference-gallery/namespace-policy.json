@@ -37,6 +37,7 @@
     "maistro_ext_sdk"
   ],
   "product_private_namespaces": [
+    "commerce",
     "maistro",
     "maistro_bootstrap",
     "maistro_canvas",

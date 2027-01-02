@@ -1878,9 +1878,10 @@ jobs:
           # `packages/maistro-server/src/maistro_server/api/webhooks.py::github_webhook`,
           # and the Fleet & Factory / Builders integration refactored
           # `Sentinel.authorize` below the C ceiling. Each branch lowered the
-          # ceiling to 123 for its own row; the radon ledger dropped both rows,
-          # so the ceiling follows it to 122 as test_complexity_gate_scope.py
-          # requires.
+          # ceiling to 123 for its own row; the radon ledger dropped both rows.
+          # The current commerce implementation has no C-or-worse blocks;
+          # the former two-row addition is obsolete. The measured scan and
+          # ledger both contain 122 blocks, including the commerce scan root.
           XENON_BASELINE: 122
 
           # Module rank was never gated at all. The old count matched only
@@ -1909,7 +1910,7 @@ jobs:
           # violations are vendored files nobody may touch.
           uv run xenon --max-absolute B --max-modules B --max-average A \
             -i third_party \
-            packages/maistro-bootstrap/src packages/maistro-canvas/src \
+            packages/commerce/src packages/maistro-bootstrap/src packages/maistro-canvas/src \
             packages/maistro-core/src packages/maistro-design/src \
             packages/maistro-ext-sdk/src \
             packages/maistro-evolve/src packages/maistro-registry/src \
@@ -3386,6 +3387,9 @@ jobs:
           # (73.1%); it was unmeasured until this PR -- xenon watched it, but
           # nothing asked its docstrings for anything.
           uv run interrogate -f 73 packages/maistro-ext-sdk/src
+          # The commerce package (#2864), floored at its measured coverage
+          # (46.6%) at introduction; raise the floor as docstrings land.
+          uv run interrogate -f 46 packages/commerce/src
 
   quality-gate:
     name: Quality gate (Pillars 1–4, 7, 8)

@@ -179,6 +179,13 @@ RECIPES: dict[str, Recipe] = {
     # stdlib-only and its conftest works under the root --import-mode=importlib
     # config without sys.path rescue.
     "packages/maistro-ext-harness/tests": Recipe(args=[]),
+    # The commerce package's own suite (#2864). A packages/ workspace member
+    # installed by the root dev extra (like maistro-ext-harness), so plain
+    # collection sees it with no PYTHONPATH repair. Not in the root testpaths
+    # — the package has no root dependency yet — but part of the repository's
+    # test surface: a vanishing or unimportable commerce suite is inventory
+    # drift like any other.
+    "packages/commerce/tests": Recipe(args=[]),
     # formal/ ships its own pytest config whose `addopts = "-v --tb=short"`
     # arithmetically cancels the CLI `-q` (net verbosity 0), so a plain
     # collection prints the tree format instead of node-ID lines. Clearing

@@ -297,6 +297,13 @@ STATIC_ROOTS = (
     # invocation a third-party CI performs, so the runner is the harness's
     # in-graph root, not unreachable library debt.
     "maistro_ext_harness.cli",
+    # The commerce shell path (#2864): `commerce` ([project.scripts] in
+    # packages/commerce/pyproject.toml) is the package's own entry point — the
+    # maistro_registry.cli / maistro_ext_sdk.cli precedent. This is the DoD's
+    # invocation a finalized BookMaker artifact takes from the shell (preflight
+    # → sandbox fulfillment order), so the CLI is the in-graph root, not
+    # unreachable library debt.
+    "commerce.cli",
     # The in-repo cosmic-ray operator provider (PR #1994): loaded only by the
     # stevedore entry point [cosmic_ray.operator_providers] in
     # packages/maistro-core/pyproject.toml, inside the dev-only mutation
@@ -325,6 +332,11 @@ DYNAMIC_ROOTS = (
     # channel module through the FleetComms composition root, so this one
     # root carries the whole layer.
     "maistro.fleet_comms.__main__",
+    # The commerce module-launch form of the same shell path (#2864):
+    # `python -m commerce` — the maistro_ext_harness.__main__ precedent for a
+    # package's own console surface launched by module. __main__ imports
+    # commerce.cli's main, so this root carries no additional graph.
+    "commerce.__main__",
     # The built-in Canvas worker service (#93/SPEC-203): the `maistro-canvas-worker`
     # console script (packages/maistro-canvas pyproject [project.scripts]) that a
     # supported deployment runs as its own process — compose service, systemd
