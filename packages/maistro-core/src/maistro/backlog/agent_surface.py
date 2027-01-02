@@ -12,6 +12,10 @@ place so every agent caller (RSI loop, delegated agent, tool surface) shares
 one vocabulary and one audit story:
 
 - ``list`` — items visible in a workspace the actor may read;
+- ``create`` — a new open item attributed to the actor; a write, so the actor
+  needs write access to the workspace, decided by the same ``authorize``
+  callable as every other mutation (#27 slice 4: endogenous proposals enter
+  the backlog here, never through a private list);
 - ``select`` — the highest-priority claimable item for an actor, so an agent
   asks "what should I work on" instead of scraping the list;
 - ``claim`` — a lease on the right to progress the item (never Goal
@@ -85,6 +89,52 @@ class AgentBacklogSurface:
     def __init__(self, store: BacklogStore, authorize: Authorize) -> None:
         self._store = store
         self._authorize = authorize
+
+    async def create_item(
+        self,
+        *,
+        actor: str,
+        workspace_id: str,
+        title: str,
+        details: str = "",
+        tags: tuple[str, ...] = (),
+        priority: int = 3,
+        rank: float = 1000.0,
+        goal_id: str | None = None,
+        goal_revision: int | None = None,
+        source: str = "human",
+        dependencies: tuple[str, ...] = (),
+        parent_id: str | None = None,
+        at: datetime | None = None,
+    ) -> BacklogItem:
+        """Create an open, unclaimed item attributed to the actor.
+
+        Creating files work, so it is a write: the actor needs write access to
+        the workspace (the ``"write"`` action — no new action vocabulary),
+        decided by the same ``authorize`` callable as every other mutation.
+        A viewer cannot file work, and a stranger's workspace answers with the
+        same refusal as any other action. The item is created ``open`` and
+        unclaimed; it then competes for ``select``/``claim`` like any other
+        item under the ordinary lease rules. ``source`` records who authored
+        the request (``human`` by default; an extension files under its own
+        value) while ``created_by`` stays the actor's canonical identity.
+        """
+        await self._require(actor, workspace_id, "write")
+        return await self._store.create_item(
+            workspace_id=workspace_id,
+            title=title,
+            actor=actor,
+            details=details,
+            tags=tuple(tags),
+            priority=priority,
+            rank=rank,
+            goal_id=goal_id,
+            goal_revision=goal_revision,
+            source=source,
+            dependencies=tuple(dependencies),
+            parent_id=parent_id,
+            at=at,
+        )
 
     async def list_items(
         self,
