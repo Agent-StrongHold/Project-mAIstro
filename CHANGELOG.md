@@ -55,6 +55,8 @@ or placeholder-only section.
 
 - **Cancelling a Run stops a remote owner's lease renewal (#3348).** The next renewal refuses once the Run is cancelled, so the heartbeat stops the work within one interval.
 
+- **Telemetry ingest publishes its body and caps it before parse (no linked issue: Hive H-61).** `POST /v1/rum/events` documents `RumBatchIn` in OpenAPI. Version negotiation skips that path so a body over 64 KiB is refused before JSON parsing.
+
 - **OpenAPI no longer lists `/v1/v1` chat and model routes (#3360).** Those routers already carry the `/v1` prefix, so `maistro-server` mounts them once. `/v1/chat/completions` and `/v1/models` stay available.
 
 - **Eval scores decode JSONB returned as text (#3359).** `record_eval_score` now uses the same payload decoder as the rest of the PostgreSQL Run store.
@@ -83,6 +85,8 @@ or placeholder-only section.
 - **System workers have named identities, fixed operations, and an operator pause (#3381).** `GET /v1/system-workers` lists Cleanup, Recovery, Dispatch, Events, and Budgets. An admin can pause one worker; the pause is a canonical event, a second reader sees it, and the Events and Recovery cadences stop that worker until an admin resumes it. An operation outside a worker's list is refused. #3381 stays open.
 
 - **Workspace mission queue on canonical Runs (no linked issue: Hive H-24).** A member can list, open, create, and clear missions. Create admits through the task queue so the TaskRunner owns the Run. The mission id is the Run id, steps are NodeRuns, status stays read-only, and guidance starts no work.
+
+- **Bounded real-user telemetry is accepted on `maistro-server` (no linked issue: Hive capability checklist H-61).** Ingest stays off unless `RUM_INGEST_ENABLED=true`. A valid batch answers 202 and stores nothing while ingest is off. An invalid batch answers 422. An administrator can read the retained ring and its summary.
 
 - **Signed delegation for graph hooks (#94).** A delegated Workshop Agent can
   trigger, inspect and propose hook graphs by supplying signed capability
@@ -3592,6 +3596,7 @@ workflow, and no changelog; `develop` was the only integration point.
 - **`maistro-canvas`** — the standalone canvas ability: engine, PIL-based
   compositor, PostgreSQL store, REST routes, and protocol interfaces.
 - **`maistro-server`** — a thin FastAPI wrapper over the core library.
+
 - **hive-conductor** — the Agent Conductor application (FastAPI backend +
   React SPA). Not published to PyPI; shipped as a container image.
 - **`maistro-bootstrap`** — installer and planner CLI.

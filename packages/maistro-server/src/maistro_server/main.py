@@ -66,6 +66,7 @@ from maistro_server.api import (
     metrics,
     model_access,
     models,
+    rum,
     runs,
     self_improvement,
     strikes,
@@ -1088,6 +1089,7 @@ app = FastAPI(
     version=APP_VERSION,
     lifespan=lifespan,
 )
+rum.ensure_rum_openapi_contract(app)
 set_startup_phase(app, StartupPhase.NOT_STARTED)
 
 # --- Middleware (applied in reverse order — last added = first executed) ---
@@ -1174,6 +1176,10 @@ app.add_middleware(
         "/redoc",
         "/openapi.json",
         "/a2a",
+        # Telemetry ingest caps the body at 64 KiB before parse. Version
+        # negotiation otherwise buffers JSON up to 1 MiB and json.loads it
+        # first, which would defeat that bound.
+        "/v1/rum/events",
     ),
 )
 
@@ -1257,7 +1263,11 @@ _ = (
     workspace_missions.update_workspace_mission_status,
     workspace_missions.delete_workspace_mission,
     workspace_missions.record_workspace_mission_guidance,
+    rum.ingest_rum_events,
+    rum.list_rum_events,
+    rum.summarize_rum_events,
 )
+app.include_router(rum.router, prefix=API_V1_PREFIX)
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 app.include_router(agent_authority.router, prefix=API_V1_PREFIX)
 app.include_router(agent_custody.router, prefix=API_V1_PREFIX)
